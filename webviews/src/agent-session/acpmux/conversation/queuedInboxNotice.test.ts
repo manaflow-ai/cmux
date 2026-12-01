@@ -6,8 +6,8 @@
 // group of waiting messages, as its threads, the queue's Send now on the first.
 import { expect, test } from "bun:test";
 import { mergeQueue, queuedInbox } from "../direct";
-import { QUEUED_MESSAGE, type AcpmuxSnapshot } from "../model";
-import { pendingMessagesRow } from "./pendingMessages";
+import { QUEUED_MESSAGE, type AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { pendingMessagesRow } from "../../../chat/transcript/conversation/pendingMessages";
 import { ownQueue, queuedMessageRowId, queuedMessageRows } from "./queuedMessages";
 
 const threads = [

@@ -19,10 +19,10 @@ import "../../ui/findPill.css";
 import "../../theme/messages.css";
 import "./styles.css";
 import "./diffTokens.css";
-import "./conversation/conversation.css";
-import "./chips/chips.css";
-import "./chips/linkCard.css";
-import "./previewCard/previewCard.css";
+import "../../chat/transcript/conversation/conversation.css";
+import "../../chat/transcript/chips/chips.css";
+import "../../chat/transcript/chips/linkCard.css";
+import "../../chat/transcript/previewCard/previewCard.css";
 import "./contextCard.css";
 import "./changes/changes.css";
 import "./handoff/styles.css";
@@ -36,14 +36,14 @@ import "./savedEnvironments.css";
 import "./bottomStack.css";
 import "./composerAttachments.css";
 import "./composer/dropOverlay.css";
-import "./markdownField.css";
+import "../../chat/transcript/markdownField.css";
 import "./modelPicker.css";
 import "./summary/summary.css";
-import "./summary/WorkflowCard.css";
-import "./summary/workflowDots.css";
+import "../../chat/transcript/summary/WorkflowCard.css";
+import "../../chat/transcript/summary/workflowDots.css";
 import "./subagents/subagents.css";
 import "./header/header.css";
-import "./needsYou/needsYou.css";
+import "../../chat/transcript/needsYou/needsYou.css";
 import "./newtab/screen.css";
 import "./newtab/history.css";
 import "./queue/queue.css";
@@ -60,12 +60,12 @@ import "./composerFooterShared.css";
 import "./addProject.css";
 import "./harnesses/harnesses.css";
 import "./replay/replay.css";
-import "./offer/suggestedTasks.css";
-import "./started/startedSessions.css";
-import "./started/sessionHover.css";
-import "./conversation/SubsessionCallCard.css";
-import "./conversation/DispatchCard.css";
-import "./conversation/AgentMessageRow.css";
+import "../../chat/transcript/offer/suggestedTasks.css";
+import "../../chat/transcript/started/startedSessions.css";
+import "../../chat/transcript/started/sessionHover.css";
+import "../../chat/transcript/conversation/SubsessionCallCard.css";
+import "../../chat/transcript/conversation/DispatchCard.css";
+import "../../chat/transcript/conversation/AgentMessageRow.css";
 import "./harnessStatus.css";
 import "../../markdown-task-checkbox.css";
 import { devHostParams, installDevHost } from "../../dev-host/host";
@@ -108,11 +108,11 @@ if (params.get("recents") === "demo") seedDevRecents();
 // A standalone daemon has no cmux host to send the `display` event: the frame-cost bench
 // (bench/thread-minimap-frame-cost.bench.ts) turns the chat minimap on through this instead.
 if (devHost) {
-  const { setChatDisplay } = await import("./chatDisplay");
+  const { setChatDisplay } = await import("../../chat/transcript/chatDisplay");
   (window as { cmuxDevDisplay?: (value: unknown) => void }).cmuxDevDisplay = setChatDisplay;
 }
 // The dev server has no locales/<code>.js: install the whole string table before the pane loads.
-globalThis.__cmuxPaneStrings ??= (await import("./generated/strings.json")).default;
+globalThis.__cmuxPaneStrings ??= (await import("../../chat/transcript/generated/strings.json")).default;
 // Prepare the standalone mock daemon before the pane can paint its first handshake.
 // Keep main's import first in source order: the shipped stylesheet order is derived from it.
 const mountPane = () => import("./main");

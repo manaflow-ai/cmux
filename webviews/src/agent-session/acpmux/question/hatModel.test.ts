@@ -2,10 +2,10 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { NEXT_STEP } from "../conversation/turns";
-import type { AcpmuxPermission, AcpmuxRow } from "../model";
-import type { WatchedAsk } from "../needsYou/model";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import { NEXT_STEP } from "../../../chat/transcript/conversation/turns";
+import type { AcpmuxPermission, AcpmuxRow } from "../../../chat/transcript/model";
+import type { WatchedAsk } from "../../../chat/transcript/needsYou/model";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 import {
   hatQuestions,
   hatShows,
@@ -15,8 +15,8 @@ import {
   messagesNextStep,
   oneClickAnswers,
   sameHatQuestions,
-} from "./hatModel";
-import { questionFromPermission, type AgentQuestion } from "./model";
+} from "../../../chat/transcript/question/hatModel";
+import { questionFromPermission, type AgentQuestion } from "../../../chat/transcript/question/model";
 
 const FIXTURES = fileURLToPath(
   new URL("../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/", import.meta.url),

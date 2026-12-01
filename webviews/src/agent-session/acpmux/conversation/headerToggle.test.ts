@@ -5,7 +5,7 @@
 // text selection inside it.
 import { describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { togglesHeader } from "./headerToggle";
+import { togglesHeader } from "../../../chat/transcript/conversation/headerToggle";
 
 function header() {
   const { window } = new JSDOM(

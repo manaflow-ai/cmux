@@ -290,7 +290,7 @@ const GONE = { ok: false, error: { code: "daemon.gone", retryable: false, origin
 
 async function waitFixture(pending: "inventory" | "recheck") {
   const { useCloudChatRecovery } = await import("../src/agent-session/acpmux/useCloudChatRecovery");
-  const { NativeError } = await import("../src/agent-session/acpmux/nativeError");
+  const { NativeError } = await import("../src/chat/transcript/nativeError");
   let reads = 0;
   let rechecks = 0;
   // One entry per held request, in order: answer it (or fail it) to end that wait.

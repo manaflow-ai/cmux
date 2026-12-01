@@ -1,4 +1,4 @@
-import { postNative } from "../native";
+import { postNative } from "../../../chat/transcript/native";
 import { listenForSessionList } from "./receiver";
 import { SessionListHost, type SessionListOpen, type SessionListPost } from "./host";
 import type { SessionListBatch, SessionListSnapshot } from "./store";

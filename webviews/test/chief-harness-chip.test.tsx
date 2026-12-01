@@ -78,7 +78,7 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 
 async function mountChief(summary: Record<string, unknown> | undefined) {
   const { createRoot } = await import("react-dom/client");

@@ -1,6 +1,6 @@
 // l10n-allow-file: recorded shell commands and prompts, not shipped UI.
 import { describe, expect, test } from "bun:test";
-import { agentRun, backgroundOutputPath, promptTitle, runModel, runReply, simpleCommands } from "./agentRuns";
+import { agentRun, backgroundOutputPath, promptTitle, runModel, runReply, simpleCommands } from "../../../chat/transcript/subagents/agentRuns";
 
 describe("agentRun", () => {
   test("a recorded Codex review through reach, its prompt on stdin", () => {

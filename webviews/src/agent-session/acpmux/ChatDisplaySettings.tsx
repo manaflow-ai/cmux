@@ -7,8 +7,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Popover, type UiAnchor } from "../../ui/Popover";
 import { Switch } from "../../ui/Switch";
-import { type StringKey, useT } from "./i18n";
-import { CHAT_UI_FONT_KEY, CHAT_UI_FONTS, type ChatUiFont, DEFAULT_CHAT_UI_FONT } from "./chatUiFont";
+import { type StringKey, useT } from "../../chat/transcript/i18n";
+import { CHAT_UI_FONT_KEY, CHAT_UI_FONTS, type ChatUiFont, DEFAULT_CHAT_UI_FONT } from "../../chat/transcript/chatUiFont";
 import {
   CHAT_DISPLAY,
   changeChatDisplay,
@@ -16,7 +16,7 @@ import {
   resetChatDisplay,
   useChatDisplay,
   type ChatFontChoice,
-} from "./chatDisplay";
+} from "../../chat/transcript/chatDisplay";
 import { CODE_FONT_SUGGESTIONS } from "./chatDisplaySettingsModel";
 import { rangeDrag } from "../../ui/rangeRelease";
 const shown = (value: number) => String(Number(value.toFixed(2)));

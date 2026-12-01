@@ -7,13 +7,13 @@
 // - `crumb`: under the head, a path: the parent's name (a link back) › "Subagent · <name>".
 // - `card`: under the head, a card like the sections': the agent glyph, "Subagent · <name>", its
 //   task under it, and "Back to <parent>".
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { SenderIcon } from "../subagents/SenderIcon";
-import { agentTone } from "../subagents/agentTones";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { SenderIcon } from "../../../chat/transcript/subagents/SenderIcon";
+import { agentTone } from "../../../chat/transcript/subagents/agentTones";
 import { readableParent, subagentBackLabel, type SubagentScope } from "./subagentScope";
 import { type SubagentHeaderVariant } from "./subagentScopeHeaderModel";
-import { tooltipProps } from "../shortcuts";
+import { tooltipProps } from "../../../chat/transcript/shortcuts";
 type Props = { scope: Pick<SubagentScope, "agent" | "parent" | "onBack"> };
 
 function Back({ scope }: Props) {

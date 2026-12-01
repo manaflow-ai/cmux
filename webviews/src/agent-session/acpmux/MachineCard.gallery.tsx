@@ -16,8 +16,8 @@ import { useLayoutEffect } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { ComposerContext } from "./ComposerContext";
-import { setCloudMachinesForTest, setCloudMachinesForTestAccount } from "./cloudMachines";
-import type { MachineResources } from "./machineResources";
+import { setCloudMachinesForTest, setCloudMachinesForTestAccount } from "../../chat/transcript/cloudMachines";
+import type { MachineResources } from "../../chat/transcript/machineResources";
 import type { MoveTarget } from "./EnvironmentPicker";
 
 type StageProps = {
@@ -116,7 +116,7 @@ export default componentEntry<StageProps>({
     Promise.all([
       import("./styles.css"),
       import("./composerLocation.css"),
-      import("./planUsageCard.css"),
+      import("../../chat/transcript/planUsageCard.css"),
       import("./machineCard.css"),
     ]),
   load: async () => Stage,

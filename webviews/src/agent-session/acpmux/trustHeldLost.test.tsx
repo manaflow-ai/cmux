@@ -14,7 +14,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 import { clientWaiter, lostPrompt, resentAfterLoss, type LostPrompt, type ResendWaiter } from "./lostPrompt";
 import { keptInChat } from "./pane/sendHost";
 import { noteHandedBack, onHandedBackRecorded, promptRecorded, wasRecorded } from "./handedBack";

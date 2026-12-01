@@ -27,10 +27,10 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/senderIdentity.ts",
   ],
   load: async () => {
-    const { IncomingMessageLine } = await import("./IncomingMessageCard");
-    const { InboxNoticeCard } = await import("./InboxNoticeCard");
-    const { incomingPrompt } = await import("./incomingMessage");
-    const { inboxNotice } = await import("./inboxNotice");
+    const { IncomingMessageLine } = await import("../../../chat/transcript/conversation/IncomingMessageCard");
+    const { InboxNoticeCard } = await import("../../../chat/transcript/conversation/InboxNoticeCard");
+    const { incomingPrompt } = await import("../../../chat/transcript/conversation/incomingMessage");
+    const { inboxNotice } = await import("../../../chat/transcript/conversation/inboxNotice");
     const line = (provenance: Record<string, unknown>) => {
       const prompt = incomingPrompt(TEXT, { _meta: { provenance } });
       return prompt?.kind === "message" ? prompt.message : undefined;
@@ -83,7 +83,7 @@ export default componentEntry<Props>({
       );
     };
   },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     token: {
       note: "The pick: a named sender whose send carried the host's sender token: its name bare, no mark, as a session acpmux proved.",

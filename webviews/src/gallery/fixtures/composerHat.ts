@@ -4,7 +4,7 @@
 import { activity, chat, row, user, tool } from "./acpmux";
 import { minutesAgo, recentRun } from "../clock";
 import type { PlayContext } from "../play";
-import { SUBAGENTS, type Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 
 function agent(task: string, minutes: number, state: Subagent["state"], fields: Partial<Subagent> = {}): Subagent {
   return {

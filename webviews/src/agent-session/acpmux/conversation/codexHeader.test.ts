@@ -1,8 +1,8 @@
 // l10n-allow-file: test fixtures.
 // Finished Codex and Claude work folds read Worked for, including commentary between calls.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { WORKED, turnView, workedLabel } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { WORKED, turnView, workedLabel } from "../../../chat/transcript/conversation/turns";
 
 const t = ((key: string, values?: Record<string, unknown>) =>
   key === "turn.previous.one"

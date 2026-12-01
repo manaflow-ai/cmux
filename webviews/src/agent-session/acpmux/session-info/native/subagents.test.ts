@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { Translate } from "../../i18n";
-import { RESUME_CAPABILITY, SUBSESSION_RESUME_CAPABILITY, type ResumeRun } from "../../subagents/resumeState";
-import type { StartedSession } from "../../started/startedSessions";
-import type { Subagent } from "../../subagents/subagentFold";
+import type { Translate } from "../../../../chat/transcript/i18n";
+import { RESUME_CAPABILITY, SUBSESSION_RESUME_CAPABILITY, type ResumeRun } from "../../../../chat/transcript/subagents/resumeState";
+import type { StartedSession } from "../../../../chat/transcript/started/startedSessions";
+import type { Subagent } from "../../../../chat/transcript/subagents/subagentFold";
 import { NativeInfoActions } from "./model";
 import { subagentsSection, type SubagentsSectionInput } from "./subagents";
 

@@ -5,10 +5,10 @@
 // .swift), and `image.drag` drags that file out while the press is held, as a picture in the
 // transcript does (conversation/dragOut.ts). So it pastes into this composer, another chat, Slack
 // and Finder alike.
-import type { ComposerAttachment } from "../attachments";
-import { readLinkedImage } from "../chips/host";
-import { linkedImagePath } from "../conversation/userBubbleModel";
-import { postNative } from "../native";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
+import { readLinkedImage } from "../../../chat/transcript/chips/host";
+import { linkedImagePath } from "../../../chat/transcript/conversation/userBubbleModel";
+import { postNative } from "../../../chat/transcript/native";
 
 type Post = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 type Read = (path: string) => Promise<string | undefined>;

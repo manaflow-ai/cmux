@@ -1,4 +1,4 @@
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 /// One ACP session config option (`configOptions[]`), as the session summary carries it.

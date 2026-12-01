@@ -12,7 +12,7 @@
  *
  * Bun runs JavaScriptCore. No React, DOM or frame claim.
  */
-import { replyHeight } from "../src/agent-session/acpmux/replyHeight";
+import { replyHeight } from "../src/chat/transcript/replyHeight";
 
 const duress = !!process.env.DURESS;
 const rows = Number(process.env.ROWS ?? (duress ? 20_000 : 2_000));

@@ -11,11 +11,11 @@
 //   doc, ppt, xls, xlsm, csv, tsv, md, mdx and images.
 // Code files never count, however they were made. Images and documents drawn in the chat itself are
 // OutputsSection's own rows (the gallery, the artifacts).
-import type { TurnFile } from "../diff";
-import { codePath, linkPath } from "../chips/paths";
-import { contentsUnknown, pathKey, type AcpmuxRow } from "../model";
-import { homePath } from "../sessionList";
-import { PrefixFold } from "../conversation/prefixFlatMap";
+import type { TurnFile } from "../../../chat/transcript/diff";
+import { codePath, linkPath } from "../../../chat/transcript/chips/paths";
+import { contentsUnknown, pathKey, type AcpmuxRow } from "../../../chat/transcript/model";
+import { homePath } from "../../../chat/transcript/sessionList";
+import { PrefixFold } from "../../../chat/transcript/conversation/prefixFlatMap";
 
 /// What a reply's link makes an output: a document.
 const LINKED = new Set(["docx", "pdf", "pptx", "tex", "xlsx"]);

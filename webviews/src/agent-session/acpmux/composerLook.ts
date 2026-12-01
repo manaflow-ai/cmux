@@ -5,7 +5,7 @@
 // model, effort and access chips on the row's left, the attach paperclip and a round accent Send on
 // its right (composerLook.css `data-composer-variant="studio"`). The New Tab page keeps Claude's.
 import { useContext, useSyncExternalStore } from "react";
-import { composerSettingsSnapshot, subscribeComposerSettings } from "./composerSettings";
+import { composerSettingsSnapshot, subscribeComposerSettings } from "../../chat/transcript/composerSettings";
 import { OnNewTab } from "./newTabComposer";
 
 export type ComposerLook = "claude" | "codex" | "studio";

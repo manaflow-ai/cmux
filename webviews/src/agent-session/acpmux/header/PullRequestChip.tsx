@@ -4,11 +4,11 @@
 // The App pushes it with the header state, again while checks run and when a turn ends. A green
 // one offers Merge (PullRequestMerge.tsx, cx-ncc.77.4).
 import { useRef, useState } from "react";
-import { useT, type StringKey } from "../i18n";
-import { Icon } from "../icons/Icon";
+import { useT, type StringKey } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
-import type { HeaderPullRequest } from "./headerState";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 import { PullRequestMerge, type MergeResult } from "./PullRequestMerge";
 import { pullRequestStatus, usePullRequestOps, type PullRequestOps } from "./pullRequestOps";
 import { FinishBurst } from "../finish/FinishBurst";

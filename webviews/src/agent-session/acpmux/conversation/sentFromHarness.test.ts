@@ -1,6 +1,6 @@
 // l10n-allow-file: harness names and record fixtures.
 import { expect, test } from "bun:test";
-import { sentFrom } from "./sentFromHarness";
+import { sentFrom } from "../../../chat/transcript/conversation/sentFromHarness";
 
 const desktop = {
   harness: "claude-code",

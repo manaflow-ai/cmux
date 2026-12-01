@@ -19,9 +19,9 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo, recentRun } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxSnapshot } from "../model";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
-import { subagentForkChipsLook } from "./subagentForkChips.experiment";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { subagentForkChipsLook } from "../../../chat/transcript/subagents/subagentForkChips.experiment";
 
 type Arm = keyof typeof subagentForkChipsLook.arms;
 type Harness = "claude" | "codex";

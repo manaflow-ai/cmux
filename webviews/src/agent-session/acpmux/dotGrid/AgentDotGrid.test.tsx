@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { session } from "../../../gallery/fixtures/acpmux";
 import { experimentArm } from "../../../experiments/experiment";
 import { AgentDotGrid } from "./AgentDotGrid";
-import { agentDotGrid } from "./agentDotGrid.experiment";
+import { agentDotGrid } from "../../../chat/transcript/dotGrid/agentDotGrid.experiment";
 import { agentDots, dotCounts, dotState } from "./dotGridModel";
 
 const fixtures = [

@@ -10,9 +10,9 @@ import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { resetLinkStore, useSiteInfo, usePathInfo } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/linkStore"),
+  () => import("../src/chat/transcript/chips/linkStore"),
 );
-const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
+const { setChipHost } = await importWithDom(() => import("../src/chat/transcript/chips/host"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;

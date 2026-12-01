@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { mergeToolItem } from "./direct";
-import { isDraftCall } from "./conversation/toolGroups";
+import { isDraftCall } from "../../chat/transcript/conversation/toolGroups";
 
 test("an empty rawInput update keeps a draft tool call's command", () => {
   const draft = mergeToolItem(

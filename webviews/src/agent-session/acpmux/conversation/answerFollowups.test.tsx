@@ -8,12 +8,12 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../model";
-import { NextStepCard } from "./NextStepCard";
-import { nextStepAsk } from "./nextStepAsk";
-import { answerThrough } from "./turnActions";
-import { NEXT_STEP, turnViewFrom, waitingAsks } from "./turns";
-import { askKey, bottomAsks, claimAnswer, dismissAsk, dismissedAsks, resetAnswerClaims } from "./waitingAskStore";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { NextStepCard } from "../../../chat/transcript/conversation/NextStepCard";
+import { nextStepAsk } from "../../../chat/transcript/conversation/nextStepAsk";
+import { answerThrough } from "../../../chat/transcript/conversation/turnActions";
+import { NEXT_STEP, turnViewFrom, waitingAsks } from "../../../chat/transcript/conversation/turns";
+import { askKey, bottomAsks, claimAnswer, dismissAsk, dismissedAsks, resetAnswerClaims } from "../../../chat/transcript/conversation/waitingAskStore";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

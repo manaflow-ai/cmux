@@ -9,7 +9,7 @@ import {
   railHeight,
   railRoom,
   ROW_PITCH,
-} from "../src/agent-session/acpmux/threadMinimap/model";
+} from "../src/chat/transcript/threadMinimap/model";
 
 const config = RAIL_HEIGHTS[DEFAULT_RAIL_HEIGHT];
 const middle = (count: number, view: number, foot = view) => {

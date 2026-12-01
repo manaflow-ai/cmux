@@ -23,7 +23,7 @@ import { FramesUnsupported, open120Hz } from "./support/frames120";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 import { FRAME_MS } from "./support/rowArrivalReport";
-import { LIVE_THINKING } from "../src/agent-session/acpmux/conversation/turns";
+import { LIVE_THINKING } from "../src/chat/transcript/conversation/turns";
 
 await requireBrowserLane("held-live-line-fold-browser.test.ts", async () => {
   const PAGE = "/test/browser/send-stream-motion.html";

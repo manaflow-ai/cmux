@@ -1,27 +1,27 @@
 // AcpmuxPane's turn rows and turn actions (RFD 0046 step 2.5): bodies of its `turnRowsShown` and
 // `turnActions` memos, moved out of App.tsx. Memos, deps and hooks stay in AcpmuxPane.
-import type { AnswerBlock } from "../subagents/restart";
+import type { AnswerBlock } from "../../../chat/transcript/subagents/restart";
 import type { RefObject } from "react";
-import type { AccessOffer } from "../accessOffer";
-import { callNative } from "../callNative";
+import type { AccessOffer } from "../../../chat/transcript/accessOffer";
+import { callNative } from "../../../chat/transcript/callNative";
 import type { HarnessCatalog } from "../catalog";
-import type { HunkReview } from "../changes/hunkReview";
-import type { Presentation } from "../chatDisplay";
-import { type CloudSignIn, terminalSignIn } from "../cloudAgentLogin";
+import type { HunkReview } from "../../../chat/transcript/changes/hunkReview";
+import type { Presentation } from "../../../chat/transcript/chatDisplay";
+import { type CloudSignIn, terminalSignIn } from "../../../chat/transcript/cloudAgentLogin";
 import type { ComposerHandle } from "../Composer";
 import { PICKER_LABELS } from "../composerPickerModel";
-import type { MessageBranch } from "../conversation/branches";
+import type { MessageBranch } from "../../../chat/transcript/conversation/branches";
 import { chatAfterRewind, type ChatMarks } from "../conversation/cloudTurnCheckpoints";
-import { projectInboxRows } from "../conversation/laneNoticeBatches";
-import { detailRows, showsThoughts } from "../chatDetail";
-import { chatDetailOf } from "../conversation/chatDetailChoice";
-import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerModel";
-import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
-import type { RetryModel } from "../conversation/retryModelSections";
-import { shapeThoughts } from "../conversation/thoughts";
+import { projectInboxRows } from "../../../chat/transcript/conversation/laneNoticeBatches";
+import { detailRows, showsThoughts } from "../../../chat/transcript/chatDetail";
+import { chatDetailOf } from "../../../chat/transcript/conversation/chatDetailChoice";
+import { takeBackSteer, takesSteersBack } from "../../../chat/transcript/conversation/pendingSteerModel";
+import type { QueuedMessageActionsValue } from "../../../chat/transcript/conversation/QueuedMessageCard";
+import type { RetryModel } from "../../../chat/transcript/conversation/retryModelSections";
+import { shapeThoughts } from "../../../chat/transcript/conversation/thoughts";
 import { oneRecap } from "../conversation/oneRecap";
 import { splitSilentTurnsFull } from "../conversation/silentTurns";
-import { commandSaid } from "../conversation/commandActions";
+import { commandSaid } from "../../../chat/transcript/conversation/commandActions";
 import {
   answerThrough,
   CHAT_CHANGED,
@@ -29,7 +29,7 @@ import {
   offersCompact,
   resumeThrough,
   type TurnActions,
-} from "../conversation/turnActions";
+} from "../../../chat/transcript/conversation/turnActions";
 import {
   callsToHold,
   foldsToHold,
@@ -41,26 +41,26 @@ import {
   withoutHeldRows,
 } from "../conversation/turnEndHold";
 import { retryFailedPrompt, sendUntilTaken } from "../conversation/turnRetry";
-import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../conversation/turns";
-import type { Folds } from "../conversation/viewFolds";
+import { NO_MESSAGE_BREAKS, trayWaitAgents, turnViewFrom, warmLiveTurn, type TurnView } from "../../../chat/transcript/conversation/turns";
+import type { Folds } from "../../../chat/transcript/conversation/viewFolds";
 import type { AcpmuxDirectClient, WarmedChat } from "../direct";
-import { currentTranslator, translate } from "../i18n";
-import { sessionLink } from "../links";
-import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../conversation/githubConnect";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
-import { postNative } from "../native";
+import { currentTranslator, translate } from "../../../chat/transcript/i18n";
+import { sessionLink } from "../../../chat/transcript/links";
+import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../../../chat/transcript/conversation/githubConnect";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { postNative } from "../../../chat/transcript/native";
 import { openPicker } from "../pickerOpeners";
-import { acpmuxPerf } from "../perf";
+import { acpmuxPerf } from "../../../chat/transcript/perf";
 import { withoutAskedCalls } from "../permissions/askRows";
-import { editQueued } from "../rows/rowActions";
-import { withShellRows, type ShellRun } from "../shell/shellRuns";
-import { withStartedSessions, type StartedCache, type StartedSession } from "../started/startedSessions";
-import { restartPrompt, restartReaches } from "../subagents/restart";
-import { runResume as runSubagentResume } from "../subagents/resumeState";
-import { runRetry, type RetryTarget } from "../subagents/retryState";
+import { editQueued } from "../../../chat/transcript/rows/rowActions";
+import { withShellRows, type ShellRun } from "../../../chat/transcript/shell/shellRuns";
+import { withStartedSessions, type StartedCache, type StartedSession } from "../../../chat/transcript/started/startedSessions";
+import { restartPrompt, restartReaches } from "../../../chat/transcript/subagents/restart";
+import { runResume as runSubagentResume } from "../../../chat/transcript/subagents/resumeState";
+import { runRetry, type RetryTarget } from "../../../chat/transcript/subagents/retryState";
 import { type DoneLineCache, withSubagentLines } from "../subagents/runningTray";
-import type { Subagent } from "../subagents/subagentFold";
-import { subagentRowsFrom, type SubagentRows } from "../subagents/subagentRows";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { subagentRowsFrom, type SubagentRows } from "../../../chat/transcript/subagents/subagentRows";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 type Held = { session?: string; keys: ReadonlySet<string> };

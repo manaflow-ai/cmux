@@ -6,8 +6,8 @@
 // unavailable?, ...}}, defaultHarness, ..., peer}`. The reply lists agents, not models: which
 // models each runs is `_acpmux/models`, so the check is per agent only.
 import { useEffect, useRef, useState } from "react";
-import type { AcpmuxSnapshot } from "./model";
-import { isModelRouterKind } from "./routerKinds";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { isModelRouterKind } from "../../chat/transcript/routerKinds";
 
 /// The agents a machine can start a chat with, and the one it starts by default.
 export type MachineHarnesses = {

@@ -5,10 +5,10 @@
 import { createElement } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play, PlayContext } from "../../../gallery/play";
-import { FORK_ICON } from "../icons/forkIcon";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 import { PanelToggle } from "./PanelToggle";
-import type { TopRightLayout } from "./topRightLayout";
+import type { TopRightLayout } from "../../../chat/transcript/header/topRightLayout";
 
 type Props = Parameters<typeof import("./ChatHeaderTools").ChatHeaderTools>[0];
 
@@ -37,8 +37,8 @@ const base: Props = {
 // Terminal's split (`splitRight`), Browser's (`splitBrowserRight`), Changes' diff (`openDiffViewer`).
 async function layout(ctx: PlayContext, value: TopRightLayout, lit: string[] = [], recent: string[] = []) {
   const [{ setHeaderState, headerState }, { resetRecentPanes }] = await Promise.all([
-    import("./headerState"),
-    import("./topRightLayout"),
+    import("../../../chat/transcript/header/headerState"),
+    import("../../../chat/transcript/header/topRightLayout"),
   ]);
   resetRecentPanes(recent as never);
   setHeaderState({ topRightLayout: value, lit, version: headerState().version + 1 });
@@ -72,7 +72,7 @@ const morphOpen: Play = async (ctx) => {
 const morphPicked: Play = async (ctx) => {
   await morphOpen(ctx);
   await ctx.click({ selector: '.acpmux-topright-morph-set [data-quick-action="terminal"]' });
-  const { setHeaderState, headerState } = await import("./headerState");
+  const { setHeaderState, headerState } = await import("../../../chat/transcript/header/headerState");
   setHeaderState({ lit: ["splitRight"], version: headerState().version + 1 });
   await ctx.waitFor(() => ctx.document.querySelector('.acpmux-topright-morph-trigger[data-face="terminal"]'));
   if (ctx.document.querySelector(".acpmux-topright-morph[data-open]")) throw new Error("a pick must close the set");

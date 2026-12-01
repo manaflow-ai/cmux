@@ -3,8 +3,8 @@
 // questions and pull requests; code changes waiting on review stay the Review queue's job
 // (review/), which this page links to. Nothing here is a store of its own: an item leaves as soon
 // as acpmux stops reporting it, and an answer goes the way Needs you sends it (needsYou/).
-import { questionAnswers, type NeedsYouAnswer, type NeedsYouItem } from "../needsYou/model";
-import { questionFromPermission, type AgentQuestion } from "../question/model";
+import { questionAnswers, type NeedsYouAnswer, type NeedsYouItem } from "../../../chat/transcript/needsYou/model";
+import { questionFromPermission, type AgentQuestion } from "../../../chat/transcript/question/model";
 /// How many items one read asks for (acpmux's own default).
 export const QUEUE_LIMIT = 200;
 

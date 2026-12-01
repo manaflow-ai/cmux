@@ -12,13 +12,13 @@
 // models not pickable, with a set up button that runs Cloud's own way in (`cloud.setUp` with no start
 // key: Set up Claude, Continue with ChatGPT). OpenCode and pi need none, so they are always pickable.
 import { useCallback, useEffect, useState } from "react";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import type { ModelPickerProps } from "./modelPickerLayout";
 import { CLOUD_MACHINE_AGENTS } from "./harnessModes";
-import { postNative } from "./native";
-import { chatPlace, routeOnOwnCloud } from "./chatMachine";
+import { postNative } from "../../chat/transcript/native";
+import { chatPlace, routeOnOwnCloud } from "../../chat/transcript/chatMachine";
 import type { CloudServed } from "./cloudServed";
-import { agentBrand } from "../shared/agentBrand";
+import { agentBrand } from "../../chat/shared/agentBrand";
 
 type Entry = ModelPickerProps["catalog"][number];
 

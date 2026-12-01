@@ -5,11 +5,11 @@
 // kind by kind, then what ended in the list and its failures, and the mark of a subagent of another
 // model family than the chat's.
 import { describe, expect, test } from "bun:test";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
+import { translatorFor } from "../src/chat/transcript/i18n";
 import type { TrayItem } from "../src/agent-session/acpmux/subagents/runningTray";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 import { trayHead, type TrayHeadKindsArm } from "../src/agent-session/acpmux/subagents/trayHeadKinds";
-import type { StartedSession } from "../src/agent-session/acpmux/started/startedSessions";
+import type { StartedSession } from "../src/chat/transcript/started/startedSessions";
 
 const t = translatorFor("en");
 

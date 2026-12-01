@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { Clock } from "../../../ui/Typography";
-import { formatDuration } from "../conversation/turns";
-import { useNow } from "../subagents/subagentGroupModel";
+import { formatDuration } from "../../../chat/transcript/conversation/turns";
+import { useNow } from "../../../chat/transcript/subagents/subagentGroupModel";
 
 // One page clock subscription for this entire Summary, however many tasks it lists.
 // Only elapsed labels consume its value: finished rows are never revisited on a tick.

@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { forwardAttachRefused, plainAttach } from "../src/agent-session/acpmux/attachParams";
+import { forwardAttachRefused, plainAttach } from "../src/chat/transcript/attachParams";
 import { holdAttach } from "../src/agent-session/acpmux/rows/holdKinds";
 
 type Contract = { attach: { name: string; params: Record<string, unknown> }[] };

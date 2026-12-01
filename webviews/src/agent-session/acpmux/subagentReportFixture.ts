@@ -6,8 +6,8 @@
 // 240-character `lastMessage`, cut inside `**24 clean, f`: the card shows its whole blocks, no raw
 // `**`, and Show more (subagents/wholeReport.ts), which reads its whole reply from its own records
 // (`subagentReportLog`, seeded into the showcase's mock daemon).
-import type { AcpmuxRow } from "./model";
-import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
+import type { AcpmuxRow } from "../../chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 
 export const REPORT = [
   "I freed about 7 GiB on build-box. Free space is now **39 GiB**, still about 1 GiB under the 40 GiB floor. It read 22 GiB when you briefed me, but 32 GiB when I started deleting; I didn't cause that 10 GiB drop.",

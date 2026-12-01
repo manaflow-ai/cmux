@@ -8,7 +8,7 @@
 // crate's `machine.share_chat`), and answers. Only the machine's creator or a team admin may
 // grant, and only on a team machine: anyone else gets `machine.creator_or_admin`, and the card
 // then offers Ask the Owner, which copies a short request naming the machine.
-import type { StringKey, Translate } from "./i18n";
+import type { StringKey, Translate } from "../../chat/transcript/i18n";
 
 /// Whether a refusal's card offers Share with Me (and, once refused, Ask the Owner).
 export function offersMachineShare(code: string | undefined): boolean {

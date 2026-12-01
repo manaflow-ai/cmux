@@ -4,12 +4,12 @@
 // no mark (turns.ts `isEmptyFooter`, TurnRows.tsx TurnFooter, turnCopy.ts `turnCopyParts`).
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { translate, type Translate } from "../i18n";
-import { MARK_FOOTER_ROW, rowMark } from "../transcriptGrid";
-import { isEmptyFooter, turnView, WORKED } from "./turns";
-import { turnCopyParts, turnCopyText } from "./turnCopy";
-import { TurnFooter } from "./TurnRows";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { translate, type Translate } from "../../../chat/transcript/i18n";
+import { MARK_FOOTER_ROW, rowMark } from "../../../chat/transcript/transcriptGrid";
+import { isEmptyFooter, turnView, WORKED } from "../../../chat/transcript/conversation/turns";
+import { turnCopyParts, turnCopyText } from "../../../chat/transcript/conversation/turnCopy";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
 
 const t: Translate = (key, values) => translate(key, values, "en");
 const options = { now: 200_000, working: false };

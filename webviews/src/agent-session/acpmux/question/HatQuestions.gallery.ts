@@ -11,7 +11,7 @@
 // the pager and is why the × keeps a room.
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import { hatQuestionsLook } from "./hatQuestions.experiment";
+import { hatQuestionsLook } from "../../../chat/transcript/question/hatQuestions.experiment";
 
 type Props = {
   count?: number;

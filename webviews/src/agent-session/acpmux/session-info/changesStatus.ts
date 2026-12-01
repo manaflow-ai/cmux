@@ -18,14 +18,14 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { visibleInterval } from "../../../ui/pageClock";
 import { kindTotals } from "../../../fileKinds";
-import { callChipHost } from "../chips/host";
+import { callChipHost } from "../../../chat/transcript/chips/host";
 import {
   askPullRequest,
   pullRequestAnswer,
   pullRequestsVersion,
   subscribePullRequests,
   type PullRequestAnswer,
-} from "../chips/pullRequestStore";
+} from "../../../chat/transcript/chips/pullRequestStore";
 import type { ChangeKind, SessionInfoPullRequestStatus, LineCounts } from "./changesSectionModel";
 
 /// The most links the host prefetches per `link.inspect` (AgentReplyPullRequests.maximumRegistered,

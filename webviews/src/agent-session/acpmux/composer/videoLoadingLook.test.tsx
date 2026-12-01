@@ -6,10 +6,10 @@ import { afterEach, expect, test } from "bun:test";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { settleReact } from "../../../../test/support/domTeardown";
-import { setChipHost } from "../chips/host";
-import { useVideoInfo } from "./videoAttachments";
+import { setChipHost } from "../../../chat/transcript/chips/host";
+import { useVideoInfo } from "../../../chat/transcript/composer/videoAttachments";
 import { VideoAttachmentTile } from "./VideoAttachmentTile";
 
 const POSTER = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==";

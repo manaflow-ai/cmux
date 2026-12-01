@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, expect, jest, mock, test } from "bun:te
 import { JSDOM } from "jsdom";
 import { act, type ReactNode, type Ref } from "react";
 import type { Root } from "react-dom/client";
-import type { StatusItem } from "./composerStatusModel";
+import type { StatusItem } from "../../chat/transcript/composerStatusModel";
 import { teardownDom } from "../../../test/support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;

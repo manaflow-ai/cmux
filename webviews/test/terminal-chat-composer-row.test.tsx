@@ -91,7 +91,7 @@ afterAll(async () => {
   }
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 type Summary = NonNullable<Snapshot["summary"]>;
 
 async function chat(summary: Partial<Summary>): Promise<Snapshot> {

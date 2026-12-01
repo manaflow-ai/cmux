@@ -10,7 +10,7 @@ import {
   type RepoRecovery,
   type RepoRecoveryPhase,
   type RepoRecoveryView,
-} from "./repoRecoveryCardModel";
+} from "../../../chat/transcript/conversation/repoRecoveryCardModel";
 
 const retry = {
   action: "cloud.repo.add",

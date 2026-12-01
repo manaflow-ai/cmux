@@ -3,7 +3,7 @@
 // pane's row, and the tabs shrank and scrolled beside it. The App now offers the accessories only the room its tabs
 // leave at their full width (`tabRow.accessoryRoom`, PaneContentView / TabRowAccessoryFit), and the summary keeps to it.
 import { expect, test } from "bun:test";
-import { TAB_ROW_ACCESSORY_MIN, TAB_ROW_GAP, tabRowToolsFit } from "./tabRow";
+import { TAB_ROW_ACCESSORY_MIN, TAB_ROW_GAP, tabRowToolsFit } from "../../../chat/transcript/header/tabRow";
 
 test("with no limit, the summary may take the half of the row the tools leave", () => {
   const fit = tabRowToolsFit(400, 300, 1200);

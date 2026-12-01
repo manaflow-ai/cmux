@@ -43,7 +43,7 @@ const row = (key: string, updatedAt: number) => ({ key, harness: "claude", title
 test("a loaded All chats list reads its first page again when the chat index pushes a change", async () => {
   const { createRoot } = await import("react-dom/client");
   const { AllChatsList } = await import("../src/agent-session/acpmux/newtab/AllChatsList");
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   const firstPages: number[] = [];
   let pushed = false;
   const load = async (params: { query?: string; cursor?: string; limit: number }) => {

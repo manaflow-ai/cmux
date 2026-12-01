@@ -91,10 +91,10 @@ async function render(text: string, githubRepository: string | undefined) {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
-  const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const { resetPullRequestStore } = await import("../src/chat/transcript/chips/pullRequestStore");
+  const { resetLinkStore } = await import("../src/chat/transcript/chips/linkStore");
   resetLinkStore();
   resetPullRequestStore();
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -159,8 +159,8 @@ test("a pull request chip keeps the link's colour and reads nothing before a hov
 // than losing its read to the one-ask-per-link rule.
 test("a card's read waits behind the chip's cache-only ask instead of being dropped", async () => {
   const { askPullRequest, usePullRequestAnswer, resetPullRequestStore } =
-    await import("../src/agent-session/acpmux/chips/pullRequestStore");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+    await import("../src/chat/transcript/chips/pullRequestStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   const { act, createElement } = await import("react");
   const { createRoot } = await import("react-dom/client");
   resetPullRequestStore();
@@ -196,7 +196,7 @@ test("a reference in a code span or a code block is not a link", async () => {
   // Finish loading the lazy card inside this test. Without a highlight worker (as in jsdom),
   // the card deliberately keeps its plain-code fallback; references must stay literal there too.
   const { act } = await import("react");
-  const { loadHighlightedCode } = await import("../src/agent-session/acpmux/conversation/codeBlockModel");
+  const { loadHighlightedCode } = await import("../src/chat/transcript/conversation/codeBlockModel");
   await act(async () => {
     await loadHighlightedCode();
   });
@@ -209,7 +209,7 @@ test("a reference in a code span or a code block is not a link", async () => {
 });
 
 test("without the folder's remote, a bare #N takes the repository the transcript mentioned last", async () => {
-  const { transcriptRepositories } = await import("../src/agent-session/acpmux/conversation/transcriptRepositories");
+  const { transcriptRepositories } = await import("../src/chat/transcript/conversation/transcriptRepositories");
   const rows = [
     { id: "u1", kind: "user", text: "Review https://github.com/other/repo/pull/1 first" },
     { id: "a1", kind: "assistant", text: `Done. Next is ${REPO}#600; \`x/y#1\` is code.` },
@@ -223,7 +223,7 @@ test("without the folder's remote, a bare #N takes the repository the transcript
 });
 
 test("transcript repositories: the header pull request's repository is the last fallback; rows are read once", () => {
-  return import("../src/agent-session/acpmux/conversation/transcriptRepositories").then(
+  return import("../src/chat/transcript/conversation/transcriptRepositories").then(
     ({ transcriptRepositories }) => {
       const cache = new Map();
       const rows = [

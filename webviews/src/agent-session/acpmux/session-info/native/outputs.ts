@@ -1,12 +1,12 @@
 // Session Info's Outputs, drawn by the App (OutputsSection.tsx): the chat's documents (open in the
 // side panel), its gallery, its files (each opens its diff) and the web links its replies gave, after the
 // pull requests, issues and commits it produced (producedLinks.ts), as the page's Outputs lists them.
-import type { Translate } from "../../i18n";
-import type { Artifact } from "../../conversation/artifactPreview";
-import type { TurnFile } from "../../diff";
+import type { Translate } from "../../../../chat/transcript/i18n";
+import type { Artifact } from "../../../../chat/transcript/conversation/artifactPreview";
+import type { TurnFile } from "../../../../chat/transcript/diff";
 import { OUTPUTS_SHOWN, type OutputArtifact, type OutputLink } from "../outputsSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
-import { nativeExternalUrl, safeExternalUrl } from "./links";
+import { nativeExternalUrl, safeExternalUrl } from "../../../../chat/transcript/session-info/native/links";
 import { producedLabel, type ProducedLink } from "../producedLinks";
 import { openOnGitHub } from "../pullRequestDiff";
 

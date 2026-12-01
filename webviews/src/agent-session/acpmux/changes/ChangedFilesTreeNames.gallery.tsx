@@ -4,8 +4,8 @@
 // experiment compares the fade's length; Reduce Motion shows the full name in the tooltip instead.
 import { componentEntry } from "../../../gallery/format";
 import { LANGUAGE_FILES, LONG_NAMES, VERY_LONG_NAMES } from "../../../gallery/fixtures/changedFiles";
-import type { TurnFile } from "../diff";
-import { treeMarqueeEasing, treeNameFade, treeNameFadeCurve } from "./treeMotion.experiment";
+import type { TurnFile } from "../../../chat/transcript/diff";
+import { treeMarqueeEasing, treeNameFade, treeNameFadeCurve } from "../../../chat/transcript/changes/treeMotion.experiment";
 
 type Props = { files: TurnFile[] };
 

@@ -89,7 +89,7 @@ export default componentEntry<Props>({
   load: async () => {
     const { WorktreeSetupLine, SetupDetails, SetupMark } = await import("./worktreeSetup");
     const { setupFacts, setupLabel, setupStatus } = await import("./worktreeSetupModel");
-    const { useT } = await import("./i18n");
+    const { useT } = await import("../../chat/transcript/i18n");
     const { lastOutputLine } = await import("../../worktreeRecipe");
 
     /** Alternative: the Cloud start's bordered card, its rows always shown. */
@@ -162,7 +162,7 @@ export default componentEntry<Props>({
       );
     };
   },
-  styles: () => Promise.all([import("./styles.css"), import("./cloudStart.css"), import("./worktreeSetup.css")]),
+  styles: () => Promise.all([import("./styles.css"), import("../../chat/transcript/cloudStart.css"), import("./worktreeSetup.css")]),
   anchors: [{ selector: ".acpmux-worktree-setup__summary" }],
   variants: {
     creating: {

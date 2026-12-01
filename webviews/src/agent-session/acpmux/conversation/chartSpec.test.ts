@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { chartSpec } from "./chartSpec";
-import { isChart } from "./diagramBlockModel";
+import { chartSpec } from "../../../chat/transcript/conversation/chartSpec";
+import { isChart } from "../../../chat/transcript/conversation/diagramBlockModel";
 
 const spec = (chart: unknown) => {
   const text = chartSpec(JSON.stringify(chart));

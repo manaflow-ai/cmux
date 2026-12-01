@@ -3,7 +3,7 @@
 // SendMessage, and the cmux-sessions MCP server's send_to_session (#21858) under the names a
 // harness gives MCP tools, and the acpmux MCP server's acpmux_send (acpmux_mcp.rs).
 import { expect, test } from "bun:test";
-import { agentMessage } from "./agentMessages";
+import { agentMessage } from "../../../chat/transcript/conversation/agentMessages";
 
 const call = (title: string, input: Record<string, unknown>) => ({
   id: "t1",
@@ -85,7 +85,7 @@ test("acpmux team_send and inbox_reply", () => {
 });
 
 test("a send's delivery: sending, sent, queued, delivered or failed, from its state and result", async () => {
-  const { messageDelivery } = await import("./agentMessages");
+  const { messageDelivery } = await import("../../../chat/transcript/conversation/agentMessages");
   const done = (output?: string) => ({ status: "completed", output });
   expect(messageDelivery({ status: "in_progress" })).toBe("sending");
   expect(messageDelivery({ status: "failed", output: "boom" })).toBe("failed");
@@ -112,7 +112,7 @@ test("a send's delivery: sending, sent, queued, delivered or failed, from its st
 });
 
 test("Chief tell outcomes expose refusals while keeping done, queued and noop successful", async () => {
-  const { messageDelivery, notDeliveredReason } = await import("./agentMessages");
+  const { messageDelivery, notDeliveredReason } = await import("../../../chat/transcript/conversation/agentMessages");
   const done = (output: string) => ({ status: "completed", output });
   expect(messageDelivery(done("outcome: queued. Queued for delivery to a1"))).toBe("queued");
   expect(messageDelivery(done("outcome: done. sent"))).toBe("sent");
@@ -132,8 +132,8 @@ test("Chief tell outcomes expose refusals while keeping done, queued and noop su
 });
 
 test("a subagent's agentId resolves to its description; an unknown id reads short", async () => {
-  const { agentIdIn } = await import("../subagents/subagentFold");
-  const { recipientName, shortId } = await import("./agentNames");
+  const { agentIdIn } = await import("../../../chat/transcript/subagents/subagentFold");
+  const { recipientName, shortId } = await import("../../../chat/transcript/conversation/agentNames");
   // Claude Code's Agent call answers in prose, with the id in the middle of it.
   const answer = [
     "Async agent launched successfully. (This tool result is internal metadata.)",
@@ -153,7 +153,7 @@ test("a subagent's agentId resolves to its description; an unknown id reads shor
 });
 
 test("a recipient id nothing names is never shown", async () => {
-  const { looksLikeId, recipientName } = await import("./agentNames");
+  const { looksLikeId, recipientName } = await import("../../../chat/transcript/conversation/agentNames");
   expect(looksLikeId("a39e817af38ddf5e7")).toBe(true);
   expect(looksLikeId("01a0ebd5-0efe-721d-9edc-cf1a6ba78d98")).toBe(true);
   for (const name of ["grid-fix", "coord-deputy", "release-rings-32", "coordinator", "decade"])
@@ -165,7 +165,7 @@ test("a recipient id nothing names is never shown", async () => {
 });
 
 test("why a send was not delivered, read from its result", async () => {
-  const { notDeliveredReason } = await import("./agentMessages");
+  const { notDeliveredReason } = await import("../../../chat/transcript/conversation/agentMessages");
   const reason = (output: string) => notDeliveredReason({ output });
   expect(
     reason(JSON.stringify({ success: false, message: "Agent x was stopped by the user and won't be resumed." })),
@@ -179,7 +179,7 @@ test("why a send was not delivered, read from its result", async () => {
 });
 
 test("a result that says it was not delivered never reads as delivered", async () => {
-  const { messageDelivery } = await import("./agentMessages");
+  const { messageDelivery } = await import("../../../chat/transcript/conversation/agentMessages");
   const done = (output: string) => messageDelivery({ status: "completed", output });
   expect(done("Message could not be delivered: the session is gone")).toBe("failed");
   expect(done("warning: not delivered")).toBe("failed");
@@ -189,7 +189,7 @@ test("a result that says it was not delivered never reads as delivered", async (
 });
 
 test("a send's own words are never read as its receipt", async () => {
-  const { messageDelivery } = await import("./agentMessages");
+  const { messageDelivery } = await import("../../../chat/transcript/conversation/agentMessages");
   const done = (output: string) => ({ status: "completed", output });
   expect(messageDelivery(done("Message wasn't delivered\n"))).toBe("failed");
   expect(messageDelivery(done("It hasn't been sent"))).toBe("failed");
@@ -203,7 +203,7 @@ test("a send's own words are never read as its receipt", async () => {
 });
 
 test("a message's words never erase a JSON receipt's failure flag", async () => {
-  const { messageDelivery } = await import("./agentMessages");
+  const { messageDelivery } = await import("../../../chat/transcript/conversation/agentMessages");
   const done = (output: string) => ({ status: "completed", output });
   const say = (text: string) => ({ channel: "agent" as const, text });
   expect(messageDelivery(done('{"success":false,"error":"Agent stopped"}'), say("success"))).toBe("failed");
@@ -211,7 +211,7 @@ test("a message's words never erase a JSON receipt's failure flag", async () => 
 });
 
 test("a recipient's name is not a failure word", async () => {
-  const { messageDelivery } = await import("./agentMessages");
+  const { messageDelivery } = await import("../../../chat/transcript/conversation/agentMessages");
   const done = (output: string) => ({ status: "completed", output });
   expect(
     messageDelivery(done('{"success":true,"message":"Message queued for delivery to undelivered-reviewer"}')),
@@ -221,7 +221,7 @@ test("a recipient's name is not a failure word", async () => {
 });
 
 test("a short message never erases its receipt's words, and a recipient named like a failure is not one", async () => {
-  const { messageDelivery } = await import("./agentMessages");
+  const { messageDelivery } = await import("../../../chat/transcript/conversation/agentMessages");
   const done = (output: string) => ({ status: "completed", output });
   const say = (text: string, to?: string) => ({ channel: "agent" as const, text, to });
   expect(messageDelivery(done('{"message":"Message not delivered: recipient is gone"}'), say("not"))).toBe("failed");
@@ -254,9 +254,9 @@ test("Chief tell keeps the entire message and only recognizes its own tool", () 
 // (`_meta.acpmux.recipient`, acpmux subagents.rs), and both the v1 record and the v2 tool row
 // carry that name to the row.
 test("a SendMessage names the subagent the daemon named, with no Agent call on the page", async () => {
-  const { mergeToolItem, withRecipient } = await import("../direct/toolItems");
+  const { mergeToolItem, withRecipient } = await import("../../../chat/transcript/direct/toolItems");
   const { adaptRow } = await import("../rows/adapter");
-  const { recipientName, shortId } = await import("./agentNames");
+  const { recipientName, shortId } = await import("../../../chat/transcript/conversation/agentNames");
   const update = {
     sessionUpdate: "tool_call",
     toolCallId: "toolu_send",

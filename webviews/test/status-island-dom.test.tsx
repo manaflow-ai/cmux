@@ -46,9 +46,9 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { StatusIsland } = await import("../src/agent-session/acpmux/statusIsland/StatusIsland");
 const { islandState } = await import("../src/agent-session/acpmux/statusIsland/model");
-const { needsYouItems } = await import("../src/agent-session/acpmux/needsYou/model");
-type Session = import("../src/agent-session/acpmux/sessionList").AcpmuxSessionEntry;
-type Ask = import("../src/agent-session/acpmux/needsYou/model").WatchedAsk;
+const { needsYouItems } = await import("../src/chat/transcript/needsYou/model");
+type Session = import("../src/chat/transcript/sessionList").AcpmuxSessionEntry;
+type Ask = import("../src/chat/transcript/needsYou/model").WatchedAsk;
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);

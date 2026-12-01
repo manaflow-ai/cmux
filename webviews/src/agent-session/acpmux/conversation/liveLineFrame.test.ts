@@ -4,10 +4,10 @@
 // left under it was held, so the reply's first row pushed that line down (snappy-bench
 // mid_compaction: a layout shift of a row on screen each time).
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { rowFrameKey } from "../model";
-import { promptLanded } from "../transcript/arrivals";
-import { LIVE_THINKING, THINKING, liveLineFrame, turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { rowFrameKey } from "../../../chat/transcript/model";
+import { promptLanded } from "../../../chat/transcript/transcript/arrivals";
+import { LIVE_THINKING, THINKING, liveLineFrame, turnView } from "../../../chat/transcript/conversation/turns";
 
 const prompt = (id: string, at: number, text: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

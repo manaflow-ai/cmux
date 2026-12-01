@@ -2,8 +2,8 @@
 // The room accepts two prompt frames/second, burst two; sending a saved backlog at once
 // made the third and later messages permanently refused. Keep each client's original id,
 // and retry only a temporary rate refusal, so acpmux's deduplication still owns execution.
-import type { GuestPromptState } from "./shareSocket";
-import { type GuestPrompt, type GuestPrompts } from "./guestPrompts";
+import type { GuestPromptState } from "../../chat/guest/shareSocket";
+import { type GuestPrompt, type GuestPrompts } from "../../chat/guest/guestPrompts";
 
 export const GUEST_PROMPT_GAP_MS = 600;
 export const GUEST_PROMPT_RETRY_MS = 1_200;

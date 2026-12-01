@@ -3,9 +3,9 @@ import { Schema, type Node as ProseNode } from "@milkdown/kit/prose/model";
 import { history, undo } from "@milkdown/kit/prose/history";
 import { EditorState, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import type { DecorationSet } from "@milkdown/kit/prose/view";
-import { slashNames, type SlashCommand } from "../slashCommands";
-import { INLINE_NODE } from "./inlineNode";
-import { commandEdit, setSlashNames, slashTokensPlugin, slashTriggerAt } from "./slashTokens";
+import { slashNames, type SlashCommand } from "../../../chat/transcript/slashCommands";
+import { INLINE_NODE } from "../../../chat/transcript/composer/inlineNode";
+import { commandEdit, setSlashNames, slashTokensPlugin, slashTriggerAt } from "../../../chat/transcript/composer/slashTokens";
 
 // The prompt editor's shape, as Milkdown's commonmark makes it: paragraphs, headings, line breaks,
 // a code block, an inline code mark, and the composer's attachments placed in the text.

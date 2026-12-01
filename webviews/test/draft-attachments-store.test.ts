@@ -6,7 +6,7 @@
 // them, and where they move from once. Each transition below reads every chip back in its order
 // with its contents, its token where it was in the draft.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { inlineToken, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import { inlineToken, type ComposerAttachment } from "../src/chat/transcript/attachments";
 import {
   draftAttachmentsStore,
   type DraftAttachmentActions,

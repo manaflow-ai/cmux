@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import catalog from "../../../../../Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json";
-import bundled from "./cmuxIcons.json";
-import { inkBounds } from "./opticalFit";
-import type { IconPack } from "./types";
+import bundled from "../../../chat/transcript/icons/cmuxIcons.json";
+import { inkBounds } from "../../../chat/transcript/icons/opticalFit";
+import type { IconPack } from "../../../chat/transcript/icons/types";
 
 const pack = bundled as IconPack;
 

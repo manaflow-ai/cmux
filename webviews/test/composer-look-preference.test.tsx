@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useComposerLook, setPreviewComposerLook } from "../src/agent-session/acpmux/composerLook";
-import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
+import { setComposerSettings } from "../src/chat/transcript/composerSettings";
 import { OnNewTab } from "../src/agent-session/acpmux/newTabComposer";
 
 const storageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");

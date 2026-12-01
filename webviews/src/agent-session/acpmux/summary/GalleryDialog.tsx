@@ -4,14 +4,14 @@
 import { useMemo, useRef, useState } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { keyedIconProps } from "../../../ui/DialogButton";
-import { RenderCard } from "../conversation/RenderCard";
-import { canRender } from "../conversation/renderCardModel";
-import { ToolImages } from "../conversation/ToolRow";
-import { ImageViewerContext } from "../conversation/imageViewerContext";
-import { Close } from "../conversation/icons";
-import { belowTabRowStyle, useTabRow } from "../header/tabRow";
-import { useT } from "../i18n";
-import type { AcpmuxRow } from "../model";
+import { RenderCard } from "../../../chat/transcript/conversation/RenderCard";
+import { canRender } from "../../../chat/transcript/conversation/renderCardModel";
+import { ToolImages } from "../../../chat/transcript/conversation/ToolRow";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import { Close } from "../../../chat/transcript/conversation/icons";
+import { belowTabRowStyle, useTabRow } from "../../../chat/transcript/header/tabRow";
+import { useT } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { chatGallery, galleryItems, type GalleryFilter } from "./chatGallery";
 
 const FILTERS: readonly GalleryFilter[] = ["all", "image", "tool", "render"];

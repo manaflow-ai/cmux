@@ -2,7 +2,7 @@
 // when a part's identity changes (Jump up carries Jump to latest's class, #40326), it changes here
 // and every lookup follows. scripts/check-pane-selectors.ts refuses these strings typed raw in a
 // test or gallery and names the constant to import.
-import { TRANSCRIPT_OVERLAYS } from "./overlayLayout";
+import { TRANSCRIPT_OVERLAYS } from "../../chat/transcript/overlayLayout";
 
 const JUMP = TRANSCRIPT_OVERLAYS.jumpToLatest.className;
 const JUMP_UP = TRANSCRIPT_OVERLAYS.jumpUp.className;

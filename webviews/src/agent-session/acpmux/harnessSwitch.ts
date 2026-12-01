@@ -1,14 +1,14 @@
-import { errorMessage, isHostRefusal, startCancelled, switchFailedText, startErrorMessage } from "./transportErrors";
+import { errorMessage, isHostRefusal, startCancelled, switchFailedText, startErrorMessage } from "../../chat/transcript/transportErrors";
 import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
-import type { ComposerAttachment } from "./attachments";
-import { agentName } from "./agents";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
+import { agentName } from "../../chat/transcript/agents";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
-import { lastModel } from "./lastPick";
+import { lastModel } from "../../chat/transcript/lastPick";
 import { harnessFamilyMenu } from "./harnessModes";
 import { heldOptionPick, isEffortOption } from "./heldOptions";
-import { isTrustRefusal } from "./trustRefusal";
+import { isTrustRefusal } from "../../chat/transcript/trustRefusal";
 // Outside render: the store reads the pane language when building a string.
-import { translate as t } from "./i18n";
+import { translate as t } from "../../chat/transcript/i18n";
 import { askStartMode, exactStartMode, onStartModeAskAgain, onStartModeKept } from "./startMode";
 import {
   HARNESS_MISSING,
@@ -18,7 +18,7 @@ import {
   SIGN_IN_REASON,
   SIGN_IN_REQUIRED,
 } from "./startRefusal";
-import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 import { sentRowContent } from "./direct/queue";
 
 // A harness or model switch as an intent. The pick changes picker, composer and session header in

@@ -3,8 +3,8 @@
 // `codexRuns`), so the line, not a group, says who it goes to. The finished one draws no row while
 // the turn runs under liveTurnWork.experiment.ts `line`, as chatgpt.com draws a running turn.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 // This file covers the `line` arm of liveTurnWork.experiment.ts (the shipped arm is `runs`).
 beforeEach(() => {

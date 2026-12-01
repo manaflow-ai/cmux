@@ -4,11 +4,11 @@
 // `status: "failed"` with its `errorText`, so the pane has everything it needs).
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { translate, type Translate } from "../i18n";
-import { footerLabel, isFailed, turnTimeKey, workedLabel } from "./turns";
-import { TurnActionsContext } from "./turnActions";
-import { TurnFooter, WorkedFor } from "./TurnRows";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { translate, type Translate } from "../../../chat/transcript/i18n";
+import { footerLabel, isFailed, turnTimeKey, workedLabel } from "../../../chat/transcript/conversation/turns";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { TurnFooter, WorkedFor } from "../../../chat/transcript/conversation/TurnRows";
 
 const t: Translate = (key, values) => translate(key, values, "en");
 

@@ -11,7 +11,7 @@ import { chromium, type Browser } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { installPaintedFrames } from "./support/paintedFrames";
-import { BUBBLE } from "../src/agent-session/acpmux/transcriptSpacing";
+import { BUBBLE } from "../src/chat/transcript/transcriptSpacing";
 
 await requireBrowserLane("user-prompt-markdown.test.ts", async () => {
   setDefaultTimeout(120_000);

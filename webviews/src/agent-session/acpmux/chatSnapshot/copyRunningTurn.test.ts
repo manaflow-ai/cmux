@@ -4,8 +4,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { JSDOM } from "jsdom";
-import { copyShowsRunningTurn } from "./live";
-import { SNAPSHOT_HOST_TAG, SNAPSHOT_SHOWN_GLOBAL } from "./shared";
+import { copyShowsRunningTurn } from "../../../chat/transcript/chatSnapshot/live";
+import { SNAPSHOT_HOST_TAG, SNAPSHOT_SHOWN_GLOBAL } from "../../../chat/transcript/chatSnapshot/shared";
 
 const globals = globalThis as unknown as Record<string, unknown>;
 const had = { window: "window" in globals, document: "document" in globals };

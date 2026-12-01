@@ -7,9 +7,9 @@
 // tile, and a reply's video, chips.css `.cv-media`, already draws at 8).
 import { useState, type CSSProperties } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { ImageViewerContext } from "./imageViewerContext";
-import { TurnActionsContext } from "./turnActions";
-import { SentImages } from "./UserBubble";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { SentImages } from "../../../chat/transcript/conversation/UserBubble";
 
 type Arm = "all-12" | "all-8" | "sent-12-reply-8";
 type Props = { arms: Arm[] };
@@ -99,7 +99,7 @@ export default componentEntry<Props>({
   height: 460,
   widths: { narrow: 480, normal: 1100, wide: 1400 },
   covers: ["agent-session/acpmux/conversation/UserBubble.tsx#SentImages"],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => MediaRadius,
   variants: {
     compare: {

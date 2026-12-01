@@ -17,15 +17,15 @@
 // person asked "what is the purpose of this?"). A click on a chip opens the command's live output
 // beside the chat, as a mark's click does; its stop ends only that command.
 import { type CSSProperties, type MouseEvent, useState } from "react";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import { AgentIdentity } from "./AgentIdentity";
-import { SUBAGENT_FALLBACK } from "./agentIdentityModel";
-import { agentTone } from "./agentTones";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { AgentIdentity } from "../../../chat/transcript/subagents/AgentIdentity";
+import { SUBAGENT_FALLBACK } from "../../../chat/transcript/subagents/agentIdentityModel";
+import { agentTone } from "../../../chat/transcript/subagents/agentTones";
 import { SILENT_TURN_ICON, trayItemKey, type TrayItem } from "./runningTray";
 import { Elapsed } from "./Elapsed";
-import type { BackgroundCommand } from "../session-info/processes";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 import { Tooltip } from "../../../ui/Tooltip";
 
 const ROW_ICON = rowIconSize(12);

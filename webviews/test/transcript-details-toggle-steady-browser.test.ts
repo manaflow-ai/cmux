@@ -24,7 +24,7 @@ import { pinLiveTurnRuns } from "./support/liveTurnRuns";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { BOTTOM_PIN_SHARE } from "../src/agent-session/acpmux/conversation/foldAnchor";
+import { BOTTOM_PIN_SHARE } from "../src/chat/transcript/conversation/foldAnchor";
 
 await requireBrowserLane("transcript-details-toggle-steady-browser.test.ts", async () => {
   setDefaultTimeout(180_000);

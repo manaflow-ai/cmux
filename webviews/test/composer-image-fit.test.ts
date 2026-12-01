@@ -4,7 +4,7 @@ import {
   MAX_IMAGE_BYTES,
   MAX_IMAGE_SIDE,
   readAttachment,
-} from "../src/agent-session/acpmux/attachments";
+} from "../src/chat/transcript/attachments";
 
 /// A fake engine: createImageBitmap reports `width`×`height`; each canvas encodes to `encoded(type)`
 /// bytes (given the canvas width) and records its size, so a test sees what was drawn and which

@@ -58,7 +58,7 @@ const { GuestPage, loadGuestTranscript, endedBy } = await import("../src/agent-s
 // The transcript is its own chunk (GuestTranscript.tsx); load it once so the room's frames draw at once.
 await loadGuestTranscript();
 const { attemptId } = await import("../src/agent-session/guest/redeem");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { translate } = await import("../src/chat/transcript/i18n");
 const { askingRecords, fakeRoom, joinFrames, memoryStorage, queuedRecords, workingRecords } =
   await import("../src/agent-session/guest/fixtures/liveChat");
 type Props = Parameters<typeof GuestPage>[0];

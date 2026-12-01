@@ -5,7 +5,7 @@
 // something with effects (an edit, a message, a PR landed) keeps its place, as does every turn the
 // person started and every one that said something.
 import { expect, test } from "bun:test";
-import { BACKGROUND_TURN } from "../src/agent-session/acpmux/conversation/backgroundTurns";
+import { BACKGROUND_TURN } from "../src/chat/transcript/conversation/backgroundTurns";
 import { splitSilentTurns } from "../src/agent-session/acpmux/conversation/silentTurns";
 import { connect, fakeDaemon, record, type Step } from "./support/agentPairDaemon";
 

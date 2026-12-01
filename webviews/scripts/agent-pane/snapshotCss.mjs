@@ -15,7 +15,7 @@
 import { transformSync } from "esbuild";
 import fs from "node:fs";
 import postcss from "postcss";
-import { shadowSelector } from "../../src/agent-session/acpmux/chatSnapshot/shared.ts";
+import { shadowSelector } from "../../src/chat/transcript/chatSnapshot/shared.ts";
 
 /** Whether `selector` is one compound (no descendant, child or sibling combinator outside brackets and
  * parentheses): it matches the stand-in it names, not an element inside the copy. */

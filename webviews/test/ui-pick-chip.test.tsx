@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { PromptContentPart } from "../src/agent-session/acpmux/model";
+import type { PromptContentPart } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -144,7 +144,7 @@ test("an inspector pick in the composer is a chip of its element and a snippet o
 
 test("the prompt still sends the whole report, exactly", async () => {
   const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
-  const { promptText } = await import("../src/agent-session/acpmux/attachments");
+  const { promptText } = await import("../src/chat/transcript/attachments");
   const [chip] = designSelectionChips(SELECTION);
   expect(promptText("Why is this cut off?", [chip!])).toBe(
     `Why is this cut off?\n\nUI: span\n\`\`\`\n${REPORT}\n\`\`\``,
@@ -153,8 +153,8 @@ test("the prompt still sends the whole report, exactly", async () => {
 
 test("a sent message draws the pick as the chip, opening in place in its body", async () => {
   const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
-  const { promptText } = await import("../src/agent-session/acpmux/attachments");
-  const { PromptTyped } = await import("../src/agent-session/acpmux/conversation/PromptText");
+  const { promptText } = await import("../src/chat/transcript/attachments");
+  const { PromptTyped } = await import("../src/chat/transcript/conversation/PromptText");
   const [pick] = designSelectionChips(SELECTION);
   const sent = promptText("Why is this cut off?", [pick!]);
   await render(
@@ -173,9 +173,9 @@ test("a sent message draws the pick as the chip, opening in place in its body", 
 
 test("a pick placed in the prompt's text draws as the chip in the sent message's inline parts", async () => {
   const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
-  const { inlineToken } = await import("../src/agent-session/acpmux/attachments");
-  const { inlinePrompt } = await import("../src/agent-session/acpmux/inlinePrompt");
-  const { InlinePromptContent } = await import("../src/agent-session/acpmux/conversation/InlinePromptContent");
+  const { inlineToken } = await import("../src/chat/transcript/attachments");
+  const { inlinePrompt } = await import("../src/chat/transcript/inlinePrompt");
+  const { InlinePromptContent } = await import("../src/chat/transcript/conversation/InlinePromptContent");
   const [pick] = designSelectionChips(SELECTION);
   // The default send: the composer placed the pick in the text, so the bubble draws its parts.
   const built = inlinePrompt(`Why is this cut off? ${inlineToken(pick!.id)} thanks`, [pick!])!;
@@ -207,7 +207,7 @@ test("a pick placed in the prompt's text draws as the chip in the sent message's
 });
 
 test("text that is not a pick draws as it did", async () => {
-  const { PromptTyped } = await import("../src/agent-session/acpmux/conversation/PromptText");
+  const { PromptTyped } = await import("../src/chat/transcript/conversation/PromptText");
   await render(<PromptTyped text={"notes.md\n```md\n# Title\n```"} show={(text) => text} />);
   expect(host.querySelector("[data-chip-kind]")).toBeNull();
   expect(host.querySelector("pre")).toBeTruthy();
@@ -215,9 +215,9 @@ test("text that is not a pick draws as it did", async () => {
 
 test("a pick in a huge legacy prompt still draws as the chip, the text around it literal", async () => {
   const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
-  const { promptText } = await import("../src/agent-session/acpmux/attachments");
-  const { PromptTyped } = await import("../src/agent-session/acpmux/conversation/PromptText");
-  const { HUGE_PROMPT_CHARS, isHugePrompt } = await import("../src/agent-session/acpmux/conversation/promptCollapse");
+  const { promptText } = await import("../src/chat/transcript/attachments");
+  const { PromptTyped } = await import("../src/chat/transcript/conversation/PromptText");
+  const { HUGE_PROMPT_CHARS, isHugePrompt } = await import("../src/chat/transcript/conversation/promptCollapse");
   const [pick] = designSelectionChips(SELECTION);
   // A pasted log past the huge threshold, then the pick, as a legacy send joined them.
   const log = `# Log\n${"x".repeat(HUGE_PROMPT_CHARS)}`;
@@ -241,8 +241,8 @@ test("a pick in a huge legacy prompt still draws as the chip, the text around it
 /// A placed pick on line 15 of a prompt past the fold's twenty lines, as acpmux gives it back.
 async function foldedPickParts() {
   const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
-  const { inlineToken } = await import("../src/agent-session/acpmux/attachments");
-  const { inlinePrompt } = await import("../src/agent-session/acpmux/inlinePrompt");
+  const { inlineToken } = await import("../src/chat/transcript/attachments");
+  const { inlinePrompt } = await import("../src/chat/transcript/inlinePrompt");
   const [pick] = designSelectionChips(SELECTION);
   const lines = (from: number, count: number) =>
     Array.from({ length: count }, (_, index) => `line ${from + index}`).join("\n");
@@ -253,7 +253,7 @@ async function foldedPickParts() {
 // Review of cmux#38447 at 105d5c58: "A pick around line 15 of a folded message therefore expands
 // behind the twenty-line clamp, hiding report content and Collapse."
 test("opening a pick in a folded message opens the message's fold too", async () => {
-  const { InlinePromptContent } = await import("../src/agent-session/acpmux/conversation/InlinePromptContent");
+  const { InlinePromptContent } = await import("../src/chat/transcript/conversation/InlinePromptContent");
   const parts = await foldedPickParts();
   await render(
     <div className="cv-user">
@@ -271,8 +271,8 @@ test("opening a pick in a folded message opens the message's fold too", async ()
 // Review of cmux#38447 at 105d5c58: "Selecting a match in computed styles or DOM leaves the report
 // closed and the matching text undrawn."
 test("Find's current match in a pick's report opens the chip and the fold, and repaints", async () => {
-  const { InlinePromptContent } = await import("../src/agent-session/acpmux/conversation/InlinePromptContent");
-  const { FindReveal, foldFind } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { InlinePromptContent } = await import("../src/chat/transcript/conversation/InlinePromptContent");
+  const { FindReveal, foldFind } = await import("../src/chat/transcript/conversation/chatFind");
   const parts = await foldedPickParts();
   let repaints = 0;
   for (const needle of ['"display": "inline"', 'class="cv-li__text"']) {
@@ -300,7 +300,7 @@ test("Find's current match in a pick's report opens the chip and the fold, and r
 });
 
 test("a sent pick's chip stays open across the row's remount, as its file chip did", async () => {
-  const { InlinePromptContent } = await import("../src/agent-session/acpmux/conversation/InlinePromptContent");
+  const { InlinePromptContent } = await import("../src/chat/transcript/conversation/InlinePromptContent");
   const parts = await foldedPickParts();
   const draw = () =>
     render(
@@ -317,7 +317,7 @@ test("a sent pick's chip stays open across the row's remount, as its file chip d
 });
 
 test("Find reads a placed pick as its chip draws it: the report, not its name and fence", async () => {
-  const { findBodyText } = await import("../src/agent-session/acpmux/conversation/promptCollapse");
+  const { findBodyText } = await import("../src/chat/transcript/conversation/promptCollapse");
   const text = findBodyText(await foldedPickParts());
   expect(text).toContain(REPORT);
   expect(text).not.toContain("UI: span");
@@ -325,10 +325,10 @@ test("Find reads a placed pick as its chip draws it: the report, not its name an
 });
 
 test("a sent pick is estimated as its chip, not its report's lines", async () => {
-  const { layoutConversation, SENT_UI_PICK_CHIP } = await import("../src/agent-session/acpmux/model");
+  const { layoutConversation, SENT_UI_PICK_CHIP } = await import("../src/chat/transcript/model");
   const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
-  const { inlineToken, promptText } = await import("../src/agent-session/acpmux/attachments");
-  const { inlinePrompt } = await import("../src/agent-session/acpmux/inlinePrompt");
+  const { inlineToken, promptText } = await import("../src/chat/transcript/attachments");
+  const { inlinePrompt } = await import("../src/chat/transcript/inlinePrompt");
   const [pick] = designSelectionChips(SELECTION);
   const height = (row: object) =>
     layoutConversation([{ id: "u", version: 1, at: 0, kind: "user", ...row }] as never, 720).heights[0]!;
@@ -345,8 +345,8 @@ test("a sent pick is estimated as its chip, not its report's lines", async () =>
 // searching `span` counts an extra occurrence, shifting highlights and repeating the final match."
 test("Find reads a legacy prompt's pick as its chip draws it: the report, not its name and fence", async () => {
   const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
-  const { promptText } = await import("../src/agent-session/acpmux/attachments");
-  const { findMatchesIncremental } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { promptText } = await import("../src/chat/transcript/attachments");
+  const { findMatchesIncremental } = await import("../src/chat/transcript/conversation/chatFind");
   const [pick] = designSelectionChips(SELECTION);
   const rows = [
     { id: "legacy-pick", version: 1, at: 0, kind: "user", text: promptText("Why is this span cut off?", [pick!]) },

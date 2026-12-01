@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { promptBlocks, readAttachment } from "../src/agent-session/acpmux/attachments";
-import { intakeFiles } from "../src/agent-session/acpmux/composer/intakeFiles";
+import { promptBlocks, readAttachment } from "../src/chat/transcript/attachments";
+import { intakeFiles } from "../src/chat/transcript/composer/intakeFiles";
 
 const globals = globalThis as Record<string, unknown>;
 afterEach(() => {

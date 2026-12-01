@@ -21,7 +21,7 @@ import {
   tool,
   user,
 } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../model";
+import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 const PEER = "studio-mac";
 const send = (to: string, message: string): AcpmuxActivity =>

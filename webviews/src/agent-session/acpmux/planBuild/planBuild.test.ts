@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { PLAN_BUILD_KIND, planBuildHeight, planBuildReply, planBuildRowId, STACK_WIDTH } from "./planBuild";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { PLAN_BUILD_KIND, planBuildHeight, planBuildReply, planBuildRowId, STACK_WIDTH } from "../../../chat/transcript/planBuild/planBuild";
 import { PlanBuildRows } from "./planBuildRows";
 
 const started = {

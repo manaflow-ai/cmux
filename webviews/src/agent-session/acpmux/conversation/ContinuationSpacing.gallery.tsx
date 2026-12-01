@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { assistant, summary, user } from "../../../gallery/fixtures/acpmux";
 import { VirtualTranscript } from "../App";
-import { turnView } from "./turns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const rows = turnView(
   [
@@ -60,7 +60,7 @@ export default componentEntry<Props>({
   pane: true,
   covers: ["agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript"],
   load: async () => ContinuationSpacing,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     shipped: {
       props: {},

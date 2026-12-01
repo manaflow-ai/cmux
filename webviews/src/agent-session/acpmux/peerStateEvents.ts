@@ -1,6 +1,6 @@
-import type { StatusItem } from "./composerStatusModel";
-import { readPeerLinkDetail, type PeerLinkDetail } from "./linkState";
-import type { PeerLinkState } from "./protocol/generated/types";
+import type { StatusItem } from "../../chat/transcript/composerStatusModel";
+import { readPeerLinkDetail, type PeerLinkDetail } from "../../chat/transcript/linkState";
+import type { PeerLinkState } from "../../chat/transcript/protocol/generated/types";
 
 /// Every state acpmux sends (peer_link.rs `PeerState::as_str`). Notes carry the protocol's
 /// `PeerLinkState`; `_acpmux/peers` also says `restarting` during a restart and `idle` when the

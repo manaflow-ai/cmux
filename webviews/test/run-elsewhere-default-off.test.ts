@@ -2,7 +2,7 @@
 // showing that line). App.tsx builds no RunElsewhere context while it is off, so no row shows the chip.
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { configureRunElsewhere } from "../src/agent-session/acpmux/conversation/runElsewhereModel";
+import { configureRunElsewhere } from "../src/chat/transcript/conversation/runElsewhereModel";
 import { applyPaneTheme } from "../src/agent-session/acpmux/paneTheme";
 
 afterEach(() => configureRunElsewhere(false));

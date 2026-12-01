@@ -18,12 +18,12 @@ import path from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../model";
-import { translate } from "../i18n";
-import { TurnActionsContext, type TurnActions } from "./turnActions";
-import { UserBubble } from "./UserBubble";
-import { PendingSteer } from "./PendingSteer";
-import { DeliveryFailure } from "./PromptDelivery";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { translate } from "../../../chat/transcript/i18n";
+import { TurnActionsContext, type TurnActions } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
+import { PendingSteer } from "../../../chat/transcript/conversation/PendingSteer";
+import { DeliveryFailure } from "../../../chat/transcript/conversation/PromptDelivery";
 import { trackEditableTurns, trackPromptTurns } from "./editPrompt";
 import { settleReact } from "../../../../test/support/domTeardown";
 

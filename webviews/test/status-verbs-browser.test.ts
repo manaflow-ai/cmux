@@ -10,7 +10,7 @@ import { installPaintedFrames } from "./support/paintedFrames";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 import type {} from "./browser/status-verbs.harness";
-import { THINKING_VERBS, thinkingVerb } from "../src/agent-session/acpmux/conversation/thinkingVerbs";
+import { THINKING_VERBS, thinkingVerb } from "../src/chat/transcript/conversation/thinkingVerbs";
 
 await requireBrowserLane("status-verbs-browser.test.ts", async () => {
   if (!(await probeEngineOrSkip("status-verbs", "chromium", chromium))) return;

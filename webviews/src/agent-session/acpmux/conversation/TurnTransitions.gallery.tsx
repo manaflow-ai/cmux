@@ -19,7 +19,7 @@ import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import {
   CARD_DRAFT,
   playScriptedTurn,
@@ -28,9 +28,9 @@ import {
   type ScriptedView,
   type TransitionTurn,
 } from "./scriptedTurn";
-import type { TailGlideLook } from "./tailGlide";
-import { turnView } from "./turns";
-import { useStreamAppendDeclaration } from "../devMotionAudit";
+import type { TailGlideLook } from "../../../chat/transcript/conversation/tailGlide";
+import { turnView } from "../../../chat/transcript/conversation/turns";
+import { useStreamAppendDeclaration } from "../../../chat/transcript/devMotionAudit";
 import { MOTION_MS, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 
 const expanded = new Set<string>();
@@ -189,7 +189,7 @@ export default componentEntry<{ turn: GalleryTurn; look: TailGlideLook; swap?: L
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
       import("../bottomStack.css"),
     ]),

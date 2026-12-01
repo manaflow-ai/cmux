@@ -2,7 +2,7 @@
 // turn is on screen is current, a brighter 6 px tick, so the reader sees where they are at a glance.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame } from "./support/railFrame";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
@@ -44,7 +44,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.

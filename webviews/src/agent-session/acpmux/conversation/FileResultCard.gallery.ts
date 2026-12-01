@@ -12,7 +12,7 @@ const FILE = "/work/storefront/app/layout.tsx";
 const SOURCE = [
   'import type { ReactNode } from "react";',
   'import { Inter } from "next/font/google";',
-  'import "./globals.css";',
+  'import "../../../chat/transcript/conversation/globals.css";',
   "",
   'const inter = Inter({ subsets: ["latin"] });',
   "",

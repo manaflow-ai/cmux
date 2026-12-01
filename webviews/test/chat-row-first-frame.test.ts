@@ -25,7 +25,7 @@ import {
   stopFirstFrameRects,
 } from "./support/firstFrameRects";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
-import { SUBAGENT_STARTED } from "../src/agent-session/acpmux/subagents/subagentRows";
+import { SUBAGENT_STARTED } from "../src/chat/transcript/subagents/subagentRows";
 
 await requireBrowserLane("chat-row-first-frame.test.ts", async () => {
   setDefaultTimeout(300_000);

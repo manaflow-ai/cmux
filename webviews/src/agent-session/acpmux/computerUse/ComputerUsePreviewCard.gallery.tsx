@@ -3,7 +3,7 @@ import { useLayoutEffect, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SessionInfoPanel } from "../session-info/SessionInfo";
-import { FLOAT_MARGIN, type SessionInfoPlacement } from "../session-info/sessionInfoModel";
+import { FLOAT_MARGIN, type SessionInfoPlacement } from "../../../chat/transcript/session-info/sessionInfoModel";
 import { useUnderSessionInfo } from "../session-info/underSessionInfo";
 import { ComputerUsePreviewCard } from "./ComputerUsePreviewCard";
 import {
@@ -217,7 +217,7 @@ export default componentEntry<Props>({
       import("../../../ui/glass/glass.css"),
       import("../styles.css"),
       import("../composerStates.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../session-info/sessionInfo.css"),
     ]),
   load: async () => GalleryComputerUsePreview,

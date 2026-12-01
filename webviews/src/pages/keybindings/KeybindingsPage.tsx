@@ -40,7 +40,7 @@ import {
 } from "./model";
 import type { KeybindingsStore, Recording } from "./store";
 import type { Binding } from "./types";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 
 /** A row's height before the first of its kind is measured (styles.css: two lines and padding). */
 const ROW_ESTIMATE = 41;

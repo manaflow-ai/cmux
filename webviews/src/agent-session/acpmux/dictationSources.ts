@@ -9,9 +9,9 @@
 // ChatGPT's thing if you have that app open ... Or, like, maybe you can map the button to that thing,
 // perhaps?" (design/composer-dictation.md).
 import { useEffect, useSyncExternalStore } from "react";
-import { callHost } from "./composer/attachmentSources";
-import type { DictationSource } from "./composerSettings";
-import type { StringKey, Translate } from "./i18n";
+import { callHost } from "../../chat/transcript/composer/attachmentSources";
+import type { DictationSource } from "../../chat/transcript/composerSettings";
+import type { StringKey, Translate } from "../../chat/transcript/i18n";
 
 /// A dictation app this Mac has, as the host lists it.
 export type InstalledDictationApp = { id: DictationSource; bundleId: string };

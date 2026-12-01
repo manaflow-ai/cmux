@@ -1,10 +1,10 @@
-import { SignInContext, useSignIn } from "../signIn";
+import { SignInContext, useSignIn } from "../../../chat/transcript/signIn";
 import { runResumed, submitResumed } from "../composer/resumedSend";
 import type { ExtraFolderControl } from "../extraFolders";
-import { authBlocksSend, authText, useSessionAuth, authLoginText, authParty } from "../sessionAuth";
+import { authBlocksSend, authText, useSessionAuth, authLoginText, authParty } from "../../../chat/transcript/sessionAuth";
 import { useWebSwapHold } from "../../../pages/shared/useWebSwapHold";
 import { WEB_SWAP_KEPT_TEXT } from "../../../pages/shared/webSwap";
-import { agentKey } from "../../shared/agentKey";
+import { agentKey } from "../../../chat/shared/agentKey";
 import { watchFocusVisible } from "../focusVisibleMark";
 import React, {
   useCallback,
@@ -19,18 +19,18 @@ import React, {
 } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
 import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
-import type { ConnectKind } from "../environments";
-import { githubFolder, githubFolderRepo, isCloneFolder } from "../githubRepos";
+import type { ConnectKind } from "../../../chat/transcript/environments";
+import { githubFolder, githubFolderRepo, isCloneFolder } from "../../../chat/transcript/githubRepos";
 import { useSendAfterCheckout } from "../sendAfterCheckout";
 import { cloudRepositoryPick } from "../sourcePickerModel";
-import type { CloudMachine } from "../cloudMachines";
+import type { CloudMachine } from "../../../chat/transcript/cloudMachines";
 import { cloudStartEnvironment } from "../cloudEnvironmentChoice";
 import { CloudChatHint } from "../CloudChatHint";
 import { isActive, type Dictation, type DictationField } from "../dictation";
-import { FOCUS_LOCATION_EVENT, type NewTabHost } from "../newTabModel";
-import { acpmuxPerf } from "../perf";
-import type { AcpmuxSnapshot } from "../model";
-import { EMPTY_OMNIBAR, stepSelection, type OmnibarContext } from "../omnibar";
+import { FOCUS_LOCATION_EVENT, type NewTabHost } from "../../../chat/transcript/newTabModel";
+import { acpmuxPerf } from "../../../chat/transcript/perf";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { EMPTY_OMNIBAR, stepSelection, type OmnibarContext } from "../../../chat/transcript/omnibar";
 import { ComposerContext } from "../ComposerContext";
 import { OnNewTab } from "../newTabComposer";
 import type { Project } from "../ProjectChooser";
@@ -43,7 +43,7 @@ import {
   isTemporaryFolder,
   SessionsBy,
   FolderRecency,
-} from "../sessionList";
+} from "../../../chat/transcript/sessionList";
 import { leaders } from "../leads";
 import { WorktreeFailure } from "../startFolder";
 import { NewProjectName, NewProjectFailure } from "./NewProjectName";
@@ -58,9 +58,9 @@ import {
 import { BrowseFailure } from "../BrowseFailure";
 import { browseFailureMessage } from "../browseFailureModel";
 import { BROWSE_BUSY, type BrowseRequest, type BrowseResult } from "../browseProject";
-import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "../transportErrors";
+import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "../../../chat/transcript/transportErrors";
 import { logStartFailure, startFailureCause, startFailureCode } from "../startFailure";
-import type { SavedEnvironment, SavedEnvironmentHost } from "../environments";
+import type { SavedEnvironment, SavedEnvironmentHost } from "../../../chat/transcript/environments";
 import { sandboxFailureKey, type RunMode, type RunModeRows } from "../sandboxRun";
 import { SavedEnvironmentPanel } from "../SavedEnvironmentPanel";
 import { useSavedEnvironments } from "./savedEnvironments";
@@ -71,14 +71,14 @@ import {
   type ComposerAttachment,
   type DroppedKind,
   type KnownPaths,
-} from "../attachments";
-import { composerCommand } from "../cmuxCommands";
-import { shownResumeReference } from "../resumeCommand";
+} from "../../../chat/transcript/attachments";
+import { composerCommand } from "../../../chat/transcript/cmuxCommands";
+import { shownResumeReference } from "../../../chat/transcript/resumeCommand";
 import { customizeMessage, newChatRunsElsewhere } from "../customizeCommand";
-import type { UploadResult } from "../cloudUploads";
+import type { UploadResult } from "../../../chat/transcript/cloudUploads";
 import { AttachmentStrip } from "../composer/attachmentIntake";
-import { backspacedAttachment, useAttachmentIntake, useSendWhenAttached } from "../composer/attachmentIntakeModel";
-import { isPasteAsPlainTextKey, usePastedChips } from "../composer/pastedChips";
+import { backspacedAttachment, useAttachmentIntake, useSendWhenAttached } from "../../../chat/transcript/composer/attachmentIntakeModel";
+import { isPasteAsPlainTextKey, usePastedChips } from "../../../chat/transcript/composer/pastedChips";
 import { DropOverlay } from "../composer/DropOverlay";
 import { AllChatsList } from "./AllChatsList";
 import { type LoadChatsPage } from "./allChatsListModel";
@@ -88,16 +88,16 @@ import { NowPlayingPlayer } from "./NowPlayingPlayer";
 import { NewTabWidgets } from "./NewTabWidgets";
 import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
 import { ArrowUpIcon } from "../ComposerPickers";
-import { Spinner } from "../conversation/icons";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
-import { useChipPick } from "../lastPick";
-import { useDeviceChats } from "./deviceChats";
-import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
+import { useChipPick } from "../../../chat/transcript/lastPick";
+import { useDeviceChats } from "../../../chat/transcript/newtab/deviceChats";
+import { listingWanted, omnibarFolders, omnibarFolder } from "../../../chat/transcript/newtab/launchRows";
 import { type CompleteFolder, useFolderListing } from "./omnibarReads";
 import { useRecentlyClosed } from "./recentlyClosed";
 import { initialRecentProject } from "./recentProject";
-import { startedProjectChoices, cloudPickChoices, rememberCloudPick, rememberStartedProject } from "./startedProject";
-import { callNative } from "../callNative";
+import { startedProjectChoices, cloudPickChoices, rememberCloudPick, rememberStartedProject } from "../../../chat/transcript/newtab/startedProject";
+import { callNative } from "../../../chat/transcript/callNative";
 import {
   exactMatch,
   canonicalAddress,
@@ -116,31 +116,31 @@ import {
   returnRow,
   attachedRows,
   commandRows,
-} from "./screenModel";
+} from "../../../chat/transcript/newtab/screenModel";
 import { SuggestionGlyph } from "./RowGlyph";
 import { rowGlyphName } from "./rowGlyphNames";
-import { Icon } from "../icons/Icon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { useNoEntryMotion } from "./noEntryMotion";
 import { EnvironmentCard, SuggestionsCard } from "./StageCards";
-import { type NewTabTranslate, useNt } from "./strings";
-import { DEFAULT_NEW_TAB_TEMPLATE, screenSections, screenTemplate, type ScreenTemplate } from "./templates";
-import { useT } from "../i18n";
-import { sendsHeldForHost } from "../sendWhenReady";
+import { type NewTabTranslate, useNt } from "../../../chat/transcript/newtab/strings";
+import { DEFAULT_NEW_TAB_TEMPLATE, screenSections, screenTemplate, type ScreenTemplate } from "../../../chat/transcript/newtab/templates";
+import { useT } from "../../../chat/transcript/i18n";
+import { sendsHeldForHost } from "../../../chat/transcript/sendWhenReady";
 import { composerPlusRegistry, composerPlusSearchExtensions } from "../composerPlusRegistry";
 import { ComposerPlusMenu } from "../ComposerPlusMenu";
 import { ChromeArea } from "../../../ui/HideableChrome";
 import { Popover } from "../../../ui/Popover";
 import { suggestionsAnchor } from "./suggestionsAnchor";
-import { PromptFocusProvider } from "../promptFocus";
-import { tabsToComposer } from "../composerFocus";
+import { PromptFocusProvider } from "../../../chat/transcript/promptFocus";
+import { tabsToComposer } from "../../../chat/transcript/composerFocus";
 import { useComposerChrome } from "../composerChromeModel";
-import { useComposerSettings } from "../composerSettings";
-import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
+import { useComposerSettings } from "../../../chat/transcript/composerSettings";
+import { MarkdownField, type MarkdownFieldHandle } from "../../../chat/transcript/MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
 import { ComposerFoot } from "../ComposerFoot";
 import { useRowFit } from "../composerRowFit";
-import { useMenuPressGuard } from "../menuPressGuard";
-import { useMinuteClock } from "../clock";
+import { useMenuPressGuard } from "../../../chat/transcript/menuPressGuard";
+import { useMinuteClock } from "../../../chat/transcript/clock";
 import { usePasteAnywhere } from "../composer/pasteAnywhere";
 import { focusRoute } from "../../../ui/focusRoute";
 import { HelpSheet } from "../HelpSheet";
@@ -152,7 +152,7 @@ import { StashedChip } from "../composer/StashedChip";
 import { isStashKey, useDraftStash } from "../composer/useDraftStash";
 import { ComposerListAnchor, ComposerListLayer } from "../backdropLayer";
 import { mentionQuery } from "../mentionMenuModel";
-import { toolMentionsIn, slashMenuCommands } from "../toolMentions";
+import { toolMentionsIn, slashMenuCommands } from "../../../chat/transcript/toolMentions";
 import { withFolderCommands, folderChats } from "./folderCommands";
 import {
   applyCommand,
@@ -166,21 +166,21 @@ import {
   type SlashTrigger,
   matchCommands,
   usesCommand,
-} from "../slashCommands";
+} from "../../../chat/transcript/slashCommands";
 import { useNewTabCommand, type NewTabCommandActions } from "./useNewTabCommand";
 import { useHarnessesListed } from "../catalog";
-import { agentName } from "../agents";
+import { agentName } from "../../../chat/transcript/agents";
 import { type NewTabStartFailure, StartFailure } from "./StartFailure";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
-import type { SuggestionOrder } from "./suggestionOrder";
-import { newTabComposerTrailingGapArm } from "./composerGap.experiment";
-import { newTabIconColumnArm } from "./iconColumn.experiment";
+import type { SuggestionOrder } from "../../../chat/transcript/newtab/suggestionOrder";
+import { newTabComposerTrailingGapArm } from "../../../chat/transcript/newtab/composerGap.experiment";
+import { newTabIconColumnArm } from "../../../chat/transcript/newtab/iconColumn.experiment";
 import { elementBox, reportToastAvoidance } from "../toastAvoidance";
 import { githubIssueLink } from "../../../githubReferences";
 import { reportInputReadyWhenFocused } from "./inputReady";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
-import type { EvacuateState } from "../place/placeModel";
+import type { EvacuateState } from "../../../chat/transcript/place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
 
 /// A prompt stays in the page (the tab becomes the chat).
@@ -641,7 +641,7 @@ export function NewTabScreen(props: Props) {
   // decides whether they replace a selection (inlineAttachments.tsx `place`): only a paste does.
   const inlinePlace = useRef<
     | ((
-        chips: readonly import("../composer/attachmentIntakeModel").PendingAttachment[],
+        chips: readonly import("../../../chat/transcript/composer/attachmentIntakeModel").PendingAttachment[],
         kind: DroppedKind | undefined,
       ) => void)
     | undefined

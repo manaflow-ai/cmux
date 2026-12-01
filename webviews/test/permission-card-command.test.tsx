@@ -6,8 +6,8 @@
 // (kind execute) whose title is the command, the way Codex titles it ("Run npm test").
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
-import { PermissionCard } from "../src/agent-session/acpmux/PermissionCard";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
+import { PermissionCard } from "../src/chat/transcript/PermissionCard";
 
 const options: AcpmuxPermission["options"] = [
   { id: "allow", name: "Allow", kind: "allow_once", allow: true },

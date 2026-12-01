@@ -106,7 +106,7 @@ async function render(summary: Summary, sent: string[], extra: Record<string, un
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const snapshot = {
     type: "snapshot",
     protocolVersion: 1,

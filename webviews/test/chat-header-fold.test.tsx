@@ -59,7 +59,7 @@ const shown = () =>
 test("the header shows Changes, Terminal and Browser; Preview, New tab, Files and Split Down fold into the chat menu", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   const runs: string[] = [];
   const render = () => {
@@ -115,8 +115,8 @@ test("a hidden Changes or Preview folds into the chat menu while it applies; the
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { HEADER_ACTIONS } = await import("../src/agent-session/acpmux/header/chatHeaderToolsModel");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
-  const { setHeaderState } = await import("../src/agent-session/acpmux/header/headerState");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
+  const { setHeaderState } = await import("../src/chat/transcript/header/headerState");
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   const runs: string[] = [];
   const render = (props: { hasChanges?: boolean; sideTabs?: boolean; tabTools?: boolean; refresh?: string[] }) => {

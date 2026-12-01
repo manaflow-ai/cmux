@@ -11,8 +11,8 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fuzzy } from "../src/agent-session/acpmux/mockFiles";
-import { OUTSIDE_REPOSITORY } from "../src/agent-session/acpmux/fileSearchModel";
+import { fuzzy } from "../src/chat/transcript/mockFiles";
+import { OUTSIDE_REPOSITORY } from "../src/chat/transcript/fileSearchModel";
 import { allowedPath } from "./viewerEmptyHost";
 
 export const AGENT_READ_METHODS = ["git.status", "git.diff", "git.checkpoint.diff", "file.search"] as const;

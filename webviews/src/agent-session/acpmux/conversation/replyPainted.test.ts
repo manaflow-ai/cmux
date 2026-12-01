@@ -3,9 +3,9 @@
 // be able to detect that the messages aren't coming out from the coordinator").
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../model";
-import { noteReplyUnpainted, resetFlickerLogForTests, startFlickerLog, type FlickerEvent } from "../flickerLog";
-import { finalReplyId, replyUnpainted } from "./replyPainted";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { noteReplyUnpainted, resetFlickerLogForTests, startFlickerLog, type FlickerEvent } from "../../../chat/transcript/flickerLog";
+import { finalReplyId, replyUnpainted } from "../../../chat/transcript/conversation/replyPainted";
 
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

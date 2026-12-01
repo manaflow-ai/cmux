@@ -1,9 +1,9 @@
 // The model picker's order (cx-jqkx): the agent's default, then each family's newest models, then
 // every older version, newest first. The picker shows the first two sections and folds the older
 // versions under one More models row, so a new release is always in view.
-import { isDefaultChoice } from "./defaultChoice";
+import { isDefaultChoice } from "../../chat/transcript/defaultChoice";
 import { classify } from "./modelTaxonomy";
-import { olderInMenu } from "./relevantModels";
+import { olderInMenu } from "../../chat/transcript/relevantModels";
 
 /** `family` is the catalog's ("Opus", "Sol"); without one the name and id decide it. */
 export type SectionModel = { id: string; name: string; family?: string };

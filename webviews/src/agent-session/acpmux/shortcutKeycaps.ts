@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import { experimentArm } from "../../experiments/experiment";
-import { shortcutKeycaps, type ShortcutKeycapLook } from "./shortcutKeycaps.experiment";
+import { shortcutKeycaps, type ShortcutKeycapLook } from "../../chat/transcript/shortcutKeycaps.experiment";
 
 /// Modifier glyphs as the host draws them (Shortcut+Display.swift modifierGlyphs), with their
 /// `aria-keyshortcuts` names.

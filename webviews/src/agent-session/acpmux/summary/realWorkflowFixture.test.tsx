@@ -1,14 +1,14 @@
 // l10n-allow-file: replay assertions use the scrubbed workflow recording's fixture labels.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { WorkflowCard } from "./WorkflowCard";
+import { WorkflowCard } from "../../../chat/transcript/summary/WorkflowCard";
 import { WorkflowSummaries } from "./WorkflowSummary";
-import { createWorkflowAdapter } from "./foldWorkflows";
+import { createWorkflowAdapter } from "../../../chat/transcript/summary/foldWorkflows";
 import { realWorkflowFixture } from "../realWorkflowFixture";
 import { WorkflowTasks } from "../session-info/WorkflowTasks";
 
 const pane = globalThis as { __cmuxPaneStrings?: Record<string, Record<string, string>> };
-pane.__cmuxPaneStrings ??= (await import("../generated/strings.json")).default;
+pane.__cmuxPaneStrings ??= (await import("../../../chat/transcript/generated/strings.json")).default;
 
 const NOW = 1_000_000;
 const nodes = realWorkflowFixture(NOW);

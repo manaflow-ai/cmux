@@ -1,14 +1,13 @@
 import { type StringKey, translate } from "../i18n";
 import { servesOperation } from "../operations";
-import type { AcpmuxRequestName } from "../protocol/generated/methods";
-import type * as Wire from "../protocol/generated/types";
+import type * as Wire from "../protocol/wireTypes";
 import { invalidReply } from "../invalidReply";
 
 export const PERMISSION_GROUP_OPS = {
   groups: "_acpmux/permission_groups",
   respond: "_acpmux/permission_group_respond",
   revoke: "_acpmux/permission_chat_revoke",
-} as const satisfies Record<string, AcpmuxRequestName>;
+} as const;
 
 // The wire shapes come from acpmux's protocol registry (protocol/generated); the parsers below
 // check a reply against them at runtime.

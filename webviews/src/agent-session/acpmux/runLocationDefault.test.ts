@@ -8,7 +8,7 @@ import {
   normalizedFolder,
   withoutStartPlace,
 } from "./runLocationDefault";
-import type { AcpmuxSessionEntry } from "./sessionList";
+import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 
 // Expected names computed apart from this code (32-bit FNV-1a over the path's UTF-8 bytes, low 24
 // bits), as CloudMoveFolder.remoteName does.

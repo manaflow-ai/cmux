@@ -1,9 +1,9 @@
 // The pane's reload copy of its snapshot (sessionStorage) and the turn-end test App.tsx runs between
 // renders. Kept out of App.tsx so the copy's timer and cache outlive a Fast Refresh of App, and App
 // exports only components (a component module with other exports can't take a hot update).
-import type { AcpmuxSnapshot } from "./model";
-import type { AcpmuxSessionEntry } from "./sessionList";
-import { acpmuxPerf } from "./perf";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
+import { acpmuxPerf } from "../../chat/transcript/perf";
 
 export function emptySnapshot(): AcpmuxSnapshot {
   return {

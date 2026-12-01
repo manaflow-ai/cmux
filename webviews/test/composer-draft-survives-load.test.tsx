@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import { resetRestoredDraftsForTests } from "../src/agent-session/acpmux/chatSnapshot/restoredDraft";
 import { teardownDom } from "./support/domTeardown";

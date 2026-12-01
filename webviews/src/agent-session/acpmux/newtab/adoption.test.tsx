@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { newTabHost, type NewTabHost } from "../newTabModel";
-import { EMPTY_OMNIBAR } from "../omnibar";
+import { newTabHost, type NewTabHost } from "../../../chat/transcript/newTabModel";
+import { EMPTY_OMNIBAR } from "../../../chat/transcript/omnibar";
 import {
   injectedNewTabContext,
   NEW_TAB_ADOPT_EVENT,
@@ -14,7 +14,7 @@ import {
   useNewTabPlaces,
   withHandshakeNewTab,
 } from "./adoption";
-import { lacksSharedPart } from "./sharedPart";
+import { lacksSharedPart } from "../../../chat/transcript/newtab/sharedPart";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 // Cmd-N's first page shows without the Commands palette's actions and lists them on the frame after

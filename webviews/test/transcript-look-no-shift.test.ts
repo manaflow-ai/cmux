@@ -9,8 +9,8 @@
 //     height; bubble padding moves only prompt rows, by its delta; maxWidth only prompt rows;
 //   - every look's tops are its heights and gaps summed, its gaps the cmux gaps times its gap scale.
 import { afterAll, describe, expect, test } from "bun:test";
-import { setChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
-import { layoutConversation, type AcpmuxRow, type ConversationLayout } from "../src/agent-session/acpmux/model";
+import { setChatDisplay } from "../src/chat/transcript/chatDisplay";
+import { layoutConversation, type AcpmuxRow, type ConversationLayout } from "../src/chat/transcript/model";
 import { tool } from "../src/gallery/fixtures/acpmux";
 import {
   gapScaleOf,
@@ -18,7 +18,7 @@ import {
   TRANSCRIPT_LOOK_KEY,
   TRANSCRIPT_LOOKS,
   TRANSCRIPT_TOKENS_KEY,
-} from "../src/agent-session/acpmux/conversation/transcriptLook";
+} from "../src/chat/transcript/conversation/transcriptLook";
 
 let id = 0;
 const row = (kind: string, text: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow =>

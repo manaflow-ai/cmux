@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 import {
   moveToTerminal,
   TERMINAL_SWITCH_ACTION,

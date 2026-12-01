@@ -7,7 +7,7 @@ import {
   readFrames,
   readLatest,
   turnFramesParams,
-} from "./turnFrames";
+} from "../../../chat/transcript/liveFrames/turnFrames";
 
 const PNG = "data:image/png;base64,AAAA";
 

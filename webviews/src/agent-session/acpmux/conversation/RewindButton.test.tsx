@@ -5,12 +5,12 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../model";
-import { translate } from "../i18n";
-import { TranscriptReadOnly } from "./readOnly";
-import { TurnActionsContext, type TurnActions } from "./turnActions";
-import { UserBubble } from "./UserBubble";
-import { rewindSeconds } from "./rewindSeconds";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { translate } from "../../../chat/transcript/i18n";
+import { TranscriptReadOnly } from "../../../chat/transcript/conversation/readOnly";
+import { TurnActionsContext, type TurnActions } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
+import { rewindSeconds } from "../../../chat/transcript/conversation/rewindSeconds";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

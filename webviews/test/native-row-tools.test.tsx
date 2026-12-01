@@ -3,21 +3,21 @@ import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ComponentProps } from "react";
 import { readFileSync } from "node:fs";
-import type { HeaderPullRequest } from "../src/agent-session/acpmux/header/headerState";
+import type { HeaderPullRequest } from "../src/chat/transcript/header/headerState";
 import type { NativeRowMenuItem } from "../src/agent-session/acpmux/header/nativeRowTools";
 import { createRoot, type Root } from "react-dom/client";
-import type { HeaderQuickToolsInput } from "../src/agent-session/acpmux/header/headerQuickTools";
+import type { HeaderQuickToolsInput } from "../src/chat/transcript/header/headerQuickTools";
 import type { NativeRowTool } from "../src/agent-session/acpmux/header/nativeRowTools";
-import type { TabRow } from "../src/agent-session/acpmux/header/tabRow";
+import type { TabRow } from "../src/chat/transcript/header/tabRow";
 import { until } from "./support/until";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/ChatHeaderTools"));
-const { HEADER_ACTIONS } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerActions"));
-const { headerQuickTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerQuickTools"));
+const { HEADER_ACTIONS } = await importWithDom(() => import("../src/chat/transcript/header/headerActions"));
+const { headerQuickTools } = await importWithDom(() => import("../src/chat/transcript/header/headerQuickTools"));
 const { headerState, setHeaderState } = await importWithDom(
-  () => import("../src/agent-session/acpmux/header/headerState"),
+  () => import("../src/chat/transcript/header/headerState"),
 );
 const {
   boundedNativeText,
@@ -36,17 +36,17 @@ const {
   NATIVE_MAX_TEXT_GRAPHEMES,
 } = await importWithDom(() => import("../src/agent-session/acpmux/header/nativeRowTools"));
 const { configureQuickActions, quickActions } = await importWithDom(
-  () => import("../src/agent-session/acpmux/header/quickActions"),
+  () => import("../src/chat/transcript/header/quickActions"),
 );
-const { setTabRow, useTabRow } = await importWithDom(() => import("../src/agent-session/acpmux/header/tabRow"));
+const { setTabRow, useTabRow } = await importWithDom(() => import("../src/chat/transcript/header/tabRow"));
 const { useNativeRowTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/useNativeRowTools"));
 const { NeedsYouButton } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/NeedsYou"));
 const { applyHostEvent } = await importWithDom(() => import("../src/agent-session/acpmux/pageHost"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { openPicker } = await importWithDom(() => import("../src/agent-session/acpmux/pickerOpeners"));
 const { SummaryButton } = await importWithDom(() => import("../src/agent-session/acpmux/summary/SummaryButton"));
 const { SEARCH_CHATS_ACTION } = await importWithDom(
-  () => import("../src/agent-session/acpmux/header/glassToolbar.experiment"),
+  () => import("../src/chat/transcript/header/glassToolbar.experiment"),
 );
 
 function deferred<T = unknown>() {

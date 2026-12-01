@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { machineLoadWarning, peerResourcesFromStatus } from "./machineResources";
-import { type Environment, environmentSections, orderEnvironments } from "./environments";
+import { machineLoadWarning, peerResourcesFromStatus } from "../../chat/transcript/machineResources";
+import { type Environment, environmentSections, orderEnvironments } from "../../chat/transcript/environments";
 import { autoCloudCapLabels } from "./environmentPickerModel";
 
 const health = (load: number, freeBytes = 12e9, over: string[] = [], loadLimit = 10) => ({

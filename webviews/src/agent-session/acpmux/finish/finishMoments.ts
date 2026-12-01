@@ -8,7 +8,7 @@
 // runs. A hidden page (a hidden or occluded window: WebKit reports it hidden) gets no visual moment,
 // and Reduce Motion or motion off draws the done state still for the same short time (finish.css).
 import { useSyncExternalStore } from "react";
-import type { HeaderPullRequest } from "../header/headerState";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 
 export type FinishKind = "turn" | "ci" | "merged";
 

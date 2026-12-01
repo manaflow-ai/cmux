@@ -5,8 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure, useRowDisclosure } from "./transcriptDisclosureModel";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure, useRowDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const STORAGE_KEY = "cmux.acpmux.transcriptDisclosure";

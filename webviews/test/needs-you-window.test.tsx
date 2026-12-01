@@ -14,7 +14,7 @@ import { createRoot, rowRenders } from "./support/rowRenders";
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { NeedsYouActions } from "../src/agent-session/acpmux/needsYou/needsYouModel";
-import type { NeedsYouAnswer, NeedsYouItem } from "../src/agent-session/acpmux/needsYou/model";
+import type { NeedsYouAnswer, NeedsYouItem } from "../src/chat/transcript/needsYou/model";
 import { settleReact } from "./support/domTeardown";
 
 const VIEWPORT = 480;

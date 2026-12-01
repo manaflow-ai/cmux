@@ -20,7 +20,7 @@ import {
   toggleState,
   trimmedFoldRoom,
   verticalWheel,
-} from "./foldAnchor";
+} from "../../../chat/transcript/conversation/foldAnchor";
 
 describe("foldRoomFor", () => {
   test("keeps the view's end, whole pixels up", () => {

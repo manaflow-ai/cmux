@@ -3,7 +3,7 @@
 // lag (350 ms). Leo, 2026-11-21: "sometimes animations sprint for no reason"
 // (design/chat-animation-ordering-map.md O3, O4).
 import { expect, test } from "bun:test";
-import { StreamReveal } from "./streamReveal";
+import { StreamReveal } from "../../chat/transcript/streamReveal";
 
 /// Streams `chars` characters per `gapMs` for `ms`, then ends; returns the most characters drawn per
 /// second over any frame after the end, the time the finish took, and the arrival rate.

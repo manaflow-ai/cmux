@@ -11,12 +11,12 @@ import {
 import { Dialog } from "../../../ui/Dialog";
 import { watchPress } from "../../../ui/pressRelease";
 
-import { belowTabRowStyle, useTabRow } from "../header/tabRow";
-import { useT } from "../i18n";
-import { postNative } from "../native";
+import { belowTabRowStyle, useTabRow } from "../../../chat/transcript/header/tabRow";
+import { useT } from "../../../chat/transcript/i18n";
+import { postNative } from "../../../chat/transcript/native";
 import type { ChatImage } from "./chatImages";
-import { copyImage } from "./clipboard";
-import { Check, ChevronLeft, ChevronRight, Close, Copy, Folder, Globe } from "./icons";
+import { copyImage } from "../../../chat/transcript/conversation/clipboard";
+import { Check, ChevronLeft, ChevronRight, Close, Copy, Folder, Globe } from "../../../chat/transcript/conversation/icons";
 import { MIN_SCALE, type View, FIT, activeElementToRestore, zoomAbout, dataUrl } from "./imageViewerModel";
 import { keyedIconProps } from "../../../ui/DialogButton";
 import { useScrimClose } from "../../../ui/scrimClose";

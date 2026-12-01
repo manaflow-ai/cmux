@@ -1,6 +1,6 @@
 // sameJson (src/agent-session/acpmux/sameJson.ts): tells a summary acpmux sends again unchanged from a change.
 import { expect, test } from "bun:test";
-import { sameJson } from "../src/agent-session/acpmux/sameJson";
+import { sameJson } from "../src/chat/transcript/sameJson";
 
 test("equal JSON values are the same whatever their key order", () => {
   expect(sameJson({ a: 1, b: [1, { c: "x" }], d: null }, { d: null, b: [1, { c: "x" }], a: 1 })).toBe(true);

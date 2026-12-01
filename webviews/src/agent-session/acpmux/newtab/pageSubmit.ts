@@ -2,8 +2,8 @@
 // browser tab is the host's to make, so it opens at once, also before acpmux answered the
 // handshake; only a chat waits for acpmux (cx-hnpxh). A slow handshake used to hold a terminal's
 // Return, and its refusal then vanished with nothing on the page.
-import type { NewTabChat, TabKind } from "../newTabModel";
-import type { ComposerAttachment } from "../attachments";
+import type { NewTabChat, TabKind } from "../../../chat/transcript/newTabModel";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 

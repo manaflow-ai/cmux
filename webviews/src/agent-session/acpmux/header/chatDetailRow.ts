@@ -4,10 +4,10 @@
 // four levels (pages/home-channels/presentation.tsx). `more` ends the submenu (Wrap lines, the chat's
 // Text & Width…): the ··· menu is already full height, so the ladder takes no row of its own and
 // Archive and Close stay on screen.
-import type { StringKey, Translate } from "../i18n";
-import { CHAT_DETAILS, type ChatDetail } from "../chatDetail";
-import { defaultChatDetail } from "../chatDisplay";
-import { chatDetailOf, hasOwnChatDetail, makeChatDetailDefault, setChatDetail } from "../conversation/chatDetailChoice";
+import type { StringKey, Translate } from "../../../chat/transcript/i18n";
+import { CHAT_DETAILS, type ChatDetail } from "../../../chat/transcript/chatDetail";
+import { defaultChatDetail } from "../../../chat/transcript/chatDisplay";
+import { chatDetailOf, hasOwnChatDetail, makeChatDetailDefault, setChatDetail } from "../../../chat/transcript/conversation/chatDetailChoice";
 import type { ChatMenuChild, ChatMenuItem } from "./chatHeaderToolsModel";
 
 export const CHAT_DETAIL_NAMES: Record<ChatDetail, StringKey> = {

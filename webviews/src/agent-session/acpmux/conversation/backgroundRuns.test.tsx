@@ -4,13 +4,13 @@
 // task finished" rows with a lone "·" reply under each: "why do you still do these".
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { BackgroundTurnLine } from "./BackgroundTurnLine";
-import { backgroundRunRowId, foldBackgroundRuns } from "./backgroundRuns";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { messageRunRowId } from "./messageRuns";
-import { hiddenRowFolds, messageRevealTarget, turnView } from "./turns";
-import { isBareAgentText, isVisiblyEmptyMessage } from "./visibleMessage";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BackgroundTurnLine } from "../../../chat/transcript/conversation/BackgroundTurnLine";
+import { backgroundRunRowId, foldBackgroundRuns } from "../../../chat/transcript/conversation/backgroundRuns";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { messageRunRowId } from "../../../chat/transcript/conversation/messageRuns";
+import { hiddenRowFolds, messageRevealTarget, turnView } from "../../../chat/transcript/conversation/turns";
+import { isBareAgentText, isVisiblyEmptyMessage } from "../../../chat/transcript/conversation/visibleMessage";
 
 // These pin the line look (backgroundTurnLook.experiment.ts `line`): the default draws a background
 // turn's calls inline, with no line (backgroundTurnInline.test.ts).

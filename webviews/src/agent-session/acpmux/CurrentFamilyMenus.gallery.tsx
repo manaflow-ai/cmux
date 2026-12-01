@@ -25,7 +25,7 @@ export default componentEntry<Props>({
   ],
   load: async () => {
     const { ModelPicker } = await import("./ModelPicker");
-    const { RetryModelMenu } = await import("./conversation/RetryModelMenu");
+    const { RetryModelMenu } = await import("../../chat/transcript/conversation/RetryModelMenu");
     return function CurrentFamilyMenus({ harness: id, surface }: Props) {
       const harness = BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === id)!;
       const models = harness.models.map((model) => ({ ...model, name: model.shortName || model.name }));
@@ -53,7 +53,7 @@ export default componentEntry<Props>({
     };
   },
   styles: () =>
-    Promise.all([import("./styles.css"), import("./conversation/conversation.css"), import("./modelPicker.css")]),
+    Promise.all([import("./styles.css"), import("../../chat/transcript/conversation/conversation.css"), import("./modelPicker.css")]),
   variants: {
     "claude-composer": { props: { harness: "claude", surface: "composer" }, play: open },
     "claude-retry": { props: { harness: "claude", surface: "retry" }, play: open },

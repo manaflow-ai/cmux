@@ -9,7 +9,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { noChat } from "../../gallery/fixtures/acpmux";
-import { agentStartLook } from "./conversation/agentStart.experiment";
+import { agentStartLook } from "../../chat/transcript/conversation/agentStart.experiment";
 import { claudeModels, codexModels } from "./mockFixture";
 
 const prompt = "Run the sidebar tests and fix what fails.";

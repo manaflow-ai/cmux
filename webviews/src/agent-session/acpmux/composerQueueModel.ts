@@ -1,7 +1,7 @@
-import type { AcpmuxSnapshot } from "./model";
-import type { Translate } from "./i18n";
-import { withoutSkillDollars, type SkillCatalog } from "./slashCommands";
-import { answerPreview } from "./conversation/nextStepAsk";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import type { Translate } from "../../chat/transcript/i18n";
+import { withoutSkillDollars, type SkillCatalog } from "../../chat/transcript/slashCommands";
+import { answerPreview } from "../../chat/transcript/conversation/nextStepAsk";
 
 export type QueuedEntry = AcpmuxSnapshot["queue"][number];
 

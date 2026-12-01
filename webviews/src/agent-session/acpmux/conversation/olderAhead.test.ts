@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { OlderAhead } from "./olderAhead";
+import { OlderAhead } from "../../../chat/transcript/conversation/olderAhead";
 
 test("rising: only while the reader scrolls up, not at rest, going down, or after a pause", () => {
   const ahead = new OlderAhead();

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { experimentArm } from "../../../experiments/experiment";
 import { AgentLine } from "./AgentLine";
-import { trayLatestLook } from "./trayLatest.experiment";
+import { trayLatestLook } from "../../../chat/transcript/subagents/trayLatest.experiment";
 
 test("the running tray defaults to rendering latest activity inline", () => {
   const latestAt = experimentArm(trayLatestLook, { overrides: {}, stored: {} });

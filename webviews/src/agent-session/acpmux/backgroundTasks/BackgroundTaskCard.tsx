@@ -7,8 +7,8 @@
 // `useLiveBackgroundTaskOutput`): it reads only while the body is open and the page shows, and stops
 // when the row closes or unmounts.
 import type { ReactNode } from "react";
-import { useLiveBackgroundTaskOutput } from "../conversation/backgroundTaskOutput";
-import { ShellBlock } from "../conversation/ShellBlock";
+import { useLiveBackgroundTaskOutput } from "../../../chat/transcript/conversation/backgroundTaskOutput";
+import { ShellBlock } from "../../../chat/transcript/conversation/ShellBlock";
 import "./backgroundTaskCard.css";
 
 /// The command and its latest output as the chat's Shell block, with `foot` (the surface's own last

@@ -4,7 +4,7 @@
 // hundreds of blocks again, so the transcript's layout cost grew with the reply. The estimate is
 // the same as a fresh measure of the whole reply.
 import { expect, test } from "bun:test";
-import { layoutConversation, type AcpmuxRow, type PreparedRow } from "./model";
+import { layoutConversation, type AcpmuxRow, type PreparedRow } from "../../chat/transcript/model";
 import { streamedReply } from "./loadFixture";
 
 const reply = (text: string, version: number): AcpmuxRow => ({ id: "a1", version, at: 0, kind: "assistant", text });

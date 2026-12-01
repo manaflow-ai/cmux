@@ -7,10 +7,10 @@
 // the real derivations (needsYouItems, islandState) over sample sessions and asks. Press the pill
 // or the card's chevron to watch the morph; light and dark come from the gallery's appearance control.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxPermission } from "../model";
-import { needsYouItems, type WatchedAsk } from "../needsYou/model";
-import type { AgentQuestion } from "../question/model";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import { needsYouItems, type WatchedAsk } from "../../../chat/transcript/needsYou/model";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 import { islandState } from "./model";
 import type { StatusIslandActions } from "./StatusIsland";
 

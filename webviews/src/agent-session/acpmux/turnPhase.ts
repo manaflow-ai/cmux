@@ -4,7 +4,7 @@
 // summary the pane heard: with the pane's link down, that summary is frozen, so "the agent seems
 // stuck" showed beside "Reconnecting…", and "Automatically resumed (attempt 2)" stayed under a turn
 // that ended long ago. A notice about the running turn shows only in the phase it is about.
-import { linkUp, type AcpmuxSnapshot } from "./model";
+import { linkUp, type AcpmuxSnapshot } from "../../chat/transcript/model";
 
 /// `offline`: the pane's link is down, so nothing it holds about the turn is current. `stopping`: a
 /// Stop the turn has not ended on yet. `working`: a turn runs. `idle`: none runs.

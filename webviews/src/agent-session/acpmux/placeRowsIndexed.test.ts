@@ -9,7 +9,7 @@ import {
   withOrigin,
   type ConversationLayout,
   type PlacedLayout,
-} from "./model";
+} from "../../chat/transcript/model";
 import {
   MARK_FOOTER,
   MARK_FOOTER_ROW,
@@ -19,7 +19,7 @@ import {
   MARK_PROMPT,
   MARK_STATUS,
   MARK_STEP,
-} from "./transcriptGrid";
+} from "../../chat/transcript/transcriptGrid";
 
 // Equivalence of the gap-aware index with base's sequential `placeRows`: every top, height, the
 // total, the tail gap and the rest band, for random rows with zero-height runs, every mark, own

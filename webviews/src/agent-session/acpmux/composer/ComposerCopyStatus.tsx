@@ -1,6 +1,6 @@
-import type { ComposerCopyStatus } from "./composerCopy";
+import type { ComposerCopyStatus } from "../../../chat/transcript/composer/composerCopy";
 import { UploadProgress } from "./attachmentIntake";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import "./composerCopyStatus.css";
 
 /// A large copy's progress or actionable failure, using the composer's quiet status treatment.

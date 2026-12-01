@@ -2,12 +2,12 @@
 // same in the field's suggestions, Open Tabs and Recently Closed. A tab's or page's favicon takes the
 // icon's place inside the same box, at the icon's size, at every density (Lucas 2026-11-18).
 import type { CSSProperties } from "react";
-import { AgentMark } from "../../shared/AgentMark";
+import { AgentMark } from "../../../chat/shared/AgentMark";
 import { CommandGlyph } from "../icons/CommandGlyph";
-import { Icon } from "../icons/Icon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { NAMES, type GlyphKind } from "./rowGlyphNames";
 import { useFaviconInk } from "./faviconInk";
-import type { ScreenRow } from "./screenModel";
+import type { ScreenRow } from "../../../chat/transcript/newtab/screenModel";
 
 /// `src` as a CSS `url()` that loads what `<img src>` loads: tabs and line breaks dropped, as the URL parser drops
 /// them, and a quote or backslash percent-encoded (a data URL decodes them back), so it stays one CSS token.

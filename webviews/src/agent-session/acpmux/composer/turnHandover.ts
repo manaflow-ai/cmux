@@ -14,7 +14,7 @@
 // HANDOVER_MS if no turn comes (acpmux then has something else to say: a pause, a held prompt).
 // One timer only while handing over; none at rest.
 import { useEffect, useState } from "react";
-import type { QueuedPrompt } from "../model";
+import type { QueuedPrompt } from "../../../chat/transcript/model";
 
 /// The longest Stop stays with nothing running before the next turn starts.
 export const HANDOVER_MS = 2_000;

@@ -9,7 +9,7 @@ import { createRoot } from "react-dom/client";
 import { ModelPicker } from "../../../src/agent-session/acpmux/ModelPicker";
 import type { ModelPickerProps } from "../../../src/agent-session/acpmux/modelPickerLayout";
 import { modelFilterTimes } from "../../../src/agent-session/acpmux/modelSearch";
-import { acpmuxPerf } from "../../../src/agent-session/acpmux/perf";
+import { acpmuxPerf } from "../../../src/chat/transcript/perf";
 import { caseItems, type VisibleListCase } from "./case";
 
 type Catalog = ModelPickerProps["catalog"];

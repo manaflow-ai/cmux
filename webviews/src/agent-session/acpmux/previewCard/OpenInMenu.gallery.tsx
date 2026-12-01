@@ -22,12 +22,12 @@ export default componentEntry<OpenInMenuProps>({
   area: "Agent pane",
   covers: ["agent-session/acpmux/previewCard/OpenInMenu.tsx#OpenInMenu"],
   load: async () => {
-    const { OpenInMenu } = await import("./OpenInMenu");
+    const { OpenInMenu } = await import("../../../chat/transcript/previewCard/OpenInMenu");
     return function GalleryOpenInMenu({ url }: OpenInMenuProps) {
       return createElement(OpenInMenu, { url, onOpenInPane: () => {} });
     };
   },
-  styles: () => Promise.all([import("../styles.css"), import("../chips/chips.css"), import("./previewCard.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/chips/chips.css"), import("../../../chat/transcript/previewCard/previewCard.css")]),
   checks: {
     longFrameFailMs: {
       value: 120,

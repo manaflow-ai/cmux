@@ -46,7 +46,7 @@ const { createRoot } = await import("react-dom/client");
 const { EffortPicker } = await import("../src/agent-session/acpmux/EffortPicker");
 const { effortStopCenterX, effortStopShare } = await import("../src/agent-session/acpmux/effortTrackModel");
 const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
-const { readComposerSettings, DEFAULT_COMPOSER } = await import("../src/agent-session/acpmux/composerSettings");
+const { readComposerSettings, DEFAULT_COMPOSER } = await import("../src/chat/transcript/composerSettings");
 
 const doc = dom.window.document;
 const host = doc.getElementById("root")!;

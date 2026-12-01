@@ -6,8 +6,8 @@
 // (Leo, 2026-11-12, on "Try again": "try what? no, it should just automatically do stuff"). The
 // refusal itself goes to the console for a developer.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { errorMessage } from "../src/agent-session/acpmux/transportErrors";
+import { translate } from "../src/chat/transcript/i18n";
+import { errorMessage } from "../src/chat/transcript/transportErrors";
 
 test("a malformed-request refusal reads as plain words and asks for nothing", () => {
   const logged: unknown[] = [];

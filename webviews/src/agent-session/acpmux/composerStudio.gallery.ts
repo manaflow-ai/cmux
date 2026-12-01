@@ -10,8 +10,8 @@ import { agentPaneEntry } from "../../gallery/format";
 import type { PlayContext } from "../../gallery/play";
 import { assistant, chat, CWD, manySessions, noChat, user } from "../../gallery/fixtures/acpmux";
 import { setPreviewComposerLook, type ComposerLook } from "./composerLook";
-import { setComposerSettings } from "./composerSettings";
-import type { AcpmuxSnapshot } from "./model";
+import { setComposerSettings } from "../../chat/transcript/composerSettings";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 const effort = {
   id: "effort",

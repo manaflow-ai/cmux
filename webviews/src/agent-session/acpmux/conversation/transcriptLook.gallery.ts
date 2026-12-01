@@ -6,7 +6,7 @@
 // it drew before looks.
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import { TRANSCRIPT_LOOKS, TRANSCRIPT_LOOK_KEY, TRANSCRIPT_TOKENS_KEY } from "./transcriptLook";
+import { TRANSCRIPT_LOOKS, TRANSCRIPT_LOOK_KEY, TRANSCRIPT_TOKENS_KEY } from "../../../chat/transcript/conversation/transcriptLook";
 
 const REPLY = [
   "The fetch helper now retries transient failures with exponential backoff and full jitter, so a burst of 429s no longer fails the whole sync. Requests that are not safe to repeat still fail at once unless the caller passes a policy.",

@@ -4,7 +4,7 @@
 import type { ReactNode } from "react";
 import { returnBrief, type EvidenceLevel, type ReturnBriefInput, type ReviewItem } from "./returnBriefModel";
 import "./returnBrief.css";
-import { WithFacts } from "../chips/FactsHoverCard";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 
 export type ReturnBriefProps = {
   input: ReturnBriefInput;

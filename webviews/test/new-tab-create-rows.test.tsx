@@ -2,16 +2,16 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import type { OmnibarAction } from "../src/agent-session/acpmux/omnibar";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
+import type { OmnibarAction } from "../src/chat/transcript/omnibar";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
-const { EMPTY_OMNIBAR, omnibarContext } = await importWithDom(() => import("../src/agent-session/acpmux/omnibar"));
-const { screenRows } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/screenModel"));
-const { setHarnessSymbolHost } = await importWithDom(() => import("../src/agent-session/shared/harnessIcons"));
+const { EMPTY_OMNIBAR, omnibarContext } = await importWithDom(() => import("../src/chat/transcript/omnibar"));
+const { screenRows } = await importWithDom(() => import("../src/chat/transcript/newtab/screenModel"));
+const { setHarnessSymbolHost } = await importWithDom(() => import("../src/chat/shared/harnessIcons"));
 
 test("every suggestion order finds create commands only when the query matches", () => {
   for (const order of ["intent", "chat", "minimal"] as const) {

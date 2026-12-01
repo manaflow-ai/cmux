@@ -20,7 +20,7 @@ import {
   type MouseEvent,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../chat/transcript/stableHandlers";
 import { PageMenu, pageMenuKey, type PageMenuItem } from "../shared/PageMenu";
 import type { Strings } from "../shared/i18n";
 import { ConnectionChip } from "../../ui/ConnectionChip";
@@ -38,7 +38,7 @@ import {
 import type { StashNotice, StashStore } from "./store";
 import type { StashGroup, StashMember } from "./types";
 import { intl } from "../../ui/intl";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 
 /** Row and group-header heights before the first of their kind is measured (styles.css). */
 const ROW_ESTIMATE = 28;

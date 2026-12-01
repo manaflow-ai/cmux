@@ -20,8 +20,8 @@ const replacements = {
 const saved = Object.keys(replacements).map((key) => [key, key in globals, globals[key]] as const);
 Object.assign(globals, replacements);
 // src/ loads after the DOM is in place (test/import-order-lint.test.ts).
-const { newTabHost } = await import("../newTabModel");
-const { clockTime, msToNextMinute, readClockStyle } = await import("./clockModel");
+const { newTabHost } = await import("../../../chat/transcript/newTabModel");
+const { clockTime, msToNextMinute, readClockStyle } = await import("../../../chat/transcript/newtab/clockModel");
 const { NewTabClock } = await import("./NewTabClock");
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope: globals });

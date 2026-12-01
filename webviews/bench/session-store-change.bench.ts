@@ -12,10 +12,10 @@
 //   bun bench/session-store-change.bench.ts [SIZE=3000] [ROUNDS=200]
 /// <reference types="bun" />
 import { fleetListedSession } from "../src/agent-session/acpmux/mockFixture";
-import { sessionEntry, type AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
-import { noteReplaced } from "../src/agent-session/acpmux/sessionIndex";
-import { SubsessionStore } from "../src/agent-session/acpmux/subagents/subsessions";
-import { SessionHoverStore } from "../src/agent-session/acpmux/started/sessionHover";
+import { sessionEntry, type AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
+import { noteReplaced } from "../src/chat/transcript/sessionIndex";
+import { SubsessionStore } from "../src/chat/transcript/subagents/subsessions";
+import { SessionHoverStore } from "../src/chat/transcript/started/sessionHover";
 import { perfRow } from "./perfRow";
 
 const SIZE = Number(process.argv[2] ?? 3000);

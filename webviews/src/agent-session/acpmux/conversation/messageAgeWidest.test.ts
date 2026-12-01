@@ -6,7 +6,7 @@
 // so one line per wording), and the hidden line lays them out so the widest sets the box.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { messageAge, messageAgeWidest } from "./relativeTime";
+import { messageAge, messageAgeWidest } from "../../../chat/transcript/conversation/relativeTime";
 
 const MINUTE = 60_000;
 // Any script's decimal digits: Arabic writes ٣ and ٥٩, which `\d` misses.
@@ -25,7 +25,7 @@ for (const locale of ["en-US", "pl", "ru", "ar", "de", "ja"])
   });
 
 test("the hidden line lays out each wording on its own line", () => {
-  const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
   const rule = /\.cv-user__time::before \{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(rule).toContain("content: attr(data-age-widest)");
   expect(rule).toMatch(/white-space:\s*pre;/);

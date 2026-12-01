@@ -1,6 +1,6 @@
 import { projectName } from "./emptyStateModel";
-import { type Translate } from "./i18n";
-import type { FolderTrustAsk } from "./useFolderTrustAsk";
+import { type Translate } from "../../chat/transcript/i18n";
+import type { FolderTrustAsk } from "../../chat/transcript/useFolderTrustAsk";
 
 /// What the trust question is about, in words: the repository (`repo`, when the folder is in one
 /// below home), else the folder. Its name, never its path cut to "/User…".

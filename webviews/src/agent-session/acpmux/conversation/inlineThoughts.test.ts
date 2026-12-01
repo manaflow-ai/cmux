@@ -4,12 +4,12 @@
 // reply beside the closed "Worked for", for every harness family.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { streamedOnly } from "../streamedOnly";
-import { drewStreamingRow } from "../streamingRow";
-import { inlineParts } from "./inlineThoughts";
-import { withoutQuietThoughts } from "./thoughts";
-import { turnView, WORKED } from "./turns";
+import { drewStreamingRow } from "../../../chat/transcript/streamingRow";
+import { inlineParts } from "../../../chat/transcript/conversation/inlineThoughts";
+import { withoutQuietThoughts } from "../../../chat/transcript/conversation/thoughts";
+import { turnView, WORKED } from "../../../chat/transcript/conversation/turns";
 
 const THOUGHT =
   "**Analyzing the Request**\n\nI'm currently focused on understanding the request about the fold. I need to read the transcript code to see how it groups rows.";

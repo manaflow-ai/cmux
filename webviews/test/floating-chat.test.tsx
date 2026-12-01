@@ -131,7 +131,7 @@ test("the floating chat's header and compact bar follow the App and ask it to ch
 });
 
 test("a chat tab's menu offers the floating chat only while the App says it is on", async () => {
-  const { headerState, setHeaderState } = await import("../src/agent-session/acpmux/header/headerState");
+  const { headerState, setHeaderState } = await import("../src/chat/transcript/header/headerState");
   expect(headerState().floatingChat).toBe(false);
   setHeaderState({ pinned: false, sideTabs: false, lit: [], floatingChat: true, version: 1 });
   expect(headerState().floatingChat).toBe(true);
@@ -144,7 +144,7 @@ test("a chat tab's menu offers the floating chat only while the App says it is o
 
 test("Include focused tab attaches what the App read as one chip, or nothing", async () => {
   const { contextAttachment } = await import("../src/agent-session/acpmux/floatingChatModel");
-  const { promptText } = await import("../src/agent-session/acpmux/attachments");
+  const { promptText } = await import("../src/chat/transcript/attachments");
   const chip = contextAttachment(
     { name: "zsh · ~/src/app (selection)", text: "error: no such module 'Upload'" },
     "Focused tab",

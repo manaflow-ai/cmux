@@ -8,8 +8,8 @@ import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { UploadResult } from "../src/agent-session/acpmux/cloudUploads";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { UploadResult } from "../src/chat/transcript/cloudUploads";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 

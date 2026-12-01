@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { readFileSearch, type FileMatch, type FileSearchSource } from "./fileSearchModel";
+import { readFileSearch, type FileMatch, type FileSearchSource } from "../../chat/transcript/fileSearchModel";
 
 /// How long typing settles before the picker asks again (as Search files does).
 // motion-allow: a typing debounce

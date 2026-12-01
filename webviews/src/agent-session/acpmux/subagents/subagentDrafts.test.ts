@@ -4,7 +4,7 @@
 // the draft in storage, and one the storage refuses holds the page.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { afterFailedSend } from "./subagentComposerModel";
-import { inlineToken, type ComposerAttachment } from "../attachments";
+import { inlineToken, type ComposerAttachment } from "../../../chat/transcript/attachments";
 import {
   draftMessage,
   keepSubagentDraft,

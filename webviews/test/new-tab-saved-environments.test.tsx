@@ -1,4 +1,4 @@
-import type { MachineResources } from "../src/agent-session/acpmux/machineResources";
+import type { MachineResources } from "../src/chat/transcript/machineResources";
 // Saved environments on the New Tab page (preview, `labs.previewFeatures`), rebuilt from #20831 on
 // the environment picker of #22131: the host keeps named environments (`environment.list`,
 // `environment.save`, `environment.remove`), the picker lists them in a Saved section over the
@@ -8,11 +8,11 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate: t } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
@@ -129,9 +129,9 @@ async function mount({
 } = {}) {
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
-  const { SignInContext } = await import("../src/agent-session/acpmux/signIn");
+  const { SignInContext } = await import("../src/chat/transcript/signIn");
   const { newTabScreenActions } = await import("../src/agent-session/acpmux/newtab/screenActions");
-  const { newWorktree, pickFolder } = await import("../src/agent-session/acpmux/startFolderModel");
+  const { newWorktree, pickFolder } = await import("../src/chat/transcript/startFolderModel");
   const calls: Call[] = [];
   const callNative = async (method: string, params?: Record<string, unknown>) => {
     calls.push({ method, ...(params ? { params } : {}) });
@@ -505,7 +505,7 @@ test("Create environment saves where the page would start and picks it", async (
 });
 
 test("a draft keeps only its kind's fields", async () => {
-  const { savedEnvironmentToSave, savedEnvironmentReady } = await import("../src/agent-session/acpmux/environments");
+  const { savedEnvironmentToSave, savedEnvironmentReady } = await import("../src/chat/transcript/environments");
   expect(
     savedEnvironmentToSave({
       name: " Box ",

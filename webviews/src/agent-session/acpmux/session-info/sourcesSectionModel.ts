@@ -1,7 +1,7 @@
-import { type Translate } from "../i18n";
-import { numberedImageLabels } from "../imageLabel";
-import { NativeError } from "../nativeError";
-import type { SummarySource } from "../summary/sessionSummary";
+import { type Translate } from "../../../chat/transcript/i18n";
+import { numberedImageLabels } from "../../../chat/transcript/imageLabel";
+import { NativeError } from "../../../chat/transcript/nativeError";
+import type { SummarySource } from "../../../chat/transcript/summary/sessionSummary";
 
 export const SOURCES_SHOWN = 4;
 /// Opens a file source. `file.open` takes only a file under the chat's folders; its tab refusal

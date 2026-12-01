@@ -8,10 +8,10 @@
 // folded run that shipped before.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxBackgroundCause, AcpmuxBackgroundReaction, AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { drawsBackgroundTurnLines } from "./backgroundTurnLook.experiment";
-import { backgroundReactionLook } from "./backgroundReaction.experiment";
+import type { AcpmuxBackgroundCause, AcpmuxBackgroundReaction, AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { drawsBackgroundTurnLines } from "../../../chat/transcript/conversation/backgroundTurnLook.experiment";
+import { backgroundReactionLook } from "../../../chat/transcript/conversation/backgroundReaction.experiment";
 
 /// A background turn's line as acpmux's records leave it: weighed by `cause`, its mark on the call
 /// when `attached`; one that said something there is the agent's own turn (`ownTurn`, direct.ts

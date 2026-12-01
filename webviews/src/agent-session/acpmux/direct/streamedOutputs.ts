@@ -1,4 +1,4 @@
-import { type EventRecord, sessionUpdate } from "./records";
+import { type EventRecord, sessionUpdate } from "../../../chat/transcript/direct/records";
 
 /// Whether a tool call update's content is text alone (a streamed shell's output so far).
 export function textOnlyContent(update: any): boolean {

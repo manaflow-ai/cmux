@@ -30,7 +30,7 @@ afterAll(() =>
 // process (typing-load-control.test.ts) can load it first under its own DOM, whose events these tests never send, so
 // they load their own instance (the query makes it a separate module).
 const displaySpec = "./chatDisplay.ts?chatTextScale";
-const loadDisplay = () => import(displaySpec) as Promise<typeof import("./chatDisplay")>;
+const loadDisplay = () => import(displaySpec) as Promise<typeof import("../../chat/transcript/chatDisplay")>;
 
 /// Writes the host's two scales as its scale script does, then tells the page.
 const hostScales = (density: string, chat: string) => {

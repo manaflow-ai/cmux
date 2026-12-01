@@ -2,7 +2,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, chat, session, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
-import { SubagentFold } from "./subagentFold";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
 
 const SHELL = `reach review-router 'codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort=xhigh "Review the branch"'`;
 const CHILD = 'acpmux run --parent chat-1 -n protocol-review "Review the tests"';

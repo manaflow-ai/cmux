@@ -62,7 +62,7 @@ beforeAll(async () => {
     localStorage: dom.window.localStorage,
   });
   host = dom.window.document.getElementById("root")!;
-  (await import("../src/agent-session/acpmux/native")).setNativeHost(async () => ({}));
+  (await import("../src/chat/transcript/native")).setNativeHost(async () => ({}));
 });
 
 afterEach(() => {
@@ -72,7 +72,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  (await import("../src/agent-session/acpmux/native")).setNativeHost(undefined);
+  (await import("../src/chat/transcript/native")).setNativeHost(undefined);
   await teardownDom(saved, { window: dom.window, scope });
 });
 

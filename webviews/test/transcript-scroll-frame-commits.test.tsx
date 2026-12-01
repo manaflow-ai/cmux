@@ -5,8 +5,8 @@
 // the middle of a chat, a pixel a frame, now renders the transcript only when what it draws changes.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
 
@@ -54,7 +54,7 @@ installJsdomScroller(dom.window as never, () => VIEWPORT);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { acpmuxPerf } = await import("../src/agent-session/acpmux/perf");
+const { acpmuxPerf } = await import("../src/chat/transcript/perf");
 
 afterAll(async () => {
   await settleReact();

@@ -5,10 +5,10 @@
 // variable reads as its value, and a heading never shows a `$f`; a call's description says what a
 // loop or a compound command did before the table does.
 import { expect, test } from "bun:test";
-import { translatorFor } from "../i18n";
-import type { AcpmuxActivity } from "../model";
-import { toolLabel } from "../toolPaths";
-import { commandAction } from "./commandActions";
+import { translatorFor } from "../../../chat/transcript/i18n";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { toolLabel } from "../../../chat/transcript/toolPaths";
+import { commandAction } from "../../../chat/transcript/conversation/commandActions";
 
 const t = translatorFor("en");
 let next = 0;

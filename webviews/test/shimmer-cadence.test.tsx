@@ -13,18 +13,18 @@ import {
   THINKING_SHIMMER_PERIOD_KEY,
   THINKING_SHIMMER_STEPS_KEY,
   thinkingLook,
-} from "../src/agent-session/acpmux/conversation/thinkingLook";
+} from "../src/chat/transcript/conversation/thinkingLook";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { RowShimmer, ShimmerText } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/ShimmerText"),
+  () => import("../src/chat/transcript/conversation/ShimmerText"),
 );
 const { ShimmerEnabledContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/shimmerEnabledContext"),
+  () => import("../src/chat/transcript/conversation/shimmerEnabledContext"),
 );
 const { startShimmerCadence } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/shimmerCadence"),
+  () => import("../src/chat/transcript/conversation/shimmerCadence"),
 );
 
 let dom: JSDOM;

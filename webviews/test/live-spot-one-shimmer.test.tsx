@@ -8,13 +8,13 @@ import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { SHIMMER_CLASS, Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { liveWait, THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { type LiveWait, subagentsLabel, waitingLabel } from "../src/agent-session/acpmux/conversation/liveWait";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import { WorkingFor } from "../src/agent-session/acpmux/conversation/WorkingFor";
-import { type WaitingOn, WaitingOnContext } from "../src/agent-session/acpmux/conversation/waitingOn";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { SHIMMER_CLASS, Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { liveWait, THINKING, turnView } from "../src/chat/transcript/conversation/turns";
+import { type LiveWait, subagentsLabel, waitingLabel } from "../src/chat/transcript/conversation/liveWait";
+import { translatorFor } from "../src/chat/transcript/i18n";
+import { WorkingFor } from "../src/chat/transcript/conversation/WorkingFor";
+import { type WaitingOn, WaitingOnContext } from "../src/chat/transcript/conversation/waitingOn";
 
 afterEach(() => {
   delete globalThis.cmuxExperiments;
@@ -286,7 +286,7 @@ test("the Working-for line's wait on the person shimmers too, never plain white 
 
 test("no status in the live spot has a colour of its own: the shimmer's tone is the only one", () => {
   const css = readFileSync(
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
     "utf8",
   );
   const rule = (selector: string) => {

@@ -7,7 +7,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import type { Play, PlayContext } from "../../gallery/play";
 import { activity, assistant, chat, CWD, noChat, session, summary, tool, user } from "../../gallery/fixtures/acpmux";
-import { setComposerSettings } from "./composerSettings";
+import { setComposerSettings } from "../../chat/transcript/composerSettings";
 import { MODEL_PICKER } from "./composerSelectors";
 
 const controls = {

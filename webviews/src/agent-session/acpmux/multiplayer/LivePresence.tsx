@@ -4,8 +4,8 @@
 // it is for, and it draws only over that chat: during a switch the next chat attaches before the
 // pane shows it. A snapshot's own `presence` (a gallery fixture) draws while no client has set one.
 import { useSyncExternalStore, memo } from "react";
-import { PresenceStack, TypingLine } from "./Faces";
-import type { ChatPresence } from "./participants";
+import { PresenceStack, TypingLine } from "../../../chat/transcript/multiplayer/Faces";
+import type { ChatPresence } from "../../../chat/transcript/multiplayer/participants";
 import { shownPresence } from "./livePresenceModel";
 type Props = { sessionId?: string; fallback?: ChatPresence };
 

@@ -8,8 +8,8 @@ import {
   cloudStartWaitsForFirstPage,
   watchCloudChatShow,
 } from "../src/agent-session/acpmux/cloudStartOpened";
-import { CLOUD_CHAT_NOT_SHOWN, cloudStartBegun, cloudStartWayOn } from "../src/agent-session/acpmux/cloudStartProgress";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { CLOUD_CHAT_NOT_SHOWN, cloudStartBegun, cloudStartWayOn } from "../src/chat/transcript/cloudStartProgress";
+import { translate } from "../src/chat/transcript/i18n";
 
 const manual = () => {
   const armed: Array<{ run: () => void; ms: number }> = [];

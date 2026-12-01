@@ -4,8 +4,8 @@
 import { useId, useState } from "react";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { focusRoute } from "../../../ui/focusRoute";
-import { ChevronDown } from "../changeIcons";
-import { useNt } from "./strings";
+import { ChevronDown } from "../../../chat/transcript/changeIcons";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 import { type ChatRecency, RECENCIES, customRecency, recencyOf } from "./chatQueryTerms";
 
 export function ChatRecencyMenu({ query, onRecency }: { query: string; onRecency(recency: ChatRecency): void }) {

@@ -5,10 +5,10 @@
 // Leo (rulebook): "Root-fix anything slow, stalling, uncached, growing".
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import type { EventRecord } from "./direct";
 import { importWithDom } from "../../../test/support/importWithDom";
-const { recordReason, sameButRows, sameLink } = await importWithDom(() => import("./liveToolOutput"));
+const { recordReason, sameButRows, sameLink } = await importWithDom(() => import("../../chat/transcript/liveToolOutput"));
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -82,7 +82,7 @@ const progress = (sessionId: string, seq: number) =>
 test("records of one frame draw once, in order, and the chunk after a non-stream record keeps the row fast path", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   forgetTail(mockHost.sessionId!);
   let target = "";
   const running = { status: "running", indicator: "working", turn: { turnId: SESSION_TURN, startedAt: at(2) } };

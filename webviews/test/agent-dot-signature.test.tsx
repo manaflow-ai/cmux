@@ -13,8 +13,8 @@ import {
   configureAgentSignature,
   readGlyph,
   resetAgentSignatures,
-} from "../src/agent-session/acpmux/conversation/agentSignatureModel";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
+} from "../src/chat/transcript/conversation/agentSignatureModel";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
 import { settleReact } from "./support/domTeardown";
 
 const SESSION = "sess-dot-signature";

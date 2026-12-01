@@ -19,7 +19,7 @@ const FILES: Edit[] = [
   {
     path: "src/net/client.ts",
     oldText: "export const fetchJSON = fetch;\n",
-    newText: `import { withRetry } from "./retry";\nexport const fetchJSON = withRetry(fetch);\n`,
+    newText: `import { withRetry } from "../../../chat/transcript/turnChanges/retry";\nexport const fetchJSON = withRetry(fetch);\n`,
   },
   { path: "src/net/retry.ts", newText: retry },
   {

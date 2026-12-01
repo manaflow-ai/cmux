@@ -18,7 +18,7 @@ afterAll(() => {
 });
 
 test("the App's header look is kept for the next load, and only the App's own state is", async () => {
-  const { setHeaderState, resetHeaderStateForTests } = await import("../src/agent-session/acpmux/header/headerState");
+  const { setHeaderState, resetHeaderStateForTests } = await import("../src/chat/transcript/header/headerState");
   resetHeaderStateForTests();
   // A version 0 state is the page's own guess: nothing kept.
   setHeaderState({ inspector: false, version: 0, pinned: true });

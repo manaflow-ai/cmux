@@ -5,7 +5,7 @@
 // its name. Return and Escape hand the keyboard back to the prompt. And the refusal above the card
 // when acpmux makes no folder.
 import "./newProject.css";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { projectNameTyping } from "./newProject";
 
 export function NewProjectName({

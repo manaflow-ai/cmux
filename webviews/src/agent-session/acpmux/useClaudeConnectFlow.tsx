@@ -6,8 +6,8 @@ import {
   connectFlowStep,
   useClaudeConnect,
   type ClaudeConnectRowProps,
-} from "./claudeConnect";
-import { ConnectCard } from "./ConnectCard";
+} from "../../chat/transcript/claudeConnect";
+import { ConnectCard } from "../../chat/transcript/ConnectCard";
 
 /// The composer's half of the flow: the picker's row props (undefined when there is no host
 /// provider or nothing to connect) and the inline connect card to render beside the picker. Connect

@@ -4,11 +4,11 @@
 // and its main argument when the tool has no description, and anything else reads as
 // its command line without the plumbing after it. The full line stays in the opened Shell block.
 import { expect, test } from "bun:test";
-import { translatorFor } from "../i18n";
-import type { AcpmuxActivity } from "../model";
-import { toolLabel } from "../toolPaths";
-import { toolGroupLabel } from "./toolGroups";
-import { commandAction, commandSaid, commandSummary } from "./commandActions";
+import { translatorFor } from "../../../chat/transcript/i18n";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { toolLabel } from "../../../chat/transcript/toolPaths";
+import { toolGroupLabel } from "../../../chat/transcript/conversation/toolGroups";
+import { commandAction, commandSaid, commandSummary } from "../../../chat/transcript/conversation/commandActions";
 
 const t = translatorFor("en");
 let next = 0;

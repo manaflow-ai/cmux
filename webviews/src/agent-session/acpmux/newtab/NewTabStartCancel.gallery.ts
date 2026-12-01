@@ -12,8 +12,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { noChat } from "../../../gallery/fixtures/acpmux";
-import { translate as t } from "../i18n";
-import type { MarkdownFieldElement } from "../MarkdownField";
+import { translate as t } from "../../../chat/transcript/i18n";
+import type { MarkdownFieldElement } from "../../../chat/transcript/MarkdownField";
 
 const DRAFT = "Summarize the failing upload tests";
 const FOLDER_A = "/Users/you/src/atlas-web";

@@ -4,7 +4,7 @@ import type { PlayContext } from "../../../gallery/play";
 import { GALLERY_NOW } from "../../../gallery/clock";
 import { chat, row, user } from "../../../gallery/fixtures/acpmux";
 type PaneCall = { method: string; params?: { subagent?: string; focus?: boolean } };
-import { SUBAGENTS } from "../subagents/subagentFold";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
 import { workflowFixture } from "./workflowFixture";
 import { workflowPaneRequest } from "./workflowTranscript";
 

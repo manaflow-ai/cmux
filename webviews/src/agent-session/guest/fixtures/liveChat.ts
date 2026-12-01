@@ -3,10 +3,10 @@
 // transcript records (acpmux `_acpmux/event` params) in the middle of a turn: the owner's prompt,
 // the agent's reasoning, a test run with its output, and a second run, either still going or
 // waiting on the owner's answer. `fakeRoom` plays frames to the page as the room would.
-import type { EventRecord } from "../../acpmux/eventRecord";
+import type { EventRecord } from "../../../chat/transcript/eventRecord";
 import { AVATAR_PNG, GUEST_INITIALS, GUEST_WITH_AVATAR } from "../../acpmux/multiplayer/people.fixtures";
-import type { GuestPrompt } from "../guestPrompts";
-import type { ShareSocketLike } from "../shareSocket";
+import type { GuestPrompt } from "../../../chat/guest/guestPrompts";
+import type { ShareSocketLike } from "../../../chat/guest/shareSocket";
 
 const MINUTE = 60_000;
 /** The gallery clock's now (gallery/clock.ts GALLERY_NOW), so "Working for" reads the same each run. */

@@ -1,5 +1,5 @@
-import { type Translate } from "../i18n";
-import { type SessionUsageStats, usageCost, usageTokens } from "../usageStats";
+import { type Translate } from "../../../chat/transcript/i18n";
+import { type SessionUsageStats, usageCost, usageTokens } from "../../../chat/transcript/usageStats";
 
 /// Rows the list shows before View all.
 export const USAGE_SHOWN = 5;

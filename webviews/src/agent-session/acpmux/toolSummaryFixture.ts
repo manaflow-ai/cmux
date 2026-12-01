@@ -5,7 +5,7 @@
 // background commands that completed, one that failed there and one still running, a call that
 // failed, and two that went through, each with Claude's Bash description. The same calls as the
 // gallery's `agent-pane.claude-desktop-tool-summary`; every name and path in it is made up.
-import type { AcpmuxActivity, AcpmuxRow } from "./model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../chat/transcript/model";
 
 const SECOND = 1_000;
 

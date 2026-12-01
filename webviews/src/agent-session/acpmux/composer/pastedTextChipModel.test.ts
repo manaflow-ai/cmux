@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { Translate } from "../i18n";
-import { LABEL_SEPARATOR, PASTE_CHIP_DESIGN, pastedSizeParts } from "./pastedTextChipModel";
+import type { Translate } from "../../../chat/transcript/i18n";
+import { LABEL_SEPARATOR, PASTE_CHIP_DESIGN, pastedSizeParts } from "../../../chat/transcript/composer/pastedTextChipModel";
 import { pastedSize } from "./textAttachmentCardModel";
 
 const t = ((key: string, values?: Record<string, string | number>) =>

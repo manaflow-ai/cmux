@@ -4,7 +4,7 @@
 // prompt in a shared chat (Leo, 2026-11-10: "jumping up since like the last time you interacted
 // manually").
 import { expect, jest, test } from "bun:test";
-import { sentByPerson, type AcpmuxRow } from "./model";
+import { sentByPerson, type AcpmuxRow } from "../../chat/transcript/model";
 import {
   IDLE_KEEP_MS,
   IdleTracker,
@@ -19,7 +19,7 @@ import {
   type IdleMark,
   type ManualMark,
   type PromptScan,
-} from "./jumpUp";
+} from "../../chat/transcript/jumpUp";
 
 const row = (id: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

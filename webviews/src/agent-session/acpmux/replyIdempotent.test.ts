@@ -16,7 +16,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { connectClient, FakeDaemon, VirtualClock } from "../../../bench/stateGrowth";
 import type { EventRecord } from "./direct";
-import { currentLanguage } from "./i18n";
+import { currentLanguage } from "../../chat/transcript/i18n";
 import { buildReplyChat, REPLY_PARAGRAPHS, REPLY_SESSION, type ReplyCut } from "./replyReplay.fixture";
 
 let clock: VirtualClock | undefined;

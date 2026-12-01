@@ -1,13 +1,13 @@
 import { useState } from "react";
-import { useAutoRetry } from "./autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 import { LINK_DOWN_SAID_MS, RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
 import { experimentArm } from "../../experiments/experiment";
-import { WaitSpinner } from "./conversation/WaitSpinner";
-import { relativeTime } from "./conversation/relativeTime";
-import { currentLanguage, useT } from "./i18n";
-import type { PeerCopyState } from "./peerCopy";
+import { WaitSpinner } from "../../chat/transcript/conversation/WaitSpinner";
+import { relativeTime } from "../../chat/transcript/conversation/relativeTime";
+import { currentLanguage, useT } from "../../chat/transcript/i18n";
+import type { PeerCopyState } from "../../chat/transcript/peerCopy";
 import type { PeerMachineState } from "./peerCloudMachine";
-import { pausedMachineResume } from "./pausedMachine.experiment";
+import { pausedMachineResume } from "../../chat/transcript/pausedMachine.experiment";
 
 /// A peer chat drawn from the Mac's copy while its machine does not answer (peerCopy.ts): the
 /// transcript is what the Mac last saw and may be out of date, until the machine is back and the

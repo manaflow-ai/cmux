@@ -7,11 +7,11 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { activity, assistant, summary, tool, user } from "../src/gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { NEXT_STEP, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { NextStepCard } from "../src/agent-session/acpmux/conversation/NextStepCard";
-import { execWrapUp, isWrapUp, shownQuestion, wrapUpAsk } from "../src/agent-session/acpmux/conversation/wrapUp";
-import { answerPrompt, pickedAnswer } from "../src/agent-session/acpmux/conversation/nextStepAsk";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { NEXT_STEP, turnView } from "../src/chat/transcript/conversation/turns";
+import { NextStepCard } from "../src/chat/transcript/conversation/NextStepCard";
+import { execWrapUp, isWrapUp, shownQuestion, wrapUpAsk } from "../src/chat/transcript/conversation/wrapUp";
+import { answerPrompt, pickedAnswer } from "../src/chat/transcript/conversation/nextStepAsk";
 
 const RECAP = "The grid reserves a 4:5 box while images load, so it no longer shifts. All 14 tests pass.";
 const call = (input: Record<string, unknown>, title = "mcp__acpmux__wrap_up", status = "completed") =>

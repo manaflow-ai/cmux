@@ -11,13 +11,13 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { setChatDisplay } = await importWithDom(() => import("../src/agent-session/acpmux/chatDisplay"));
+const { setChatDisplay } = await importWithDom(() => import("../src/chat/transcript/chatDisplay"));
 const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/ChatHeaderTools"));
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
-const { configureQuickActions } = await importWithDom(() => import("../src/agent-session/acpmux/header/quickActions"));
+const { setHeaderState } = await importWithDom(() => import("../src/chat/transcript/header/headerState"));
+const { configureQuickActions } = await importWithDom(() => import("../src/chat/transcript/header/quickActions"));
 const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
 const { resetSessionInfoState } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { NeedsYouButton } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/NeedsYou"));
 const { SummaryButton } = await importWithDom(() => import("../src/agent-session/acpmux/summary/SummaryButton"));

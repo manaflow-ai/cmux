@@ -5,7 +5,7 @@
 // the designs it was picked over, drawn here by overriding the shipped badge.
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 
 type Design = "before" | "surface" | "inverted" | "gutter";
 type Props = { design: Design };

@@ -11,7 +11,7 @@ import { componentEntry } from "../../gallery/format";
 import { AutoArrival, AutoIcon } from "./AutoWhere";
 import { EnvironmentIcon, EnvironmentPicker } from "./EnvironmentPicker";
 import { LocationFace } from "./ComposerContext";
-import type { AutoLanding, AutoLook } from "./autoWhereModel";
+import type { AutoLanding, AutoLook } from "../../chat/transcript/autoWhereModel";
 import type { RunMode } from "./sandboxRun";
 
 type Props = { look: AutoLook };

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { toolGroups } from "./toolGroups";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { toolGroups } from "../../../chat/transcript/conversation/toolGroups";
 import { renderToStaticMarkup } from "react-dom/server";
-import { runStretches } from "./toolGroups";
-import { ToolRows } from "./TurnRows";
-import { shouldFoldToolRun } from "./turnRowsModel";
-import { Globe, MultiTool } from "./icons";
+import { runStretches } from "../../../chat/transcript/conversation/toolGroups";
+import { ToolRows } from "../../../chat/transcript/conversation/TurnRows";
+import { shouldFoldToolRun } from "../../../chat/transcript/conversation/turnRowsModel";
+import { Globe, MultiTool } from "../../../chat/transcript/conversation/icons";
 
 const command = (id: string, text: string): AcpmuxActivity => ({
   kind: "tool",

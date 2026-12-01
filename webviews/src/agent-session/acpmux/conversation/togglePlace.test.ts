@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { togglePlace, togglePromptRow } from "./togglePlace";
 
 const row = (id: string, kind: string, text = ""): AcpmuxRow => ({ id, version: 1, at: 0, kind, text });

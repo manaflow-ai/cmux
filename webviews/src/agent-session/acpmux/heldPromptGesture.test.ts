@@ -29,7 +29,7 @@ afterAll(async () => {
 test("a prompt refused for want of a gesture says to send it again", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { translate } = await import("./i18n");
+  const { translate } = await import("../../chat/transcript/i18n");
   // The host relay's answer to a session/prompt with no gesture behind it.
   class RefusingHost extends MockAcpmuxSocket {
     constructor() {
@@ -70,7 +70,7 @@ test("a prompt refused for want of a gesture says to send it again", async () =>
 test("a refused send's Not sent line goes once a later send is taken", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { translate } = await import("./i18n");
+  const { translate } = await import("../../chat/transcript/i18n");
   let refuse = true;
   class RefusingOnceHost extends MockAcpmuxSocket {
     constructor() {

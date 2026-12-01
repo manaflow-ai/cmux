@@ -10,7 +10,7 @@
 // the chip under the pointer and the jump, with no slide or settle.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { MOTION_MS } from "../../../motion/scale.generated";
-import { reducedMotion } from "../threadMinimap/scrollMotion";
+import { reducedMotion } from "../../../chat/transcript/threadMinimap/scrollMotion";
 
 /// How far the pointer moves before a press becomes a drag; less is a click (open, remove).
 export const DRAG_SLOP_PX = 4;

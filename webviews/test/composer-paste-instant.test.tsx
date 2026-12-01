@@ -8,15 +8,15 @@ import { JSDOM } from "jsdom";
 import { act, createRef, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
 import type { Composer as ComposerView, ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import type { KeptAttachments } from "../src/agent-session/acpmux/composer/keptAttachments";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import type { AttachmentView } from "../src/agent-session/acpmux/composerSettings";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
+import type { AttachmentView } from "../src/chat/transcript/composerSettings";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
+const { setComposerSettings } = await importWithDom(() => import("../src/chat/transcript/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

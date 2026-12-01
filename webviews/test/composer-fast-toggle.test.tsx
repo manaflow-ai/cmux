@@ -81,7 +81,7 @@ afterAll(async () => {
 });
 
 type Option = { value: string; name?: string };
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 
 function snapshot(
   speed: { options: Option[]; current: string } | undefined,

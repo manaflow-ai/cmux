@@ -15,10 +15,10 @@ import {
   type ReactNode,
   useContext,
 } from "react";
-import { useT, type StringKey } from "../i18n";
-import { Icon } from "../icons/Icon";
+import { useT, type StringKey } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { HeaderIcon } from "./HeaderIcon";
-import { useCountedRender } from "../perfRender";
+import { useCountedRender } from "../../../chat/transcript/perfRender";
 import { useStableProps } from "../stableProps";
 import {
   activityCue,
@@ -27,23 +27,23 @@ import {
   motionMorphs,
   useIconArrivals,
   type HeaderMotionStyle,
-} from "./headerMotion";
+} from "../../../chat/transcript/header/headerMotion";
 import { HeaderToolPreview, type HeaderToolPreviewTarget } from "./HeaderToolPreview";
 import { PREVIEW_INTENT_DELAY } from "./headerToolPreviewPlacement";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { menuLetter, type MenuTyping } from "./menuLetters";
-import { HEADER_ACTIONS } from "./headerActions";
-import { headerQuickTools, type HeaderQuickTool } from "./headerQuickTools";
-import { headerRelevance } from "./headerRelevance";
+import { HEADER_ACTIONS } from "../../../chat/transcript/header/headerActions";
+import { headerQuickTools, type HeaderQuickTool } from "../../../chat/transcript/header/headerQuickTools";
+import { headerRelevance } from "../../../chat/transcript/header/headerRelevance";
 import { HEADER_FOLD_PANEL, useHeaderFold } from "./headerOverflow";
 import { nativeChatMenu, nativeCustomizeMenu } from "./nativeMenuBindings";
 import { HEADER_SYMBOLS } from "./headerSymbols";
 import { useNativeRowTools, type NativeRowToolsHost } from "./useNativeRowTools";
 import type { NativeRowNeedsYou, RowToolBinding } from "./nativeRowTools";
-import type { NeedsYouItem } from "../needsYou/model";
-import { newKinds, type HeaderControls, type NewKind } from "./headerTrio";
+import type { NeedsYouItem } from "../../../chat/transcript/needsYou/model";
+import { newKinds, type HeaderControls, type NewKind } from "../../../chat/transcript/header/headerTrio";
 import { HeaderNewButton } from "./HeaderNewButton";
-import { useShortcut } from "../shortcuts";
+import { useShortcut } from "../../../chat/transcript/shortcuts";
 import { registerPicker, ChatViewParked } from "../pickerOpeners";
 import {
   Menu,
@@ -57,7 +57,7 @@ import {
   Submenu,
 } from "../../../ui/Menu";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
-import { headerState, useHeaderState } from "./headerState";
+import { headerState, useHeaderState } from "../../../chat/transcript/header/headerState";
 import { PullRequestChip } from "./PullRequestChip";
 import { TopRightLayouts } from "./TopRightLayouts";
 import { WorktreePill } from "./WorktreePill";
@@ -76,7 +76,7 @@ import {
   type QuickAction,
   type QuickActionId,
   type QuickActionMode,
-} from "./quickActions";
+} from "../../../chat/transcript/header/quickActions";
 import {
   HEADER_GLYPH,
   type ChatMenuItem,
@@ -85,8 +85,8 @@ import {
   menuKeycap,
   menuItemForShortcut,
 } from "./chatHeaderToolsModel";
-import { tooltipProps } from "../shortcuts";
-import { usePaneView } from "../paneViewStore";
+import { tooltipProps } from "../../../chat/transcript/shortcuts";
+import { usePaneView } from "../../../chat/transcript/paneViewStore";
 import { experimentArm } from "../../../experiments/experiment";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import {
@@ -95,7 +95,7 @@ import {
   glassToolbarLook,
   SEARCH_CHATS_ACTION,
   type GlassToolbarLook,
-} from "./glassToolbar.experiment";
+} from "../../../chat/transcript/header/glassToolbar.experiment";
 
 /// Redraws only when what the pane hands it changes. The pane renders on every snapshot and builds
 /// the callbacks, native row options, Needs you button and menu inline, so the header re-rendered

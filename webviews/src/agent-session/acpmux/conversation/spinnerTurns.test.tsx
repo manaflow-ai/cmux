@@ -5,8 +5,8 @@
 // themselves are checked in a browser (test/static-status-loops.test.ts).
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CompactionNote } from "./CompactionNote";
-import { Spinner } from "./icons";
+import { CompactionNote } from "../../../chat/transcript/conversation/CompactionNote";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
 
 test("a running compaction draws the transcript spinner", () => {
   const html = renderToStaticMarkup(<CompactionNote compaction={{ state: "running" }} />);

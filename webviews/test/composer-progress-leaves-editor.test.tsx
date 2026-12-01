@@ -10,8 +10,8 @@ import { JSDOM } from "jsdom";
 import { act, createRef, useState } from "react";
 import type { Root } from "react-dom/client";
 import type { ComposerBoxHandle } from "../src/agent-session/acpmux/ComposerBox";
-import type { PendingAttachment } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
-import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
+import type { PendingAttachment } from "../src/chat/transcript/composer/attachmentIntakeModel";
+import type { MarkdownFieldHandle } from "../src/chat/transcript/MarkdownField";
 import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 import { teardownDom } from "./support/domTeardown";
 

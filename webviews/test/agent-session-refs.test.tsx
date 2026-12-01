@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -49,9 +49,9 @@ const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
 const { createRoot } = await import("react-dom/client");
-const { renderInline } = await import("../src/agent-session/acpmux/conversation/inlineMarkdown");
-const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
-const refs = await import("../src/agent-session/acpmux/conversation/sessionRefs");
+const { renderInline } = await import("../src/chat/transcript/conversation/inlineMarkdown");
+const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
+const refs = await import("../src/chat/transcript/conversation/sessionRefs");
 const { mockResolvable, SESSION_LINK_REFS } = await import("../src/agent-session/acpmux/mockFixture");
 
 const asked: string[] = [];

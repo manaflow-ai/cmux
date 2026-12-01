@@ -1,5 +1,5 @@
-import { readComposerStatus, statusWordsKey } from "./composerStatusModel";
-import type { PeerLinkDetail } from "./linkState";
+import { readComposerStatus, statusWordsKey } from "../../chat/transcript/composerStatusModel";
+import type { PeerLinkDetail } from "../../chat/transcript/linkState";
 
 /// What the composer passes: the chat's snapshot pieces the dot reads (ComposerStatusDot.tsx).
 export type StatusSnapshot = {

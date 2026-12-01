@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { HatQuestion } from "./hatModel";
+import type { HatQuestion } from "../../../chat/transcript/question/hatModel";
 import { hatSeenKey, unseenHatQuestions } from "./hatSeen";
 
 const question = (id: string, more: Partial<HatQuestion> = {}): HatQuestion => ({

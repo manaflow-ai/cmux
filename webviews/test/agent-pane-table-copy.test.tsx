@@ -2,9 +2,9 @@
 // (tableFormats.ts), so it pastes into Sheets or Notes as cells; its columns fit their text.
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ArtifactContext } from "../src/agent-session/acpmux/conversation/artifactPreview";
-import { Markdown } from "../src/agent-session/acpmux/conversation/Markdown";
-import { parseMarkdown } from "../src/agent-session/acpmux/conversation/markdownModel";
+import { ArtifactContext } from "../src/chat/transcript/conversation/artifactPreview";
+import { Markdown } from "../src/chat/transcript/conversation/Markdown";
+import { parseMarkdown } from "../src/chat/transcript/conversation/markdownModel";
 import {
   copyTable,
   tableClipboard,
@@ -12,7 +12,7 @@ import {
   tableMarkdown,
   tableTsv,
   type Table,
-} from "../src/agent-session/acpmux/conversation/tableFormats";
+} from "../src/chat/transcript/conversation/tableFormats";
 
 // The reply Leo saw (2026-10-20), with inline Markdown and an alignment added.
 const source = `| | Count |

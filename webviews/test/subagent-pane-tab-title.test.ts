@@ -3,7 +3,7 @@
 // subagent's own name with `chat.subagentPane`, and the app gives it to the pane's tab.
 import { expect, test } from "bun:test";
 import { openSubagentPane, subagentTabTitle } from "../src/agent-session/acpmux/subagents/subagentPanes";
-import { agentTone } from "../src/agent-session/acpmux/subagents/agentTones";
+import { agentTone } from "../src/chat/transcript/subagents/agentTones";
 
 test("the pane request carries the subagent's name, and leaves it out when there is none", async () => {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];

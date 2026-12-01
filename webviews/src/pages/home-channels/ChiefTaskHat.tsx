@@ -6,9 +6,9 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import type { Strings } from "../shared/i18n";
 import { RunMark, useNow } from "./RunCard";
 import { chiefTasks, nextExpiry, type ChiefTask } from "./chiefTasks";
-import { formatDuration } from "../../agent-session/acpmux/conversation/turns";
+import { formatDuration } from "../../chat/transcript/conversation/turns";
 import type { RunBook } from "./runs";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 
 export type ChiefTaskHatLook = "rows" | "chips" | "summary";
 

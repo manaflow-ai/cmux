@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample chat names), not shipped UI.
 import { componentEntry } from "../../gallery/format";
 import type { ManagedBannerDesignsProps } from "./ManagedBannerDesigns";
-import type { PromptRow } from "./managedBy";
+import type { PromptRow } from "../../chat/transcript/managedBy";
 
 const manager = { kind: "agent", name: "claude-sr2-coord", sessionId: "s-coord" } as const;
 const chief = { kind: "chief" } as const;

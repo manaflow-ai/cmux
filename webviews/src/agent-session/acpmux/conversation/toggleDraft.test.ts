@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { inlineToken, type ComposerAttachment } from "../attachments";
+import { inlineToken, type ComposerAttachment } from "../../../chat/transcript/attachments";
 import {
   composerFilledReporter,
   putToggleDraft,

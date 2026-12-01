@@ -1,5 +1,5 @@
-import type { StartedSession } from "../started/startedSessions";
-import type { SubsessionRow } from "../subagents/subsessions";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
+import type { SubsessionRow } from "../../../chat/transcript/subagents/subsessions";
 
 /// A chat also present among sub-sessions gets its one row there. Keep the input order and
 /// the actual StartedSession objects for the rest. This is O(started + subsessions), including

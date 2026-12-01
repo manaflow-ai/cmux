@@ -8,14 +8,14 @@
 import { expect, test } from "bun:test";
 import { homeLists } from "./homeListsModel";
 import { workedProfiles } from "./modelCatalogData";
-import { pillAsks } from "./needsYou/jumpPillModel";
-import { needsYouItems } from "./needsYou/model";
+import { pillAsks } from "../../chat/transcript/needsYou/jumpPillModel";
+import { needsYouItems } from "../../chat/transcript/needsYou/model";
 import { promptSuggestion } from "./promptSuggestion";
-import { hatQuestions } from "./question/hatModel";
-import { noteReplaced, replacedSince, SessionIndex, sessionIndex, STEPS, type SessionMark } from "./sessionIndex";
-import { folderFields, recentLocalFolders, sessionEntry, SessionsBy, type AcpmuxSessionEntry } from "./sessionList";
-import { SessionHoverStore } from "./started/sessionHover";
-import { SubsessionStore } from "./subagents/subsessions";
+import { hatQuestions } from "../../chat/transcript/question/hatModel";
+import { noteReplaced, replacedSince, SessionIndex, sessionIndex, STEPS, type SessionMark } from "../../chat/transcript/sessionIndex";
+import { folderFields, recentLocalFolders, sessionEntry, SessionsBy, type AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
+import { SessionHoverStore } from "../../chat/transcript/started/sessionHover";
+import { SubsessionStore } from "../../chat/transcript/subagents/subsessions";
 
 let reads = 0;
 /// The first entries of any list hold what the home lists show: a few chats waiting on the person, a

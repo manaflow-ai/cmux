@@ -12,7 +12,7 @@
 /// <reference types="bun" />
 import { heapStats } from "bun:jsc";
 import { AcpmuxDirectClient, type EventRecord } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { godLog, type GodOptions, type Scale } from "./godFixture";
 import { slope, type ReplayLog } from "./replayLogs";
 

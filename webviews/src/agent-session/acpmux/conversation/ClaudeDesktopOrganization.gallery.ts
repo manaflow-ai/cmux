@@ -17,9 +17,9 @@ import answeredCollapsed from "../../../../../Packages/Shared/CmuxAgentQuestion/
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxActivity } from "../model";
-import type { AgentQuestion } from "../question/model";
-import { QUESTION_RECORD } from "../question/record";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
+import { QUESTION_RECORD } from "../../../chat/transcript/question/record";
 import { mixedToolTurnFixture } from "./mixedToolRunFixture";
 
 const MINUTE = 60_000;

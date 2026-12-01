@@ -3,9 +3,9 @@
 // (cmux-design-references claude/web/october-recap-card): a hairline card with a × (shipped), a
 // tool-row line and a left rule. A compact row, never a user or assistant bubble.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { oneRecap } from "./oneRecap";
-import { RecapNote, type RecapLook } from "./RecapNote";
+import { RecapNote, type RecapLook } from "../../../chat/transcript/conversation/RecapNote";
 
 const SHORT =
   "Goal: make the parser in foo.rs tolerate missing fields. Next: open foo.rs and see how absent fields fail.";
@@ -64,7 +64,7 @@ export default componentEntry<{ look: RecapLook; readOnly?: boolean; stack?: boo
   height: 220,
   widths: { narrow: 420, normal: 640, wide: 820 },
   covers: ["agent-session/acpmux/conversation/RecapNote.tsx"],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => (props: { look: RecapLook; readOnly?: boolean; stack?: boolean }) =>
     props.stack ? <OnePerChat /> : <RecapLooks {...props} />,
   variants: {

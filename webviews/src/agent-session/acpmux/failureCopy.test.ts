@@ -10,9 +10,9 @@ import {
   limitResetsAt,
   isAccountLimit,
   limitResetWords,
-} from "./failureCopy";
-import { type Translate, translatorFor, currentLanguage, STRING_TABLES } from "./i18n";
-import { resetTime } from "./usageLimits";
+} from "../../chat/transcript/failureCopy";
+import { type Translate, translatorFor, currentLanguage, STRING_TABLES } from "../../chat/transcript/i18n";
+import { resetTime } from "../../chat/transcript/usageLimits";
 
 // The connection drops acpmux retries by itself (hub/turn_errors.rs `says_connection_dropped`) read
 // as "could not reach its server", not the generic "ran into a problem" (cmuxterm-hq#4879, finding 10).

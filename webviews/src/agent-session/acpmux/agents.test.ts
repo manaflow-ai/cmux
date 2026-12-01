@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentDisplayName, modelChipFallback } from "./agents";
+import { agentDisplayName, modelChipFallback } from "../../chat/transcript/agents";
 
 test("the Chief harness is named Chief", () => {
   expect(agentDisplayName("chief")).toBe("Chief");

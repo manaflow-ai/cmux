@@ -6,7 +6,7 @@
 // from the number acpmux holds.
 import { beforeEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
+import { resetKeptTailsForTests } from "../src/chat/transcript/tailCache";
 
 // Each test is a fresh page: its chat starts at seq 1, so a tail an earlier test's (or file's)
 // client kept of the same chat id would stand in front of it (session ids are never reused in the app).

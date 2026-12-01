@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { JSDOM } from "jsdom";
-import { SENT_IMAGE_HEIGHT } from "../src/agent-session/acpmux/conversation/userBubbleModel";
+import { SENT_IMAGE_HEIGHT } from "../src/chat/transcript/conversation/userBubbleModel";
 
 const read = (path: string) => readFileSync(join(import.meta.dir, "../src/agent-session/acpmux", path), "utf8");
 const app = read("App.tsx");

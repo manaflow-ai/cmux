@@ -10,8 +10,8 @@ import { agentPaneEntry } from "../../gallery/format";
 import { assistant, chat, row, summary, user } from "../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../gallery/clock";
 import type { Play } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
-import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 
 const prompt = "Audit the fetch helper: retries, errors and timeouts";
 

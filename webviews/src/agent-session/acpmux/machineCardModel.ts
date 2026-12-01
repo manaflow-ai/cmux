@@ -5,8 +5,8 @@
 // machineResources.ts: load, cores, free memory). Nothing here reads, polls or guesses: a number
 // the page does not have is left out, never drawn as zero.
 import type { ReactNode } from "react";
-import type { CloudMachine, CloudMachineSize } from "./cloudMachines";
-import type { MachineResources } from "./machineResources";
+import type { CloudMachine, CloudMachineSize } from "../../chat/transcript/cloudMachines";
+import type { MachineResources } from "../../chat/transcript/machineResources";
 
 /// The machine's state as the card's dot and word say it.
 export type MachineCardStatus = "awake" | "paused" | "starting" | "failed";

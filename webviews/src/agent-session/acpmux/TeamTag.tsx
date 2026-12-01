@@ -4,8 +4,8 @@
 // the secondary ink.
 // The same icons the account menu and Switch Active Team draw on each team's row. Leo, 2026-11-09,
 // of the account menu's team row: "i guess is team? it's kinda hard to realize tho".
-import { Icon } from "./icons/Icon";
-import { teamIconName, type ActiveTeamTag } from "./teamTagModel";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import { teamIconName, type ActiveTeamTag } from "../../chat/transcript/teamTagModel";
 
 export function TeamTag({ team, size = 12 }: { team: ActiveTeamTag; size?: number }) {
   return (

@@ -7,12 +7,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BackgroundTurnLine } from "../src/agent-session/acpmux/conversation/BackgroundTurnLine";
+import { BackgroundTurnLine } from "../src/chat/transcript/conversation/BackgroundTurnLine";
 import {
   BACKGROUND_TURN,
   backgroundTurnRecord,
   backgroundTurnRowId,
-} from "../src/agent-session/acpmux/conversation/backgroundTurns";
+} from "../src/chat/transcript/conversation/backgroundTurns";
 import {
   BACKGROUND_END,
   messageRevealTarget,
@@ -20,14 +20,14 @@ import {
   turnView,
   turnViewFrom,
   WORKED,
-} from "../src/agent-session/acpmux/conversation/turns";
-import { backgroundRunRowId } from "../src/agent-session/acpmux/conversation/backgroundRuns";
+} from "../src/chat/transcript/conversation/turns";
+import { backgroundRunRowId } from "../src/chat/transcript/conversation/backgroundRuns";
 import { withSubagentLines } from "../src/agent-session/acpmux/subagents/runningTray";
-import { SUBAGENT_DONE } from "../src/agent-session/acpmux/subagents/subagentRows";
-import { SubagentDoneLine } from "../src/agent-session/acpmux/subagents/SubagentDoneLine";
+import { SUBAGENT_DONE } from "../src/chat/transcript/subagents/subagentRows";
+import { SubagentDoneLine } from "../src/chat/transcript/subagents/SubagentDoneLine";
 import { OrderedRows } from "../src/agent-session/acpmux/direct";
-import { gridMark, layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { TRANSCRIPT_TURN_GAP, transcriptGap } from "../src/agent-session/acpmux/transcriptGrid";
+import { gridMark, layoutConversation, type AcpmuxRow } from "../src/chat/transcript/model";
+import { TRANSCRIPT_TURN_GAP, transcriptGap } from "../src/chat/transcript/transcriptGrid";
 import { connect, fakeDaemon, record, type Step } from "./support/agentPairDaemon";
 
 // These pin the line look (backgroundTurnLook.experiment.ts `line`): the default draws a background

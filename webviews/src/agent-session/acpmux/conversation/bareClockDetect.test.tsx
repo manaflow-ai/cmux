@@ -4,8 +4,8 @@
 // as like, oh yeah, this is a timestamp"). Numbers that only look like clock times stay plain.
 import { beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
-import { timestampHoverLabel } from "./timeHoverModel";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { timestampHoverLabel } from "../../../chat/transcript/conversation/timeHoverModel";
 import { resetIntlCacheForTests } from "../../../ui/intl";
 
 // Local-zone rows read in the person's zone; this one is on standard time (UTC-8) on 2026-11-07.

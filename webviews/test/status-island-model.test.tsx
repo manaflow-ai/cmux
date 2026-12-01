@@ -7,9 +7,9 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { experimentArm } from "../src/experiments/experiment";
 import { experimentById } from "../src/experiments/registry";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
-import { needsYouItems, type WatchedAsk } from "../src/agent-session/acpmux/needsYou/model";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
+import { needsYouItems, type WatchedAsk } from "../src/chat/transcript/needsYou/model";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import {
   islandAnswers,
   islandExpanded,
@@ -17,7 +17,7 @@ import {
   islandToggle,
 } from "../src/agent-session/acpmux/statusIsland/model";
 import { StatusIsland } from "../src/agent-session/acpmux/statusIsland/StatusIsland";
-import { statusIslandExperiment } from "../src/agent-session/acpmux/statusIsland/statusIsland.experiment";
+import { statusIslandExperiment } from "../src/chat/transcript/statusIsland/statusIsland.experiment";
 
 const chat = (sessionId: string, fields: Partial<AcpmuxSessionEntry> = {}): AcpmuxSessionEntry => ({
   sessionId,

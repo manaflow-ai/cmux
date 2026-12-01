@@ -1,9 +1,9 @@
 // l10n-allow-file: gallery fixtures for the live status line's sample verbs.
 import { useMemo, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { Thinking } from "./Thinking";
-import { resolveStatusVerbConfig, StatusVerbContext } from "../statusVerbs";
-import { THINKING_VERBS, ThinkingVerbsContext } from "./thinkingVerbs";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { resolveStatusVerbConfig, StatusVerbContext } from "../../../chat/transcript/statusVerbs";
+import { THINKING_VERBS, ThinkingVerbsContext } from "../../../chat/transcript/conversation/thinkingVerbs";
 
 type Variant = "rotating" | "thinking-only" | "custom";
 
@@ -53,7 +53,7 @@ export default componentEntry<{ variant: Variant }>({
   pane: true,
   height: 220,
   widths: { narrow: 360, normal: 560, wide: 760 },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   covers: ["agent-session/acpmux/conversation/Thinking.tsx#Thinking"],
   variants: {
     rotating: {

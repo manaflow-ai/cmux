@@ -1,5 +1,5 @@
-import { type StringKey, type Translate } from "../i18n";
-import type { DragSummary } from "./dropOverlayState";
+import { type StringKey, type Translate } from "../../../chat/transcript/i18n";
+import type { DragSummary } from "../../../chat/transcript/composer/dropOverlayState";
 
 export const DROP_LABELS = {
   title: "composer.drop.title",

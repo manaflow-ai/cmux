@@ -23,7 +23,7 @@
 //   chat. A Claude Code envelope has no chat to answer: no Reply.
 //
 // Real Chromium from Playwright; skipped where it is not installed (the hosted webviews job).
-import { ROW_METRIC } from "../src/agent-session/acpmux/rowMetric";
+import { ROW_METRIC } from "../src/chat/transcript/rowMetric";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright";

@@ -11,7 +11,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { activity, assistant, chat, row, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 import { SESSION_INFO_TOGGLE, SESSION_INFO_TOGGLE_OFF } from "../session-info/sessionInfoSelectors";
 
 export const SPLIT_ENTRY = "agent-pane.subagent-split";
@@ -66,7 +66,7 @@ const shownPanel = ".acpmux-session-info[data-presence='shown']";
 /// The left pane: the chat with Session Info open, its running subagent in the tray and its done one in
 /// the transcript.
 async function parent(ctx: PlayContext) {
-  const { setSessionInfoOpen } = await import("../session-info/sessionInfoState");
+  const { setSessionInfoOpen } = await import("../../../chat/transcript/session-info/sessionInfoState");
   setSessionInfoOpen(true);
   // A pane too narrow for a readable chat beside the panel (the left half of the pair,
   // subagentSplitPair.gallery.tsx) keeps a saved open state closed until the toggle opens it

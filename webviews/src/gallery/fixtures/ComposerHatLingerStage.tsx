@@ -13,8 +13,8 @@ import {
   type TrayItem,
 } from "../../agent-session/acpmux/subagents/runningTray";
 import { SubagentTray } from "../../agent-session/acpmux/subagents/SubagentTray";
-import type { Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
-import type { BackgroundCommand } from "../../agent-session/acpmux/session-info/processes";
+import type { Subagent } from "../../chat/transcript/subagents/subagentFold";
+import type { BackgroundCommand } from "../../chat/transcript/session-info/processes";
 import { lingeringTrayItems, trayItemEnd, useTrayLinger } from "../../agent-session/acpmux/subagents/trayLinger";
 
 const NO_WAITING: ReadonlySet<string> = new Set();

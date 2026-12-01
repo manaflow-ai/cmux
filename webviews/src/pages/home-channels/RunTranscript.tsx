@@ -1,7 +1,7 @@
 // Full run details above the reply. Virtualized rows can mount outside the viewport: only read
 // their bounded, paginated steps when actually visible. Run events update just this entry.
 import { memo, useEffect, useRef, useState } from "react";
-import type { ChatDetail } from "../../agent-session/acpmux/chatDetail";
+import type { ChatDetail } from "../../chat/transcript/chatDetail";
 import type { Strings } from "../shared/i18n";
 import type { RunEntry } from "./runs";
 import type { HomeRun } from "./types";

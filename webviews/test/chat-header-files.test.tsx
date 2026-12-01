@@ -36,7 +36,7 @@ test("Files is off until added from the right-click menu, then runs and lights l
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { HEADER_ACTIONS } = await import("../src/agent-session/acpmux/header/chatHeaderToolsModel");
   const { applyHostEvent } = await import("../src/agent-session/acpmux/pageHost");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   // Every quick action but Files shown, and nothing open yet (other files in this run share the page's
   // modules).
   configureQuickActions({ quickActions: ["terminal", "splitDown", "browser", "changes", "preview", "newTab"] });

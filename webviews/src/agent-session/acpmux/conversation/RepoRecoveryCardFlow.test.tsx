@@ -7,9 +7,9 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { translate } from "../i18n";
-import { RepoRecoveryCard } from "./RepoRecoveryCard";
-import type { RepoRecovery } from "./repoRecoveryCardModel";
+import { translate } from "../../../chat/transcript/i18n";
+import { RepoRecoveryCard } from "../../../chat/transcript/conversation/RepoRecoveryCard";
+import type { RepoRecovery } from "../../../chat/transcript/conversation/repoRecoveryCardModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

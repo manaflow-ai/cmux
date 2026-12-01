@@ -18,10 +18,10 @@
 // (`pane.wakeState` `holdsPrompts`, AgentPageHibernation.swift); quitting puts them back into
 // drafts (`release`).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 import type { SendGesture } from "./heldPrompt";
 import { attachedImages } from "./direct";
-import type { QueueEdit, QueuedPrompt } from "./model";
+import type { QueueEdit, QueuedPrompt } from "../../chat/transcript/model";
 import type { StartingSend } from "./startingSends";
 
 export type TrustHeldPrompt = {

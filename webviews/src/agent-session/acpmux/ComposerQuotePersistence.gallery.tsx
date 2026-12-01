@@ -13,7 +13,7 @@ export default componentEntry({
   covers: ["agent-session/acpmux/MarkdownField.tsx", "agent-session/acpmux/Composer.tsx"],
   styles: async () => {
     await import("./styles.css");
-    await import("./markdownField.css");
+    await import("../../chat/transcript/markdownField.css");
     await import("./composerLook.css");
   },
   load: async () => {

@@ -11,7 +11,7 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { assistant, chat, session, summary, user } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { PROMPT_SUGGESTIONS_OPTION } from "./mockFixture";
 
 const SESSION = "any-host-chat";

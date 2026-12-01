@@ -2,7 +2,7 @@
 // Unchanged existing placements must still refresh clipping against that new row.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { createTailGlide, type PlacedRows } from "../src/agent-session/acpmux/conversation/tailGlide";
+import { createTailGlide, type PlacedRows } from "../src/chat/transcript/conversation/tailGlide";
 
 class FakeAnimation extends EventTarget {
   playState: "running" | "paused" | "finished" | "idle" = "running";

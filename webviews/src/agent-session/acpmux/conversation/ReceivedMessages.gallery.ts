@@ -12,8 +12,8 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "./incomingMessage";
-import { inboxText } from "./inboxNotice";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { inboxText } from "../../../chat/transcript/conversation/inboxNotice";
 
 type Sender = { name: string; session: string; harness: string };
 const SENDERS: Sender[] = [

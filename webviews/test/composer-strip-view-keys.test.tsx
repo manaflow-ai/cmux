@@ -10,8 +10,8 @@ import { act, createRef, type ComponentProps, type RefObject } from "react";
 import type { Root } from "react-dom/client";
 import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -80,7 +80,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   act(() => settings.setComposerSettings({ attachmentView: "strip" }));
   localStorage.clear();
   act(() => root?.unmount());
@@ -285,7 +285,7 @@ const shown = () =>
     .replace(/￼[^￼]*￼/g, "[image]");
 
 async function view(attachmentView: "strip" | "inline") {
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   await act(async () => settings.setComposerSettings({ attachmentView }));
 }
 

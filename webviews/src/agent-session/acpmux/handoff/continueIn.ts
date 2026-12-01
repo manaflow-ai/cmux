@@ -1,5 +1,5 @@
-import { continueTargets } from "../cmuxCommands";
-import type { AcpmuxSnapshot } from "../model";
+import { continueTargets } from "../../../chat/transcript/cmuxCommands";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 /// The chat's own continuation waits for its review in this tab: a draft or starting handoff that
 /// targets this chat and has no receipt yet.

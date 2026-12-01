@@ -1,6 +1,6 @@
 // The kept prefix and a tail as one array of exactly their length (prefixFlatMap.ts `keptWith`).
 import { expect, test } from "bun:test";
-import { keptWith } from "./prefixFlatMap";
+import { keptWith } from "../../../chat/transcript/conversation/prefixFlatMap";
 
 test("keptWith is the kept prefix and the tail, whatever their lengths", () => {
   const previous = [1, 2, 3, 4, 5];

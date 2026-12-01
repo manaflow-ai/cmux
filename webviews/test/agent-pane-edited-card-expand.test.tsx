@@ -8,14 +8,14 @@ import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from 
 import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { TurnCheckpointLoad } from "../src/agent-session/acpmux/changes/turnCheckpoint";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import type { TurnCheckpointLoad } from "../src/chat/transcript/changes/turnCheckpoint";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 import { editedRows } from "./support/unknownWrite";
 
 const { setEditedFilesSettings } = await importWithDom(
-  () => import("../src/agent-session/acpmux/turnChanges/settings"),
+  () => import("../src/chat/transcript/turnChanges/settings"),
 );
 
 const scope = globalThis as Record<string, unknown>;
@@ -76,7 +76,7 @@ afterEach(async () => {
   setEditedFilesSettings({});
   // An opened inline diff is a transcript disclosure, kept by row id and path across renders.
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
 });
 
@@ -220,9 +220,9 @@ const notARepository = async (): Promise<unknown> => {
 
 async function renderCard(row: AcpmuxRow, load?: TurnCheckpointLoad) {
   const { createRoot } = await import("react-dom/client");
-  const { EditedFilesCard } = await import("../src/agent-session/acpmux/conversation/EditedFilesCard");
-  const { TurnCountsContext } = await import("../src/agent-session/acpmux/changes/TurnCountsContext");
-  const { turnCounts } = await import("../src/agent-session/acpmux/changes/turnCheckpoint");
+  const { EditedFilesCard } = await import("../src/chat/transcript/conversation/EditedFilesCard");
+  const { TurnCountsContext } = await import("../src/chat/transcript/changes/TurnCountsContext");
+  const { turnCounts } = await import("../src/chat/transcript/changes/turnCheckpoint");
   const opened: { rowId: string; path?: string }[] = [];
   const card: ReactNode = <EditedFilesCard row={row} onOpenDiff={(rowId, path) => opened.push({ rowId, path })} />;
   root = createRoot(host);
@@ -260,9 +260,9 @@ async function listed() {
 
 /// The files the turn's own diff (Open in Changes, in place) shows for `rows`, with the checkpoint.
 async function viewedFiles(rows: AcpmuxRow[], load: TurnCheckpointLoad) {
-  const { turnFiles, turnPathsOnly } = await import("../src/agent-session/acpmux/diff");
-  const { turnDisplay } = await import("../src/agent-session/acpmux/changes/turnCheckpoint");
-  const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
+  const { turnFiles, turnPathsOnly } = await import("../src/chat/transcript/diff");
+  const { turnDisplay } = await import("../src/chat/transcript/changes/turnCheckpoint");
+  const { translatorFor } = await import("../src/chat/transcript/i18n");
   return turnDisplay(translatorFor("en"), turnFiles(rows), load, false, turnPathsOnly(rows)).files.map((file) => ({
     path: file.path,
     created: file.created,
@@ -569,7 +569,7 @@ test("a MultiEdit opens its diff inline with every edit from its latest input", 
 
 test("a single-file card without a diff opener still opens inline, with no Open in Changes", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { EditedFilesCard } = await import("../src/agent-session/acpmux/conversation/EditedFilesCard");
+  const { EditedFilesCard } = await import("../src/chat/transcript/conversation/EditedFilesCard");
   const row = activity("single-static", [await writeNewFile()]);
   root = createRoot(host);
   await act(async () => root!.render(<EditedFilesCard row={row} />));

@@ -3,12 +3,12 @@
 // an override follow the global display setting. Writes go to the ladder's key; the old one reads.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { DETAIL_KEY } from "../src/agent-session/acpmux/chatDetail";
+import { DETAIL_KEY } from "../src/chat/transcript/chatDetail";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { PRESENTATION_KEY, chatDisplayValues, defaultPresentation, setChatDisplay } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chatDisplay"),
+  () => import("../src/chat/transcript/chatDisplay"),
 );
 const { hasOwnPresentation, makePresentationDefault, presentationOf, resetPresentations, setPresentation } =
   await importWithDom(() => import("../src/agent-session/acpmux/conversation/presentation"));

@@ -3,16 +3,16 @@
 // (`window.__showPermissions`), as a chat's snapshots do when an agent asks.
 import { createRoot } from "react-dom/client";
 import { PermissionPanel } from "../../src/agent-session/acpmux/permissions/Panel";
-import type { PermissionClientState } from "../../src/agent-session/acpmux/permissions/protocol";
+import type { PermissionClientState } from "../../src/chat/transcript/permissions/protocol";
 // The pane's styles, as its dev entry loads them (acpmux/dev.tsx).
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
 import "katex/dist/katex.min.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import "../../src/agent-session/acpmux/chips/chips.css";
-import "../../src/agent-session/acpmux/previewCard/previewCard.css";
+import "../../src/chat/transcript/conversation/conversation.css";
+import "../../src/chat/transcript/chips/chips.css";
+import "../../src/chat/transcript/previewCard/previewCard.css";
 import "../../src/agent-session/acpmux/changes/changes.css";
 import "../../src/agent-session/acpmux/turnChanges/turnChanges.css";
 import "../../src/agent-session/acpmux/summary/summary.css";
@@ -22,7 +22,7 @@ import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/composerLocation.css";
 import "../../src/agent-session/acpmux/composerAttachments.css";
-import "../../src/agent-session/acpmux/markdownField.css";
+import "../../src/chat/transcript/markdownField.css";
 import "../../src/agent-session/acpmux/modelPicker.css";
 import "../../src/agent-session/acpmux/newtab/screen.css";
 import "../../src/agent-session/acpmux/newtab/history.css";

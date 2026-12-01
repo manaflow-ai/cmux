@@ -3,11 +3,11 @@
 // at the row's edge instead of 40 characters in.
 import { expect, test } from "bun:test";
 import { endedInFailure, type TrayItem } from "./runningTray";
-import { toolDetail } from "./trayDetail";
+import { toolDetail } from "../../../chat/transcript/subagents/trayDetail";
 import { clampHatHeight, HAT_MIN_HEIGHT } from "./trayResize";
-import type { Subagent } from "./subagentFold";
-import type { BackgroundCommand } from "../session-info/processes";
-import type { StartedSession } from "../started/startedSessions";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
 
 const t = (key: string) => key;
 

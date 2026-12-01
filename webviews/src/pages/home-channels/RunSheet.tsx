@@ -12,7 +12,7 @@ import { HomeIcon } from "./icons";
 import { participantNames, RunMark, runLabel, shownStatus, useNow } from "./RunCard";
 import { runCost, runTokens, type RunEntry } from "./runs";
 import type { HomeParticipant, HomeRun } from "./types";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 
 export interface RunSheetProps {
   entry: RunEntry;

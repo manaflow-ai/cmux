@@ -88,7 +88,7 @@ async function openPicker(
   reasoningMenu?: "column" | "separate",
 ) {
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
-  const { PromptFocus } = await import("../src/agent-session/acpmux/promptFocus");
+  const { PromptFocus } = await import("../src/chat/transcript/promptFocus");
   const model = {
     id: "claude-opus-5-5",
     name: "Opus 5.5",

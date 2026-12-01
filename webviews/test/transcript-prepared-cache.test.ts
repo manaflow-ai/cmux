@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PreparedText } from "@chenglou/pretext";
-import { layoutConversation, PREPARED_CACHE_SPARE, type PreparedRow } from "../src/agent-session/acpmux/model";
+import { layoutConversation, PREPARED_CACHE_SPARE, type PreparedRow } from "../src/chat/transcript/model";
 
 class CountingPrepared extends Map<string, PreparedText | null> {
   misses = 0;

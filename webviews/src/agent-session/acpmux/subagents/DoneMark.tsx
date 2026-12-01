@@ -5,8 +5,8 @@
 // success state, Leo 2026-11-14) and the total in tabular figures;
 // the word stays for screen readers. hatParts.experiment.ts holds the arms.
 import type { ReactNode } from "react";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
 
 /// The arms of hatParts.experiment.ts `hatDoneLook`.
 export type DoneLook = "check" | "words" | "accent" | "time";

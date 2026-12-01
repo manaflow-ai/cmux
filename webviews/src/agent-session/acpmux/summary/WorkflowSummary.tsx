@@ -1,18 +1,18 @@
 // Workflow data comes from the fold; names/actions are supplied by the harness.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { formatDuration } from "../conversation/turns";
-import { Spinner } from "../conversation/icons";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { StateMark } from "./StateMark";
-import { useNow } from "../subagents/subagentGroupModel";
+import { formatDuration } from "../../../chat/transcript/conversation/turns";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { StateMark } from "../../../chat/transcript/summary/StateMark";
+import { useNow } from "../../../chat/transcript/subagents/subagentGroupModel";
 import {
   workflowDetailRequest,
   workflowSignals,
   type WorkflowDetailRequest,
   type WorkflowCapacitySignal,
-} from "./foldWorkflows";
-import type { WorkflowAgent, WorkflowSummary } from "./workflow";
+} from "../../../chat/transcript/summary/foldWorkflows";
+import type { WorkflowAgent, WorkflowSummary } from "../../../chat/transcript/summary/workflow";
 
 export type WorkflowActions = {
   onPause?: () => void;

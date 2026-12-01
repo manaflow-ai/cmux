@@ -42,20 +42,20 @@ import { watchPress } from "../../../ui/pressRelease";
 import { useConnectionQuiet } from "../../../ui/lasting";
 import "../../../ui/controls.css";
 import { useChatCut } from "./chatCut";
-import { chatGlass, chatUnderGlass } from "../chatUnderGlass";
+import { chatGlass, chatUnderGlass } from "../../../chat/transcript/chatUnderGlass";
 import { type Presence } from "../../../ui/presence";
-import { useCountedRender } from "../perfRender";
-import { usePaneLanguage, useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { type AcpmuxRow, type AcpmuxSnapshot } from "../model";
-import { compactingUsage, type UsageCacheLayout } from "../usageStats";
+import { useCountedRender } from "../../../chat/transcript/perfRender";
+import { usePaneLanguage, useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { type AcpmuxRow, type AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { compactingUsage, type UsageCacheLayout } from "../../../chat/transcript/usageStats";
 import { ContextSection } from "./ContextSection";
-import { opensProcessTerminal } from "../processTerminal";
+import { opensProcessTerminal } from "../../../chat/transcript/processTerminal";
 import { GalleryDialog } from "../summary/GalleryDialog";
-import { useScrollEdges } from "../summary/scrollEdges";
-import { type SessionSummary, type SummaryBackgroundTask } from "../summary/sessionSummary";
-import type { Artifact } from "../conversation/artifactPreview";
-import type { StartedSession } from "../started/startedSessions";
+import { useScrollEdges } from "../../../chat/transcript/summary/scrollEdges";
+import { type SessionSummary, type SummaryBackgroundTask } from "../../../chat/transcript/summary/sessionSummary";
+import type { Artifact } from "../../../chat/transcript/conversation/artifactPreview";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
 import { ChangesSection } from "./ChangesSection";
 import { visibleChanges, type SessionInfoPullRequestStatus } from "./changesSectionModel";
 import { ConnectorsSection } from "./ConnectorsSection";
@@ -65,10 +65,10 @@ import { EnvironmentSection, type ProjectRowLook } from "./EnvironmentSection";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 
 import { SessionInfoSectionList, type SessionInfoCompactLook } from "./SessionInfoGroup";
-import { sectionOrder, tuckedSections } from "./sectionOrder";
-import { withoutHiddenSections } from "./shownSections";
-import { useSessionInfoHiddenSections } from "../chatDisplay";
-import { SessionInfoSection } from "./SessionInfoSection";
+import { sectionOrder, tuckedSections } from "../../../chat/transcript/session-info/sectionOrder";
+import { withoutHiddenSections } from "../../../chat/transcript/session-info/shownSections";
+import { useSessionInfoHiddenSections } from "../../../chat/transcript/chatDisplay";
+import { SessionInfoSection } from "../../../chat/transcript/session-info/SessionInfoSection";
 import { SourcesSection } from "./SourcesSection";
 import {
   claimSessionInfoIMessageReveal,
@@ -80,33 +80,33 @@ import {
   useSessionInfoState,
   type SessionInfoSectionId,
   type SessionInfoSections,
-} from "./sessionInfoState";
+} from "../../../chat/transcript/session-info/sessionInfoState";
 import { OutputsSection } from "./OutputsSection";
-import { sessionInfoLists, type SessionInfoProcess } from "./processes";
+import { sessionInfoLists, type SessionInfoProcess } from "../../../chat/transcript/session-info/processes";
 import type { OutputArtifact } from "./outputsSectionModel";
 import { ServersSection } from "./ServersSection";
 import { SubagentLimitStepper } from "./SubagentLimitStepper";
 import { SubagentCountsMeta, SubagentsSection } from "./SubagentsSection";
-import type { ResumeActions } from "../subagents/ResumeControl";
-import { sessionStatus } from "./childSessionRowsModel";
+import type { ResumeActions } from "../../../chat/transcript/subagents/ResumeControl";
+import { sessionStatus } from "../../../chat/transcript/session-info/childSessionRowsModel";
 import { chatOutputs } from "./chatOutputs";
 import { producedLinks, type ProducedLink } from "./producedLinks";
 import { openOnGitHub } from "./pullRequestDiff";
-import { useMissingPaths } from "../chips/linkStore";
+import { useMissingPaths } from "../../../chat/transcript/chips/linkStore";
 import { TasksSection } from "./TasksSection";
 import { AgentSideRows } from "./AgentSideRows";
 import type { AgentSideRow } from "./agentSide";
-import { attributeCommands } from "../summary/workflowView";
+import { attributeCommands } from "../../../chat/transcript/summary/workflowView";
 import { WorkflowTasks, type WorkflowAgentRowVariant } from "./WorkflowTasks";
 import { UsageSection, type UsageOwnRowLayout } from "./UsageSection";
 import { usageMeta } from "./usageSectionModel";
 import { AppPanelSection, useAppPanelSections } from "../../../apps/scene/panels";
-import type { AcpmuxSessionEntry } from "../sessionList";
-import type { WorkflowAgent, WorkflowSummary } from "../summary/workflow";
-import type { Subagent } from "../subagents/subagentFold";
-import { subagentProgress } from "../subagents/subagentProgress";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
+import type { WorkflowAgent, WorkflowSummary } from "../../../chat/transcript/summary/workflow";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { subagentProgress } from "../../../chat/transcript/subagents/subagentProgress";
 import { type UsageEntry } from "./usageEntries";
-import type { ChatPlace } from "../chatMachine";
+import type { ChatPlace } from "../../../chat/transcript/chatMachine";
 import { samePanelProps } from "./samePanelProps";
 import "./sessionInfo.css";
 import {
@@ -117,8 +117,8 @@ import {
   SESSION_INFO_TOGGLE,
   toolCallIds,
   openOutputFile,
-} from "./sessionInfoModel";
-import { tooltipProps } from "../shortcuts";
+} from "../../../chat/transcript/session-info/sessionInfoModel";
+import { tooltipProps } from "../../../chat/transcript/shortcuts";
 import { RESIZE_HANDLE_PROPS } from "../../../scrollers";
 import { useLiveSummary } from "../liveSummary";
 

@@ -6,9 +6,9 @@
 // is the coordinator's chat in the report: a prompt's turn, then wake turns, each with calls, short
 // notes and a reply, the last one still running.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { hiddenRowFolds, toggleTurnFold, turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { hiddenRowFolds, toggleTurnFold, turnView } from "../../../chat/transcript/conversation/turns";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

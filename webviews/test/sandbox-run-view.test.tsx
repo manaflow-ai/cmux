@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { importWithDom } from "./support/importWithDom";
 import { actTurn, until } from "./support/until";
 
-const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate: t } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { runSandbox } = await importWithDom(() => import("../src/agent-session/acpmux/sandboxRun"));
 const { SandboxRunView } = await importWithDom(() => import("../src/agent-session/acpmux/SandboxRunView"));
 

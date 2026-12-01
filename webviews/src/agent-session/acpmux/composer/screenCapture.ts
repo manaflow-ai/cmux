@@ -3,7 +3,7 @@
 // have a more native screenshot/screensharer (ergonomic one)/video recording of the app type
 // thing/route?") answers the path of the movie it kept in ~/Movies/cmux, which goes in as a video
 // link chip; a still (from any of the three) answers its bytes, which go in as an image.
-import { attachmentSource, linkAttachment, withSource, type ComposerAttachment } from "../attachments";
+import { attachmentSource, linkAttachment, withSource, type ComposerAttachment } from "../../../chat/transcript/attachments";
 import type { CaptureMode } from "../composerPlusRegistry";
 
 export type Capture = { kind: "still"; file: File } | { kind: "recording"; attachment: ComposerAttachment };

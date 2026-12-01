@@ -2,10 +2,10 @@
 // the label drew its own path chip inside the link's chip, so the reply showed two file icons.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
-import { setChipHost } from "../chips/host";
-import { resetLinkStore, seedLinkStore } from "../chips/linkStore";
-import { relativeCodePath } from "../chips/paths";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { setChipHost } from "../../../chat/transcript/chips/host";
+import { resetLinkStore, seedLinkStore } from "../../../chat/transcript/chips/linkStore";
+import { relativeCodePath } from "../../../chat/transcript/chips/paths";
 
 const html = (markdown: string) => renderToStaticMarkup(<Markdown>{markdown}</Markdown>).replaceAll("<wbr/>", "");
 const chips = (markdown: string) => html(markdown).match(/class="(?:cv-link )?cv-chip\b/g)?.length ?? 0;

@@ -8,9 +8,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../model";
-import { Thinking } from "./Thinking";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

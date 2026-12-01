@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ComposerCopyStatus } from "./composerCopy";
+import type { ComposerCopyStatus } from "../../../chat/transcript/composer/composerCopy";
 
 /// Copy feedback belongs to the composer that started it. Leaving that chat cancels its bytes;
 /// late replies cannot draw feedback in the next chat or in an unmounted composer.

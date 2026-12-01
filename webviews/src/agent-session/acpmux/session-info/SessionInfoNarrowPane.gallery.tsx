@@ -7,8 +7,8 @@
 // it would need to be then session info should be an overlay"). The wider stages
 // are agent-pane.session-info-stages (SessionInfoStages.gallery.tsx).
 import { componentEntry } from "../../../gallery/format";
-import { setHeaderState } from "../header/headerState";
-import { setSessionInfoOpen } from "./sessionInfoState";
+import { setHeaderState } from "../../../chat/transcript/header/headerState";
+import { setSessionInfoOpen } from "../../../chat/transcript/session-info/sessionInfoState";
 import { GalleryPane } from "./SessionInfoSurfaces.gallery";
 import { SESSION_INFO, SESSION_INFO_TOGGLE, SESSION_INFO_TOGGLE_OFF } from "./sessionInfoSelectors";
 

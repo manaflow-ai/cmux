@@ -11,7 +11,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { scrollTopAt } from "../src/agent-session/acpmux/threadMinimap/mapGeometry";
+import { scrollTopAt } from "../src/chat/transcript/threadMinimap/mapGeometry";
 
 await requireBrowserLane("fold-ride-map-scrub-browser.test.ts", async () => {
   const ENTRY = "agent-pane.tool-group-size";

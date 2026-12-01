@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { translate, useT, type StringKey, type Translate } from "../i18n";
-import type { HeaderCheck, HeaderPullRequest } from "./headerState";
+import { translate, useT, type StringKey, type Translate } from "../../../chat/transcript/i18n";
+import type { HeaderCheck, HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 import { readyToMerge } from "./pullRequestMergeModel";
 import type { Merging, MergeResult } from "./PullRequestMerge";
 import { usePullRequestActions, type PullRequestAction } from "./usePullRequestActions";

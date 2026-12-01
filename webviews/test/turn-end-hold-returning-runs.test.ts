@@ -6,9 +6,9 @@
 // every run of it at once. agent-pane-turn-end-keeps-place.test.ts ("a turn that streams calls, a
 // message and its end") measures the move in a browser; this file holds the rule.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { rowsToHold, withoutHeldRows } from "../src/agent-session/acpmux/conversation/turnEndHold";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 
 const armsBefore = globalThis.cmuxExperiments;
 beforeAll(() => {

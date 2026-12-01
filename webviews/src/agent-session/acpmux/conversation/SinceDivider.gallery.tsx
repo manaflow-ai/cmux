@@ -14,8 +14,8 @@
 import type React from "react";
 import { componentEntry } from "../../../gallery/format";
 import wallpaper from "../../../gallery/fixtures/assets/liquid-glass-wallpaper.jpg?inline";
-import { SinceDivider, UnreadBanner, type SinceLook } from "./SinceDivider";
-import type { UnreadBannerMode } from "./unreadState";
+import { SinceDivider, UnreadBanner, type SinceLook } from "../../../chat/transcript/conversation/SinceDivider";
+import type { UnreadBannerMode } from "../../../chat/transcript/conversation/unreadState";
 
 type Theme = "light" | "dark" | "image";
 type Part = "line" | "banner";
@@ -230,7 +230,7 @@ export default componentEntry<Props>({
   height: 340,
   widths: { narrow: 420, normal: 640, wide: 820 },
   covers: ["agent-session/acpmux/conversation/SinceDivider.tsx"],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css"), import("./unread.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../../../chat/transcript/conversation/unread.css")]),
   load: async () => UnreadLooks,
   variants: {
     "line-worked": {

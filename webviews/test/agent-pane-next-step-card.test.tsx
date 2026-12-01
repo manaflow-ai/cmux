@@ -8,10 +8,10 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { assistant, summary, user } from "../src/gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { NEXT_STEP, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { NextStepCard } from "../src/agent-session/acpmux/conversation/NextStepCard";
-import { nextStepAsk } from "../src/agent-session/acpmux/conversation/nextStepAsk";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { NEXT_STEP, turnView } from "../src/chat/transcript/conversation/turns";
+import { NextStepCard } from "../src/chat/transcript/conversation/NextStepCard";
+import { nextStepAsk } from "../src/chat/transcript/conversation/nextStepAsk";
 
 const ANSWER =
   "The lane ran about 40 slow commands in the foreground.\n\n[outward] Add a hook that pushes them to the background?\n- Yes, add the hook\n- Not now\n- Fix CI first";

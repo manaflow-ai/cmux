@@ -5,8 +5,8 @@ import { expect, test } from "bun:test";
 import { Schema } from "@milkdown/kit/prose/model";
 import { EditorState, TextSelection } from "@milkdown/kit/prose/state";
 import type { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
-import { deeplinkTitlesPlugin, type DeeplinkTitles } from "./deeplinkTitles";
-import { deeplinkTokensPlugin } from "./deeplinkTokens";
+import { deeplinkTitlesPlugin, type DeeplinkTitles } from "../../../chat/transcript/composer/deeplinkTitles";
+import { deeplinkTokensPlugin } from "../../../chat/transcript/composer/deeplinkTokens";
 
 const schema = new Schema({
   nodes: {

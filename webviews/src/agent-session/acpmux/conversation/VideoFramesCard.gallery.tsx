@@ -8,10 +8,10 @@
 // are its alternatives.
 import { useMemo } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { mergeToolItem, textFromContent } from "../toolActivity";
-import { ImageViewerContext } from "./imageViewerContext";
-import type { McpCallRows as McpCallRowsComponent } from "./McpCallRows";
-import type { VideoFramesLayout, VideoFramesLayoutContext as LayoutContext } from "./videoFramesCardModel";
+import { mergeToolItem, textFromContent } from "../../../chat/transcript/toolActivity";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import type { McpCallRows as McpCallRowsComponent } from "../../../chat/transcript/conversation/McpCallRows";
+import type { VideoFramesLayout, VideoFramesLayoutContext as LayoutContext } from "../../../chat/transcript/conversation/videoFramesCardModel";
 
 type Props = { layout: VideoFramesLayout; frames: number; named: boolean };
 
@@ -117,12 +117,12 @@ export default componentEntry<Props>({
   ],
   load: async () => {
     const [{ McpCallRows }, { VideoFramesLayoutContext }] = await Promise.all([
-      import("./McpCallRows"),
-      import("./videoFramesCardModel"),
+      import("../../../chat/transcript/conversation/McpCallRows"),
+      import("../../../chat/transcript/conversation/videoFramesCardModel"),
     ]);
     return galleryVideoFrames(McpCallRows, VideoFramesLayoutContext);
   },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css"), import("../chips/chips.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../../../chat/transcript/chips/chips.css")]),
   widths: { narrow: 420, normal: 720 },
   variants: {
     strip: {

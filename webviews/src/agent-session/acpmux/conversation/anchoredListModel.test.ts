@@ -7,7 +7,7 @@ import {
   offsetFor,
   rowContentHash,
   windowAt,
-} from "./anchoredListModel";
+} from "../../../chat/transcript/conversation/anchoredListModel";
 
 const ids = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `r${from + i}`);
 const positions = (list: readonly string[]) => new Map(list.map((id, i) => [id, i]));

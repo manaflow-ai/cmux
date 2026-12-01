@@ -7,7 +7,7 @@
 // the pane meets: a prompt RPC error, a refusal, a chat that is gone, and the connection dropping.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 

@@ -14,14 +14,14 @@ const finished = [
 // The App offers the pane's tab row: the status slot is under the
 // tabs, so the warning leads the tools instead (ChatHeaderInlineStatus).
 const inTabRow: Play = async (ctx) => {
-  const { setTabRow } = await import("./tabRow");
+  const { setTabRow } = await import("../../../chat/transcript/header/tabRow");
   setTabRow({ height: 28, trailingInset: 0 });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-status--inline"));
 };
 
 // The same row while connected: only the tools (the pane's tab names the chat), with no location line below the tab row.
 const inTabRowConnected: Play = async (ctx) => {
-  const { setTabRow } = await import("./tabRow");
+  const { setTabRow } = await import("../../../chat/transcript/header/tabRow");
   setTabRow({ height: 28, trailingInset: 0 });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-header[data-tab-row] .acpmux-handoff-header-tools"));
   if (ctx.document.querySelector(".acpmux-header[data-tab-row] .acpmux-thread-title"))
@@ -48,7 +48,7 @@ const longer = [
 const soloTab =
   (blur: number | undefined, scroll: number): Play =>
   async (ctx) => {
-    const { setTabRow } = await import("./tabRow");
+    const { setTabRow } = await import("../../../chat/transcript/header/tabRow");
     setTabRow({ height: 38, trailingInset: 0, soloTab: true });
     await ctx.waitFor(() => ctx.document.querySelector(".acpmux-stage[data-solo-tab] > .acpmux-scroll .acpmux-row"));
     const stage = ctx.document.querySelector<HTMLElement>(".acpmux-stage")!;
@@ -61,10 +61,10 @@ const soloTab =
 const sessionInfo =
   (placement: "overlay" | "push", open: boolean): Play =>
   async (ctx) => {
-    const { setTabRow } = await import("./tabRow");
-    const { setHeaderState } = await import("./headerState");
-    const { setChatDisplay } = await import("../chatDisplay");
-    const { setSessionInfoOpen } = await import("../session-info/sessionInfoState");
+    const { setTabRow } = await import("../../../chat/transcript/header/tabRow");
+    const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
+    const { setChatDisplay } = await import("../../../chat/transcript/chatDisplay");
+    const { setSessionInfoOpen } = await import("../../../chat/transcript/session-info/sessionInfoState");
     setTabRow({ height: 28, trailingInset: 0 });
     setHeaderState({ inspector: true });
     setChatDisplay({ "agentPane.display.sessionInfo.placement": placement });
@@ -89,7 +89,7 @@ const sessionInfo =
 const standaloneHeight =
   (height: number): Play =>
   async (ctx) => {
-    const { setTabRow } = await import("./tabRow");
+    const { setTabRow } = await import("../../../chat/transcript/header/tabRow");
     setTabRow({ height: 0, trailingInset: 0 });
     await ctx.waitFor(() => ctx.document.querySelector(".acpmux-header:not([data-tab-row])"));
     ctx.document

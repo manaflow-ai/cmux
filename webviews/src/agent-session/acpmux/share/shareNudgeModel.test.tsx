@@ -6,8 +6,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { memoryTipHost, type TipHost } from "../../../ui/featureTips/store";
-import type { AcpmuxRow } from "../model";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 import {
   SHARE_NUDGE_ID,
   firstReplyCompleted,

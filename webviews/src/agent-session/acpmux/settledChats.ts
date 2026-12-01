@@ -4,9 +4,9 @@
 // a toast with Undo (settledToasts.ts), and the home keeps the settled ones on a collapsed shelf
 // (SettledShelf.tsx). Undo and Unsettle are the chat menu's Unarchive (`_acpmux/archive` false),
 // which drops the reason too.
-import { type StringKey, type Translate, translate } from "./i18n";
-import { replacedSince, sessionIndex } from "./sessionIndex";
-import { activityTime, type AcpmuxSessionEntry, listed, type SettleReason } from "./sessionList";
+import { type StringKey, type Translate, translate } from "../../chat/transcript/i18n";
+import { replacedSince, sessionIndex } from "../../chat/transcript/sessionIndex";
+import { activityTime, type AcpmuxSessionEntry, listed, type SettleReason } from "../../chat/transcript/sessionList";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

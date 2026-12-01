@@ -5,7 +5,7 @@
 // the daemon's message; a daemon without the `memory-inbox-v1` feature draws no card.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { MemoryOffer } from "./conversation/memoryInbox";
+import type { MemoryOffer } from "../../chat/transcript/conversation/memoryInbox";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

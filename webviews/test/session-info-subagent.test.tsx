@@ -9,8 +9,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../src/chat/transcript/model";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 import type { SubagentScope } from "../src/agent-session/acpmux/session-info/subagentScope";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
@@ -18,10 +18,10 @@ import { importWithDom } from "./support/importWithDom";
 const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
 const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
 const { resetSessionInfoState, setSessionInfoMore, setSessionInfoOpen, setSessionInfoSection } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
-const { sessionSummary } = await importWithDom(() => import("../src/agent-session/acpmux/summary/sessionSummary"));
+const { setHeaderState } = await importWithDom(() => import("../src/chat/transcript/header/headerState"));
+const { sessionSummary } = await importWithDom(() => import("../src/chat/transcript/summary/sessionSummary"));
 const { activity, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;

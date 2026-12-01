@@ -6,7 +6,7 @@ import {
   INDEX_RETRY,
   indexRetryDelay,
   retryIndexWhileOpen,
-} from "../src/agent-session/acpmux/threadMinimap/indexRetry";
+} from "../src/chat/transcript/threadMinimap/indexRetry";
 
 function fakeTimers() {
   let now = 0;

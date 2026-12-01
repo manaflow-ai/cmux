@@ -62,7 +62,7 @@ test("every @pierre/theme document survives packing", async () => {
 // grammar chunk exports Shiki's own object.
 test("an esbuild page packs its grammar and keeps the inflater lazy", async () => {
   const { build } = await import("esbuild");
-  const { packedShikiPlugin } = await import("../scripts/agent-pane/packedShikiPlugin.mjs");
+  const { packedShikiPlugin } = await import("../scripts/bundle/packedShikiPlugin.mjs");
   const outdir = mkdtempSync(join(tmpdir(), "packed-shiki-esbuild-"));
   try {
     const result = await build({

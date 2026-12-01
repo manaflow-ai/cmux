@@ -3,7 +3,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { TaskGoal } from "./goal";
+import type { TaskGoal } from "../../chat/transcript/goal";
 import { TaskGoalStrip } from "./TaskGoalStrip";
 import { settleReact } from "../../../test/support/domTeardown";
 

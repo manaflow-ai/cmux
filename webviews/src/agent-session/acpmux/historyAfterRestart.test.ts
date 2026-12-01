@@ -18,8 +18,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { AcpmuxSnapshot } from "./model";
-import { resetKeptTailsForTests } from "./tailCache";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { resetKeptTailsForTests } from "../../chat/transcript/tailCache";
 
 type Policy = {
   initialize: string;

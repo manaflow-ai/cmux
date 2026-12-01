@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery and test fixtures, not shipped UI.
-import type { AutoSizeRow } from "./autosizeModel";
+import type { AutoSizeRow } from "../../../chat/transcript/autosize/autosizeModel";
 
 const small = { vcpu: 2, mem_gib: 4, disk_gib: 20, hourly_usd: 0.148 };
 const medium = { vcpu: 4, mem_gib: 8, disk_gib: 20, hourly_usd: 0.296 };

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { underName } from "./stackEdge";
+import { underName } from "../../../chat/transcript/conversation/stackEdge";
 
 describe("underName", () => {
   test("a name in its place above the body covers none of it", () => {

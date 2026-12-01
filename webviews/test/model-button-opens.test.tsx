@@ -91,7 +91,7 @@ async function mountLongChat() {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const models = [
     { id: "default", name: "Default" },
     { id: "claude-opus-5-5", name: "Opus 5.5" },

@@ -1,17 +1,17 @@
 // l10n-allow-file: fake daemon records and test messages, not shipped UI.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { Handoff } from "../src/agent-session/acpmux/handoff/protocol";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { Handoff } from "../src/chat/transcript/handoff/protocol";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { HANDOFF_OPS } = await importWithDom(() => import("../src/agent-session/acpmux/handoff/protocol"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
-const { PERMISSION_GROUP_OPS } = await importWithDom(() => import("../src/agent-session/acpmux/permissions/protocol"));
+const { HANDOFF_OPS } = await importWithDom(() => import("../src/chat/transcript/handoff/protocol"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
+const { setNativeHost } = await importWithDom(() => import("../src/chat/transcript/native"));
+const { PERMISSION_GROUP_OPS } = await importWithDom(() => import("../src/chat/transcript/permissions/protocol"));
 
 const CHAT = "resume-wire-chat";
 const SESSION = {

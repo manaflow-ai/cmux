@@ -78,10 +78,10 @@ type Call = { method: string; params: Record<string, unknown> };
 async function render(markdown: string, remoteImages: "click" | "never" = "click") {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
-  const { ImageViewerContext } = await import("../src/agent-session/acpmux/conversation/imageViewerContext");
-  const { resetLinkStore, seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
+  const { ImageViewerContext } = await import("../src/chat/transcript/conversation/imageViewerContext");
+  const { resetLinkStore, seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   resetLinkStore();
   seedLinkStore({
     paths: {

@@ -2,7 +2,7 @@
 // gives it (`cmux.chief.backend.list`), else a name read off the id as the composer reads one
 // ("claude-opus-5-5" is "Opus 5.5"), else the id itself; an effort by the composer's level names
 // ("xhigh" is "Extra High").
-import { modelIdName } from "../../agent-session/acpmux/defaultChoice";
+import { modelIdName } from "../../chat/transcript/defaultChoice";
 import type { HomeChiefBackend } from "./types";
 
 type Text = { t: (key: string) => string; format: (key: string, ...args: string[]) => string };

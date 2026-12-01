@@ -8,7 +8,7 @@
 import { expect, test } from "bun:test";
 import { insertRunChange, type RunChange } from "../src/agent-session/acpmux/conversation/sessionStart";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow, AcpmuxSessionStart } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSessionStart } from "../src/chat/transcript/model";
 import { until } from "./support/until";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000d8";

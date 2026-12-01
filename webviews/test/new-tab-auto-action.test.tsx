@@ -7,14 +7,14 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/agent-session/acpmux/omnibar"));
+const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/chat/transcript/omnibar"));
 const { defaultSelection, screenRows } = await importWithDom(
-  () => import("../src/agent-session/acpmux/newtab/screenModel"),
+  () => import("../src/chat/transcript/newtab/screenModel"),
 );
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 

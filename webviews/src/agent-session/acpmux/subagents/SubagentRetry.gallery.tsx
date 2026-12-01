@@ -12,10 +12,10 @@
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import type { RetryAffordance } from "./subagentDoneLineModel";
-import type { Subagent } from "./subagentFold";
-import { failedLineLook } from "./failedLine.experiment";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { RetryAffordance } from "../../../chat/transcript/subagents/subagentDoneLineModel";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { failedLineLook } from "../../../chat/transcript/subagents/failedLine.experiment";
 
 /** `base`: the line as the base draws it, with no Retry wired. */
 type Props = { lines: Subagent[]; affordance?: RetryAffordance; base?: boolean };
@@ -100,10 +100,10 @@ export default componentEntry<Props>({
   ],
   experiment: { definition: failedLineLook, script: [{ name: "Leo's three failed lines", run: async () => {} }] },
   load: async () => {
-    const { SubagentDoneLine } = await import("./SubagentDoneLine");
-    const { RetryAffordanceContext } = await import("./subagentDoneLineModel");
-    const { TurnActionsContext } = await import("../conversation/turnActions");
-    const { SUBAGENT_DONE } = await import("./subagentRows");
+    const { SubagentDoneLine } = await import("../../../chat/transcript/subagents/SubagentDoneLine");
+    const { RetryAffordanceContext } = await import("../../../chat/transcript/subagents/subagentDoneLineModel");
+    const { TurnActionsContext } = await import("../../../chat/transcript/conversation/turnActions");
+    const { SUBAGENT_DONE } = await import("../../../chat/transcript/subagents/subagentRows");
     const restartSubagent = () => {};
     const actions = { retryAgent: async () => undefined, restartSubagent };
     return function GallerySubagentRetry({ lines, affordance = "button", base }: Props) {
@@ -130,7 +130,7 @@ export default componentEntry<Props>({
     };
   },
   styles: () =>
-    Promise.all([import("../styles.css"), import("../conversation/conversation.css"), import("./subagents.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./subagents.css")]),
   variants: {
     "leo-three-failed": {
       note: 'Leo\'s three failed lines (2026-11-03: "this ui is pretty awkward looking"). The pick: one quiet grid, mark | title | short reason | Retry | time on the same columns on every line, the title in plain text, red only on the mark.',

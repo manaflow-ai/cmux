@@ -15,7 +15,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, type Browser } from "playwright";
 import { StyleSwitch } from "../src/agent-session/acpmux/newtab/StyleSwitch";
-import { PAGE_STYLES, type PageStyle } from "../src/agent-session/acpmux/newtab/templates";
+import { PAGE_STYLES, type PageStyle } from "../src/chat/transcript/newtab/templates";
 import { designTokenCss } from "./support/gridTokens";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

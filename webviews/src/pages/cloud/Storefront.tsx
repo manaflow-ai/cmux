@@ -4,7 +4,7 @@
 // The page prices nothing and computes no limit; "See plans" links the public plans page. Get opens
 // the create sheet on that size, the host confirms the create natively (a money op), and the new
 // machine opens in a workspace once it runs (store `openWhenRunning`).
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 import { useLoadingShown } from "../../ui/lasting";
 import { SignInBackend } from "../../ui/SignInButton";
 import type { Strings } from "../shared/i18n";

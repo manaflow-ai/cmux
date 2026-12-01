@@ -11,8 +11,8 @@
 import { useSyncExternalStore } from "react";
 import { experimentSwitchOn } from "../../../experiments/switches";
 import { pageLanes } from "../schedule";
-import type { AcpmuxSnapshot } from "../model";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 
 type Sessions = AcpmuxSnapshot["sessions"];
 

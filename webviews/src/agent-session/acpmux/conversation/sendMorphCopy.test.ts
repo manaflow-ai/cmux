@@ -4,7 +4,7 @@
 // LONG": copying a 2000-line draft (a clone and a style read per element) held the send's task.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { copyText } from "./sendMorph";
+import { copyText } from "../../../chat/transcript/conversation/sendMorph";
 
 test("a long draft's copy holds only the lines its field shows, where they were drawn", () => {
   const { window } = new JSDOM("<!doctype html><body></body>");

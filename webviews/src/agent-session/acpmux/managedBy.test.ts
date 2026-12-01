@@ -10,9 +10,9 @@ import {
   managerDrivingUntil,
   takeOverManaged,
   type PromptRow,
-} from "./managedBy";
-import type { IncomingMessage } from "./conversation/incomingMessage";
-import { sessionEntry } from "./sessionList";
+} from "../../chat/transcript/managedBy";
+import type { IncomingMessage } from "../../chat/transcript/conversation/incomingMessage";
+import { sessionEntry } from "../../chat/transcript/sessionList";
 
 const entry = (sessionId: string, extra: Record<string, unknown> = {}) => sessionEntry({ sessionId, ...extra });
 

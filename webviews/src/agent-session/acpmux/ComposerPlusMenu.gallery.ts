@@ -7,9 +7,9 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
-import { composerPlusCommands } from "./composerPlusCommands.experiment";
-import type { AcpmuxSnapshot } from "./model";
-import type { SlashCommand } from "./slashCommands";
+import { composerPlusCommands } from "../../chat/transcript/composerPlusCommands.experiment";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import type { SlashCommand } from "../../chat/transcript/slashCommands";
 import { PLUS_PICKER } from "./composerSelectors";
 
 const RECENTS_KEY = "cmux.acpmux.recentSlashCommands";

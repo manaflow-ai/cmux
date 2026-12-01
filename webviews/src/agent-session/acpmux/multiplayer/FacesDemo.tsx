@@ -1,9 +1,9 @@
 // l10n-allow-file: gallery demo (made-up prompts), not shipped UI.
 // The gallery's side-by-side of the shared chat's looks (Faces.gallery.tsx): one header,
 // one prompt with its author, one receipt and one typing line, in the chosen looks.
-import { AnsweredBy, AuthorChip, PresenceStack, TypingLine } from "./Faces";
-import type { AuthorLook, PresenceLook, TypingLook } from "./Faces";
-import type { Participant } from "./participants";
+import { AnsweredBy, AuthorChip, PresenceStack, TypingLine } from "../../../chat/transcript/multiplayer/Faces";
+import type { AuthorLook, PresenceLook, TypingLook } from "../../../chat/transcript/multiplayer/Faces";
+import type { Participant } from "../../../chat/transcript/multiplayer/participants";
 
 export type FacesDemoProps = {
   author: AuthorLook;

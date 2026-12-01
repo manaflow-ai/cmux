@@ -3,8 +3,8 @@
 // `experiments.eventsAsToolCalls` (off by default): off reads as before, on reads both kinds by origin.
 import { afterEach, expect, test } from "bun:test";
 import { setExperimentSwitches } from "../../../experiments/switches";
-import { EVENTS_AS_TOOL_CALLS_SWITCH } from "./eventsAsToolCalls.experiment";
-import { incomingPrompt } from "./incomingMessage";
+import { EVENTS_AS_TOOL_CALLS_SWITCH } from "../../../chat/transcript/conversation/eventsAsToolCalls.experiment";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
 
 afterEach(() => setExperimentSwitches({}));
 

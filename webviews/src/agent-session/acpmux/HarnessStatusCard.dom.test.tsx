@@ -2,10 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { HarnessStatusCard } from "./HarnessStatusCard";
 import { SummaryCard } from "./summary/SummaryCard";
-import { PreviewCard } from "./threadMinimap/PreviewCard";
+import { PreviewCard } from "../../chat/transcript/threadMinimap/PreviewCard";
 import { useEscapeCloses } from "../../ui/escapeDismiss";
 import { settleReact } from "../../../test/support/domTeardown";
 

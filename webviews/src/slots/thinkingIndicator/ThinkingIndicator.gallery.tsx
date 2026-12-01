@@ -5,7 +5,7 @@
 // throws, both drawing the default in its place.
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
-import { Thinking } from "../../agent-session/acpmux/conversation/Thinking";
+import { Thinking } from "../../chat/transcript/conversation/Thinking";
 import { configureThemeSlots, registerSlotVariant } from "../registry";
 import { thinkingIndicatorSlot } from "./index";
 
@@ -49,7 +49,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../../agent-session/acpmux/styles.css"),
-      import("../../agent-session/acpmux/conversation/conversation.css"),
+      import("../../chat/transcript/conversation/conversation.css"),
       import("./thinkingIndicator.css"),
     ]),
   covers: [

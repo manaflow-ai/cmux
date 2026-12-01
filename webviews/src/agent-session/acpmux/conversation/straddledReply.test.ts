@@ -14,11 +14,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
 import type { EventRecord } from "../direct";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { importWithDom } from "../../../../test/support/importWithDom";
 
 const { AcpmuxDirectClient } = await importWithDom(() => import("../direct"));
-const { turnView, WORKED } = await importWithDom(() => import("./turns"));
+const { turnView, WORKED } = await importWithDom(() => import("../../../chat/transcript/conversation/turns"));
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -283,7 +283,7 @@ function daemon(all: EventRecord[], newestFrom: number, limit: number) {
 
 async function restored(all: EventRecord[], newestFrom: number) {
   const { mockHost } = await import("../mock");
-  const { forgetTail } = await import("../tailCache");
+  const { forgetTail } = await import("../../../chat/transcript/tailCache");
   forgetTail(SESSION);
   const Socket = daemon(all, newestFrom, 400);
   const state: { snapshot?: { rows: AcpmuxRow[]; canLoadOlder?: boolean } } = {};
@@ -313,7 +313,7 @@ test("restored: the person's steer and its read on two pages still cut the reply
 
 test("restored: a chat that opens on a page starting inside the straddled reply draws it whole once its page above is in", async () => {
   const { mockHost } = await import("../mock");
-  const { forgetTail } = await import("../tailCache");
+  const { forgetTail } = await import("../../../chat/transcript/tailCache");
   forgetTail(SESSION);
   const all = chat(LINES[0]!, "claude");
   // The newest page starts after the reply's first chunks, past the notice and its read.

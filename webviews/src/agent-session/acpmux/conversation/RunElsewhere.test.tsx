@@ -12,10 +12,10 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { translate } from "../i18n";
-import type { AcpmuxActivity } from "../model";
-import { CommandRow } from "./CommandRow";
-import { ToolRow } from "./ToolRow";
+import { translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
 import {
   RUN_ELSEWHERE_AFTER_MS,
   RunElsewhereContext,
@@ -30,8 +30,8 @@ import {
   type RunElsewhere,
   type RunOutput,
   type RunPlan,
-} from "./runElsewhereModel";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+} from "../../../chat/transcript/conversation/runElsewhereModel";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -410,7 +410,7 @@ test("the stays-here line has its own rule, never a failed call's hidden cause l
   const host = await clickChip(runs);
   const line = host.querySelector(".cv-run-elsewhere-line")!;
   expect(line.classList.contains("cv-tool-error")).toBe(false);
-  const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
   const rule = css.slice(css.indexOf(".cv-run-elsewhere-line {"));
   const body = rule.slice(0, rule.indexOf("}"));
   for (const hidden of ["position: absolute", "clip-path", "display: none"]) expect(body).not.toContain(hidden);
@@ -463,7 +463,7 @@ test("the panel's buttons are the design system's: no keycap, none disabled, no 
   );
   expect(host.querySelector(".cv-run-elsewhere")).toBeNull();
   // No rule of the feature's own draws a not-allowed cursor.
-  const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
   const rules = css.split("}").filter((rule) => rule.includes("run-elsewhere"));
   expect(rules.length).toBeGreaterThan(0);
   for (const rule of rules) expect(rule).not.toContain("not-allowed");

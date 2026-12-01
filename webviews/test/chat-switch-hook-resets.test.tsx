@@ -6,7 +6,7 @@
 // second time before the switch's first frame (bench/settled-page.bench.ts, chat_switch).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { ProcessSource } from "../src/agent-session/acpmux/session-info/processes";
+import type { ProcessSource } from "../src/chat/transcript/session-info/processes";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "http://localhost/" });
@@ -21,7 +21,7 @@ const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[k
 Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { useProcessRegistry } = await import("../src/agent-session/acpmux/session-info/processes");
+const { useProcessRegistry } = await import("../src/chat/transcript/session-info/processes");
 const { useTurnCheckpoints } = await import("../src/agent-session/acpmux/changes/useTurnCheckpoints");
 
 afterAll(async () => {

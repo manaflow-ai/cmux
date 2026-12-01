@@ -4,9 +4,9 @@
 // one more model request after the call (6 s in the record that showed it), and the call's own row
 // stood in its place until then.
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { NEXT_STEP, turnView } from "./turns";
-import { wrapUpAsk } from "./wrapUp";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { NEXT_STEP, turnView } from "../../../chat/transcript/conversation/turns";
+import { wrapUpAsk } from "../../../chat/transcript/conversation/wrapUp";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>

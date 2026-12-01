@@ -6,7 +6,7 @@
 // pushes (`deviceChats`) stay the only reason to read the first page again; a blocked store only
 // leaves the page to read as before.
 import type { AllChatsDesign, AllChatsRow } from "./allChatsListModel";
-import { devicePushCount } from "./deviceChats";
+import { devicePushCount } from "../../../chat/transcript/newtab/deviceChats";
 
 const CHATS_KEY = "cmux.acpmux.newTab.chats";
 

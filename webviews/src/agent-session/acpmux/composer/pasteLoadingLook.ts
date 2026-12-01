@@ -2,7 +2,7 @@
 // experiment arm this page runs (pastePlaceholder.experiment.ts).
 import { useState } from "react";
 import { experimentArm } from "../../../experiments/experiment";
-import { pastePlaceholderLook } from "./pastePlaceholder.experiment";
+import { pastePlaceholderLook } from "../../../chat/transcript/composer/pastePlaceholder.experiment";
 
 /// The classes a loading tile adds: the composer's own glass material (src/ui/glass/glass.css), never
 /// a solid fill, and the loading look (composerAttachments.css "Loading").

@@ -7,10 +7,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { UiProvider } from "../../../ui/UiProvider";
 import { settleReact } from "../../../../test/support/domTeardown";
-import { resetHeaderStateForTests, setHeaderState } from "../header/headerState";
+import { resetHeaderStateForTests, setHeaderState } from "../../../chat/transcript/header/headerState";
 import { HybridChip } from "./HybridMounts";
 import { setExperimentSwitches } from "../../../experiments/switches";
-import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
+import { CLOUD_TOGGLE_SWITCH } from "../../../chat/transcript/hybrid/hybridModel";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

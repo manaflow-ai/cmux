@@ -42,7 +42,7 @@ type Internals = {
 async function attached(ended: boolean, endLive = false): Promise<boolean[]> {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   const target = mockHost.sessionId!;
   forgetTail(target);
   const socket = new MockAcpmuxSocket(() => Promise.resolve());

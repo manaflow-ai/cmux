@@ -3,7 +3,7 @@
 // Verbose. The filter and what each level opens are one module both the agent chat and Home
 // Channels read (chatDetail.ts); the old Presentation and Transcript View keys keep reading.
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 import {
   CHAT_DETAILS,
   DETAIL_KEY,
@@ -13,7 +13,7 @@ import {
   detailRows,
   presentationOfDetail,
   transcriptViewOfDetail,
-} from "./chatDetail";
+} from "../../chat/transcript/chatDetail";
 
 const row = (id: string, kind: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

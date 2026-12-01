@@ -11,7 +11,7 @@ import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import { memoryTipHost, type TipHost } from "../../ui/featureTips/store";
 import { CloudChatHint } from "./CloudChatHint";
-import { installPageKey, pageIsKey, watchPageKey } from "./pageKey";
+import { installPageKey, pageIsKey, watchPageKey } from "../../chat/transcript/pageKey";
 import {
   CLOUD_CHAT_HINT_ID,
   cloudChatHintDue,

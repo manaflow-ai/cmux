@@ -3,9 +3,9 @@
 import { useMemo } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { LOGIN_SCREENSHOT_PNG } from "../../../gallery/fixtures/toolImages";
-import { mergeToolItem } from "../toolActivity";
-import { ImageViewerContext } from "./imageViewerContext";
-import type { ToolRow as ToolRowComponent } from "./ToolRow";
+import { mergeToolItem } from "../../../chat/transcript/toolActivity";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import type { ToolRow as ToolRowComponent } from "../../../chat/transcript/conversation/ToolRow";
 
 type Props = { clean: boolean };
 
@@ -66,8 +66,8 @@ export default componentEntry<Props>({
   pane: true,
   height: 520,
   covers: ["agent-session/acpmux/conversation/ToolRow.tsx#ToolImages"],
-  load: async () => galleryBrowserProof((await import("./ToolRow")).ToolRow),
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css"), import("../chips/chips.css")]),
+  load: async () => galleryBrowserProof((await import("../../../chat/transcript/conversation/ToolRow")).ToolRow),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../../../chat/transcript/chips/chips.css")]),
   widths: { narrow: 420, normal: 720 },
   variants: {
     "with-console-error": {

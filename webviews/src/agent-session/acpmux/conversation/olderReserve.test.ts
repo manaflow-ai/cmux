@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import type { AcpmuxRow } from "../model";
-import { OLDER_RESERVE_MAX, type OlderReserve, olderReserve, payOlderRoom } from "./olderReserve";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { OLDER_RESERVE_MAX, type OlderReserve, olderReserve, payOlderRoom } from "../../../chat/transcript/conversation/olderReserve";
 
 // A turn: a prompt and a reply, each 100px tall.
 const turn = (n: number): AcpmuxRow[] =>

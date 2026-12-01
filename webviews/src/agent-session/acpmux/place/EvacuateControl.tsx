@@ -1,5 +1,5 @@
 import { EnvironmentIcon } from "../EnvironmentPicker";
-import { useT, type StringKey, type Translate } from "../i18n";
+import { useT, type StringKey, type Translate } from "../../../chat/transcript/i18n";
 import { useNow } from "./useNow";
 import {
   MOVE_STEPS,
@@ -15,7 +15,7 @@ import {
   type EvacuateChat,
   type EvacuateState,
   type MoveDirection,
-} from "./placeModel";
+} from "../../../chat/transcript/place/placeModel";
 import "./place.css";
 
 /// How Evacuate draws while chats move (EvacuateControl.gallery.tsx compares them): `bar`, one summary

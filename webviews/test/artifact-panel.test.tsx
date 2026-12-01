@@ -57,7 +57,7 @@ const button = (label: string) =>
 test("an HTML, SVG or Markdown fence opens in the side panel; other code has no Open", async () => {
   const { createRoot } = await import("react-dom/client");
   const { OpenPreview } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
-  const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
+  const { ArtifactContext } = await import("../src/chat/transcript/conversation/artifactPreview");
   const opened: unknown[] = [];
   const draw = (lang: string, code: string) =>
     act(() =>
@@ -387,8 +387,8 @@ test("a selected historical version does not follow a live rewrite", async () =>
 
 test("an open plain fence carries its identity through the final code card", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
-  const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
+  const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
+  const { ArtifactContext } = await import("../src/chat/transcript/conversation/artifactPreview");
   const opened: unknown[] = [];
   act(() => root?.unmount());
   root = createRoot(host);
@@ -501,8 +501,8 @@ test("the panel names the document, copies when saving fails, and hands focus ba
 
 test("the unavailable highlighter keeps a fence's live source identity", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { HighlightedCode } = await import("../src/agent-session/acpmux/conversation/HighlightedCode");
-  const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
+  const { HighlightedCode } = await import("../src/chat/transcript/conversation/HighlightedCode");
+  const { ArtifactContext } = await import("../src/chat/transcript/conversation/artifactPreview");
   const opened: unknown[] = [];
   act(() => root?.unmount());
   root = createRoot(host);
@@ -519,8 +519,8 @@ test("the unavailable highlighter keeps a fence's live source identity", async (
 
 test("nested quoted and list fences keep recursive identities that resolve the matching source", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
-  const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
+  const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
+  const { ArtifactContext } = await import("../src/chat/transcript/conversation/artifactPreview");
   const { artifactForIdentity } = await import("../src/agent-session/acpmux/conversation/artifactVersions");
   const sources = [
     "> ```markdown\n> # Notes\n>\n> First\n> ```\n",

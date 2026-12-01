@@ -8,7 +8,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "./incomingMessage";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
 
 const REPORT =
   "#24927 merged at squash 6f0c2d1. Head bb92c90 had a fresh Codex xhigh SHIP and green CI; the gallery run showed the composer at both widths.";

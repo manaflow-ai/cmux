@@ -29,8 +29,8 @@ export default componentEntry<{ variant: InlineChipVariant }>({
   styles: () =>
     Promise.all([
       import("../../shared/styles.css"),
-      import("../conversation/conversation.css"),
-      import("./chips.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
+      import("../../../chat/transcript/chips/chips.css"),
       import("../../../gallery/fixtures/inlineChips.gallery.css"),
     ]),
   variants: {

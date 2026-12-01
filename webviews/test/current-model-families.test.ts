@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
-import { relevantModelSections } from "../src/agent-session/acpmux/relevantModels";
-import { retryModelSections } from "../src/agent-session/acpmux/conversation/retryModelSections";
+import { relevantModelSections } from "../src/chat/transcript/relevantModels";
+import { retryModelSections } from "../src/chat/transcript/conversation/retryModelSections";
 import { topModelsFor } from "../src/agent-session/acpmux/topModels";
 
 // Leo's requested releases are an independent behavioral oracle, not a copy of the source being tested.

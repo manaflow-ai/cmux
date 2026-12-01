@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { indexedPromptPlaceholders } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { PromptHeads } from "../src/agent-session/acpmux/promptHeads";
-import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { PromptHeads } from "../src/chat/transcript/promptHeads";
+import { minimapTurns } from "../src/chat/transcript/threadMinimap/model";
 
 const prompt = (seq: number): AcpmuxRow => ({
   id: `user-${seq}`,

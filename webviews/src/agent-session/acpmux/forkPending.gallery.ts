@@ -10,7 +10,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, chat, row, summary, user } from "../../gallery/fixtures/acpmux";
 import type { Play } from "../../gallery/play";
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 const rows: AcpmuxRow[] = [
   user("Find why the release build skips the asset step", 6),

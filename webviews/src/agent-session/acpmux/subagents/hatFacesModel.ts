@@ -1,10 +1,10 @@
-import type { Translate } from "../i18n";
-import { SUBAGENT_FALLBACK } from "./agentIdentityModel";
-import { agentTone } from "./agentTones";
+import type { Translate } from "../../../chat/transcript/i18n";
+import { SUBAGENT_FALLBACK } from "../../../chat/transcript/subagents/agentIdentityModel";
+import { agentTone } from "../../../chat/transcript/subagents/agentTones";
 import type { HatFace } from "./HatFaces";
 import { endedInFailure, type TrayItem } from "./runningTray";
-import { STATE_LABEL } from "./subagentGroupModel";
-import { subagentTaskLabel } from "./subsessions";
+import { STATE_LABEL } from "../../../chat/transcript/subagents/subagentGroupModel";
+import { subagentTaskLabel } from "../../../chat/transcript/subagents/subsessions";
 
 /// The gap between icons while they fit side by side, as the stacked marks' (subagents.css).
 export const FACE_GAP = 3;

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, type Browser } from "playwright";
 import { WorkflowSideTab } from "../src/agent-session/acpmux/summary/WorkflowSideTab";
-import { workflowOf } from "../src/agent-session/acpmux/summary/foldWorkflows";
+import { workflowOf } from "../src/chat/transcript/summary/foldWorkflows";
 import { workflowFixture } from "../src/agent-session/acpmux/summary/workflowFixture";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

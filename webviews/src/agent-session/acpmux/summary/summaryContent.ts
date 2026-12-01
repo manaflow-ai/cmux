@@ -1,7 +1,7 @@
 // Whether the chat's summary has anything to show (the summary column or popover opens only then).
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { chatGallery } from "./chatGallery";
-import { RowMemo } from "../../shared/rowMemo";
+import { RowMemo } from "../../../chat/shared/rowMemo";
 
 /// Whether one row puts something in the summary: subagents, a background task, or a tool call
 /// the summary lists (an edit, a fetch, a thought, a wakeup or cron job, a background shell, a

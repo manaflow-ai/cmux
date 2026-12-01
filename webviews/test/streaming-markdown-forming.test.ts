@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement, Fragment } from "react";
-import { type MdBlock, parseMarkdown } from "../src/agent-session/acpmux/conversation/markdownModel";
-import { renderInline } from "../src/agent-session/acpmux/conversation/inlineMarkdown";
-import { IncrementalMarkdown } from "../src/agent-session/acpmux/conversation/incrementalMarkdown";
+import { type MdBlock, parseMarkdown } from "../src/chat/transcript/conversation/markdownModel";
+import { renderInline } from "../src/chat/transcript/conversation/inlineMarkdown";
+import { IncrementalMarkdown } from "../src/chat/transcript/conversation/incrementalMarkdown";
 
 // A streaming reply draws every prefix of its text (RevealedMarkdown reveals it a few characters a
 // frame; Markdown parses the revealed text with IncrementalMarkdown.update(visible, { streaming }),

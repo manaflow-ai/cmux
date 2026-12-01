@@ -1,4 +1,4 @@
-import type { ChatPresence } from "./participants";
+import type { ChatPresence } from "../../../chat/transcript/multiplayer/participants";
 
 type Shown = { sessionId: string | undefined; presence: ChatPresence | undefined };
 let current: Shown | undefined;

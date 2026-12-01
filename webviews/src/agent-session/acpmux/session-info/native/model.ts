@@ -4,8 +4,8 @@
 // pane, the full height of the chat, with no layout of the page's own. This is what the page hands the
 // App (`pane.sessionInfo`): plain text, SF Symbol names and action ids, nothing the App interprets. A
 // click comes back as `sessionInfoAction {id}` and runs the action the page registered for that id.
-import type { SessionInfoGroupId } from "../sectionOrder";
-import type { SessionInfoSectionId } from "../sessionInfoState";
+import type { SessionInfoGroupId } from "../../../../chat/transcript/session-info/sectionOrder";
+import type { SessionInfoSectionId } from "../../../../chat/transcript/session-info/sessionInfoState";
 import type { NativeInfoWave } from "./wave";
 
 /// How a row or a section's value reads: running rows draw a spinner, failed ones the error ink.

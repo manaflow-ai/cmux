@@ -7,7 +7,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import { timeHoverDate } from "./timeHoverDate.experiment";
+import { timeHoverDate } from "../../../chat/transcript/conversation/timeHoverDate.experiment";
 
 const ask = "Where is the deploy?";
 

@@ -6,8 +6,8 @@
 import { expect, test } from "bun:test";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PromptText, PromptTyped } from "./PromptText";
-import { InlinePromptContent } from "./InlinePromptContent";
+import { PromptText, PromptTyped } from "../../../chat/transcript/conversation/PromptText";
+import { InlinePromptContent } from "../../../chat/transcript/conversation/InlinePromptContent";
 import {
   COLLAPSED_PROMPT_LINES,
   HUGE_PROMPT_CHARS,
@@ -15,9 +15,9 @@ import {
   PROMPT_MORE_HEIGHT,
   isHugePrompt,
   promptHead,
-} from "./promptCollapse";
-import { layoutConversation } from "../model";
-import { currentChatMetrics } from "../chatDisplay";
+} from "../../../chat/transcript/conversation/promptCollapse";
+import { layoutConversation } from "../../../chat/transcript/model";
+import { currentChatMetrics } from "../../../chat/transcript/chatDisplay";
 
 const same = (text: string) => text;
 // Base64-like: no spaces, a `/` every 64 characters, so softBreaks would put a <wbr> after each.

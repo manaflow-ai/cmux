@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { PromptHeads } from "../src/agent-session/acpmux/promptHeads";
-import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
-import { RailRows, tickRows, turnRows, pendingTurn } from "../src/agent-session/acpmux/threadMinimap/railRows";
-import { tickRanges } from "../src/agent-session/acpmux/threadMinimap/tickWindow";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { PromptHeads } from "../src/chat/transcript/promptHeads";
+import { minimapTurns } from "../src/chat/transcript/threadMinimap/model";
+import { RailRows, tickRows, turnRows, pendingTurn } from "../src/chat/transcript/threadMinimap/railRows";
+import { tickRanges } from "../src/chat/transcript/threadMinimap/tickWindow";
 
 const held = (count: number): AcpmuxRow[] =>
   Array.from({ length: count }, (_, index) => ({

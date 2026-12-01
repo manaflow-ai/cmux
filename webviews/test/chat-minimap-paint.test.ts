@@ -3,7 +3,7 @@
 // land on the same device pixel line merge, and each kind is one path and one fill.
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import type { AcpmuxRow, ConversationLayout } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, ConversationLayout } from "../src/chat/transcript/model";
 import {
   firstChangedRow,
   minimapKind,
@@ -23,7 +23,7 @@ import {
   MINIMAP_WIDTH,
   MIN_VIEW,
   type MinimapContext,
-} from "../src/agent-session/acpmux/chatMinimap/paint";
+} from "../src/chat/transcript/chatMinimap/paint";
 import { COMPUTER_USE_PREVIEW_RESERVE } from "../src/agent-session/acpmux/computerUse/computerUsePreview";
 
 const row = (index: number, kind: string, text?: string): AcpmuxRow => ({
@@ -215,7 +215,7 @@ test("the strip is as wide as the right gutter allows, from 56 to 120 px, and ab
 test("with its room kept at the column's end, the strip is its full width in every pane from 600 px", async () => {
   // Chat Text Width's 800px column (#36342) left a 952-1080px pane a 56-120px strip and a narrower
   // pane none: the column's end keeps MINIMAP_RESERVE instead, as VS Code's minimap takes its own width.
-  const { transcriptColumn } = await import("../src/agent-session/acpmux/model");
+  const { transcriptColumn } = await import("../src/chat/transcript/model");
   expect(MINIMAP_RESERVE).toBe(MINIMAP_MAX_WIDTH + 2 * MINIMAP_EDGE);
   for (let pane = MINIMAP_MIN_PANE; pane <= 2400; pane += 20) {
     const column = transcriptColumn(pane, undefined, MINIMAP_RESERVE);
@@ -225,7 +225,7 @@ test("with its room kept at the column's end, the strip is its full width in eve
   }
   // chatMinimap.css keeps the same room.
   const css = await Bun.file(
-    new URL("../src/agent-session/acpmux/chatMinimap/chatMinimap.css", import.meta.url),
+    new URL("../src/chat/transcript/chatMinimap/chatMinimap.css", import.meta.url),
   ).text();
   // Only in a chat at least MINIMAP_MIN_PANE wide (its own width: one beside an artifact keeps its column).
   expect([minimapReserve(MINIMAP_MIN_PANE - 1), minimapReserve(MINIMAP_MIN_PANE)]).toEqual([0, MINIMAP_RESERVE]);
@@ -286,7 +286,7 @@ test("a reply draws as 2 px text lines every 4 px, as VS Code's minimap at scale
 });
 
 test("a right rail sits on the wider strip's inner side; a left rail or no minimap reserves nothing", async () => {
-  const { railEdgeReserve } = await import("../src/agent-session/acpmux/threadMinimap/useRailPlacement");
+  const { railEdgeReserve } = await import("../src/chat/transcript/threadMinimap/useRailPlacement");
   expect(railEdgeReserve("right", true, 400)).toBe(120 + 10);
   expect(railEdgeReserve("right", true, 100)).toBe(80 + 10);
   expect(railEdgeReserve("right", true, 75)).toBe(0);

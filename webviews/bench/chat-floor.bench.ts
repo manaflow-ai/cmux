@@ -56,7 +56,7 @@ import {
   SNAPSHOT_HOST_TAG,
   SNAPSHOT_THEME_GLOBAL,
   type ChatSnapshot,
-} from "../src/agent-session/acpmux/chatSnapshot/shared";
+} from "../src/chat/transcript/chatSnapshot/shared";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
 import { snapshotCss } from "../scripts/agent-pane/snapshotCss.mjs";
 

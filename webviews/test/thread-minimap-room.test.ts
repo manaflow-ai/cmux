@@ -6,7 +6,7 @@
 // clear of the transcript's own faded edges (24 px at the top, 18 px kept at the foot).
 // Pure geometry (model.ts), so it sweeps every case; thread-minimap-tiny.test.tsx renders a sample.
 import { expect, test } from "bun:test";
-import { railHeight, railScrollTop, railTop, ROW_PITCH } from "../src/agent-session/acpmux/threadMinimap/model";
+import { railHeight, railScrollTop, railTop, ROW_PITCH } from "../src/chat/transcript/threadMinimap/model";
 
 /// The transcript mask's bands at their widest (conversation.css .acpmux-scroll[data-fade-*]).
 const MASK_TOP = 24;

@@ -15,9 +15,9 @@ import {
   chatPartAttributes,
   resolveChatDisplay,
   setChatDisplay,
-} from "../src/agent-session/acpmux/chatDisplay";
-import { layoutConversation, type AcpmuxRow, type ConversationLayout } from "../src/agent-session/acpmux/model";
-import { TRANSCRIPT_LOOK_KEY, TRANSCRIPT_TOKENS_KEY } from "../src/agent-session/acpmux/conversation/transcriptLook";
+} from "../src/chat/transcript/chatDisplay";
+import { layoutConversation, type AcpmuxRow, type ConversationLayout } from "../src/chat/transcript/model";
+import { TRANSCRIPT_LOOK_KEY, TRANSCRIPT_TOKENS_KEY } from "../src/chat/transcript/conversation/transcriptLook";
 
 const PART_VARIABLES = [
   "--cv-reply-font",

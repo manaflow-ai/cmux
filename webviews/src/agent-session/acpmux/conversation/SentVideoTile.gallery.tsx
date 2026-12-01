@@ -12,8 +12,8 @@ import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { SCREEN_RECORDING_POSTER_JPEG } from "../../../gallery/fixtures/videoPoster";
 import { LOGIN_TESTS_MP4 } from "../../../gallery/fixtures/toolImages";
-import type { AcpmuxRow, PromptContentPart, PromptImage } from "../model";
-import { frameName, framesNote } from "../composer/videoPrompt";
+import type { AcpmuxRow, PromptContentPart, PromptImage } from "../../../chat/transcript/model";
+import { frameName, framesNote } from "../../../chat/transcript/composer/videoPrompt";
 import {
   attachmentsHoldTheirBoxes,
   heldUntilReleased,
@@ -29,9 +29,9 @@ const VIDEO_INFO = {
   poster: `data:image/jpeg;base64,${SCREEN_RECORDING_POSTER_JPEG}`,
   frames: [],
 };
-import { ImageViewerContext } from "./imageViewerContext";
-import { TurnActionsContext } from "./turnActions";
-import { UserBubble } from "./UserBubble";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
 
 const VIDEO = "Screen Recording 2026-10-25 at 10.42.13.mov";
 const PATH = `/Users/dev/Desktop/${VIDEO}`;

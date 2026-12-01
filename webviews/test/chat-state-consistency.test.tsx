@@ -16,7 +16,7 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxPermission, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxPermission, AcpmuxSnapshot } from "../src/chat/transcript/model";
 import type { SwitchPort } from "../src/agent-session/acpmux/harnessSwitch";
 
 const scope = globalThis as Record<string, unknown>;

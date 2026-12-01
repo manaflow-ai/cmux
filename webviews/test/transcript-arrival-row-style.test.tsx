@@ -16,7 +16,7 @@
 // in both engines.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -61,7 +61,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
+const { defaultRegistry } = await import("../src/chat/transcript/rows/registry");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

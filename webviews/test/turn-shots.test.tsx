@@ -7,9 +7,9 @@ import { settleReact } from "./support/domTeardown";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { setCardOpen } from "../src/agent-session/acpmux/turnChanges/openStore";
-import { setEditedFilesSettings } from "../src/agent-session/acpmux/turnChanges/settings";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { setCardOpen } from "../src/chat/transcript/turnChanges/openStore";
+import { setEditedFilesSettings } from "../src/chat/transcript/turnChanges/settings";
 import { PAGE_AFTER, PAGE_BEFORE } from "../src/agent-session/acpmux/turnChanges/turnShotFixtures";
 import {
   readTurnShots,
@@ -18,7 +18,7 @@ import {
   TurnShotsContext,
   type TurnShotPair,
   type TurnShotsReader,
-} from "../src/agent-session/acpmux/turnChanges/turnShots";
+} from "../src/chat/transcript/turnChanges/turnShots";
 
 // Stand-ins for the base64 PNG bytes acpmux sends (never decoded here).
 const RED = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
@@ -176,7 +176,7 @@ afterAll(async () => {
 
 async function renderCard(row: AcpmuxRow, shots: TurnShotsReader) {
   const { createRoot } = await import("react-dom/client");
-  const { EditedFilesCard } = await import("../src/agent-session/acpmux/conversation/EditedFilesCard");
+  const { EditedFilesCard } = await import("../src/chat/transcript/conversation/EditedFilesCard");
   root = createRoot(host);
   await act(async () =>
     root!.render(

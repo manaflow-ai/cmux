@@ -5,7 +5,7 @@
 // the first stash opens the chip in place with nothing else moving.
 import { componentEntry } from "../../../gallery/format";
 import { ComposerFoot } from "../ComposerFoot";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { StashedChip } from "./StashedChip";
 import type { StashedDraft } from "./draftStash";
 

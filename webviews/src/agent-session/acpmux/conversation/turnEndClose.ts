@@ -8,7 +8,7 @@
 // The watch below is read during render instead, like the composer's Stop presence (turnPresence.ts):
 // a turn's start and end are one pane render each. `see` gives the same answer for the same inputs, so a
 // render React runs again agrees with the first.
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { lastTurnWorkedKeys } from "./turnEndHold";
 
 /// The turn the shown chat last saw end: its chat, its keys (its prompt's and each steer's, the last

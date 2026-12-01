@@ -26,7 +26,7 @@ test("the text layout library measures on a canvas the chat replaces when its ca
     }
   };
   try {
-    const { ensureMeasureContext, freshMeasureContext } = await import("../src/agent-session/acpmux/measureContext");
+    const { ensureMeasureContext, freshMeasureContext } = await import("../src/chat/transcript/measureContext");
     const { prepare, clearCache } = await import("@chenglou/pretext");
     // Importing it measures nothing: the swap waits for the chat's first text.
     expect(made.length).toBe(0);
@@ -50,7 +50,7 @@ test("the text layout library measures on a canvas the chat replaces when its ca
 
     // A chat that never prepares enough text to clear the library's caches still gets a new canvas
     // every MEASURES_PER_CANVAS measures, so no canvas holds more measured words than that.
-    const { MEASURES_PER_CANVAS } = await import("../src/agent-session/acpmux/measureContext");
+    const { MEASURES_PER_CANVAS } = await import("../src/chat/transcript/measureContext");
     const words = Array.from({ length: MEASURES_PER_CANVAS * 2 + 10 }, (_, index) => `w${index}`);
     prepare(words.join(" "), "13px Inter");
     expect(made.length).toBeGreaterThanOrEqual(4);

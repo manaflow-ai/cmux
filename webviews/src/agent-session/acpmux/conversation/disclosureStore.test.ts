@@ -2,16 +2,16 @@
 // disclosure"): the message, card and thought stores keep their values in it, one listener set hears
 // every change, and each change is credited to the row it shows in (`rowRevision`).
 import { afterEach, expect, test } from "bun:test";
-import { cardOpen, setCardOpen } from "../turnChanges/openStore";
+import { cardOpen, setCardOpen } from "../../../chat/transcript/turnChanges/openStore";
 import {
   disclosureRevision,
   notifyDisclosure,
   resetPageSpaces,
   rowRevision,
   subscribeDisclosure,
-} from "./disclosureStore";
-import { messageOpened, setMessageOpened } from "./incomingOpened";
-import { forgetThoughtChoices, thoughtChoices } from "./thoughtChoices";
+} from "../../../chat/transcript/conversation/disclosureStore";
+import { messageOpened, setMessageOpened } from "../../../chat/transcript/conversation/incomingOpened";
+import { forgetThoughtChoices, thoughtChoices } from "../../../chat/transcript/conversation/thoughtChoices";
 
 afterEach(() => resetPageSpaces());
 

@@ -1,5 +1,5 @@
-import { errorMessage } from "../transportErrors";
-import { translate } from "../i18n";
+import { errorMessage } from "../../../chat/transcript/transportErrors";
+import { translate } from "../../../chat/transcript/i18n";
 import { typedRequest } from "../protocol/client";
 import {
   PERMISSION_GROUP_OPS,
@@ -10,7 +10,7 @@ import {
   type PermissionDecision,
   type PermissionClientState,
   type PermissionGroupList,
-} from "./protocol";
+} from "../../../chat/transcript/permissions/protocol";
 
 export type Request = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -20,7 +20,7 @@ export interface PermissionStorage {
   delete(key: string): void | Promise<void>;
 }
 
-export type { PermissionClientState } from "./protocol";
+export type { PermissionClientState } from "../../../chat/transcript/permissions/protocol";
 
 type PendingDecision = {
   sessionId: string;

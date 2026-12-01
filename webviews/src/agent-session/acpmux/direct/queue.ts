@@ -1,5 +1,5 @@
-import type { SubagentRetryNotice } from "../subagents/retryState";
-import { queuedAuthor, type Participant } from "../multiplayer/participants";
+import type { SubagentRetryNotice } from "../../../chat/transcript/subagents/retryState";
+import { queuedAuthor, type Participant } from "../../../chat/transcript/multiplayer/participants";
 import type {
   AcpmuxRow,
   PromptImage,
@@ -8,22 +8,22 @@ import type {
   QueuedPromptImage,
   PromptDelivery,
   PromptDeliveryHop,
-} from "../model";
+} from "../../../chat/transcript/model";
 import {
   attachmentSource,
   promptBlocks,
   promptText,
   type AttachmentSource,
   type ComposerAttachment,
-} from "../attachments";
-import { inlinePrompt, recordedPromptParts, stripFileDisplay } from "../inlinePrompt";
-import { knownImageSize } from "../conversation/imageEntries";
-import { shownPrompt } from "../pastedText";
-import { frameTextOf, imageNames } from "../composer/videoPrompt";
-import { incomingPrompt, type IncomingContext, type IncomingMessage } from "../conversation/incomingMessage";
-import type { InboxNotice } from "../conversation/inboxNotice";
-import { withoutRelayEnvelope, withoutRelayLabel, withoutRelayLabelOfMessage } from "../conversation/relayEnvelope";
-import { bareSender, provenanceAuthenticated } from "../conversation/senderIdentity";
+} from "../../../chat/transcript/attachments";
+import { inlinePrompt, recordedPromptParts, stripFileDisplay } from "../../../chat/transcript/inlinePrompt";
+import { knownImageSize } from "../../../chat/transcript/conversation/imageEntries";
+import { shownPrompt } from "../../../chat/transcript/pastedText";
+import { frameTextOf, imageNames } from "../../../chat/transcript/composer/videoPrompt";
+import { incomingPrompt, type IncomingContext, type IncomingMessage } from "../../../chat/transcript/conversation/incomingMessage";
+import type { InboxNotice } from "../../../chat/transcript/conversation/inboxNotice";
+import { withoutRelayEnvelope, withoutRelayLabel, withoutRelayLabelOfMessage } from "../../../chat/transcript/conversation/relayEnvelope";
+import { bareSender, provenanceAuthenticated } from "../../../chat/transcript/conversation/senderIdentity";
 
 /// A queue row's entry. acpmux's ask to resume a failed subagent (`retry`) comes from its `queued`
 /// record (`subagentRetryNotice`) or a listing (`listedRetry`); every rebuild of the entry passes it on.

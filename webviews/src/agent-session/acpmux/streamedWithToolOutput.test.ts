@@ -4,8 +4,8 @@
 // (streamedOnly.ts `streamedWithToolOutput`). Every such chunk redrew the whole pane under the
 // composer typing bench's L1 load (322 of 322). Leo: "improve performance (chat, everything related)".
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { drewStreamingRow, setStreamingRowBlocked } from "./streamingRow";
+import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
+import { drewStreamingRow, setStreamingRowBlocked } from "../../chat/transcript/streamingRow";
 import { streamedWithToolOutput } from "./streamedOnly";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;

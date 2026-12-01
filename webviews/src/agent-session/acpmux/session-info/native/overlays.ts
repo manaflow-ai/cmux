@@ -14,7 +14,7 @@
 import { useEffect } from "react";
 import { onVisualViewport, visualViewportScale } from "../../../../ui/visualViewportBox";
 import { hostGlassPageZoom } from "../../../../ui/glass/hostGlass";
-import { postNative } from "../../native";
+import { postNative } from "../../../../chat/transcript/native";
 
 export const OVERLAY_SELECTOR = ".ui-popup, .ui-tooltip, [data-native-overlay]";
 

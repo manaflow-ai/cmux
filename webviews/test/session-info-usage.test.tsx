@@ -16,12 +16,12 @@ import { importWithDom } from "./support/importWithDom";
 
 const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
 const { DEFAULT_SECTIONS, resetSessionInfoState, setSessionInfoMore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
-const { DEFAULT_ORDER } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/sectionOrder"));
-const { sessionEntry } = await importWithDom(() => import("../src/agent-session/acpmux/sessionList"));
+const { DEFAULT_ORDER } = await importWithDom(() => import("../src/chat/transcript/session-info/sectionOrder"));
+const { sessionEntry } = await importWithDom(() => import("../src/chat/transcript/sessionList"));
 const { byUsage, sameUsageStats, usageCallCost, usageCost, usageShare, usageStatsOf } = await importWithDom(
-  () => import("../src/agent-session/acpmux/usageStats"),
+  () => import("../src/chat/transcript/usageStats"),
 );
 const { SessionPager, withUsage } = await importWithDom(() => import("../src/agent-session/acpmux/sessionPages"));
 

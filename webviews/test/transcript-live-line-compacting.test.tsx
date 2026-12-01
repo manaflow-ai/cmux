@@ -10,15 +10,15 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { WorkingCounts } from "../src/agent-session/acpmux/conversation/workingForModel";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { WorkingCounts } from "../src/chat/transcript/conversation/workingForModel";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { THINKING, turnView } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
-const { Thinking } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/Thinking"));
+const { THINKING, turnView } = await importWithDom(() => import("../src/chat/transcript/conversation/turns"));
+const { Thinking } = await importWithDom(() => import("../src/chat/transcript/conversation/Thinking"));
 const { WorkingCountsContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/workingForModel"),
+  () => import("../src/chat/transcript/conversation/workingForModel"),
 );
 
 const START = Date.UTC(2026, 10, 7, 8, 0, 0);

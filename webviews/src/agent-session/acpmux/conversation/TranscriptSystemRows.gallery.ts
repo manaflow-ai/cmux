@@ -22,9 +22,9 @@ import {
   tool,
   user,
 } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { backgroundTurnLook, drawsBackgroundTurnLines } from "./backgroundTurnLook.experiment";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { backgroundTurnLook, drawsBackgroundTurnLines } from "../../../chat/transcript/conversation/backgroundTurnLook.experiment";
 
 const run = (description: string, command: string): AcpmuxActivity =>
   tool(command, "execute", "completed", { description, command, output: "ok\n", exitCode: 0 });

@@ -7,8 +7,8 @@
 // card still reads the reply as it streams.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { MinimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { MinimapTurns } from "../src/chat/transcript/threadMinimap/model";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame, withRail } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
@@ -51,7 +51,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport in a 1040 px pane, and a scroll offset.
 const VIEWPORT = 600;
@@ -94,9 +94,9 @@ strings.__cmuxPaneStrings = { en: english };
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { tickRanges } = await import("../src/agent-session/acpmux/threadMinimap/tickWindow");
-const { minimapTurns } = await import("../src/agent-session/acpmux/threadMinimap/model");
-const { setBookmarkTransport } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
+const { tickRanges } = await import("../src/chat/transcript/threadMinimap/tickWindow");
+const { minimapTurns } = await import("../src/chat/transcript/threadMinimap/model");
+const { setBookmarkTransport } = await import("../src/chat/transcript/threadMinimap/bookmarks");
 // No marks in this chat; acpmux answers at once.
 setBookmarkTransport({
   get: async (sessionId) => ({ sessionId, bookmarks: [] }),

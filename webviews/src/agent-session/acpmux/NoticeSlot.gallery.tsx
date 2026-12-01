@@ -6,7 +6,7 @@ import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { Notice, NoticeSlot } from "./NoticeSlot";
-import { type NoticeTier } from "./noticeSlotModel";
+import { type NoticeTier } from "../../chat/transcript/noticeSlotModel";
 
 type Props = { lines: { id: string; tier: NoticeTier; text: string }[] };
 

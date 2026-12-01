@@ -15,7 +15,7 @@ import {
   keptEvents,
   packStreamed,
   unpackStreamed,
-} from "../src/agent-session/acpmux/tailCache";
+} from "../src/chat/transcript/tailCache";
 
 const START = Date.UTC(2026, 10, 9, 9, 0, 0);
 const SESSION = "0190a000-0000-7000-8000-00000000c0a2";

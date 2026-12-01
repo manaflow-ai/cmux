@@ -9,12 +9,12 @@ import {
   MenuSearchField,
   Submenu,
 } from "../../../ui/Menu";
-import { agentName } from "../agents";
+import { agentName } from "../../../chat/transcript/agents";
 import { BuildIcon, PaperclipIcon } from "../ComposerPickers";
-import { useT, type StringKey } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import { TOOL_KINDS, type ChatTool, type ChatToolKind, type ToolApplied } from "./chatTools";
+import { useT, type StringKey } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { TOOL_KINDS, type ChatTool, type ChatToolKind, type ToolApplied } from "../../../chat/transcript/summary/chatTools";
 
 const ROW_ICON = rowIconSize(12);
 /// More rows than this: a search field above them.

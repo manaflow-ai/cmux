@@ -11,8 +11,8 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { SummaryBackgroundTask } from "../src/agent-session/acpmux/summary/sessionSummary";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { SummaryBackgroundTask } from "../src/chat/transcript/summary/sessionSummary";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -34,12 +34,12 @@ const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
 const { createRoot } = await import("react-dom/client");
-const processes = await import("../src/agent-session/acpmux/session-info/processes");
+const processes = await import("../src/chat/transcript/session-info/processes");
 const { backgroundCommands, backgroundRowCount, PROCESS_LIST_RECENT, useProcessRegistry } = processes;
-type ProcessRegistry = import("../src/agent-session/acpmux/session-info/processes").ProcessRegistry;
-type ProcessSource = import("../src/agent-session/acpmux/session-info/processes").ProcessSource;
-type RegistryWindow = import("../src/agent-session/acpmux/session-info/processes").RegistryWindow;
-type SessionInfoProcess = import("../src/agent-session/acpmux/session-info/processes").SessionInfoProcess;
+type ProcessRegistry = import("../src/chat/transcript/session-info/processes").ProcessRegistry;
+type ProcessSource = import("../src/chat/transcript/session-info/processes").ProcessSource;
+type RegistryWindow = import("../src/chat/transcript/session-info/processes").RegistryWindow;
+type SessionInfoProcess = import("../src/chat/transcript/session-info/processes").SessionInfoProcess;
 const { callIds, subagentProcesses } = await import("../src/agent-session/acpmux/session-info/subagentScope");
 
 afterEach(() => {

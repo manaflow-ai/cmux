@@ -21,8 +21,8 @@ beforeAll(() => {
 });
 
 const agentPick = () => import("../src/agent-session/acpmux/cloudAgentPick");
-const cloudLast = () => import("../src/agent-session/acpmux/cloudLastPick");
-const macLast = () => import("../src/agent-session/acpmux/lastPick");
+const cloudLast = () => import("../src/chat/transcript/cloudLastPick");
+const macLast = () => import("../src/chat/transcript/lastPick");
 const post = async () => undefined;
 
 afterEach(async () => {

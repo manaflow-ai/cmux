@@ -13,14 +13,14 @@
 // for the pane's 300 s deadline (direct.ts `localFailMs`).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { ComposerAttachment, PromptBlock } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment, PromptBlock } from "../src/chat/transcript/attachments";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { BridgeSocket, receiveTransportEvent } = await importWithDom(
   () => import("../src/agent-session/acpmux/bridgeSocket"),
 );
-const { NativeError } = await importWithDom(() => import("../src/agent-session/acpmux/nativeError"));
+const { NativeError } = await importWithDom(() => import("../src/chat/transcript/nativeError"));
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;

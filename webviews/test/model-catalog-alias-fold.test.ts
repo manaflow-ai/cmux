@@ -7,7 +7,7 @@
 //   that release's row, so the running model is listed and checked.
 import { expect, test } from "bun:test";
 import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "../src/agent-session/acpmux/modelCatalogData";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 
 /** A Claude Code profile the catalog does not map (Leo's claude-sr2), listing `opus` and the release. */
 const profile = (models: { id: string; name: string }[]): AcpmuxSnapshot["catalog"] =>

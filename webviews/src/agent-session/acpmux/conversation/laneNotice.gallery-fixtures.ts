@@ -1,5 +1,5 @@
 // l10n-allow-file: synthetic lane reports and inbox notices for gallery captures.
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 const SHA = "abcdef0123456789abcdef0123456789abcdef01";
 const P1 = "[P1] Keep the pending reply when a connection drops so retrying does not lose the person's draft.";

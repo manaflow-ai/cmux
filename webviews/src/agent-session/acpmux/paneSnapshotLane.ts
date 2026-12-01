@@ -15,10 +15,10 @@
 // (sent prompt's row, queued or steered prompt, stop). The composer redraws at once too, so a sent message never
 // leaves the composer a frame ahead of the transcript.
 import { startTransition } from "react";
-import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 import { sameValue } from "./session-info/sameValue";
 import { turnPhase } from "./turnPhase";
-import { holdSettle, releaseSettle } from "./paneSettle";
+import { holdSettle, releaseSettle } from "../../chat/transcript/paneSettle";
 
 /// The last row the person wrote, scanning back from the end (a sent prompt is appended there, so it reads a few rows).
 function lastUserRow(rows: readonly AcpmuxRow[]): AcpmuxRow | undefined {

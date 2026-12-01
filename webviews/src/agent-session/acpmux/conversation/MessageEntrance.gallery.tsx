@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 type Variant = "fade" | "scale" | "translate" | "scale-y";
 
@@ -71,7 +71,7 @@ export default componentEntry<{ variant: Variant }>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./MessageEntrance.gallery.css"),
     ]),
   load: async () => MessageEntranceGallery,

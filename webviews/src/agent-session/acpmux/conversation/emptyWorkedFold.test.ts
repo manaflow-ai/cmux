@@ -5,8 +5,8 @@
 // line that opened to nothing; the error card has to stand alone. Every way a turn ends, and each fold
 // a steer splits a turn into, must hold to it.
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { WORKED, turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { WORKED, turnView } from "../../../chat/transcript/conversation/turns";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

@@ -5,10 +5,10 @@ import {
   resolveStatusVerbConfig,
   statusVerbAt,
   statusVerbLabels,
-} from "./statusVerbs";
-import { THINKING_VERBS } from "./conversation/thinkingVerbs";
+} from "../../chat/transcript/statusVerbs";
+import { THINKING_VERBS } from "../../chat/transcript/conversation/thinkingVerbs";
 
-import { translatorFor } from "./i18n";
+import { translatorFor } from "../../chat/transcript/i18n";
 
 afterEach(() => configureStatusVerbs(undefined));
 

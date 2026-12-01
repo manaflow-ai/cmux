@@ -1,14 +1,14 @@
 // l10n-allow-file: recorded subagent and transcript fixtures.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SubagentFold, SUBAGENTS } from "../src/agent-session/acpmux/subagents/subagentFold";
+import { SubagentFold, SUBAGENTS } from "../src/chat/transcript/subagents/subagentFold";
 import { withSubagentLines, type DoneLineCache } from "../src/agent-session/acpmux/subagents/runningTray";
-import { SUBAGENT_DONE, SUBAGENT_STARTED } from "../src/agent-session/acpmux/subagents/subagentRows";
-import { SubagentStartedLine } from "../src/agent-session/acpmux/subagents/SubagentStartedLine";
-import { SubagentHarnessContext, SubagentNavContext } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
-import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
-import { layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { TRANSCRIPT_LINE_ROW } from "../src/agent-session/acpmux/transcriptGrid";
+import { SUBAGENT_DONE, SUBAGENT_STARTED } from "../src/chat/transcript/subagents/subagentRows";
+import { SubagentStartedLine } from "../src/chat/transcript/subagents/SubagentStartedLine";
+import { SubagentHarnessContext, SubagentNavContext } from "../src/chat/transcript/subagents/subagentGroupModel";
+import { turnView, WORKED } from "../src/chat/transcript/conversation/turns";
+import { layoutConversation, type AcpmuxRow } from "../src/chat/transcript/model";
+import { TRANSCRIPT_LINE_ROW } from "../src/chat/transcript/transcriptGrid";
 
 const row = (id: string, kind: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

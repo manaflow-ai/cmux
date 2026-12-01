@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cloudStartBegun, type CloudStartProgress } from "./cloudStartProgress";
+import { cloudStartBegun, type CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
 import {
   cloudChatFirstPage,
   cloudStartOpened,

@@ -6,8 +6,8 @@
 // and every mounted row is read again.
 import { afterAll, expect, mock, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow, RowHeights } from "../src/agent-session/acpmux/model";
-import type { FollowChase } from "../src/agent-session/acpmux/conversation/followChase";
+import type { AcpmuxRow, RowHeights } from "../src/chat/transcript/model";
+import type { FollowChase } from "../src/chat/transcript/conversation/followChase";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
 
@@ -82,7 +82,7 @@ const chases: FollowChase[] = [];
 const FOLLOW_CHASE = "../src/agent-session/acpmux/conversation/followChase";
 const realChase = { ...(await import(FOLLOW_CHASE)) };
 const realCreate =
-  realChase.createFollowChase as typeof import("../src/agent-session/acpmux/conversation/followChase").createFollowChase;
+  realChase.createFollowChase as typeof import("../src/chat/transcript/conversation/followChase").createFollowChase;
 await mock.module(FOLLOW_CHASE, () => ({
   ...realChase,
   createFollowChase: (...args: Parameters<typeof realCreate>) => {
@@ -95,12 +95,12 @@ await mock.module(FOLLOW_CHASE, () => ({
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { layoutConversation } = await import("../src/agent-session/acpmux/model");
-const { setMessageOpened } = await import("../src/agent-session/acpmux/conversation/incomingOpened");
-const { drawnOpenStateHolds, rowOpenState } = await import("../src/agent-session/acpmux/conversation/rowOpenState");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
+const { layoutConversation } = await import("../src/chat/transcript/model");
+const { setMessageOpened } = await import("../src/chat/transcript/conversation/incomingOpened");
+const { drawnOpenStateHolds, rowOpenState } = await import("../src/chat/transcript/conversation/rowOpenState");
 const { DisclosureSession, callDisclosureKey, useTranscriptDisclosure } =
-  await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+  await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

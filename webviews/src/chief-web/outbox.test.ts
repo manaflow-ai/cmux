@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { memoryStorage } from "../agent-session/guest/fixtures/liveChat";
-import { GuestPrompts } from "../agent-session/guest/guestPrompts";
+import { GuestPrompts } from "../chat/guest/guestPrompts";
 import { ChiefUnavailable, InvalidClientMessageId, SendRefused } from "./api";
 import { ChiefOutbox } from "./outbox";
 import { ChiefAccessError, ExpiredSession } from "./wire";

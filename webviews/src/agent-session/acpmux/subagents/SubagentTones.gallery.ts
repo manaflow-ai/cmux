@@ -8,7 +8,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, row, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo, recentRun } from "../../../gallery/clock";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 const claude = (id: string, task: string, minutes: number, state: Subagent["state"]): Subagent => ({
   id,

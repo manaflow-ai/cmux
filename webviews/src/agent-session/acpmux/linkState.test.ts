@@ -6,8 +6,8 @@
 // cause when acpmux knows it.
 import { expect, test } from "bun:test";
 import { linkWords } from "./linkWords";
-import { translate } from "./i18n";
-import { ACPMUX_LINKS, readPeerLinkDetail, type AcpmuxLink } from "./linkState";
+import { translate } from "../../chat/transcript/i18n";
+import { ACPMUX_LINKS, readPeerLinkDetail, type AcpmuxLink } from "../../chat/transcript/linkState";
 import { PEER_LINKS, peerLink } from "./peerLink";
 import { PeerStateEvents } from "./peerStateEvents";
 

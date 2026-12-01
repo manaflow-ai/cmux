@@ -4,10 +4,10 @@
 // with something to say draws no line. direct.ts tags the rows (test/agent-pane-background-turns.test.ts).
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { BackgroundTurnLine } from "./BackgroundTurnLine";
-import { BACKGROUND_TURN, backgroundTurnRowId, foldBackgroundTurns } from "./backgroundTurns";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BackgroundTurnLine } from "../../../chat/transcript/conversation/BackgroundTurnLine";
+import { BACKGROUND_TURN, backgroundTurnRowId, foldBackgroundTurns } from "../../../chat/transcript/conversation/backgroundTurns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 // These pin the line look (backgroundTurnLook.experiment.ts `line`): the default draws a background
 // turn's calls inline, with no line (backgroundTurnInline.test.ts).

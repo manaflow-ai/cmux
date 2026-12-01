@@ -14,8 +14,8 @@
 // commit; the line's id, its fold key, Find and the open state are as they were.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { TurnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { TurnView } from "../src/chat/transcript/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -60,15 +60,15 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
-const { turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
-const { projectInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
+const { defaultRegistry } = await import("../src/chat/transcript/rows/registry");
+const { turnViewFrom } = await import("../src/chat/transcript/conversation/turns");
+const { projectInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-const { acpmuxPerf } = await import("../src/agent-session/acpmux/perf");
+const { acpmuxPerf } = await import("../src/chat/transcript/perf");
 
 const MODES = [
   { name: "same row objects", copy: false, chain: false },

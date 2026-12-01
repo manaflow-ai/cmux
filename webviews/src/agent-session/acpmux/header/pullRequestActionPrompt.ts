@@ -1,4 +1,4 @@
-import { pullRequestOf, type HeaderPullRequest } from "./headerState";
+import { pullRequestOf, type HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 import type { PullRequestActionName } from "./pullRequestActionView";
 import type { SendGesture } from "../heldPrompt";
 

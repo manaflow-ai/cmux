@@ -1,25 +1,25 @@
 import { memo, useState } from "react";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { ContextMenu } from "../../../ui/ContextMenu";
-import { ImageIcon, PlayTriangle } from "../conversation/icons";
-import { usePaneLanguage, useT } from "../i18n";
-import { pasteName } from "../conversation/promptCollapse";
-import { imageLabel } from "../imageLabel";
+import { ImageIcon, PlayTriangle } from "../../../chat/transcript/conversation/icons";
+import { usePaneLanguage, useT } from "../../../chat/transcript/i18n";
+import { pasteName } from "../../../chat/transcript/conversation/promptCollapse";
+import { imageLabel } from "../../../chat/transcript/imageLabel";
 import { AttachmentChip, InstantPreview, PendingChip, UploadProgress, useStillUploading } from "./attachmentIntake";
-import { imageShape, type PendingAttachment } from "./attachmentIntakeModel";
-import { localDraftShape, useDraftRatio } from "./draftMediaShape";
-import { videoShapeStyle } from "./videoShape";
-import { keptThumb } from "./imagePool";
+import { imageShape, type PendingAttachment } from "../../../chat/transcript/composer/attachmentIntakeModel";
+import { localDraftShape, useDraftRatio } from "../../../chat/transcript/composer/draftMediaShape";
+import { videoShapeStyle } from "../../../chat/transcript/composer/videoShape";
+import { keptThumb } from "../../../chat/transcript/composer/imagePool";
 import { PasteLoadingMark } from "./pasteLoading";
 import { PASTE_LOADING_CLASS, usePasteLoadingLook } from "./pasteLoadingLook";
 import { PastedTextChip } from "./PastedTextChip";
-import { UIPickChip } from "./UIPickChip";
-import { BrowserPickChip } from "./BrowserPickChip";
-import { isBrowserPick } from "./browserPickModel";
-import { isUIPick } from "./uiPickModel";
+import { UIPickChip } from "../../../chat/transcript/composer/UIPickChip";
+import { BrowserPickChip } from "../../../chat/transcript/composer/BrowserPickChip";
+import { isBrowserPick } from "../../../chat/transcript/composer/browserPickModel";
+import { isUIPick } from "../../../chat/transcript/composer/uiPickModel";
 import { pastedSize } from "./textAttachmentCardModel";
 import { RemoveGlyph } from "./RemoveGlyph";
-import { chipRef } from "../conversation/sendMorph";
+import { chipRef } from "../../../chat/transcript/conversation/sendMorph";
 
 /// An attachment as the text shows it: the strip's own chip (attachmentIntake.tsx AttachmentChip), with
 /// its preview, open, play and × (which takes it out of the prompt); a file still being read spins

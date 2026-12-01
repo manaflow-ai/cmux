@@ -14,7 +14,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { Root } from "react-dom/client";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -104,7 +104,7 @@ async function mountPane(first: AcpmuxSnapshot, rowCost: number) {
   const React = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { drawPaneSnapshot, PendingPaneDraw } = await import("../src/agent-session/acpmux/paneSnapshotLane");
-  const { streamingRow, useStreamingRow } = await import("../src/agent-session/acpmux/streamingRow");
+  const { streamingRow, useStreamingRow } = await import("../src/chat/transcript/streamingRow");
   const commits: Commit[] = [];
   const api: {
     receive?: (next: AcpmuxSnapshot) => void;
@@ -357,7 +357,7 @@ test("a pick coming back from the daemon (model, effort, access) draws at once; 
 // scroll drew none of it until it stopped (bench/transcript-scroll-up.bench.ts MODE=drag: 15 to 28 blank frames).
 test("older history the reader scrolls up to draws at once; a streamed reply under it does not", async () => {
   const { drawsAtOnce } = await import("../src/agent-session/acpmux/paneSnapshotLane");
-  const { PromptHeads } = await import("../src/agent-session/acpmux/promptHeads");
+  const { PromptHeads } = await import("../src/chat/transcript/promptHeads");
   const held = chat(10, [row("reply", "assistant", "Done.")], { canLoadOlder: true, historyFrom: 500 });
   const page = { ...held, rows: [row("user-1", "user", "older"), ...held.rows], historyFrom: 1 } as AcpmuxSnapshot;
   expect(drawsAtOnce(held, page), "a page lands above the first row").toBe(true);

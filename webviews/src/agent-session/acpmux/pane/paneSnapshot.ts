@@ -1,11 +1,11 @@
-import { chatOpenRefusal } from "../chatUnavailable";
+import { chatOpenRefusal } from "../../../chat/transcript/chatUnavailable";
 import { registerViewBridge } from "./viewBridges";
-import { startDevMotionAudit } from "../devMotionAudit";
+import { startDevMotionAudit } from "../../../chat/transcript/devMotionAudit";
 import { openFork, openInOwnTab } from "../conversation/openFork";
 import React from "react";
 import { restoreForkSource } from "../handoff/restoreForkSource";
 import type { QueryClient } from "@tanstack/react-query";
-import type { AcpmuxRow, AcpmuxSnapshot, QueueEdit } from "../model";
+import type { AcpmuxRow, AcpmuxSnapshot, QueueEdit } from "../../../chat/transcript/model";
 import type { RowsStore } from "./rowsStore";
 import {
   AcpmuxDirectClient,
@@ -15,25 +15,25 @@ import {
   type HarnessBlock,
   isTrustRefusal,
 } from "../direct";
-import { readHostTail } from "../tailCache";
+import { readHostTail } from "../../../chat/transcript/tailCache";
 import { failedRowOf, failedRowTrustRetry } from "../failedRowTrustRetry";
-import { postNative } from "../native";
+import { postNative } from "../../../chat/transcript/native";
 import { resendToastAvoidance } from "../toastAvoidance";
-import { NativeError } from "../nativeError";
-import { errorMessage, isStartCancelled, knownRefusalText, startCancelled } from "../transportErrors";
+import { NativeError } from "../../../chat/transcript/nativeError";
+import { errorMessage, isStartCancelled, knownRefusalText, startCancelled } from "../../../chat/transcript/transportErrors";
 import { pageHostClient, startHostEvents } from "../pageHost";
-import { newTabHost, type NewTabHost } from "../newTabModel";
-import { setDeviceChats } from "../newtab/deviceChats";
+import { newTabHost, type NewTabHost } from "../../../chat/transcript/newTabModel";
+import { setDeviceChats } from "../../../chat/transcript/newtab/deviceChats";
 import { setRecentlyClosed } from "../newtab/recentlyClosed";
 import { setNowPlaying } from "../newtab/nowPlaying";
-import { setAttentionTabs } from "../needsYou/attentionTabs";
+import { setAttentionTabs } from "../../../chat/transcript/needsYou/attentionTabs";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
-import type { CloudStartPick } from "../newtab/draftFolder";
+import type { CloudStartPick } from "../../../chat/transcript/newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
-import { publishWarmNewTab } from "../newtab/warmSnapshot";
+import { publishWarmNewTab } from "../../../chat/transcript/newtab/warmSnapshot";
 import {
   drawPaneSnapshot,
   type PendingPaneDraw,
@@ -41,7 +41,7 @@ import {
   keepDrawnMembers,
   KeptMembers,
 } from "../paneSnapshotLane";
-import { setBookmarkTransport } from "../threadMinimap/bookmarks";
+import { setBookmarkTransport } from "../../../chat/transcript/threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
 import {
@@ -59,32 +59,32 @@ import type { NewChatPrewarm } from "../newChatPrewarm";
 import type { CloudTypingPrewarm } from "../cloudTypingPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
 import { setStartModeSource } from "../startMode";
-import { setAttachmentView } from "../composerSettings";
+import { setAttachmentView } from "../../../chat/transcript/composerSettings";
 import { setStartRecoveryPreview } from "../startRecoveryPreview";
 import { setPromptSurfaces } from "../surfaces/promptSurface";
 import { preparedMockTransport } from "../mockTransport";
 import { BridgeSocket } from "../bridgeSocket";
 import { createAcpmuxDebug } from "../debug";
 import { type AutomationCompose, pageAction } from "../automation";
-import { acpWire } from "../wire";
+import { acpWire } from "../../../chat/transcript/wire";
 import { chatPerfCapture } from "../chatPerfCapture";
-import { acpmuxPerf } from "../perf";
+import { acpmuxPerf } from "../../../chat/transcript/perf";
 import { actionTrace } from "../actionTrace";
-import { perfReporter } from "../perfReporter";
-import { frameTally } from "../conversation/frameTally";
+import { perfReporter } from "../../../chat/transcript/perfReporter";
+import { frameTally } from "../../../chat/transcript/conversation/frameTally";
 import { reconciledProject } from "../newtab/startHint";
-import { streamingRow, streamingRowBlocked } from "../streamingRow";
-import { liveToolOutput, toolOutputOnly, sameButRows } from "../liveToolOutput";
-import { liveThought, thoughtOnly, thoughtMiss } from "../liveThought";
-import { changeHidden } from "../drawnRows";
-import { callOnly, liveCallLine, setLiveLine, callMiss, callOnlyMiss, setOpenRows } from "../liveCallLine";
+import { streamingRow, streamingRowBlocked } from "../../../chat/transcript/streamingRow";
+import { liveToolOutput, toolOutputOnly, sameButRows } from "../../../chat/transcript/liveToolOutput";
+import { liveThought, thoughtOnly, thoughtMiss } from "../../../chat/transcript/liveThought";
+import { changeHidden } from "../../../chat/transcript/drawnRows";
+import { callOnly, liveCallLine, setLiveLine, callMiss, callOnlyMiss, setOpenRows } from "../../../chat/transcript/liveCallLine";
 import { liveSummary, usageOnly } from "../liveSummary";
-import { hiddenReply, hiddenReplyOnly } from "../hiddenReply";
+import { hiddenReply, hiddenReplyOnly } from "../../../chat/transcript/hiddenReply";
 import { pageLanes } from "../schedule/lanes";
 import type { ComposerHandle, ComposerWake } from "../Composer";
 import { composerReadback, takeExternalInto } from "../composer/externalAttach";
 import type { FolderContinuation } from "../folderContinuation";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { PICKER_LABELS } from "../composerPickerModel";
 import { openComposerControl } from "../composerControls";
 import { openPicker } from "../pickerOpeners";
@@ -92,32 +92,32 @@ import type { CloudChatIdentity } from "../cloudChatRecovery";
 import { type PastTurn, readPastTurns } from "../pastChatModel";
 import { uploadForSend } from "../sendUploads";
 import { isStartSuperseded, startFailureNotice } from "../startFailure";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import {
   computerUseGate,
   computerUseHoldText,
   computerUseState,
   type ComputerUsePlace,
 } from "../computerUse/computerUseState";
-import { cloudMachineAsleep } from "../cloudMachines";
+import { cloudMachineAsleep } from "../../../chat/transcript/cloudMachines";
 import type { TrustHeldPrompt, useTrustHeldPrompts } from "../trustHeld";
 import { routeCurrentTrustRefusal, routeOwnedTrustRefusal, type TrustRefusalOwner } from "../trustRefusalRoute";
 import { heldPrompts, type SendGesture } from "../heldPrompt";
-import { FILE_SEARCH_LIMIT } from "../fileSearchModel";
+import { FILE_SEARCH_LIMIT } from "../../../chat/transcript/fileSearchModel";
 import type { useSessionInfo } from "../session-info/useSessionInfo";
 import { setRemoteControl } from "../remoteControl";
-import type { BackgroundCommand } from "../session-info/processes";
-import { setSessionInfoTab } from "../session-info/sessionInfoState";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
+import { setSessionInfoTab } from "../../../chat/transcript/session-info/sessionInfoState";
 import type { useSummaryCard } from "../summary/cardState";
 import { shouldScrollToBottomAfterSend } from "../sendScrollSetting";
 import { configureDictation, deliverDictation } from "../dictation";
-import { setReadAloudState } from "../conversation/readAloud";
-import { sendPromptAgain, type SendPromptAgainState } from "../conversation/sendPromptAgain";
+import { setReadAloudState } from "../../../chat/transcript/conversation/readAloud";
+import { sendPromptAgain, type SendPromptAgainState } from "../../../chat/transcript/conversation/sendPromptAgain";
 import { interruptedResumeRunner, type InterruptedResumeState } from "../conversation/resumeInterrupted";
 import { sendUntilTaken } from "../conversation/turnRetry";
-import { CONTINUE_PROMPT } from "../conversation/turnActions";
+import { CONTINUE_PROMPT } from "../../../chat/transcript/conversation/turnActions";
 import { type ChatMarks, type CloudTurnCheckpoints, handshakeMarks } from "../conversation/cloudTurnCheckpoints";
-import type { ChatFind } from "../conversation/chatFind";
+import type { ChatFind } from "../../../chat/transcript/conversation/chatFind";
 import {
   forkRefusal,
   forkToTarget,
@@ -126,16 +126,16 @@ import {
   openReportedImage,
   setMessageMenuSource,
   withSendPromptAgain,
-} from "../conversation/messageMenu";
+} from "../../../chat/transcript/conversation/messageMenu";
 import { actOnReportedImage } from "../conversation/imageMenuActions";
-import { callChipHost } from "../chips/host";
-import { forkAnchor } from "../conversation/branches";
-import { readShortcuts } from "../shortcuts";
-import { FALLBACK_LINK_SCHEME, setLinkScheme } from "../links";
+import { callChipHost } from "../../../chat/transcript/chips/host";
+import { forkAnchor } from "../../../chat/transcript/conversation/branches";
+import { readShortcuts } from "../../../chat/transcript/shortcuts";
+import { FALLBACK_LINK_SCHEME, setLinkScheme } from "../../../chat/transcript/links";
 import { lastCodeBlock } from "../conversation/lastCodeBlock";
 import { transcriptSelectionAttachment } from "../transcriptSelection";
-import { setHeaderState } from "../header/headerState";
-import { setTabRow } from "../header/tabRow";
+import { setHeaderState } from "../../../chat/transcript/header/headerState";
+import { setTabRow } from "../../../chat/transcript/header/tabRow";
 import {
   draftMessage as subagentDraftMessage,
   subagentDraftUnsaved,
@@ -143,12 +143,12 @@ import {
   wakeIntoSubagentDrafts,
   wakeSubagentDrafts,
 } from "../subagents/subagentDrafts";
-import { type CloudStartProgress, cloudStartPushed } from "../cloudStartProgress";
+import { type CloudStartProgress, cloudStartPushed } from "../../../chat/transcript/cloudStartProgress";
 import { cloudStartEndPushed, readCloudStartResume, resumedCloudStart } from "../cloudStartResume";
-import { configureQuickActions } from "../header/quickActions";
+import { configureQuickActions } from "../../../chat/transcript/header/quickActions";
 import { configureNativeSidebarPreviewVariant, configureSidebarPreviewVariant } from "../sidebarPreview";
 import { handoffTurns } from "../cloudHandoffTurn";
-import { agentAvatarChanged } from "../agentAvatar";
+import { agentAvatarChanged } from "../../../chat/transcript/agentAvatar";
 import { recordedConversationMarkdown } from "../conversation/exportMarkdown";
 import { type PaneFolds, readWakeFolds, wakeFolds } from "../conversation/wakeFolds";
 import type { paneNotices } from "../paneToasts";
@@ -172,7 +172,7 @@ import {
   lostRetryStep,
   reconnectRefusalStarts,
   RETRY_FIRST_MS,
-} from "../hostRetry";
+} from "../../../chat/transcript/hostRetry";
 import {
   acpmuxSendsReady,
   heldStartStop,
@@ -180,38 +180,38 @@ import {
   untilHostAnswers,
   pageClientLink,
   paneSends,
-} from "../sendWhenReady";
+} from "../../../chat/transcript/sendWhenReady";
 import { paneReveal } from "../subagents/subagentPanes";
-import { newChatFolder } from "../startFolderModel";
+import { newChatFolder } from "../../../chat/transcript/startFolderModel";
 import { dismissPlanScopeDrift, keepPlanScopeArea } from "../planScopeDriftStore";
 import { setPaneNotices } from "../paneNoticeStore";
-import type { HandoffReviewInput } from "../handoff/review";
-import { CmuxCommandRefused } from "../cmuxCommands";
-import { handoffStore, receiveHandedCloudStart } from "../commandPlace";
+import type { HandoffReviewInput } from "../../../chat/transcript/handoff/review";
+import { CmuxCommandRefused } from "../../../chat/transcript/cmuxCommands";
+import { handoffStore, receiveHandedCloudStart } from "../../../chat/transcript/commandPlace";
 import { holdCloudAgentPick } from "../cloudAgentPick";
-import { askPermissionFocus } from "../permissions/focusRequest";
-import type { PermissionDecision } from "../permissions/protocol";
-import { planBuildTarget } from "../permissions/planBuild";
+import { askPermissionFocus } from "../../../chat/transcript/permissions/focusRequest";
+import type { PermissionDecision } from "../../../chat/transcript/permissions/protocol";
+import { planBuildTarget } from "../../../chat/transcript/permissions/planBuild";
 import { forkFirstOffer } from "../direct/permissions";
 import { type PaneSurface, readSurface } from "../paneSurface";
 import { designSelectionChips, designSelectionRemovals } from "../designSelection";
 import { setFloatingState } from "../floatingState";
-import { type FailedRun, failedSendText } from "../sendFailure";
+import { type FailedRun, failedSendText } from "../../../chat/transcript/sendFailure";
 import type { clientWaiter } from "../lostPrompt";
 import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
-import { setSuggestedTasks } from "../offer/offersShown";
-import { offerPicks } from "../offer/offerChoice";
+import { setSuggestedTasks } from "../../../chat/transcript/offer/offersShown";
+import { offerPicks } from "../../../chat/transcript/offer/offerChoice";
 import { offerWorktree } from "../offer/offerWorktree";
-import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
+import { setLinkPlaces, updateLinkPlaces } from "../../../chat/transcript/chips/cmuxLinkPlaces";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { pageEditHold, pageReleaseHold } from "../../../pages/shared/webSwap";
 import type { SandboxTab } from "../sandboxRun";
-import { callNative } from "../callNative";
+import { callNative } from "../../../chat/transcript/callNative";
 import { pullRequestUrl, reviewPrompt } from "../prReview";
 import { nativeUnsentPrompts } from "../unsentPrompts";
 import { flushHeldModePick } from "../heldModePick";
-import type { NativeRegistry, OpenDiff } from "../rows/rowProps";
-import type { ScrollAnchor } from "../VirtualTranscript";
+import type { NativeRegistry, OpenDiff } from "../../../chat/transcript/rows/rowProps";
+import type { ScrollAnchor } from "../../../chat/transcript/VirtualTranscript";
 import { emptySnapshot, saveSnapshot } from "../snapshotCache";
 import type { ShownChrome } from "../shownChrome";
 import { applyPaneTheme, applyPaneThemeCSS } from "../paneTheme";
@@ -1663,7 +1663,7 @@ export function paneSnapshotEffect({
       /// Settles when the turn ends. `accepted` runs once acpmux took the prompt; a sender passing it (the composer) holds the prompt until then, so a refusal loses nothing. Without it a refused prompt returns to the composer.
       const send = async (
         text: string,
-        attachments: import("../attachments").ComposerAttachment[] = [],
+        attachments: import("../../../chat/transcript/attachments").ComposerAttachment[] = [],
         // `sessionId`: the chat acpmux took it in, once known (a held prompt binds to it).
         accepted?: (sessionId?: string) => void,
         steer = false,
@@ -1744,7 +1744,7 @@ export function paneSnapshotEffect({
       });
       const sendThrough = async (
         text: string,
-        attachments: import("../attachments").ComposerAttachment[],
+        attachments: import("../../../chat/transcript/attachments").ComposerAttachment[],
         accepted: ((sessionId?: string) => void) | undefined,
         steer: boolean,
         promptId: string | undefined,

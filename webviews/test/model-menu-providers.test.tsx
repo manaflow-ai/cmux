@@ -83,7 +83,7 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-const variants = () => import("../src/agent-session/acpmux/modelVariants");
+const variants = () => import("../src/chat/transcript/modelVariants");
 
 describe("groupVariants", () => {
   const rows = [

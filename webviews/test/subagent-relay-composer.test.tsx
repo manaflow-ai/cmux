@@ -8,7 +8,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef, type RefObject } from "react";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import type { ComposerHandle, ComposerRelay } from "../src/agent-session/acpmux/Composer";
 import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { Root } from "react-dom/client";

@@ -5,10 +5,10 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
-import { COMPOSER_READY_EVENT } from "../composerFocus";
-import { handOverSkeleton } from "./live";
-import { SNAPSHOT_SKELETON_ATTRIBUTE, SNAPSHOT_TYPED_ATTRIBUTE } from "./shared";
-import { copyPrompt, drawSkeleton, skeletonField } from "./skeleton";
+import { COMPOSER_READY_EVENT } from "../../../chat/transcript/composerFocus";
+import { handOverSkeleton } from "../../../chat/transcript/chatSnapshot/live";
+import { SNAPSHOT_SKELETON_ATTRIBUTE, SNAPSHOT_TYPED_ATTRIBUTE } from "../../../chat/transcript/chatSnapshot/shared";
+import { copyPrompt, drawSkeleton, skeletonField } from "../../../chat/transcript/chatSnapshot/skeleton";
 
 const PROMPT = (inner: string, cls = "acpmux-composer-prompt") =>
   `<div class="${cls}"><div class="acpmux-md-field"><span class="acpmux-md-placeholder">Ask anything</span>` +

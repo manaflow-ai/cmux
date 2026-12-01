@@ -41,7 +41,7 @@ const posted: Posted[] = [];
   },
 };
 
-const { installMessageMenuReporter } = await import("../src/agent-session/acpmux/conversation/messageMenu");
+const { installMessageMenuReporter } = await import("../src/chat/transcript/conversation/messageMenu");
 const { actOnReportedImage } = await import("../src/agent-session/acpmux/conversation/imageMenuActions");
 
 const png = "data:image/png;base64,iVBORw0KGgo=";

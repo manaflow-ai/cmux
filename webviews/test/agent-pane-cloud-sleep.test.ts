@@ -15,11 +15,11 @@ import {
   lostRetryStep,
   nextRetryDelay,
   RETRY_FIRST_MS,
-} from "../src/agent-session/acpmux/hostRetry";
+} from "../src/chat/transcript/hostRetry";
 import { cloudSendWakes, cloudWakeStillPaused } from "../src/agent-session/acpmux/cloudWake";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { withWakingPrompts } from "../src/agent-session/acpmux/startingSends";
-import { pendingLabel } from "../src/agent-session/acpmux/conversation/promptDeliveryModel";
+import { pendingLabel } from "../src/chat/transcript/conversation/promptDeliveryModel";
 import { heldQueueRows, wakingStartingSends, type TrustHeldPrompt } from "../src/agent-session/acpmux/trustHeld";
 
 const HOUR_MS = 3_600_000;

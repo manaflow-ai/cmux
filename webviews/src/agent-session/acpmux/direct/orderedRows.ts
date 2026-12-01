@@ -1,16 +1,16 @@
-import type { AcpmuxBackgroundTurn, AcpmuxRow } from "../model";
-import { rowFrameKey, SINCE_DIVIDER } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "../conversation/backgroundTurns";
-import { isVisiblyEmptyMessage } from "../conversation/visibleMessage";
+import type { AcpmuxBackgroundTurn, AcpmuxRow } from "../../../chat/transcript/model";
+import { rowFrameKey, SINCE_DIVIDER } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { isVisiblyEmptyMessage } from "../../../chat/transcript/conversation/visibleMessage";
 import {
   markPullRequestActivityVersion,
   markPullRequestCommandVersion,
   markTranscriptSummaryVersion,
   pullRequestRowKey,
-} from "../summary/transcriptPullRequests";
-import { markOneRowChange } from "../rowChanges";
+} from "../../../chat/transcript/summary/transcriptPullRequests";
+import { markOneRowChange } from "../../../chat/transcript/rowChanges";
 import { BackgroundSpans } from "./backgroundSpans";
-import { noteKeptPrefix } from "../conversation/prefixFlatMap";
+import { noteKeptPrefix } from "../../../chat/transcript/conversation/prefixFlatMap";
 import { RowUpdates } from "../rowUpdates";
 import { publishRowSeq, RowSeq } from "../rowSeq";
 

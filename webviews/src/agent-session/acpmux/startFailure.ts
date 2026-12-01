@@ -1,8 +1,8 @@
-import { agentName } from "./agents";
-import { failureCopy, failureKind } from "./failureCopy";
-import { isRawDaemonText, peerLinkFailure, peerLinkLine } from "./hostLine";
-import { knownRefusalText, startErrorMessage } from "./transportErrors";
-import type { Translate } from "./i18n";
+import { agentName } from "../../chat/transcript/agents";
+import { failureCopy, failureKind } from "../../chat/transcript/failureCopy";
+import { isRawDaemonText, peerLinkFailure, peerLinkLine } from "../../chat/transcript/hostLine";
+import { knownRefusalText, startErrorMessage } from "../../chat/transcript/transportErrors";
+import type { Translate } from "../../chat/transcript/i18n";
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import {
   CMUX_ROUTER_HARNESS,

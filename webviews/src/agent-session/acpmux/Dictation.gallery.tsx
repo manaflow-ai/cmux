@@ -2,14 +2,14 @@
 import { useEffect, useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import { setComposerSettings, type DictationSource } from "./composerSettings";
+import { setComposerSettings, type DictationSource } from "../../chat/transcript/composerSettings";
 import { DictationMic } from "./DictationMic";
 import { deliverDictation, type Dictation } from "./dictation";
-import type { DictationUpdate } from "./dictationText";
+import type { DictationUpdate } from "../../chat/transcript/dictationText";
 import { DictationNotice } from "./DictationNotice";
 import "./DictationPill.gallery.css";
 import { setDictationApps, type InstalledDictationApp } from "./dictationSources";
-import { SHORTCUT_ACTIONS, ShortcutsContext } from "./shortcuts";
+import { SHORTCUT_ACTIONS, ShortcutsContext } from "../../chat/transcript/shortcuts";
 
 type Props = {
   initialState: Dictation["state"];

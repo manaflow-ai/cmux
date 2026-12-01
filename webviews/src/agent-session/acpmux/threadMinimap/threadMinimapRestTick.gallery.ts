@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { threadMinimapRestTick } from "./restTick.experiment";
+import { threadMinimapRestTick } from "../../../chat/transcript/threadMinimap/restTick.experiment";
 
 // The left prompt rail's resting ticks where its gutter runs short (Leo, 2026-11-06: "you guys didn't fix
 // the spacing on this left side session rail thing"): Session Info pushing the chat's column toward the

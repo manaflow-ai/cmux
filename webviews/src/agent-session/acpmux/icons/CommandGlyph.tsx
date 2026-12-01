@@ -1,12 +1,12 @@
 import { useEffect, useSyncExternalStore } from "react";
-import catalog from "./iconCatalog.json";
+import catalog from "../../../chat/transcript/icons/iconCatalog.json";
 import {
   harnessSymbolHostSnapshot,
   harnessSymbolsSnapshot,
   loadHarnessSymbol,
   subscribeHarnessIcons,
-} from "../../shared/harnessIcons";
-import { Icon } from "./Icon";
+} from "../../../chat/shared/harnessIcons";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 
 // Use the native catalog for gallery fallbacks and the same overrides as the palette.
 const overrides = new Map(

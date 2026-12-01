@@ -8,8 +8,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxRow, PromptContentPart } from "../model";
-import { sentPasteJoin } from "./sentPasteJoin.experiment";
+import type { AcpmuxRow, PromptContentPart } from "../../../chat/transcript/model";
+import { sentPasteJoin } from "../../../chat/transcript/conversation/sentPasteJoin.experiment";
 
 /// Leo's message: one dictation that went in as three pastes, 1.6K, 503 and 218 characters.
 const FIRST =

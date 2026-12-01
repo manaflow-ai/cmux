@@ -1,4 +1,4 @@
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 import { formatCost } from "../ledger/ledgerModel";
 import type { QueueReason } from "./queueModel";
 

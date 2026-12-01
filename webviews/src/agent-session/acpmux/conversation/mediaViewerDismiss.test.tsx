@@ -6,7 +6,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { VideoViewer } from "../chips/ReplyMedia";
+import { VideoViewer } from "../../../chat/transcript/chips/ReplyMedia";
 import { ImageViewer } from "./ImageViewer";
 import { settleReact } from "../../../../test/support/domTeardown";
 

@@ -18,7 +18,7 @@ type Row = { id: string; kind: string; text?: string; background?: { cause?: { w
 
 async function replay(exit: number | "killed", resultNamesPrompt = true) {
   const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
-  const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { turnView } = await import("../src/chat/transcript/conversation/turns");
   let seq = 0;
   const event = (kind: string, msg: unknown, dir = "mux") => ({ seq: ++seq, at: T0 + seq * 1_000, dir, kind, msg });
   const say = (text: string) =>

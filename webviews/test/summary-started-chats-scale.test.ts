@@ -1,7 +1,7 @@
 // l10n-allow-file: synthetic chat titles are test data, not product text.
 import { expect, test } from "bun:test";
-import type { StartedSession } from "../src/agent-session/acpmux/started/startedSessions";
-import type { SubsessionRow } from "../src/agent-session/acpmux/subagents/subsessions";
+import type { StartedSession } from "../src/chat/transcript/started/startedSessions";
+import type { SubsessionRow } from "../src/chat/transcript/subagents/subsessions";
 import { startedChatsOutsideSubsessions } from "../src/agent-session/acpmux/summary/startedChatsOutsideSubsessions";
 
 const chat = (id: string): StartedSession => ({

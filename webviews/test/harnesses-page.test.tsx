@@ -8,8 +8,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { OFFLINE_MARK } from "../src/agent-session/acpmux/harnesses/installRetry";
-import type { HarnessHealth } from "../src/agent-session/acpmux/harnessHealthNoticeModel";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { HarnessHealth } from "../src/chat/transcript/harnessHealthNoticeModel";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 

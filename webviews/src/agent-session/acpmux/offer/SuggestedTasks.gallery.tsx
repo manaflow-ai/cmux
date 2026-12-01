@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxOfferResult, AcpmuxSessionOffer } from "../model";
-import { ReceivedResult, SuggestedTasks } from "./SuggestedTasks";
-import { OfferDefaultsContext, type OfferDefaults } from "./offerChoice";
+import type { AcpmuxOfferResult, AcpmuxSessionOffer } from "../../../chat/transcript/model";
+import { ReceivedResult, SuggestedTasks } from "../../../chat/transcript/offer/SuggestedTasks";
+import { OfferDefaultsContext, type OfferDefaults } from "../../../chat/transcript/offer/offerChoice";
 
 type Props = { initial: AcpmuxSessionOffer[]; received?: AcpmuxOfferResult[]; fails?: boolean };
 

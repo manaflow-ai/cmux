@@ -4,8 +4,8 @@
 // (autoWhere.css), which hold still under reduced motion.
 import "./autoWhere.css";
 import { useId } from "react";
-import { useT, type StringKey } from "./i18n";
-import { type AutoLanding, type AutoLook, landingMove, landingTextKey } from "./autoWhereModel";
+import { useT, type StringKey } from "../../chat/transcript/i18n";
+import { type AutoLanding, type AutoLook, landingMove, landingTextKey } from "../../chat/transcript/autoWhereModel";
 
 /// Auto's icon. `split` (ships): a laptop with a cloud badge on its corner, this Mac and Cloud at
 /// once, in the other rows' 14px box and stroke (cmux#51731). `orbit`: your chat as a still centre and three machine-coloured dots going

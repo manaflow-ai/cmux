@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { SubagentFold } from "./subagentFold";
-import { mergeWorkflowAgents, workflowPhases } from "./workflowAgents";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
+import { mergeWorkflowAgents, workflowPhases } from "../../../chat/transcript/subagents/workflowAgents";
 
 // session/update records as acpmux sends a Claude workflow's (claude_stdio/workflows.rs).
 let seq = 0;

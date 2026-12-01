@@ -1,5 +1,5 @@
 import { act } from "react";
-import { drawWaitingTicksForTests } from "../../src/agent-session/acpmux/threadMinimap/ticksFrame";
+import { drawWaitingTicksForTests } from "../../src/chat/transcript/threadMinimap/ticksFrame";
 
 /// A chat's rail draws its ticks in the frame after the chat's first paint (ThreadMinimap.tsx
 /// `ticksDrawn`, ticksFrame.ts): this draws them now, as that frame would before a person sees the

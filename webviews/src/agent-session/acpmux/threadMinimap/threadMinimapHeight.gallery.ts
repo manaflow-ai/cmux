@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { threadMinimapHeight } from "./height.experiment";
+import { threadMinimapHeight } from "../../../chat/transcript/threadMinimap/height.experiment";
 
 const rowsOf = (count: number) =>
   Array.from({ length: count }, (_, index) => [

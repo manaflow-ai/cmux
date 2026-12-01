@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
-const { watchSideways } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/sideways"));
+const { watchSideways } = await importWithDom(() => import("../src/chat/transcript/conversation/sideways"));
 
 let window: JSDOM["window"];
 

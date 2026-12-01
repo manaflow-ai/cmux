@@ -2,8 +2,8 @@
 // Exercise the room's JSON through the real fed transcript, not just a socket listener spy.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { ShareSocket, type ShareSocketLike } from "../src/agent-session/guest/shareSocket";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import { ShareSocket, type ShareSocketLike } from "../src/chat/guest/shareSocket";
 
 const say = (seq: number, text: string): EventRecord => ({
   seq,

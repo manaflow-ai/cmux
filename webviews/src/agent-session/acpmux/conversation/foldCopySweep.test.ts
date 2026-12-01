@@ -5,8 +5,8 @@
 // (`sweepFoldCopies`), and a settled turn-end fold never draws a copy again (`settleTurnEnd`).
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { ghostOf, placeCopy, sweepFoldCopies } from "./turnFold";
-import { settleTurnEnd, type TurnEndFold } from "./turnEndFold";
+import { ghostOf, placeCopy, sweepFoldCopies } from "../../../chat/transcript/conversation/turnFold";
+import { settleTurnEnd, type TurnEndFold } from "../../../chat/transcript/conversation/turnEndFold";
 
 function thread() {
   const { document } = new JSDOM("<!doctype html><body></body>").window;

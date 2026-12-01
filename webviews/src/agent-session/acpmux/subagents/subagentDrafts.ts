@@ -15,7 +15,7 @@
 // (webSwap.ts) while it is held. A composer subscribes to its key, so a send that fails after the
 // composer it came from is gone reaches the one showing that subagent now.
 import { holdWebSwap } from "../../../pages/shared/webSwap";
-import { inlineToken, type ComposerAttachment } from "../attachments";
+import { inlineToken, type ComposerAttachment } from "../../../chat/transcript/attachments";
 
 export type Draft = { text: string; attachments: ComposerAttachment[] };
 

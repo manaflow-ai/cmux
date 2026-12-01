@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, test } from "bun:test";
-import type { HeaderPullRequest } from "../header/headerState";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 import {
   endFinishMoment,
   FINISH_MS,

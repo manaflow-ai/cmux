@@ -3,7 +3,7 @@
 // l10n-allow-file: test transcript text.
 import { afterAll, expect, mock, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
 
@@ -111,7 +111,7 @@ dom.window.HTMLElement.prototype.getAnimations = function (this: HTMLElement) {
     : [];
 };
 const PIN = "../src/agent-session/acpmux/conversation/pinnedLiveLine";
-const realPin = { ...(await import(PIN)) } as typeof import("../src/agent-session/acpmux/conversation/pinnedLiveLine");
+const realPin = { ...(await import(PIN)) } as typeof import("../src/chat/transcript/conversation/pinnedLiveLine");
 let request: { pin: boolean; hold: boolean } | undefined;
 await mock.module(PIN, () => ({
   ...realPin,
@@ -121,7 +121,7 @@ await mock.module(PIN, () => ({
   },
 }));
 const GLIDE = "../src/agent-session/acpmux/conversation/tailGlide";
-const realGlide = { ...(await import(GLIDE)) } as typeof import("../src/agent-session/acpmux/conversation/tailGlide");
+const realGlide = { ...(await import(GLIDE)) } as typeof import("../src/chat/transcript/conversation/tailGlide");
 const passes: { requested: boolean; held: boolean; actual: string | undefined; excluded: string | undefined }[] = [];
 await mock.module(GLIDE, () => ({
   ...realGlide,
@@ -143,8 +143,8 @@ await mock.module(GLIDE, () => ({
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { streamingRow } = await import("../src/agent-session/acpmux/streamingRow");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
+const { streamingRow } = await import("../src/chat/transcript/streamingRow");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

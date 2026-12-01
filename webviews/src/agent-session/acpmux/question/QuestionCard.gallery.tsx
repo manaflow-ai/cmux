@@ -16,13 +16,13 @@ import pendingPreview from "../../../../../Packages/Shared/CmuxAgentQuestion/Sou
 import { useEffect, useMemo, useRef } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { ChatUiFont } from "../chatUiFont";
-import type { AcpmuxPermission } from "../model";
+import type { ChatUiFont } from "../../../chat/transcript/chatUiFont";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
 import { CardFontCaption } from "../permissions/CardFontCaption";
 import { fontMeasured, PAIRED_UI_FONTS, useCardFont } from "../permissions/cardFontGallery";
-import type { AgentQuestion, QuestionReply } from "./model";
-import { questionPreviewLayout } from "./previewLayout.experiment";
-import { QuestionCard } from "./QuestionCard";
+import type { AgentQuestion, QuestionReply } from "../../../chat/transcript/question/model";
+import { questionPreviewLayout } from "../../../chat/transcript/question/previewLayout.experiment";
+import { QuestionCard } from "../../../chat/transcript/question/QuestionCard";
 
 type Props = {
   question: AgentQuestion;

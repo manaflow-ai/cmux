@@ -7,7 +7,7 @@
 // machine whose daemon has no file ops yet (`fs-v1`) shows "Not available yet" for that machine.
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../chat/transcript/stableHandlers";
 import { formatBytes, plainKeys, type SectionProps } from "./sectionParts";
 import { joinPath } from "./files";
 import { CloudOps, type FsEntry } from "./ops";

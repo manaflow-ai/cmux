@@ -6,13 +6,13 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { WorkingCounts } from "./workingForModel";
+import type { WorkingCounts } from "../../../chat/transcript/conversation/workingForModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { importWithDom } from "../../../../test/support/importWithDom";
 
 // Loaded with a document in place: this file installs its own jsdom per test (import-order-lint).
 const [{ Thinking }, { WorkingCountsContext }] = await importWithDom(() =>
-  Promise.all([import("./Thinking"), import("./workingForModel")]),
+  Promise.all([import("../../../chat/transcript/conversation/Thinking"), import("../../../chat/transcript/conversation/workingForModel")]),
 );
 
 let dom: JSDOM | undefined;

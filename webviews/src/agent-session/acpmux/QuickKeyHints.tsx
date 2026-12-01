@@ -1,6 +1,6 @@
 import React from "react";
 import { KeyHint } from "../../ui/KeyHint";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 
 /// Start Agent's keys, always in view: Return starts the chat in the background, ⌘Return starts it
 /// and opens it in a window, Escape hides the panel. The keys are the composer's own (Composer, useEscapeToDismiss), not

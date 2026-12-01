@@ -27,7 +27,7 @@ import { GALLERY_NOW } from "../clock";
 import { lookSetting, lookTheme, schemeOf, type GoldenLook } from "../golden/look";
 import { APP_ACCENTS, type AppAccent } from "../../theme/appTheme";
 import { parseHex } from "../theme/tokens";
-import type { AcpmuxSnapshot } from "../../agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 type AcpmuxSessionEntry = AcpmuxSnapshot["sessions"][number];
 

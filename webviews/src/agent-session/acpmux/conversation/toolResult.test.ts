@@ -3,11 +3,11 @@
 // envelope shape unwraps to its text; an envelope that says more than its text, and JSON a tool
 // really returned, stay JSON.
 import { expect, test } from "bun:test";
-import { envelopeImages, toolResult } from "./toolResult";
-import { stripsEnvelopeImages, toolImages } from "../toolImages";
-import { cleanText, prettyOutput } from "./mcpCalls";
-import { findMatches } from "./chatFind";
-import type { AcpmuxRow } from "../model";
+import { envelopeImages, toolResult } from "../../../chat/transcript/conversation/toolResult";
+import { stripsEnvelopeImages, toolImages } from "../../../chat/transcript/toolImages";
+import { cleanText, prettyOutput } from "../../../chat/transcript/conversation/mcpCalls";
+import { findMatches } from "../../../chat/transcript/conversation/chatFind";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 test("each envelope shape unwraps to its text", () => {
   const shapes = [
@@ -129,7 +129,7 @@ test("code inside a fenced block does not make a Markdown result plain text", ()
     "Install it, then:",
     "",
     "```ts",
-    'import { start } from "./server";',
+    'import { start } from "../../../chat/transcript/conversation/server";',
     "const port = 8080;",
     "export default start(port);",
     "```",

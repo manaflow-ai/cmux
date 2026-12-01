@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clampIntoColumn, edgeScrollStep, inGutter, pastThreshold, type GutterGeometry } from "./gutterSelect";
+import { clampIntoColumn, edgeScrollStep, inGutter, pastThreshold, type GutterGeometry } from "../../../chat/transcript/conversation/gutterSelect";
 
 // A 1200 px view with a 760 px column centered in it, the bottom stack 120 px tall over its foot.
 const geometry: GutterGeometry = {

@@ -5,7 +5,7 @@
 // regression test (test/theme-propagation.test.ts); this page shows it, with the native-only knobs
 // and the contrast of text over glass and wallpaper for a row of famous themes.
 import { useEffect, useState } from "react";
-import { applyAgentTheme } from "../../agent-session/shared/theme";
+import { applyAgentTheme } from "../../chat/shared/theme";
 import type { GhosttyTheme } from "./ghostty";
 import {
   failures,

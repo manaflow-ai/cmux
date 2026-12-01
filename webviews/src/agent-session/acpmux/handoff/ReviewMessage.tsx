@@ -1,9 +1,9 @@
 import React, { useRef, useState } from "react";
-import { agentDisplayName } from "../agents";
-import type { HandoffClientState } from "./client";
-import type { Handoff } from "./protocol";
-import { reviewedContinuation, type HandoffReviewInput } from "./review";
-import { formatHandoff, type HandoffStrings } from "./strings";
+import { agentDisplayName } from "../../../chat/transcript/agents";
+import type { HandoffClientState } from "../../../chat/transcript/handoff/client";
+import type { Handoff } from "../../../chat/transcript/handoff/protocol";
+import { reviewedContinuation, type HandoffReviewInput } from "../../../chat/transcript/handoff/review";
+import { formatHandoff, type HandoffStrings } from "../../../chat/transcript/handoff/strings";
 import "./styles.css";
 
 /** Review is the target's first message. Only Start delivers context to the agent. */

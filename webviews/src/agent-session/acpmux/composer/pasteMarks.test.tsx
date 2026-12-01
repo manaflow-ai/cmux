@@ -5,12 +5,12 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { type ComposerAttachment, inlineToken, promptBlocks, withoutInlineTokens } from "../attachments";
-import { agentText, readsAsAgent } from "../agentText";
+import { type ComposerAttachment, inlineToken, promptBlocks, withoutInlineTokens } from "../../../chat/transcript/attachments";
+import { agentText, readsAsAgent } from "../../../chat/transcript/agentText";
 import sharedCases from "../../../../../cmux-tui/crates/acpmux/src/agent_text_cases.json";
-import { PASTE_CHIP_CHARS, PASTE_CHIP_WORDS, pastedTextAttachment } from "../pastedText";
-import { PastedText, PromptText } from "../conversation/PromptText";
-import { markPastes, marksPaste, remember, unmarkPastes } from "./pasteMarks";
+import { PASTE_CHIP_CHARS, PASTE_CHIP_WORDS, pastedTextAttachment } from "../../../chat/transcript/pastedText";
+import { PastedText, PromptText } from "../../../chat/transcript/conversation/PromptText";
+import { markPastes, marksPaste, remember, unmarkPastes } from "../../../chat/transcript/composer/pasteMarks";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const HANDOFF = "From Codex:\nHandoff: the probe is red.\n\nDo not merge or deploy.\n\nTrace-ID: ask-77";

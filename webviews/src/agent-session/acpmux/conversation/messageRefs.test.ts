@@ -2,7 +2,7 @@
 // A pull request another agent's message names twice in a row, written two ways, shows once
 // (messageRefs.ts).
 import { expect, test } from "bun:test";
-import { dedupeReferences } from "./messageRefs";
+import { dedupeReferences } from "../../../chat/transcript/conversation/messageRefs";
 
 test("a pull request written twice in a row shows once", () => {
   const repo = "manaflow-ai/cmux";

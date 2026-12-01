@@ -1,9 +1,9 @@
-import type { Translate } from "../i18n";
-import { messagePreview } from "../conversation/incomingMessage";
-import { promptPreview } from "../conversation/nextStepAsk";
-import type { QuestionReply } from "../question/model";
+import type { Translate } from "../../../chat/transcript/i18n";
+import { messagePreview } from "../../../chat/transcript/conversation/incomingMessage";
+import { promptPreview } from "../../../chat/transcript/conversation/nextStepAsk";
+import type { QuestionReply } from "../../../chat/transcript/question/model";
 import type { AskContext } from "./context";
-import type { NeedsYouAnswer, NeedsYouItem } from "./model";
+import type { NeedsYouAnswer, NeedsYouItem } from "../../../chat/transcript/needsYou/model";
 
 /// The Debug choice `agentPane.debug.needsYou` (data-needs-you on <html>): `pinned` (the default)
 /// draws each ask with its answers; `compact` one line per ask; `off` no badge at all. The host

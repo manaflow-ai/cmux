@@ -7,7 +7,7 @@ import { componentEntry } from "../../gallery/format";
 import { noChat } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
 import type { ComposerHandle } from "./Composer";
-import type { MarkdownFieldElement } from "./MarkdownField";
+import type { MarkdownFieldElement } from "../../chat/transcript/MarkdownField";
 
 const HEX = "a21d11e10694e6e0fbf7ea446075f32c";
 const WORKSPACE = `cmux-nightly://workspace/ws_${HEX}`;
@@ -56,13 +56,13 @@ export default componentEntry<Props>({
   keywords: ["deeplink", "workspace link", "chip", "caret", "paste"],
   styles: async () => {
     await import("./styles.css");
-    await import("./markdownField.css");
+    await import("../../chat/transcript/markdownField.css");
     await import("./composerLook.css");
   },
   load: async () => {
     const { useEffect, useMemo, useRef } = await import("react");
     const { Composer } = await import("./Composer");
-    const { setLinkPlaces } = await import("./chips/cmuxLinkPlaces");
+    const { setLinkPlaces } = await import("../../chat/transcript/chips/cmuxLinkPlaces");
     setLinkPlaces([{ id: `ws_${HEX}`, kind: "workspace", title: "workspace-413" }]);
     const Chips = () => null;
     return function ChipCaret({ chat, draft }: Props) {

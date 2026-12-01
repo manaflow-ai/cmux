@@ -7,10 +7,10 @@
 // Off: `window.__cmuxSpareRehearse = "off"` (the bench's A/B, REHEARSE=off).
 import { useEffect, useState } from "react";
 import { AcpmuxDirectClient, type EventRecord } from "./direct";
-import type { AcpmuxRow } from "./model";
-import { turnView } from "./conversation/turns";
-import { NO_FOLD_TOGGLES } from "./conversation/viewFolds";
-import { VirtualTranscript } from "./VirtualTranscript";
+import type { AcpmuxRow } from "../../chat/transcript/model";
+import { turnView } from "../../chat/transcript/conversation/turns";
+import { NO_FOLD_TOGGLES } from "../../chat/transcript/conversation/viewFolds";
+import { VirtualTranscript } from "../../chat/transcript/VirtualTranscript";
 
 const SESSION = "rehearsal:spare";
 const START = Date.UTC(2026, 0, 1, 9, 0, 0);

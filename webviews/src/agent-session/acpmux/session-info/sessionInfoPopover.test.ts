@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { transcriptColumn } from "../model";
-import { SESSION_INFO_WIDTH } from "./sessionInfoState";
+import { transcriptColumn } from "../../../chat/transcript/model";
+import { SESSION_INFO_WIDTH } from "../../../chat/transcript/session-info/sessionInfoState";
 import {
   FLOAT_MARGIN,
   POPOVER_BELOW_HEIGHT,
@@ -9,7 +9,7 @@ import {
   sessionInfoPopover,
   sessionInfoPushes,
   sessionInfoStage,
-} from "./sessionInfoModel";
+} from "../../../chat/transcript/session-info/sessionInfoModel";
 
 // Pushed, the column keeps its whole-pane width, centered unrounded in the chat, never nearer its sides
 // than the page edge (sessionInfo.css --acpmux-session-info-column).

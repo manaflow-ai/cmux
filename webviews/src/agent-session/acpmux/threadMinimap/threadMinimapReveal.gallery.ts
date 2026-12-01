@@ -3,7 +3,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
 import { setExperimentSwitches } from "../../../experiments/switches";
 import type { PlayContext } from "../../../gallery/play";
-import { REST_REVEAL_SWITCH, threadMinimapReveal } from "./reveal.experiment";
+import { REST_REVEAL_SWITCH, threadMinimapReveal } from "../../../chat/transcript/threadMinimap/reveal.experiment";
 
 /// The arms apply only with the person's switch on (`experiments.threadMinimapRestReveal`, default off);
 /// every stage here but `switch-off` turns it on first.

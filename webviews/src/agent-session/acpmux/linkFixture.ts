@@ -2,7 +2,7 @@
 // A turn whose reply links a pull request on a synthetic page, for `debug.agent_pane seed_rows` with
 // `fixture: "link"`: a capture clicks the link and shows where it opens (cmux#28544). The page is
 // example.com, so a still never shows a live GitHub page with real people's names on it.
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 /// The pull request page the reply links.
 export const LINKED_PAGE = "https://example.com/pull/4321";

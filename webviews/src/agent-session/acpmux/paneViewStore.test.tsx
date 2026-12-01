@@ -6,9 +6,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { PageClient } from "../../pages/shared/pageClient";
-import { PaneViewContext, viewStore } from "./paneViewStore";
+import { PaneViewContext, viewStore } from "../../chat/transcript/paneViewStore";
 import { paneNotices, setPaneNotices, usePaneNotices } from "./paneNoticeStore";
-import { headerState, resetHeaderStateForTests } from "./header/headerState";
+import { headerState, resetHeaderStateForTests } from "../../chat/transcript/header/headerState";
 import { currentToolCards } from "./toolCards/toolCardStore";
 import { floatingState } from "./floatingState";
 import {

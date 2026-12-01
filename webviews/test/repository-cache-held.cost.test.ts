@@ -11,8 +11,8 @@ import {
   transcriptRepositoriesFrom,
   type RepositoryCache,
   type RepositoryReading,
-} from "../src/agent-session/acpmux/conversation/transcriptRepositories";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+} from "../src/chat/transcript/conversation/transcriptRepositories";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 /// Rows a chat holds once it lets go of its oldest (direct.ts HELD_KEPT records, about this many rows), and twice
 /// that before it does (HELD_RECORDS).

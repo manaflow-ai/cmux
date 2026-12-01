@@ -2,7 +2,7 @@
 // (FNV-1a, then red, green, yellow, purple, cyan, orange, pink, blue), so the sidebar matches, and
 // case or stray space never moves a machine to another color.
 import { describe, expect, test } from "bun:test";
-import { machineColor, machineHue } from "./machineColor";
+import { machineColor, machineHue } from "../../chat/transcript/machineColor";
 
 describe("machineHue", () => {
   test("matches the app's FNV-1a pick", () => {

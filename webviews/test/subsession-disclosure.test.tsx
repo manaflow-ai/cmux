@@ -5,30 +5,30 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { SubsessionCall } from "../src/agent-session/acpmux/conversation/subsessionCalls";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import type { SubsessionCall } from "../src/chat/transcript/conversation/subsessionCalls";
 import { importWithDom } from "./support/importWithDom";
 
-const { setPaneLanguage } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { setPaneLanguage } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { FindReveal, findMatchesIncremental, paintFindHighlights } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/chatFind"),
+  () => import("../src/chat/transcript/conversation/chatFind"),
 );
 const { SubsessionCallCard } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/SubsessionCallCard"),
+  () => import("../src/chat/transcript/conversation/SubsessionCallCard"),
 );
 const { AgentRunTranscriptCard } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/AgentRunCard"),
+  () => import("../src/chat/transcript/subagents/AgentRunCard"),
 );
 const { SubsessionContext, SubsessionStore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subsessions"),
+  () => import("../src/chat/transcript/subagents/subsessions"),
 );
 const { TranscriptDisclosureProvider } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosure"),
+  () => import("../src/chat/transcript/conversation/transcriptDisclosure"),
 );
 const { resetTranscriptDisclosure } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel"),
+  () => import("../src/chat/transcript/conversation/transcriptDisclosureModel"),
 );
 
 const scope = globalThis as Record<string, unknown>;

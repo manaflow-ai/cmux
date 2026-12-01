@@ -5,9 +5,9 @@
 // here alone so the choice is made on what each looks like. `rows` runs the shipped rule
 // (managedBy.ts `managerDrivingUntil`): a chat its manager only dispatched, or that went quiet,
 // draws nothing.
-import { Icon } from "./icons/Icon";
+import { Icon } from "../../chat/transcript/icons/Icon";
 import { ManagedBanner } from "./ManagedBanner";
-import { managerDrivingUntil, type ManagedBy, type PromptRow } from "./managedBy";
+import { managerDrivingUntil, type ManagedBy, type PromptRow } from "../../chat/transcript/managedBy";
 import "./managedBanner.css";
 import { Button } from "../../ui/Button";
 

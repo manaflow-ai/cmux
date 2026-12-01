@@ -1,5 +1,5 @@
-import { translate, type Translate } from "./i18n";
-import { shownName, type SlashCommand } from "./slashCommands";
+import { translate, type Translate } from "../../chat/transcript/i18n";
+import { shownName, type SlashCommand } from "../../chat/transcript/slashCommands";
 import { PLUS_RECENT_COMMANDS } from "./recentCommands";
 
 /**

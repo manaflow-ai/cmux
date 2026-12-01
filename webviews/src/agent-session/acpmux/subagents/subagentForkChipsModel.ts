@@ -1,6 +1,6 @@
-import { modelIdName } from "../defaultChoice";
+import { modelIdName } from "../../../chat/transcript/defaultChoice";
 import { harnessFamilyMenu, harnessModeName, shownModes } from "../harnessModes";
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 import { isHarness } from "./subagentMessage";
 
 /// What a subagent's composer says it runs on (SubagentForkChips.tsx), and what it can be forked

@@ -1,6 +1,6 @@
 // The same removal state and actions drive this popover and the native menu (worktreeOps.ts).
 import { StableLabel } from "../../../ui/StableLabel";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import type { WorktreeOps } from "./worktreeOps";
 export type { Removing } from "./worktreeOps";
 

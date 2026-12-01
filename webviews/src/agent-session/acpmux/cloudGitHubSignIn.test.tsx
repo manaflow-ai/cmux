@@ -4,13 +4,13 @@
 import { act } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "../../pages/settings/testDom";
-import type { CloudSignIn as SignIn, LoginStart } from "./cloudAgentLogin";
+import type { CloudSignIn as SignIn, LoginStart } from "../../chat/transcript/cloudAgentLogin";
 
 const restore = installDom();
 afterAll(() => restore());
 const { createRoot } = await import("react-dom/client");
 const { cloudGitHubSignIn, isGitHubDevicePage, GITHUB_DEVICE_PAGE } = await import("./cloudGitHubSignIn");
-const { CloudSignIn } = await import("./conversation/CloudSignIn");
+const { CloudSignIn } = await import("../../chat/transcript/conversation/CloudSignIn");
 
 let unmount: (() => void) | null = null;
 afterEach(() => {

@@ -1,5 +1,5 @@
-import type { QueuedPromptImage } from "./model";
-import { isVideoFrameName } from "./composer/videoPrompt";
+import type { QueuedPromptImage } from "../../chat/transcript/model";
+import { isVideoFrameName } from "../../chat/transcript/composer/videoPrompt";
 
 /// The most tiles a row draws when not edited: past it, the last place is "+N".
 export const QUEUED_TILES_SHOWN = 6;

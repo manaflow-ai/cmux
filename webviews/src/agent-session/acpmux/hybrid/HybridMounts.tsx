@@ -5,13 +5,13 @@
 // (`place.keep`). With no known plan the app sends no `keep`, and neither mount offers it.
 import { useMemo } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
-import { useHeaderState } from "../header/headerState";
-import { useT } from "../i18n";
+import { useHeaderState } from "../../../chat/transcript/header/headerState";
+import { useT } from "../../../chat/transcript/i18n";
 import { placeActions, type PlaceClaims } from "../place/usePlace";
 import { CloudTriToggle } from "./CloudTriToggle";
 import { placementLine } from "./placementLine";
 import { blockedAction, nextPriority } from "./blockedAction";
-import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
+import { CLOUD_TOGGLE_SWITCH } from "../../../chat/transcript/hybrid/hybridModel";
 import { newTabPin, pickNewTabPin, type NewTabWhere, type NewTabWhereWrites } from "./newTabHybrid";
 
 /// The three-state control in the composer's strip; nothing while the app reports no place.

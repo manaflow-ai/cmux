@@ -1,4 +1,4 @@
-import { type StringKey } from "./i18n";
+import { type StringKey } from "../../chat/transcript/i18n";
 
 export const COMPOSER_LABELS = {
   placeholder: "composer.placeholder",

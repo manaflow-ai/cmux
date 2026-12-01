@@ -2,9 +2,9 @@
 // the rest counted, and a cut answer without a count; the "line" look keeps it to one row.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { translate } from "../i18n";
-import { ForumCallCard } from "./ForumCallCard";
-import { forumShellCall } from "./forumShellCalls";
+import { translate } from "../../../chat/transcript/i18n";
+import { ForumCallCard } from "../../../chat/transcript/conversation/ForumCallCard";
+import { forumShellCall } from "../../../chat/transcript/conversation/forumShellCalls";
 import { jsonSearchCall, manyHitsCall, showCall } from "./forumShellCalls.fixtures";
 
 const draw = (item: ReturnType<typeof showCall>, look: "line" | "card" | "quote" = "card") =>

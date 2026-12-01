@@ -10,7 +10,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { importWithDom } from "./support/importWithDom";
 const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import { teardownDom } from "./support/domTeardown";
 import { transformAsync } from "@babel/core";

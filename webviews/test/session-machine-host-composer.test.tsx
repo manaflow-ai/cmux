@@ -129,7 +129,7 @@ test("over a remote route the composer's machine chip names the route's machine,
 });
 
 test("only a chat on this Mac's own acpmux opens its folders here", async () => {
-  const { chatOnThisMac } = await import("../src/agent-session/acpmux/chatMachine");
+  const { chatOnThisMac } = await import("../src/chat/transcript/chatMachine");
   const chat = { machine: "far-box" };
   expect(chatOnThisMac(chat, {}, { origin: "remote" })).toBe(false);
   expect(chatOnThisMac(chat, {}, { origin: "peer" })).toBe(false);

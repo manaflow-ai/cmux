@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { LANE_NOTICE_BATCH } from "../src/agent-session/acpmux/model";
-import { appendLaneNotice, batchLaneNotices } from "../src/agent-session/acpmux/conversation/laneNoticeBatches";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { LANE_NOTICE_BATCH } from "../src/chat/transcript/model";
+import { appendLaneNotice, batchLaneNotices } from "../src/chat/transcript/conversation/laneNoticeBatches";
 
 const reportText = (verdict: string, sha: string, findings = "") => `Review (Astra): ${verdict} at ${sha}\n${findings}`;
 const row = (
@@ -124,7 +124,7 @@ test("repeating the same append pair reuses the synthetic row", () => {
 });
 
 test("the transcript folds adjacent read reports within a turn and stops at the next prompt", async () => {
-  const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { turnView } = await import("../src/chat/transcript/conversation/turns");
   const prompt: AcpmuxRow = { id: "prompt", version: 1, at: 1, kind: "user", text: "Review the change" };
   const first = { ...row("r1", reportText("SHIP", sha), { report: true }), continues: true };
   const second = { ...row("r2", reportText("BLOCK", sha), { report: true }), continues: true };

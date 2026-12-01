@@ -10,37 +10,37 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-type SessionHoverStore = import("../src/agent-session/acpmux/started/sessionHover").SessionHoverStore;
+type SessionHoverStore = import("../src/chat/transcript/started/sessionHover").SessionHoverStore;
 const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { cmuxLinkTarget } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/cmuxLinks"));
-const { PromptTyped } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/PromptText"));
-const { setLinkPlaces } = await importWithDom(() => import("../src/agent-session/acpmux/chips/cmuxLinkPlaces"));
-const { setPageChats } = await importWithDom(() => import("../src/agent-session/acpmux/chips/cmuxLinkResolve"));
-const { SessionHoverStore } = await importWithDom(() => import("../src/agent-session/acpmux/started/sessionHover"));
+const { cmuxLinkTarget } = await importWithDom(() => import("../src/chat/transcript/conversation/cmuxLinks"));
+const { PromptTyped } = await importWithDom(() => import("../src/chat/transcript/conversation/PromptText"));
+const { setLinkPlaces } = await importWithDom(() => import("../src/chat/transcript/chips/cmuxLinkPlaces"));
+const { setPageChats } = await importWithDom(() => import("../src/chat/transcript/chips/cmuxLinkResolve"));
+const { SessionHoverStore } = await importWithDom(() => import("../src/chat/transcript/started/sessionHover"));
 const { SessionHoverContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/started/sessionHoverCardModel"),
+  () => import("../src/chat/transcript/started/sessionHoverCardModel"),
 );
-const { linkedText } = await importWithDom(() => import("../src/agent-session/acpmux/chips/linkedText"));
-const { deeplinks } = await importWithDom(() => import("../src/agent-session/acpmux/composer/deeplinks"));
+const { linkedText } = await importWithDom(() => import("../src/chat/transcript/chips/linkedText"));
+const { deeplinks } = await importWithDom(() => import("../src/chat/transcript/composer/deeplinks"));
 const { resetSessionRefs, setSessionRefResolver } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/sessionRefs"),
+  () => import("../src/chat/transcript/conversation/sessionRefs"),
 );
 const { SubsessionContext, SubsessionStore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subsessions"),
+  () => import("../src/chat/transcript/subagents/subsessions"),
 );
 const { openOfferChat, openSenderChat } = await importWithDom(
-  () => import("../src/agent-session/acpmux/rows/rowActions"),
+  () => import("../src/chat/transcript/rows/rowActions"),
 );
 const { chipSelectionText, selectionHtml } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/selectionCopy"),
+  () => import("../src/chat/transcript/conversation/selectionCopy"),
 );
-const { htmlMarkdown } = await importWithDom(() => import("../src/agent-session/acpmux/richClipboard"));
+const { htmlMarkdown } = await importWithDom(() => import("../src/chat/transcript/richClipboard"));
 
 const HEX = "16c92e4354fcaf05540386720d78e251";
 const WORKSPACE = `cmux-nightly://workspace/ws_${HEX}`;
@@ -653,8 +653,8 @@ function copyEvent(target: Element): { text?: string; html?: string } {
 const staticChip = `<a data-cmux-link="workspace" href="${WORKSPACE}"><span class="cv-cmux-link__title">Retry fix</span></a>`;
 
 test("a chip and an equation copy as the link and the TeX", async () => {
-  const { installMathCopy } = await import("../src/agent-session/acpmux/conversation/mathCopy");
-  const { installSelectionCopy } = await import("../src/agent-session/acpmux/conversation/selectionCopy");
+  const { installMathCopy } = await import("../src/chat/transcript/conversation/mathCopy");
+  const { installSelectionCopy } = await import("../src/chat/transcript/conversation/selectionCopy");
   installSelectionCopy();
   installMathCopy();
   host.innerHTML = `<div class="cv-md"><p id="p">See ${staticChip} and <span class="cv-math" data-tex="x^2"><span class="katex">x2</span></span> here</p></div>`;
@@ -835,7 +835,7 @@ function compiledChips(): Promise<Compiled> {
       import("node:fs"),
       import("node:os"),
       import("node:path"),
-      import("../scripts/agent-pane/reactCompilerPlugin.mjs"),
+      import("../scripts/bundle/reactCompilerPlugin.mjs"),
     ]);
     const webviews = path.resolve(import.meta.dir, "..");
     const out = mkdtempSync(path.join(tmpdir(), "cmux-link-chips-compiled-"));

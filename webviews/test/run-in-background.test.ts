@@ -6,8 +6,8 @@ import {
   backgroundsWork,
   foregroundCalls,
   isBackgroundKey,
-} from "../src/agent-session/acpmux/conversation/runInBackground";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+} from "../src/chat/transcript/conversation/runInBackground";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const row = (
   kind: string,

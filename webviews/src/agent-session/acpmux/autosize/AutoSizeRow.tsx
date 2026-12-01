@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { usePaneLanguage, useT } from "../i18n";
+import { usePaneLanguage, useT } from "../../../chat/transcript/i18n";
 import { intl } from "../../../ui/intl";
-import { autoSizeRowView, type AutoSizeRow as Row } from "./autosizeModel";
+import { autoSizeRowView, type AutoSizeRow as Row } from "../../../chat/transcript/autosize/autosizeModel";
 import "./autosize.css";
 import { Button } from "../../../ui/Button";
 

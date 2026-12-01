@@ -11,23 +11,23 @@
 // ⌥⌘3) unless the home's own chat shows a card that takes them. A refused answer says so on its
 // row, and the row answers again.
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { useStableCallback } from "./stableCallback";
+import { useStableCallback } from "../../chat/transcript/stableCallback";
 
-import { SessionMark } from "../shared/AgentMark";
-import { useLabelClock } from "./clock";
+import { SessionMark } from "../../chat/shared/AgentMark";
+import { useLabelClock } from "../../chat/transcript/clock";
 import { age, nextAge } from "./homeListsModel";
-import { type StringKey, useT } from "./i18n";
+import { type StringKey, useT } from "../../chat/transcript/i18n";
 import { askText } from "./needsYou/needsYouModel";
 import { sameItemRowProps } from "./needsYou/rowProps";
-import type { NeedsYouAnswer, NeedsYouItem, NeedsYouKind } from "./needsYou/model";
-import { PermissionActionButton } from "./PermissionCard";
-import { recommendedLabel } from "./question/model";
-import { sessionIndex } from "./sessionIndex";
-import { type AcpmuxSessionEntry, projectLabel } from "./sessionList";
-import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
+import type { NeedsYouAnswer, NeedsYouItem, NeedsYouKind } from "../../chat/transcript/needsYou/model";
+import { PermissionActionButton } from "../../chat/transcript/PermissionCard";
+import { recommendedLabel } from "../../chat/transcript/question/model";
+import { sessionIndex } from "../../chat/transcript/sessionIndex";
+import { type AcpmuxSessionEntry, projectLabel } from "../../chat/transcript/sessionList";
+import { SHORTCUT_ACTIONS, useShortcut } from "../../chat/transcript/shortcuts";
 import { type HomeInboxOutcome, inlineAnswers } from "./homeInboxModel";
 import { pressToOpen } from "../../ui/pressToOpen";
-import { WithFacts } from "./chips/FactsHoverCard";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 
 /// How the inbox lays its rows out: each ask with its chat under it and its answers (`list`, the
 /// home's), one line per ask with its answers at its end (`compact`), or under its chat's folder

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { act, memo } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { useStableHandlers } from "./stableHandlers";
+import { useStableHandlers } from "../../chat/transcript/stableHandlers";
 import { teardownDom } from "../../../test/support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;

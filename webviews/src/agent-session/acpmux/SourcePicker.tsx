@@ -6,9 +6,9 @@ import { focusRoute } from "../../ui/focusRoute";
 import { Input } from "../../ui/Input";
 import { Popover } from "../../ui/Popover";
 import { MenuFolderIcon, PlusIcon, SearchIcon } from "./ComposerPickers";
-import { GitHubGlyph, LockIcon } from "./GitHubIcons";
-import { githubFolder, githubFolderRepo, githubFullName, matchingRepos, type GitHubPicker } from "./githubRepos";
-import { useT, type StringKey } from "./i18n";
+import { GitHubGlyph, LockIcon } from "../../chat/transcript/GitHubIcons";
+import { githubFolder, githubFolderRepo, githubFullName, matchingRepos, type GitHubPicker } from "../../chat/transcript/githubRepos";
+import { useT, type StringKey } from "../../chat/transcript/i18n";
 import { useProjectPaletteHost, type SourceIcon, type SourcePage } from "./projectPaletteHost";
 import {
   cloudGitURLFolder,

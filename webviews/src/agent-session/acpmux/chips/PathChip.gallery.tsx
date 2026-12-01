@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (sample paths), not shipped UI.
 import { componentEntry, type ChipHostFixture } from "../../../gallery/format";
-import { fileKindIcon } from "./fileKindIcon.experiment";
+import { fileKindIcon } from "../../../chat/transcript/chips/fileKindIcon.experiment";
 
 const file = "/Users/you/src/atlas-web/src/net/retry.ts";
 const folder = "/Users/you/src/atlas-web/src/net/";
@@ -28,9 +28,9 @@ export default componentEntry<{ path: string; label?: string; written?: string }
   title: "Path chips",
   area: "Agent pane",
   covers: ["agent-session/acpmux/chips/LinkChips.tsx#PathChip"],
-  load: () => import("./LinkChips").then((module) => module.PathChip),
+  load: () => import("../../../chat/transcript/chips/LinkChips").then((module) => module.PathChip),
   styles: () =>
-    Promise.all([import("../styles.css"), import("../conversation/conversation.css"), import("./chips.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../../../chat/transcript/chips/chips.css")]),
   widths: { narrow: 360, normal: 640, wide: 860 },
   variants: {
     file: { chipHost: rootFile, props: { path: file } },

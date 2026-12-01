@@ -5,7 +5,7 @@
 // Gallery files import types and pure data helpers only, so test/gallery-coverage.test.ts imports them without a DOM. Component hosts load lazily.
 import type { ComponentType } from "react";
 import type { DiffCommentRecord, DiffReviewTarget } from "../comments/types";
-import type { AcpmuxSnapshot } from "../agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../chat/transcript/model";
 import type { AppDetail, Grants, InstalledApp } from "../pages/apps/types";
 import type { CloudMachine, CloudSnapshot } from "../pages/cloud/ops";
 import type { ReleaseNotes } from "../pages/changelog/types";

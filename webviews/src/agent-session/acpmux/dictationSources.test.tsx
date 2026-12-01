@@ -5,11 +5,11 @@ import { afterEach, expect, test } from "bun:test";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setComposerSettings } from "./composerSettings";
+import { setComposerSettings } from "../../chat/transcript/composerSettings";
 import { deliverHandoffFailure, useDictation, type Dictation, type DictationField } from "./dictation";
 import { dictationSourceName, handoffFailure } from "./dictationSources";
-import { NativeError } from "./nativeError";
-import { translate } from "./i18n";
+import { NativeError } from "../../chat/transcript/nativeError";
+import { translate } from "../../chat/transcript/i18n";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

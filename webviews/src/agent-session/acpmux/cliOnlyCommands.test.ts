@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { commandWaitsForTurn } from "./cliOnlyCommands";
-import { mergedCommands } from "./cmuxCommands";
+import { commandWaitsForTurn } from "../../chat/transcript/cliOnlyCommands";
+import { mergedCommands } from "../../chat/transcript/cmuxCommands";
 
 // Leo's chat, 2026-10-31: Claude Code listed /loop (a skill) among its 88 commands, and a `/loop`
 // steered into the running turn sat as an unread steer until Claude Code's running command ended.

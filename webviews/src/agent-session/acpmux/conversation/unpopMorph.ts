@@ -22,10 +22,10 @@
 import { MOTION_EASE_OUT, MOTION_EASE_SEND, MOTION_MS } from "../../../motion/scale.generated";
 import { experimentArm } from "../../../experiments/experiment";
 import { motionMode } from "../../../ui/motion/motionMode";
-import { entranceAllowed } from "../../shared/pageReveal";
-import { cssTimeMs } from "./fold";
-import { copyText, mix, mixRect, overlayLayer, radiusOf, rectOf, span, type Rect } from "./sendMorph";
-import { composerUnpop } from "./unpop.experiment";
+import { entranceAllowed } from "../../../chat/shared/pageReveal";
+import { cssTimeMs } from "../../../chat/transcript/conversation/fold";
+import { copyText, mix, mixRect, overlayLayer, radiusOf, rectOf, span, type Rect } from "../../../chat/transcript/conversation/sendMorph";
+import { composerUnpop } from "../../../chat/transcript/conversation/unpop.experiment";
 
 export type UnpopStyle = "fly" | "slide" | "pop" | "instant";
 

@@ -7,7 +7,7 @@
 // A chat of N past turns, each a reply and a `gh pr create` whose output counts its reads, then one
 // update: the streaming reply grew. The update must read no past call, at N = 10 as at N = 100.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { producedLinks } from "./producedLinks";
 
 const filler = (seed: string) => Array.from({ length: 200 }, (_, index) => `${seed} line ${index}`).join("\n");

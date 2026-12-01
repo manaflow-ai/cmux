@@ -101,7 +101,7 @@ test("Ultracode on and off ride the free effort option, never acpmux's ultracode
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const snapshot = (ultracode: string) =>
     ({
       type: "snapshot",

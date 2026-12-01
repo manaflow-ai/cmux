@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef } from "react";
 import type { Choice } from "./composerPickerModel";
-import type { ReasoningSliderStyle } from "./composerSettings";
-import { useT } from "./i18n";
+import type { ReasoningSliderStyle } from "../../chat/transcript/composerSettings";
+import { useT } from "../../chat/transcript/i18n";
 import { effortStopShare } from "./effortTrackModel";
 import { rangeDrag } from "../../ui/rangeRelease";
 /// The effort's stepped slider: a native range input (arrow keys, Home and End step it), drawn

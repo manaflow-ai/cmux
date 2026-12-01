@@ -6,7 +6,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { assistant, chat, user } from "../../../gallery/fixtures/acpmux";
-import type { AutoSession } from "./autoSession";
+import type { AutoSession } from "../../../chat/transcript/autoSession/autoSession";
 
 const rows = [
   user("The upload test fails about one run in ten. Find out why and fix it.", 48),

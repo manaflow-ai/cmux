@@ -6,11 +6,11 @@ import { settleReact } from "../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ReadSessionAuth } from "./sessionAuth";
+import type { ReadSessionAuth } from "../../chat/transcript/sessionAuth";
 import { importWithDom } from "../../../test/support/importWithDom";
 
 const { clearHeldFork, holdFork, useHeldFork } = await importWithDom(() => import("./forkHold"));
-const { authBlocksSend, composerAuthQuery, useSessionAuth } = await importWithDom(() => import("./sessionAuth"));
+const { authBlocksSend, composerAuthQuery, useSessionAuth } = await importWithDom(() => import("../../chat/transcript/sessionAuth"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

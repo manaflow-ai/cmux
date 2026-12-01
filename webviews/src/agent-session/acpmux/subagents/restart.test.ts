@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture subagent names and prompts, not shipped UI.
 import { expect, test } from "bun:test";
-import { translate } from "../i18n";
-import { answerBlock, canRestart, restartOwner, restartPrompt, restartReaches } from "./restart";
+import { translate } from "../../../chat/transcript/i18n";
+import { answerBlock, canRestart, restartOwner, restartPrompt, restartReaches } from "../../../chat/transcript/subagents/restart";
 
 const ended = { state: "cancelled", parent: null, name: "Reviewer", prompt: "Review src/app.ts" } as const;
 

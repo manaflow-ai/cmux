@@ -7,8 +7,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { UiProvider } from "../../../ui/UiProvider";
 import { settleReact } from "../../../../test/support/domTeardown";
-import { translate } from "../i18n";
-import { resetHeaderStateForTests, setHeaderState, headerState } from "../header/headerState";
+import { translate } from "../../../chat/transcript/i18n";
+import { resetHeaderStateForTests, setHeaderState, headerState } from "../../../chat/transcript/header/headerState";
 import { EvacuateControl } from "./EvacuateControl";
 import { MoveProgress } from "./MoveProgress";
 import { PlaceControl } from "./PlaceControl";
@@ -28,10 +28,10 @@ import {
   seconds,
   stepKey,
   triggerKey,
-} from "./placeModel";
+} from "../../../chat/transcript/place/placeModel";
 import { evacuateActions, placeActions } from "./usePlace";
 import { ComputerStatusLine, MoveDock, PlaceChip, AutoSizeDock } from "./PlaceMounts";
-import { autoSizeRowsOf } from "../autosize/autosizeModel";
+import { autoSizeRowsOf } from "../../../chat/transcript/autosize/autosizeModel";
 import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, SHRANK_IDLE } from "../autosize/autosizeModel.fixtures";
 import { HybridChip } from "../hybrid/HybridMounts";
 import { setExperimentSwitches } from "../../../experiments/switches";

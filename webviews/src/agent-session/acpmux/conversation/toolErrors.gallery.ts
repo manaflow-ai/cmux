@@ -8,9 +8,9 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
 import type { PlayContext } from "../../../gallery/play";
-import { toolErrorLook } from "./toolError.experiment";
+import { toolErrorLook } from "../../../chat/transcript/conversation/toolError.experiment";
 import { openEndedStretch } from "./endedStretchPlay";
 
 const times = (at: number) => ({ startedAt: minutesAgo(at), endedAt: minutesAgo(at - 0.02) });

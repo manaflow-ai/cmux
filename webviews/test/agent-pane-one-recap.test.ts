@@ -4,7 +4,7 @@
 // brings an older one back.
 import { expect, test } from "bun:test";
 import { oneRecap } from "../src/agent-session/acpmux/conversation/oneRecap";
-import { SINCE_DIVIDER, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { SINCE_DIVIDER, type AcpmuxRow } from "../src/chat/transcript/model";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000e9";
 const recap = (seq: number, text = `The batch is merged (#34338). Recap ${seq}.`): AcpmuxRow => ({

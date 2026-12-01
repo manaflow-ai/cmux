@@ -10,7 +10,7 @@ afterAll(() => restore());
 const { renderPage, changeValue, click, fire, ops, settle } = await import("./testing");
 const { createRoot } = await import("react-dom/client");
 const { CloudSetupCard } = await import("../../agent-session/acpmux/conversation/CloudSetupCard");
-const { waitForCloudSetUp } = await import("../../agent-session/acpmux/cloudSetup");
+const { waitForCloudSetUp } = await import("../../chat/transcript/cloudSetup");
 const { mockModels, runMockModels } = await import("./mockModels");
 
 let page: Rendered | null = null;

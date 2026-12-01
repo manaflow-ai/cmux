@@ -8,7 +8,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-const source = readFileSync(new URL("../src/agent-session/acpmux/VirtualTranscript.tsx", import.meta.url), "utf8");
+const source = readFileSync(new URL("../src/chat/transcript/VirtualTranscript.tsx", import.meta.url), "utf8");
 
 test("a send from the latest row ends Jump to latest's hold on the chase", () => {
   const start = source.indexOf("const fromLatest = followingRef.current && jumpTarget.current === undefined;");

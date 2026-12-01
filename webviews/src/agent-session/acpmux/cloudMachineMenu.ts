@@ -15,8 +15,8 @@
 // what pausing means: opening the chat resumes it, and, when the server says so (`evictAt`), the
 // date it is deleted unless it resumes, drawn as a warning within its last EVICT_WARN_MS.
 import type { ChatMenuItem } from "./header/chatHeaderToolsModel";
-import type { CloudMachine } from "./cloudMachines";
-import { currentLanguage, type Translate } from "./i18n";
+import type { CloudMachine } from "../../chat/transcript/cloudMachines";
+import { currentLanguage, type Translate } from "../../chat/transcript/i18n";
 import { intl } from "../../ui/intl";
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;

@@ -16,15 +16,15 @@
 //   (`data-agent-motion="off"`) moves everything in one frame.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
-import { isAgentMotionOff } from "../../shared/motion";
+import { isAgentMotionOff } from "../../../chat/shared/motion";
 import { watchPress } from "../../../ui/pressRelease";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { useFoldMotion } from "./foldMotion";
 import { heldPlace } from "./heldPlace";
-import { SessionInfoFold } from "./SessionInfoSection";
-import { isAppId, MORE_LINE, moveTo, setSectionOrder, tuckedSections, useSectionOrder } from "./sectionOrder";
-import type { SessionInfoSectionId } from "./sessionInfoState";
-import { type Reorder, ReorderContext } from "./sessionInfoGroupModel";
+import { SessionInfoFold } from "../../../chat/transcript/session-info/SessionInfoSection";
+import { isAppId, MORE_LINE, moveTo, setSectionOrder, tuckedSections, useSectionOrder } from "../../../chat/transcript/session-info/sectionOrder";
+import type { SessionInfoSectionId } from "../../../chat/transcript/session-info/sessionInfoState";
+import { type Reorder, ReorderContext } from "../../../chat/transcript/session-info/sessionInfoGroupModel";
 type Drag = {
   id: SessionInfoSectionId;
   /// The pointer's clientY at the press and now.

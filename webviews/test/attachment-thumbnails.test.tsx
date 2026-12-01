@@ -42,14 +42,14 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { SentImages } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { ImageViewerContext } = await import("../src/agent-session/acpmux/conversation/imageViewerContext");
+const { SentImages } = await import("../src/chat/transcript/conversation/UserBubble");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { ImageViewerContext } = await import("../src/chat/transcript/conversation/imageViewerContext");
 const { AttachmentStrip } = await import("../src/agent-session/acpmux/composer/attachmentIntake");
-const { localImagePreview } = await import("../src/agent-session/acpmux/composer/imagePool");
-const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-const { imageLabel } = await import("../src/agent-session/acpmux/imageLabel");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { localImagePreview } = await import("../src/chat/transcript/composer/imagePool");
+const { setChipHost } = await import("../src/chat/transcript/chips/host");
+const { imageLabel } = await import("../src/chat/transcript/imageLabel");
+const { translate } = await import("../src/chat/transcript/i18n");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);

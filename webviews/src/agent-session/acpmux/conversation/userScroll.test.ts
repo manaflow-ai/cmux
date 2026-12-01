@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { attachUserScrollIntent, userScrollIntent } from "./userScroll";
+import { attachUserScrollIntent, userScrollIntent } from "../../../chat/transcript/conversation/userScroll";
 
 let detach: (() => void) | undefined;
 let dom: JSDOM | undefined;

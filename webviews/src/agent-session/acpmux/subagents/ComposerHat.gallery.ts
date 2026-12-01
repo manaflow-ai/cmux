@@ -7,7 +7,7 @@
 // centered, right? But when there is a number, it can, like, you know, grow into that").
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import { composerHatLook } from "./composerHat.experiment";
+import { composerHatLook } from "../../../chat/transcript/subagents/composerHat.experiment";
 
 type Props = {
   start?: number;

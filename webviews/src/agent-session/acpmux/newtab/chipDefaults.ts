@@ -8,13 +8,13 @@ import {
   resolveCloudPick,
   useCloudAgentPicked,
 } from "../cloudAgentPick";
-import { isDefaultChoice } from "../defaultChoice";
+import { isDefaultChoice } from "../../../chat/transcript/defaultChoice";
 import { defaultModel } from "../harnessSwitch";
-import { type LastPick, lastPick } from "../lastPick";
-import type { AcpmuxSnapshot } from "../model";
+import { type LastPick, lastPick } from "../../../chat/transcript/lastPick";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { buildPickerCatalog, type PickerCatalog } from "../modelCatalogData";
 import { useModelCatalogState } from "../modelCatalogHost";
-import { defaultHarness, type ScreenAgent } from "./screenModel";
+import { defaultHarness, type ScreenAgent } from "../../../chat/transcript/newtab/screenModel";
 
 /// The New Tab page's agent and model before a pick: the chip's pick (drawn into the summary), else
 /// the harness and model picked last in `folder` or anywhere (lastPick.ts, Leo 2026-10-11), else

@@ -158,7 +158,7 @@ test("a prompt sent while the agent's machine reboots waits past every deadline 
 test("a prompt that waits out the host's deadline stays as a failed row with Retry, never gone", async () => {
   const { AcpmuxDirectClient, deliveryTiming } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { translate } = await import("./i18n");
+  const { translate } = await import("../../chat/transcript/i18n");
   type Hooks = { answer: (method: string, params: any) => Promise<unknown> };
   let asks = 0;
   class StuckHost extends MockAcpmuxSocket {
@@ -203,7 +203,7 @@ test("a prompt that waits out the host's deadline stays as a failed row with Ret
 test("the composer stops saying Sending when ready once acpmux takes the prompt, not when its turn ends", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { sendsHeldForHost } = await import("./sendWhenReady");
+  const { sendsHeldForHost } = await import("../../chat/transcript/sendWhenReady");
   type Hooks = { answer: (method: string, params: any) => Promise<unknown>; deliver: (message: unknown) => void };
   let asks = 0;
   let taken!: () => void;

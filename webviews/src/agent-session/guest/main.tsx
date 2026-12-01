@@ -4,7 +4,7 @@
 // transcript looks as the owner sees it: the first frame's part here, the rest beside the
 // transcript's chunk (transcriptSheet.ts).
 import "./firstFrame.css";
-import "./page.css";
+import "../../chat/guest/page.css";
 import { createRoot } from "react-dom/client";
 import { UiProvider } from "../../ui/UiProvider";
 import { GuestPage, startGuestPage } from "./GuestPage";
@@ -21,12 +21,12 @@ import {
   takeGuestLink,
   whoamiOverFetch,
 } from "./redeem";
-import { followBrowserTheme } from "./theme";
+import { followBrowserTheme } from "../../chat/guest/theme";
 import { installFocusModality } from "../../ui/focusModality";
 
 // The built page loads its strings from locales/ before this module (the build script's loader);
 // the dev server has none and reads the whole table.
-if (import.meta.env?.DEV) globalThis.__cmuxPaneStrings ??= (await import("../acpmux/generated/strings.json")).default;
+if (import.meta.env?.DEV) globalThis.__cmuxPaneStrings ??= (await import("../../chat/transcript/generated/strings.json")).default;
 
 document.documentElement.dataset.cmuxWebviewKind = "guest-page";
 // FOCUS-RING: rings only for focus a key moved, as in the app (ui/focusModality.ts).

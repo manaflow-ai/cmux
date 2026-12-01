@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { isMcpLifecycleOutput, isToolDiscoveryNoise, visibleToolItems, usefulMcpResponse } from "./mcpPresentation";
+import { isMcpLifecycleOutput, isToolDiscoveryNoise, visibleToolItems, usefulMcpResponse } from "../../../chat/transcript/conversation/mcpPresentation";
 import { mixedToolRunFixture } from "./mixedToolRunFixture";
-import { isCompletedPlumbingTool } from "../hiddenTools";
+import { isCompletedPlumbingTool } from "../../../chat/transcript/hiddenTools";
 
 test("only successful builtin discovery is hidden, never a similarly named operation or an error", () => {
   const discovery = mixedToolRunFixture()[2]!.tool! as NonNullable<Parameters<typeof isToolDiscoveryNoise>[0]>;

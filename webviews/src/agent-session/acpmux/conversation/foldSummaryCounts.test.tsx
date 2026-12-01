@@ -4,11 +4,11 @@
 // "(1 failed)". Off (the default), the line is the time alone, as before.
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { translate } from "../i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { translate } from "../../../chat/transcript/i18n";
 import { setExperimentSwitches } from "../../../experiments/switches";
-import { FOLD_COUNTS_SWITCH, WORKED, turnView, workedCountsText, workedLabel } from "./turns";
-import { WorkedFor } from "./TurnRows";
+import { FOLD_COUNTS_SWITCH, WORKED, turnView, workedCountsText, workedLabel } from "../../../chat/transcript/conversation/turns";
+import { WorkedFor } from "../../../chat/transcript/conversation/TurnRows";
 
 const t = translate;
 

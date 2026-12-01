@@ -5,9 +5,9 @@
 // background, a read and a command running, a finished read. Each arm sets the band's width,
 // period or lit colour (conversation.css `--cv-row-shimmer-*`); `still` is Reduce Motion.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxActivity } from "../model";
-import { CommandRow } from "./CommandRow";
-import { ToolRow } from "./ToolRow";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
 
 type Look = "shipped" | "narrow" | "wide" | "quick" | "accent" | "still";
 
@@ -53,7 +53,7 @@ export default componentEntry<{ look: Look }>({
   widths: { narrow: 420, normal: 640, wide: 820 },
   covers: ["agent-session/acpmux/conversation/ShimmerText.tsx#RowShimmer"],
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./ToolRowShimmer.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./ToolRowShimmer.gallery.css")]),
   load: async () => ToolRowShimmer,
   variants: {
     shipped: {

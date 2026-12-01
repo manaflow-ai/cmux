@@ -3,9 +3,9 @@
 // server's `post` keep their rows; a result older than the card's contract keeps the MCP row.
 import { expect, test } from "bun:test";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { forumCall } from "./forumCalls";
-import { mcpCall } from "./mcpCalls";
-import { toolGroups } from "./toolGroups";
+import { forumCall } from "../../../chat/transcript/conversation/forumCalls";
+import { mcpCall } from "../../../chat/transcript/conversation/mcpCalls";
+import { toolGroups } from "../../../chat/transcript/conversation/toolGroups";
 import { codexPostCall, mcpResult, postCall, replyCall, searchCall, unconfiguredCall } from "./forumCalls.fixtures";
 
 const read = (item: ReturnType<typeof tool>) => forumCall(item.tool!, mcpCall(item.tool!));

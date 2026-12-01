@@ -7,12 +7,12 @@ import {
   type DictationRecording,
   type DictationState,
   type DictationUpdate,
-} from "./dictationText";
-import type { MarkdownFieldHandle } from "./MarkdownField";
-import { composerSettingsSnapshot } from "./composerSettings";
+} from "../../chat/transcript/dictationText";
+import type { MarkdownFieldHandle } from "../../chat/transcript/MarkdownField";
+import { composerSettingsSnapshot } from "../../chat/transcript/composerSettings";
 import { handoffFailure } from "./dictationSources";
-import { useT } from "./i18n";
-import { NativeError } from "./nativeError";
+import { useT } from "../../chat/transcript/i18n";
+import { NativeError } from "../../chat/transcript/nativeError";
 import { focusRoute } from "../../ui/focusRoute";
 
 /// Native dictation for the composer. Swift owns the microphone and speech engine

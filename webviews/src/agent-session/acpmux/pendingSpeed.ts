@@ -1,4 +1,4 @@
-import type { AcpmuxCatalogModel, AcpmuxSnapshot } from "./model";
+import type { AcpmuxCatalogModel, AcpmuxSnapshot } from "../../chat/transcript/model";
 import { harnessProfiles } from "./harnessProfiles";
 
 /** A new chat uses the model's advertised tiers before it has session options of its own. */

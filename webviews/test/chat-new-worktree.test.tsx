@@ -37,7 +37,7 @@ Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
-const { newChatInWorktree, newWorktree } = await import("../src/agent-session/acpmux/startFolderModel");
+const { newChatInWorktree, newWorktree } = await import("../src/chat/transcript/startFolderModel");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

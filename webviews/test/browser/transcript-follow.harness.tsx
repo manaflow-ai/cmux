@@ -3,25 +3,25 @@
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { VirtualTranscript, type ScrollAnchor } from "../../src/agent-session/acpmux/App";
-import { followTrace } from "../../src/agent-session/acpmux/followTrace";
-import { acpmuxPerf } from "../../src/agent-session/acpmux/perf";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import type { TurnFile } from "../../src/agent-session/acpmux/diff";
-import { toggleTurnFold, turnView } from "../../src/agent-session/acpmux/conversation/turns";
+import { followTrace } from "../../src/chat/transcript/followTrace";
+import { acpmuxPerf } from "../../src/chat/transcript/perf";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
+import type { TurnFile } from "../../src/chat/transcript/diff";
+import { toggleTurnFold, turnView } from "../../src/chat/transcript/conversation/turns";
 import { clearShadowHighlight, prepareShadowHighlight } from "./transcript-shadow-highlight.fixture";
 import {
   BackgroundTaskOutputContext,
   type BackgroundTaskOutputReader,
-} from "../../src/agent-session/acpmux/conversation/backgroundTaskOutput";
+} from "../../src/chat/transcript/conversation/backgroundTaskOutput";
 // The pane's styles, as its dev entry loads them (acpmux/dev.tsx).
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
 import "katex/dist/katex.min.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import "../../src/agent-session/acpmux/chips/chips.css";
-import "../../src/agent-session/acpmux/previewCard/previewCard.css";
+import "../../src/chat/transcript/conversation/conversation.css";
+import "../../src/chat/transcript/chips/chips.css";
+import "../../src/chat/transcript/previewCard/previewCard.css";
 import "../../src/agent-session/acpmux/changes/changes.css";
 import "../../src/agent-session/acpmux/turnChanges/turnChanges.css";
 import "../../src/agent-session/acpmux/summary/summary.css";
@@ -31,7 +31,7 @@ import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/composerLocation.css";
 import "../../src/agent-session/acpmux/composerAttachments.css";
-import "../../src/agent-session/acpmux/markdownField.css";
+import "../../src/chat/transcript/markdownField.css";
 import "../../src/agent-session/acpmux/modelPicker.css";
 import "../../src/agent-session/acpmux/newtab/screen.css";
 import "../../src/agent-session/acpmux/newtab/history.css";
@@ -189,12 +189,12 @@ const draw = () =>
   const root = createRoot(mount);
   shadowMounts.push({ root, host: mount });
   if (kind === "highlighted-code") {
-    const { HighlightedCode } = await import("../../src/agent-session/acpmux/conversation/HighlightedCode");
+    const { HighlightedCode } = await import("../../src/chat/transcript/conversation/HighlightedCode");
     root.render(<HighlightedCode code={'const keeper = "shadow code";\nreturn keeper;'} lang="ts" />);
   } else {
     const [{ EditDiffHunks }, { editPatch }] = await Promise.all([
-      import("../../src/agent-session/acpmux/conversation/EditDiffHunks"),
-      import("../../src/agent-session/acpmux/diff"),
+      import("../../src/chat/transcript/conversation/EditDiffHunks"),
+      import("../../src/chat/transcript/diff"),
     ]);
     const file: TurnFile = {
       path: "shadow-fixture.ts",
@@ -230,9 +230,9 @@ const draw = () =>
 // Actual ReplyMedia and its native controls, inside the transcript selection event surface.
 (window as unknown as { __mountReplyMedia(rowId: string): Promise<void> }).__mountReplyMedia = async (rowId) => {
   const [{ ReplyMedia }, { seedLinkStore }, { setChipHost }, { LOGIN_TESTS_MP4 }] = await Promise.all([
-    import("../../src/agent-session/acpmux/chips/ReplyMedia"),
-    import("../../src/agent-session/acpmux/chips/linkStore"),
-    import("../../src/agent-session/acpmux/chips/host"),
+    import("../../src/chat/transcript/chips/ReplyMedia"),
+    import("../../src/chat/transcript/chips/linkStore"),
+    import("../../src/chat/transcript/chips/host"),
     import("../../src/gallery/fixtures/toolImages"),
   ]);
   const path = "/tmp/project/gap-selection.mp4";
@@ -250,7 +250,7 @@ const draw = () =>
   mediaMount?.root.unmount();
   mediaMount?.host.remove();
   mediaMount = undefined;
-  const { setChipHost } = await import("../../src/agent-session/acpmux/chips/host");
+  const { setChipHost } = await import("../../src/chat/transcript/chips/host");
   setChipHost(undefined);
 };
 (window as unknown as { __showRawRows: (rows: AcpmuxRow[]) => void }).__showRawRows = (rows) => {
@@ -260,8 +260,8 @@ const draw = () =>
 };
 // The pane's English strings, for a test that reads the words a row draws (the rest read keys).
 (window as unknown as { __loadStrings: () => Promise<void> }).__loadStrings = async () => {
-  globalThis.__cmuxPaneStrings ??= (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
-  const { setPaneLanguage } = await import("../../src/agent-session/acpmux/i18n");
+  globalThis.__cmuxPaneStrings ??= (await import("../../src/chat/transcript/generated/strings.json")).default;
+  const { setPaneLanguage } = await import("../../src/chat/transcript/i18n");
   setPaneLanguage("en");
 };
 (window as unknown as { __showLiveRows: (rows: AcpmuxRow[]) => void }).__showLiveRows = (rows) => {

@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { translate } from "../i18n";
-import { AssistantPresentation } from "../conversation/PresentationContext";
-import { PresentationContext } from "../conversation/presentationContextModel";
-import { TurnFooter } from "../conversation/TurnRows";
-import { TurnActionsContext } from "../conversation/turnActions";
+import { translate } from "../../../chat/transcript/i18n";
+import { AssistantPresentation } from "../../../chat/transcript/conversation/PresentationContext";
+import { PresentationContext } from "../../../chat/transcript/conversation/presentationContextModel";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
 
 test("Messages wraps the same rich reply in shared bubble glass; Transcript keeps the existing markup", () => {
   const reply = (

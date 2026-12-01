@@ -4,7 +4,7 @@
 // decided ones fold to one quiet line each, "Sent", "Declined" or "Not sent".
 import { componentEntry } from "../../gallery/format";
 import { fakeRoom, joinFrames, memoryStorage, workingRecords } from "./fixtures/liveChat";
-import type { GuestPrompt } from "./guestPrompts";
+import type { GuestPrompt } from "../../chat/guest/guestPrompts";
 import type { GuestPageProps } from "./GuestPage";
 
 const SHARE = "c2hhcmUtZ2FsbGVyeQ";

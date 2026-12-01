@@ -8,9 +8,9 @@ import { expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
-import { needsYouItems } from "../src/agent-session/acpmux/needsYou/model";
+import { translate } from "../src/chat/transcript/i18n";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
+import { needsYouItems } from "../src/chat/transcript/needsYou/model";
 import { NeedsYouPanel } from "../src/agent-session/acpmux/needsYou/NeedsYou";
 import type { NeedsYouMode } from "../src/agent-session/acpmux/needsYou/needsYouModel";
 

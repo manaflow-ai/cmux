@@ -3,7 +3,7 @@
 // enough to wrap in its bubble (the person's own words, user 2026-11-15, whose selection there was
 // barely visible), and a reply with a paragraph, inline code and a code block, so a capture can show
 // the selection and the Reply chip on every chat surface.
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 export function selectionRows(at: number): AcpmuxRow[] {
   return [

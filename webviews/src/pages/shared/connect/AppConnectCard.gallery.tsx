@@ -78,8 +78,8 @@ const SAMPLES: Sample[] = [
 ];
 
 async function load() {
-  const { ConnectCard } = await import("../../../agent-session/acpmux/ConnectCard");
-  const { CONNECT_IDLE } = await import("../../../agent-session/acpmux/claudeConnect");
+  const { ConnectCard } = await import("../../../chat/transcript/ConnectCard");
+  const { CONNECT_IDLE } = await import("../../../chat/transcript/claudeConnect");
   const { ConnectPill } = await import("./ConnectPill");
   const { CONNECT_STATUS_KEY } = await import("./connectStatus");
   const { connectStrings } = await import("./strings");

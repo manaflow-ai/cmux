@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { footnoteOrder, parseMarkdown } from "../src/agent-session/acpmux/conversation/markdownModel";
-import { IncrementalMarkdown } from "../src/agent-session/acpmux/conversation/incrementalMarkdown";
-import { safeTail } from "../src/agent-session/acpmux/conversation/safeTail";
+import { footnoteOrder, parseMarkdown } from "../src/chat/transcript/conversation/markdownModel";
+import { IncrementalMarkdown } from "../src/chat/transcript/conversation/incrementalMarkdown";
+import { safeTail } from "../src/chat/transcript/conversation/safeTail";
 
 // A streaming reply re-renders on every reveal frame. These pin that the per-frame shortcuts
 // (the parser's fence count, footnoteOrder's early exit, one block comparison) answer exactly

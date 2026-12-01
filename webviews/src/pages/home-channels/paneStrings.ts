@@ -7,7 +7,7 @@
 // have already installed English and the app's language, so the 21-locale subset (about 430 KB) is
 // not in the startup JS. The dev server, the gallery and a shipped page whose locale script failed
 // load the whole subset, as a chunk of its own.
-import { paneLanguage, setPaneLanguage } from "../../agent-session/acpmux/i18n";
+import { paneLanguage, setPaneLanguage } from "../../chat/transcript/i18n";
 
 if (!globalThis.__cmuxPaneStrings?.en) {
   const subset = (await import("./generated/pane-strings.json")).default;

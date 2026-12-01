@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
-import type { ComposerAttachment } from "./attachments";
-import { postNative } from "./native";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
+import { postNative } from "../../chat/transcript/native";
 
 /// Design mode's card for one browser pick (Swift `AgentPaneDesignSelection`), pushed by the host as
 /// the `designSelection` event (plans/cmux-next/design-mode-DESIGN.md).

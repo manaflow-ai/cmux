@@ -4,10 +4,10 @@
 // belongs to. Leo, 2026-11-07, on a subagent tab that drew its parent's transcript: "is this your
 // sub-agent, or is this literally just a duplicate of you?"
 import { useEffect, useState } from "react";
-import type { AcpmuxRow } from "../model";
-import { SubagentFold, type Event, type Subagent, SUBAGENTS } from "./subagentFold";
-import type { Folds } from "../conversation/viewFolds";
-import { SUBAGENT_EMPTY, childView, subagentsIn } from "./subagentRows";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { SubagentFold, type Event, type Subagent, SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
+import type { Folds } from "../../../chat/transcript/conversation/viewFolds";
+import { SUBAGENT_EMPTY, childView, subagentsIn } from "../../../chat/transcript/subagents/subagentRows";
 
 /// One record of the log, as `_acpmux/events` sends it.
 export type OwnLogRecord = { seq: number; at: number; dir: string; kind: string; msg?: any };

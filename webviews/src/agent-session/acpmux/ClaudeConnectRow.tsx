@@ -4,11 +4,11 @@
 // (ConnectCard.tsx) above the composer's chips and starts the one click; once saved the row says
 // Connected until the host's connection list catches up, then both go. The card lives beside the
 // picker (the menu closes on Connect), so the composer holds both through `useClaudeConnectFlow`.
-import { AgentMark, agentBrand } from "../shared/AgentMark";
-import { CLAUDE_CONNECT_BRAND, connectDetailKey } from "./claudeConnect";
-import { Check } from "./conversation/icons";
-import { useT } from "./i18n";
-import "./claudeConnect.css";
+import { AgentMark, agentBrand } from "../../chat/shared/AgentMark";
+import { CLAUDE_CONNECT_BRAND, connectDetailKey } from "../../chat/transcript/claudeConnect";
+import { Check } from "../../chat/transcript/conversation/icons";
+import { useT } from "../../chat/transcript/i18n";
+import "../../chat/transcript/claudeConnect.css";
 
 export function ClaudeConnectRow({
   name,

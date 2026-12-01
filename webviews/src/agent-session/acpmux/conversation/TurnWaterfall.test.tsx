@@ -5,14 +5,14 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { TurnFooter } from "./TurnRows";
-import { SummaryRow } from "../rows/SummaryRow";
-import { sameRowFrame } from "../virtualTranscriptModel";
-import { TurnWaterfall } from "./TurnWaterfall";
-import { TurnActionsContext } from "./turnActions";
-import { turnView } from "./turns";
-import { turnWork, waterfall, WATERFALL_FIRST, workEnds, waterfallCharts, waterfallLines } from "./waterfallSpans";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { SummaryRow } from "../../../chat/transcript/rows/SummaryRow";
+import { sameRowFrame } from "../../../chat/transcript/virtualTranscriptModel";
+import { TurnWaterfall } from "../../../chat/transcript/conversation/TurnWaterfall";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { turnView } from "../../../chat/transcript/conversation/turns";
+import { turnWork, waterfall, WATERFALL_FIRST, workEnds, waterfallCharts, waterfallLines } from "../../../chat/transcript/conversation/waterfallSpans";
 
 const call = (id: string, from: number | undefined, to: number | undefined, status = "completed"): AcpmuxActivity => ({
   kind: "tool",
@@ -254,7 +254,7 @@ test("the header's empty corner says the turn's total and its calls, in the axis
 });
 
 test("at a phone's width (390px, under the 420px container query) the header corner takes its own line and truncates", () => {
-  const css = readFileSync(new URL("./TurnWaterfall.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../chat/transcript/conversation/TurnWaterfall.css", import.meta.url), "utf8");
   const rule = (block: string, selector: string) =>
     block.match(new RegExp(`${selector.replace(/[.]/g, "\\.")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
   // Wide: the header row is the rows' grid, so the corner is the label column.

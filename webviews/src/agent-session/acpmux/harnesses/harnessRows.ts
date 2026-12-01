@@ -1,8 +1,8 @@
 // The Harnesses page's rows (cx-uj5g8): every harness the model catalog names and every one acpmux
 // found on this Mac, each with its state here. The installed ones first, then the rest, each in
 // the catalog's order: a sign-in check that answers later changes a row's state, never its place.
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
-import type { AcpmuxSnapshot } from "../model";
+import { type HarnessHealth, needsLogin } from "../../../chat/transcript/harnessHealthNoticeModel";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import type { PickerCatalog } from "../modelCatalogData";
 import { withNetworkRetry } from "./installRetry";
 

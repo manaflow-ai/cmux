@@ -5,12 +5,12 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat, session } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/agent-session/acpmux/omnibar"));
+const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/chat/transcript/omnibar"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const HOME = "/Users/you";
@@ -79,7 +79,7 @@ beforeAll(() => {
 beforeEach(async () => {
   stored.clear();
   // New launch: the module's copy of Cloud's last pick is gone with the page's storage.
-  (await import("../src/agent-session/acpmux/newtab/startedProject")).forgetAppCloudPickForTests();
+  (await import("../src/chat/transcript/newtab/startedProject")).forgetAppCloudPickForTests();
 });
 
 afterAll(async () => {
@@ -309,7 +309,7 @@ test("with no started chat, or one whose folder the host no longer lists, the ne
 });
 
 test("the New Tab context's started project reaches the page, a relative or home folder never", async () => {
-  const { newTabHost } = await import("../src/agent-session/acpmux/newTabModel");
+  const { newTabHost } = await import("../src/chat/transcript/newTabModel");
   expect(newTabHost({ newTab: { startedProject: PICKED } })?.startedProject).toBe(PICKED);
   expect(newTabHost({ newTab: { startedProject: "briefs/2026-10-20-gui-push" } })?.startedProject).toBeUndefined();
   expect(newTabHost({ newTab: { startedProject: HOME } })?.startedProject).toBeUndefined();
@@ -383,7 +383,7 @@ test("a New Tab on another machine never starts in this Mac's started project", 
 
 // Codex review of #24274: a host project store that answered with no projects is not "not loaded yet": no chat folder or stored started project counts, on either page.
 test("a project list that answered empty accepts no chat or started folder", async () => {
-  const { firstProject, mostRecentProject } = await import("../src/agent-session/acpmux/sessionList");
+  const { firstProject, mostRecentProject } = await import("../src/chat/transcript/sessionList");
   expect(firstProject([PICKED], HOME, null)).toBeUndefined();
   expect(mostRecentProject([theirs, ...agents], HOME, null)).toBeUndefined();
   // Not loaded yet (absent or empty): every folder counts.
@@ -408,7 +408,7 @@ const SCRATCH = [
 ];
 
 test("a chat in a temporary folder never becomes the next New Tab's folder", async () => {
-  const { isTemporaryFolder, mostRecentProject } = await import("../src/agent-session/acpmux/sessionList");
+  const { isTemporaryFolder, mostRecentProject } = await import("../src/chat/transcript/sessionList");
   for (const scratch of SCRATCH) expect(isTemporaryFolder(scratch.cwd)).toBe(true);
   expect(isTemporaryFolder("/Users/you/src/tmp")).toBe(false);
   expect(isTemporaryFolder("/tmpfiles")).toBe(false);
@@ -652,7 +652,7 @@ test("with Cloud picked, a New Tab starts in the folder the person last picked, 
 
 test("Cloud comes back to its own last pick: a repository started on Cloud is the next Cloud New Tab's default (cmux#53226)", async () => {
   await startChat(PICKED);
-  const { rememberCloudPick } = await import("../src/agent-session/acpmux/newtab/startedProject");
+  const { rememberCloudPick } = await import("../src/chat/transcript/newtab/startedProject");
   rememberCloudPick("github:acme/api");
   const page = await cloudTab([theirs]);
   expect(page.chip).toContain("acme/api");
@@ -661,7 +661,7 @@ test("Cloud comes back to its own last pick: a repository started on Cloud is th
 
 test("a remembered Cloud folder the host no longer lists gives way to the folder last started, never a missing folder (cmux#53226)", async () => {
   await startChat(PICKED);
-  const { rememberCloudPick } = await import("../src/agent-session/acpmux/newtab/startedProject");
+  const { rememberCloudPick } = await import("../src/chat/transcript/newtab/startedProject");
   rememberCloudPick("/Users/dev/removed-project");
   const page = await cloudTab([theirs], { knownProjects: [PICKED] });
   expect(page.folder).toBe(PICKED);
@@ -677,7 +677,7 @@ test("a Cloud offered after the New Tab mounts still grants the default folder, 
 
 // Chief relaying the person (2026-11-25): with Where = Cloud the chip must name the last Cloud chat's folder, kept per mode across launches; This Mac keeps its own. Before, Cloud's memory was page storage, lost on relaunch, so Cloud fell back to This Mac's folder.
 test("after a relaunch, Cloud's New Tab starts where the last Cloud chat did, not in This Mac's last folder (cmux#53226)", async () => {
-  const { forgetAppCloudPickForTests } = await import("../src/agent-session/acpmux/newtab/startedProject");
+  const { forgetAppCloudPickForTests } = await import("../src/chat/transcript/newtab/startedProject");
   const posted: unknown[] = [];
   (
     window as unknown as { cmuxAcpmuxActions?: Record<string, (params: unknown) => Promise<unknown>> }
@@ -758,7 +758,7 @@ test("Cloud and back: This Mac's chip comes back to This Mac's own last folder, 
 });
 
 test("after a relaunch, a remembered Cloud folder of this Mac is the default and is granted again (cmux#53226)", async () => {
-  const { forgetAppCloudPickForTests } = await import("../src/agent-session/acpmux/newtab/startedProject");
+  const { forgetAppCloudPickForTests } = await import("../src/chat/transcript/newtab/startedProject");
   forgetAppCloudPickForTests();
   const BILLING = "/Users/you/src/billing";
   const page = await cloudTab([theirs], {
@@ -773,7 +773,7 @@ test("after a relaunch, a remembered Cloud folder of this Mac is the default and
 });
 
 test("the New Tab context's Cloud pick reaches the page: a folder or a GitHub repository, a relative path never", async () => {
-  const { newTabHost } = await import("../src/agent-session/acpmux/newTabModel");
+  const { newTabHost } = await import("../src/chat/transcript/newTabModel");
   expect(newTabHost({ newTab: { cloudStartedProject: "github:acme/api" } })?.cloudStartedProject).toBe(
     "github:acme/api",
   );
@@ -784,7 +784,7 @@ test("the New Tab context's Cloud pick reaches the page: a folder or a GitHub re
 
 test("the app's Cloud pick seeds this run's copy, so a chat restored after a relaunch (no New Tab context) reads it", async () => {
   const { cloudPickChoices, forgetAppCloudPickForTests } =
-    await import("../src/agent-session/acpmux/newtab/startedProject");
+    await import("../src/chat/transcript/newtab/startedProject");
   // The prewarmed spare page had the context; a restored chat's page (another module instance) has none.
   expect(cloudPickChoices("github:acme/api")).toEqual(["github:acme/api"]);
   forgetAppCloudPickForTests();
@@ -797,7 +797,7 @@ test("the app's Cloud pick seeds this run's copy, so a chat restored after a rel
 // Tagged build: a new chat's composer (no New Tab context or storage) showed No folder on Cloud after a relaunch. The page asks the app for Cloud's last pick once.
 test("a chat page with no New Tab context asks the app for Cloud's last pick, and a pick made here wins (cmux#53226)", async () => {
   const { askAppCloudPick, cloudPickChoices, rememberCloudPick, forgetAppCloudPickForTests } =
-    await import("../src/agent-session/acpmux/newtab/startedProject");
+    await import("../src/chat/transcript/newtab/startedProject");
   forgetAppCloudPickForTests();
   const asked: string[] = [];
   const app = async (method: string) => (asked.push(method), { cloudStarted: "github:acme/api" });
@@ -828,7 +828,7 @@ test("a chat page with no New Tab context asks the app for Cloud's last pick, an
 // A chat start settling after a newer folder pick (another page, mid-start) leaves the newer pick as the next New Tab's default.
 test("a slow chat start never overwrites a folder picked after its send", async () => {
   const { rememberStartedProject, rememberedStartedProject } =
-    await import("../src/agent-session/acpmux/newtab/startedProject");
+    await import("../src/chat/transcript/newtab/startedProject");
   const post = () => Promise.resolve();
   const sentAt = Date.now() - 1_000;
   rememberStartedProject("/Users/you/src/billing", post);

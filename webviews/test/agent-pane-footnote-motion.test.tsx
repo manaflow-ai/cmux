@@ -9,7 +9,7 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { Markdown } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/Markdown"));
+const { Markdown } = await importWithDom(() => import("../src/chat/transcript/conversation/Markdown"));
 
 const reply = "The cap is WebKit's.[^1]\n\n[^1]: PreferPageRenderingUpdatesNear60FPSEnabled.";
 

@@ -11,7 +11,7 @@
 // report a frame, and none when the numbers did not change.
 import { useEffect } from "react";
 import { visualViewportScale } from "../../../../ui/visualViewportBox";
-import { postNative } from "../../native";
+import { postNative } from "../../../../chat/transcript/native";
 
 /// The visual viewport's scale and its offset into the layout viewport, CSS pixels.
 export type Pinch = { scale: number; left: number; top: number };

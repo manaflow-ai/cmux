@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { NativeError } from "./nativeError";
+import { NativeError } from "../../chat/transcript/nativeError";
 import { SwitchNotice } from "./SwitchNotice";
 import { settleReact } from "../../../test/support/domTeardown";
 

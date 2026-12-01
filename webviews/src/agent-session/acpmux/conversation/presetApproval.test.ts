@@ -9,7 +9,7 @@ import {
   presetApprovalFailed,
   presetApprovalSending,
   type PresetApprovalChange,
-} from "./presetApproval";
+} from "../../../chat/transcript/conversation/presetApproval";
 
 const RECORD = {
   preset: "lane",

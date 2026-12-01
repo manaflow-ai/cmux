@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture labels, not shipped UI.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { playTurnFold, settleTurnFold, startTurnFold, type PlacedRows } from "./turnFold";
+import { playTurnFold, settleTurnFold, startTurnFold, type PlacedRows } from "../../../chat/transcript/conversation/turnFold";
 
 test("replacing the live header leaves no fading copy of its clock beside the activity line", () => {
   const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });

@@ -6,9 +6,9 @@
 // model answers the retries' time leaves the "Thinking" clock.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { TURN_RETRY, type AcpmuxRow } from "./model";
-import { THINKING, withRetry } from "./conversation/turns";
-import { retryParts } from "./conversation/thinkingModel";
+import { TURN_RETRY, type AcpmuxRow } from "../../chat/transcript/model";
+import { THINKING, withRetry } from "../../chat/transcript/conversation/turns";
+import { retryParts } from "../../chat/transcript/conversation/thinkingModel";
 import { readTurnRetry } from "./direct";
 import { settleReact } from "../../../test/support/domTeardown";
 

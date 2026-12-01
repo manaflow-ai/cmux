@@ -9,9 +9,9 @@ import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
 import { assistant, chat, user } from "../../../gallery/fixtures/acpmux";
 import { Composer } from "../Composer";
-import { useT } from "../i18n";
-import type { AcpmuxSnapshot } from "../model";
-import type { SurgeHold } from "../conversation/surgeHold";
+import { useT } from "../../../chat/transcript/i18n";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import type { SurgeHold } from "../../../chat/transcript/conversation/surgeHold";
 import { agentSideRows } from "./agentSide";
 import { SessionInfo, SessionInfoPanel } from "./SessionInfo";
 
@@ -117,7 +117,7 @@ export default componentEntry<Props>({
       import("../styles.css"),
       import("../composerStates.css"),
       import("../bottomStack.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./sessionInfo.css"),
     ]),
   load: async () => Stage,

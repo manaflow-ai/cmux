@@ -6,8 +6,8 @@ import { afterAll, afterEach, beforeAll, setDefaultTimeout } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import type { TurnCheckpointLoad } from "../../src/agent-session/acpmux/changes/turnCheckpoint";
+import type { AcpmuxActivity, AcpmuxRow } from "../../src/chat/transcript/model";
+import type { TurnCheckpointLoad } from "../../src/chat/transcript/changes/turnCheckpoint";
 
 export const FOLDER = "/Users/you/src/uploader";
 export const NOTES = `${FOLDER}/notes.txt`;
@@ -213,9 +213,9 @@ export const checkpoint = (
 /// The edited-files card for `row`, as the transcript draws it at the end of its turn; with `load`,
 /// once the turn's checkpoint has loaded (App.tsx `turnCountsFor`).
 export async function editedCard(row: AcpmuxRow, load?: TurnCheckpointLoad): Promise<ReactNode> {
-  const { EditedFilesCard } = await import("../../src/agent-session/acpmux/conversation/EditedFilesCard");
-  const { TurnCountsContext } = await import("../../src/agent-session/acpmux/changes/TurnCountsContext");
-  const { turnCounts } = await import("../../src/agent-session/acpmux/changes/turnCheckpoint");
+  const { EditedFilesCard } = await import("../../src/chat/transcript/conversation/EditedFilesCard");
+  const { TurnCountsContext } = await import("../../src/chat/transcript/changes/TurnCountsContext");
+  const { turnCounts } = await import("../../src/chat/transcript/changes/turnCheckpoint");
   const card = <EditedFilesCard row={row} onOpenDiff={() => {}} />;
   if (!load) return card;
   return (

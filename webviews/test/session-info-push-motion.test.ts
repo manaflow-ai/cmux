@@ -14,8 +14,8 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { sessionInfoPushAlways, papercutPane } from "./support/papercutChat";
-import { sessionInfoPushes } from "../src/agent-session/acpmux/session-info/sessionInfoModel";
-import { SESSION_INFO_WIDTH } from "../src/agent-session/acpmux/session-info/sessionInfoState";
+import { sessionInfoPushes } from "../src/chat/transcript/session-info/sessionInfoModel";
+import { SESSION_INFO_WIDTH } from "../src/chat/transcript/session-info/sessionInfoState";
 import {
   SESSION_INFO,
   SESSION_INFO_SHOWN,

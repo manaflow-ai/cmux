@@ -10,8 +10,8 @@
 // fold's rule, as if it opened a new turn. Under a closed "Worked for" it still opens the next turn: the head gap.
 // The sim scenario `received-sent-as-activity` (test/chat-sim.test.ts) checks the same at every step of a chat.
 import { expect, test } from "bun:test";
-import { gridMark, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { ROW_GAP_LOOKS, transcriptGap } from "../src/agent-session/acpmux/transcriptGrid";
+import { gridMark, type AcpmuxRow } from "../src/chat/transcript/model";
+import { ROW_GAP_LOOKS, transcriptGap } from "../src/chat/transcript/transcriptGrid";
 
 const row = (id: string, fields: Partial<AcpmuxRow>): AcpmuxRow => ({ id, version: 1, at: 0, ...fields }) as AcpmuxRow;
 const received = row("user-12", {

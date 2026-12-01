@@ -1,6 +1,6 @@
 // l10n-allow-file: protocol fixtures, not shipped UI.
 import { expect, test } from "bun:test";
-import type { ExternalAccess } from "../model";
+import type { ExternalAccess } from "../../../chat/transcript/model";
 import { externalAccessFromRequest } from "./externalAccess";
 
 const access: ExternalAccess = {

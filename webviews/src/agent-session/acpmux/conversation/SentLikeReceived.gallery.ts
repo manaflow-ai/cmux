@@ -10,7 +10,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import { sentMessageLook } from "./sentMessageLook.experiment";
+import { sentMessageLook } from "../../../chat/transcript/conversation/sentMessageLook.experiment";
 
 const RECEIVED =
   "Rebased acpmux-client-rust on feat-cmux-next; the reconnect test passes. Handing the lane back for the next item.";

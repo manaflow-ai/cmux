@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (a recorded chat), not shipped UI.
 import { componentEntry } from "../../../gallery/format";
-import type { EventRecord } from "../eventRecord";
+import type { EventRecord } from "../../../chat/transcript/eventRecord";
 import type { ReplayScreen } from "./ReplayScreen";
 import { REPLAY_SESSION, replayFixtureEvents } from "./replayFixture";
 
@@ -22,7 +22,7 @@ export default componentEntry<Props>({
   pane: true,
   // The pane draws the replayed rows with its own transcript.
   load: () =>
-    Promise.all([import("./ReplayScreen"), import("../App"), import("../conversation/turns")]).then(
+    Promise.all([import("./ReplayScreen"), import("../App"), import("../../../chat/transcript/conversation/turns")]).then(
       ([{ ReplayScreen }, { VirtualTranscript }, { turnView }]) =>
         function GalleryReplay(props: Props) {
           return (

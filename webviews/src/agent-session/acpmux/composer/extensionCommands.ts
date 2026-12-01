@@ -6,8 +6,8 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { PageClient } from "../../../pages/shared/pageClient";
 import { appPanelsDevClient } from "../../../apps/scene/panelsClient";
-import { pageHostClient } from "../pageHostClient";
-import type { SlashCommand } from "../slashCommands";
+import { pageHostClient } from "../../../chat/transcript/pageHostClient";
+import type { SlashCommand } from "../../../chat/transcript/slashCommands";
 
 const EMPTY: readonly SlashCommand[] = [];
 

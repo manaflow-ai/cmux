@@ -18,22 +18,22 @@
 import { useContext, useState } from "react";
 import { useArrivals } from "../../../ui/presence";
 import { OpenBackgroundTasks } from "../backgroundTasks/openBackgroundTasks";
-import { formatDuration, spanDuration } from "../conversation/turns";
-import { usePaneLanguage, useT, type StringKey } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import { openCommand } from "../processTerminal";
-import { useNow } from "../subagents/subagentGroupModel";
-import type { SummaryWakeup } from "../summary/sessionSummary";
-import { arrivalKey, sendLabel, splitCommands, type BackgroundCommand } from "./processes";
+import { formatDuration, spanDuration } from "../../../chat/transcript/conversation/turns";
+import { usePaneLanguage, useT, type StringKey } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { openCommand } from "../../../chat/transcript/processTerminal";
+import { useNow } from "../../../chat/transcript/subagents/subagentGroupModel";
+import type { SummaryWakeup } from "../../../chat/transcript/summary/sessionSummary";
+import { arrivalKey, sendLabel, splitCommands, type BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 import { scheduledTrailing, splitScheduled, useScheduledClock, type ScheduledEntry } from "./scheduled";
-import { SessionInfoFold } from "./SessionInfoSection";
+import { SessionInfoFold } from "../../../chat/transcript/session-info/SessionInfoSection";
 import { TASK_ICONS } from "./taskIcons";
 import { useFoldMotion } from "./foldMotion";
 import { COMMAND_STATE } from "./tasksSectionModel";
 import { WindowedRows } from "./WindowedRows";
 import { Clock } from "../../../ui/Typography";
-import { WithFacts } from "../chips/FactsHoverCard";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 
 const ROW_ICON = rowIconSize(12);
 

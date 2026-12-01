@@ -1,15 +1,15 @@
 // l10n-allow-file: gallery fixtures (sample models), not shipped UI.
 import { componentEntry } from "../../gallery/format";
-import type { ChatAccounts } from "./chatAccounts";
+import type { ChatAccounts } from "../../chat/transcript/chatAccounts";
 import type { ModelPickerProps } from "./modelPickerLayout";
 import type { UsedLook } from "./quickModelMenuModel";
 import type { Play, PlayContext } from "../../gallery/play";
 import { BUNDLED_MODEL_CATALOG } from "./modelCatalogData";
 import { topModelsFor } from "./topModels";
 import { setModelMenuWidth } from "./modelMenuWidth";
-import { mergeModelCatalog } from "./modelCatalog";
-import { type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
-import { type HarnessUpdates, HarnessUpdatesContext } from "./harnessUpdateList";
+import { mergeModelCatalog } from "../../chat/transcript/modelCatalog";
+import { type UpdateOffer, UpdateOfferContext } from "../../chat/transcript/harnessHealthNoticeModel";
+import { type HarnessUpdates, HarnessUpdatesContext } from "../../chat/transcript/harnessUpdateList";
 import { SOL_SEARCH_CATALOG, SOL_SEARCH_QUERY } from "../../gallery/fixtures/modelSearch";
 import { MODEL_PICKER } from "./composerSelectors";
 import { CloudServedContext, type CloudServed } from "./cloudServed";

@@ -2,8 +2,8 @@
 // How a helper's transcript in the Background tasks panel groups the work between its replies
 // (subagentTranscriptModel.ts `transcriptBlocks`), as Claude Code's drill-in does.
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { SUBAGENTS } from "../subagents/subagentFold";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
 import { carryRange, MOUNTED, runFold, transcriptBlocks, windowRange } from "./subagentTranscriptModel";
 
 let seq = 0;

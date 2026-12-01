@@ -7,14 +7,14 @@
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
 import { useEffect, type ReactNode } from "react";
-import { CommandRow } from "./CommandRow";
-import { McpCallDetails, McpCallRows } from "./McpCallRows";
-import { ToolGroupRow } from "./ToolGroupRow";
-import { ToolRow } from "./ToolRow";
-import { ToolRun } from "./ToolRun";
-import { ToolVerbColumn } from "./ToolVerb";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
+import { McpCallDetails, McpCallRows } from "../../../chat/transcript/conversation/McpCallRows";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { ToolRun } from "../../../chat/transcript/conversation/ToolRun";
+import { ToolVerbColumn } from "../../../chat/transcript/conversation/ToolVerb";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 type Look = "before" | "column" | "fixed" | "tall-fade";
 type Props = { look: Look; mode: "light" | "dark" };

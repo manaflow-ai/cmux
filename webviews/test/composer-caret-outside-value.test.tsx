@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldHandle } from "../src/chat/transcript/MarkdownField";
 import { promptField, proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 import { teardownDom } from "./support/domTeardown";
 
@@ -75,7 +75,7 @@ const handle = createRef<MarkdownFieldHandle>();
 /// The field as the composer renders it for the chat `session`, holding `DRAFT`.
 async function render(session: string, value = DRAFT) {
   const { createRoot } = await import("react-dom/client");
-  const { MarkdownField } = await import("../src/agent-session/acpmux/MarkdownField");
+  const { MarkdownField } = await import("../src/chat/transcript/MarkdownField");
   root ??= createRoot(host);
   // The composer holds the field's handle; the handle exists only for a field given a ref.
   await act(async () =>

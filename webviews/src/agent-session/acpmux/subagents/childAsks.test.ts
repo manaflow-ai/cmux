@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxPermission } from "../model";
-import type { WatchedAsk } from "../needsYou/model";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import type { WatchedAsk } from "../../../chat/transcript/needsYou/model";
 import { childAsks } from "./childAsks";
 
 const ask = (sessionId: string, permissionId: string, at: number): WatchedAsk => ({

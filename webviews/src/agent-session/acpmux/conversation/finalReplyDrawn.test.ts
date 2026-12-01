@@ -12,9 +12,9 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { turnReplies, undrawnReplies } from "./repliesDrawn";
-import { turnView } from "./turns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const SESSION = "01a18a35-b1e8-7951-ba2f-703bf916b9a6";
 const logged: EventRecord[] = readFileSync(new URL("./fixtures/sr2-turn-2414207.ndjson", import.meta.url), "utf8")
@@ -112,7 +112,7 @@ const settle = async (done: () => boolean) => {
 for (const batch of [1, 9]) {
   test(`live: the stretch streamed ${batch === 1 ? "one record" : `${batch} records`} at a time draws every reply`, async () => {
     const { MockAcpmuxSocket, mockHost } = await import("../mock");
-    const { turnViewFrom } = await import("./turns");
+    const { turnViewFrom } = await import("../../../chat/transcript/conversation/turns");
     let live: ReturnType<typeof turnViewFrom> | undefined;
     let shown: any;
     let snapshots = 0;

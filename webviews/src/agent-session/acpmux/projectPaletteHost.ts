@@ -1,6 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { hasNativeHost, postNative } from "./native";
+import { hasNativeHost, postNative } from "../../chat/transcript/native";
 
 export const PROJECT_PALETTE_EVENT = "cmux-project-palette";
 

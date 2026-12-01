@@ -9,16 +9,16 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
-import { EXIT_LEAD_MS, exitLeadMs, exitThenClose } from "../src/agent-session/acpmux/conversation/exitLead";
-import { captureTurnEnd, playTurnEnd, settleTurnEnd } from "../src/agent-session/acpmux/conversation/turnEndFold";
+import { EXIT_LEAD_MS, exitLeadMs, exitThenClose } from "../src/chat/transcript/conversation/exitLead";
+import { captureTurnEnd, playTurnEnd, settleTurnEnd } from "../src/chat/transcript/conversation/turnEndFold";
 import {
   playTurnFold,
   settleTurnFold,
   startTurnFold,
   type PlacedRows,
-} from "../src/agent-session/acpmux/conversation/turnFold";
-import { LIVE_THINKING } from "../src/agent-session/acpmux/conversation/turns";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+} from "../src/chat/transcript/conversation/turnFold";
+import { LIVE_THINKING } from "../src/chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 type Played = {
   node: HTMLElement;

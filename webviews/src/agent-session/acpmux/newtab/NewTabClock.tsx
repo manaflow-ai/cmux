@@ -4,7 +4,7 @@
 // whatever customizer"). It sits in the room over the composer (screen.css `.nt-above-room`) and
 // never replaces or covers it. Off by default.
 import { useEffect, useState } from "react";
-import { clockDate, clockTime, msToNextMinute, type NewTabClockStyle } from "./clockModel";
+import { clockDate, clockTime, msToNextMinute, type NewTabClockStyle } from "../../../chat/transcript/newtab/clockModel";
 import "./clock.css";
 
 type Props = NewTabClockStyle & {

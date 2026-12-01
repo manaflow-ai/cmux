@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ChiefDock } from "./ChiefDock";
-import type { AcpmuxSessionEntry } from "./sessionList";
+import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

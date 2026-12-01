@@ -2,9 +2,9 @@
 // A title, preview or chip cut with an ellipsis never ends inside an emoji: a cut between its two
 // UTF-16 units left a lone high surrogate, drawn as a replacement box and copied as one.
 import { expect, test } from "bun:test";
-import { promptTitle } from "../src/agent-session/acpmux/subagents/agentRuns";
-import { pasteName } from "../src/agent-session/acpmux/conversation/promptCollapse";
-import { shortCommand } from "../src/agent-session/acpmux/conversation/shortCommand";
+import { promptTitle } from "../src/chat/transcript/subagents/agentRuns";
+import { pasteName } from "../src/chat/transcript/conversation/promptCollapse";
+import { shortCommand } from "../src/chat/transcript/conversation/shortCommand";
 import { promptSuggestion } from "../src/agent-session/acpmux/promptSuggestion";
 import { threadTitle } from "../src/pages/home-channels/model";
 import { sliceWhole, sliceWholeEnd } from "../src/ui/wholeChars";

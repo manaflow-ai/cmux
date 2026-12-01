@@ -21,7 +21,7 @@ import {
 } from "../../../gallery/fixtures/composerHat";
 import type { PlayContext } from "../../../gallery/play";
 import { MODEL_PICKER } from "../composerSelectors";
-import { trayFoldHeadLook } from "./trayFoldHead.experiment";
+import { trayFoldHeadLook } from "../../../chat/transcript/subagents/trayFoldHead.experiment";
 
 const TALLY = { "subagent-tray-fold-head": "tally" } as const;
 const tally = (ctx: PlayContext) =>

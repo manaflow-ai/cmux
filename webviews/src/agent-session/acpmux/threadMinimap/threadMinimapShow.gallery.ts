@@ -10,9 +10,9 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
-import { RAIL_CONTROL_KEY, RAIL_SHOW_KEY } from "./railShow";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { RAIL_CONTROL_KEY, RAIL_SHOW_KEY } from "../../../chat/transcript/threadMinimap/railShow";
 
 const TOTAL = 28;
 const subagent = (n: number): Subagent => ({

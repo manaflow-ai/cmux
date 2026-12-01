@@ -8,7 +8,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { ComposerPickers } from "./ComposerPickers";
 import { rememberStartMode, resetStartModesForTests } from "./startMode";
 import { clearCloudModePick } from "./cloudModePick";

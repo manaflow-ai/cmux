@@ -5,9 +5,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { AutoSessionBanner, LEFTOVER_FILES_SHOWN, type AutoSessionBannerProps } from "./AutoSessionBanner";
-import type { AutoSession } from "./autoSession";
+import type { AutoSession } from "../../../chat/transcript/autoSession/autoSession";
 import type { LeftoverAction } from "./leftover";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

@@ -4,12 +4,12 @@
 // and the first finishing. The stage's buttons (outside the pane, for the play script and a person)
 // drive it, so the slide, the count's roll, the done mark and both chevron places can be watched.
 import { useState, type CSSProperties } from "react";
-import type { TrayHandleSide } from "../../agent-session/acpmux/chatDisplay";
+import type { TrayHandleSide } from "../../chat/transcript/chatDisplay";
 import { trayItems, finishedTrayItems } from "../../agent-session/acpmux/subagents/runningTray";
 import { SubagentTray } from "../../agent-session/acpmux/subagents/SubagentTray";
-import type { Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
-import type { BackgroundCommand } from "../../agent-session/acpmux/session-info/processes";
-import type { HatStepArm } from "../../agent-session/acpmux/subagents/hatStep.experiment";
+import type { Subagent } from "../../chat/transcript/subagents/subagentFold";
+import type { BackgroundCommand } from "../../chat/transcript/session-info/processes";
+import type { HatStepArm } from "../../chat/transcript/subagents/hatStep.experiment";
 
 const STEPS = ["Bash", "Read SubagentTray.tsx", "Grep latestLine", "Edit trayMotion.tsx", "Bash"];
 /// Each step's ACP kind, as acpmux sends it (`tool_kind`), for the phase arm's word.

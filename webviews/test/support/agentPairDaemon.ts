@@ -3,7 +3,7 @@
 // acpmux's agent pair guard (#21975, cmux-tui/crates/acpmux/src/hub/agent_pairs.rs) writes, a
 // socket that answers attach with them, and the requests the page sent.
 import { AcpmuxDirectClient } from "../../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
 
 export const CHAT = "0190a000-0000-7000-8000-0000000000a1";
 export const PEER = "0190a000-0000-7000-8000-0000000000b2";

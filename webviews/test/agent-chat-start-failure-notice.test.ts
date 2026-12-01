@@ -3,7 +3,7 @@
 // (a panic, a JSON-RPC body, a path) stays in the log; a start that waited on an away acpmux stays
 // quiet, as the host line already says so; a start another chat's selection overtook says nothing.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { translate } from "../src/chat/transcript/i18n";
 import { isStartSuperseded, startFailureNotice } from "../src/agent-session/acpmux/startFailure";
 
 let logged: string[] = [];

@@ -15,14 +15,14 @@
 //   - a frame drawn before the attach shows the chat's listed title, harness and model.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { PromptHeads } from "../src/agent-session/acpmux/promptHeads";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import { PromptHeads } from "../src/chat/transcript/promptHeads";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { HANDOFF_OPS } = await importWithDom(() => import("../src/agent-session/acpmux/handoff/protocol"));
-const { PERMISSION_GROUP_OPS } = await importWithDom(() => import("../src/agent-session/acpmux/permissions/protocol"));
+const { HANDOFF_OPS } = await importWithDom(() => import("../src/chat/transcript/handoff/protocol"));
+const { PERMISSION_GROUP_OPS } = await importWithDom(() => import("../src/chat/transcript/permissions/protocol"));
 const { askOnSingleCard } = await importWithDom(() => import("../src/agent-session/acpmux/permissionKeys"));
 
 const START = Date.UTC(2026, 10, 1, 9, 0, 0);

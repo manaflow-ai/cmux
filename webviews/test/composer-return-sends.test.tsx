@@ -10,20 +10,20 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { CmuxCommand, CmuxCommandResult } from "../src/agent-session/acpmux/cmuxCommands";
+import type { CmuxCommand, CmuxCommandResult } from "../src/chat/transcript/cmuxCommands";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { cmuxCommandRefusal, mergedCommands } = await importWithDom(
-  () => import("../src/agent-session/acpmux/cmuxCommands"),
+  () => import("../src/chat/transcript/cmuxCommands"),
 );
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 // These tests read a pending attachment's chip at its place in the text: the inline view. The strip
 // view (the default since #55723) draws no chip in the text's hidden nodes since #65738.
-const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
+const { setComposerSettings } = await importWithDom(() => import("../src/chat/transcript/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

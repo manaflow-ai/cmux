@@ -48,11 +48,11 @@ const {
   resolveChatDisplay,
   setChatDisplay,
   UI_FAMILY_KEY,
-} = await import("../src/agent-session/acpmux/chatDisplay");
-const { CHAT_UI_FONT_KEY } = await import("../src/agent-session/acpmux/chatUiFont");
+} = await import("../src/chat/transcript/chatDisplay");
+const { CHAT_UI_FONT_KEY } = await import("../src/chat/transcript/chatUiFont");
 const { CHAT_FONT_FACES_STYLE_ID, chatFontFaceCss, resolveChatFontFaces } =
-  await import("../src/agent-session/acpmux/chatFontFaces");
-const { layoutConversation } = await import("../src/agent-session/acpmux/model");
+  await import("../src/chat/transcript/chatFontFaces");
+const { layoutConversation } = await import("../src/chat/transcript/model");
 
 const SYSTEM = "-apple-system, BlinkMacSystemFont, system-ui, sans-serif";
 const WOFF2 = "data:font/woff2;base64,d09GMgABAAAAAA==";

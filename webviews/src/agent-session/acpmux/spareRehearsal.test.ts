@@ -1,7 +1,7 @@
 // l10n-allow-file: the rehearsal's sample chat, not shipped UI.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "./direct";
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 import { rehearsalEvents } from "./spareRehearsal";
 
 test("the spare's sample chat folds into prompts, replies and tool calls through the real reducer", () => {

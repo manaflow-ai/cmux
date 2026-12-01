@@ -6,8 +6,8 @@
 // page that hears this Mac's chat list keeps its newest chat folders here, and the next New Tab page
 // reads them before it paints. A blocked store, or a run that has heard no list yet, leaves the
 // page to wait for its own list (NewTabScreen holds the chip's place, never a wrong label).
-import type { AcpmuxSnapshot } from "../model";
-import { FolderRecency, firstProject, localFolder, recentLocalFolders } from "../sessionList";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { FolderRecency, firstProject, localFolder, recentLocalFolders } from "../../../chat/transcript/sessionList";
 
 const KEY = "cmux.acpmux.newTab.recentFolders.v1";
 /// Enough newest folders that the home folder or a removed project never leaves none.

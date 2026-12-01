@@ -10,15 +10,15 @@
 // (`[label](cmux://…)`) drawn as chips that keep the author's label.
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxSessionEntry } from "../sessionList";
-import { SessionHoverStore } from "../started/sessionHover";
-import { SessionHoverContext } from "../started/sessionHoverCardModel";
-import { PromptTyped } from "../conversation/PromptText";
-import { renderInline } from "../conversation/inlineMarkdown";
-import { setSessionRefResolver } from "../conversation/sessionRefs";
-import { setLinkPlaces } from "./cmuxLinkPlaces";
-import { CmuxLinkChip } from "./CmuxLinkChip";
-import { cmuxLinkLook, type CmuxLinkLook } from "./cmuxLinkLook.experiment";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
+import { SessionHoverStore } from "../../../chat/transcript/started/sessionHover";
+import { SessionHoverContext } from "../../../chat/transcript/started/sessionHoverCardModel";
+import { PromptTyped } from "../../../chat/transcript/conversation/PromptText";
+import { renderInline } from "../../../chat/transcript/conversation/inlineMarkdown";
+import { setSessionRefResolver } from "../../../chat/transcript/conversation/sessionRefs";
+import { setLinkPlaces } from "../../../chat/transcript/chips/cmuxLinkPlaces";
+import { CmuxLinkChip } from "../../../chat/transcript/chips/CmuxLinkChip";
+import { cmuxLinkLook, type CmuxLinkLook } from "../../../chat/transcript/chips/cmuxLinkLook.experiment";
 
 const WORKSPACE = "cmux-nightly://workspace/ws_16c92e4354fcaf05540386720d78e251";
 const TAB = "cmux-nightly://tab/tab_0123456789abcdef0123456789abcdef";
@@ -160,9 +160,9 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
-      import("../started/startedSessions.css"),
-      import("./cmuxLinkChip.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
+      import("../../../chat/transcript/started/startedSessions.css"),
+      import("../../../chat/transcript/chips/cmuxLinkChip.css"),
     ]),
   load: async () => Gallery,
   variants: {

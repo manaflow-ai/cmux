@@ -3,8 +3,8 @@
 // beside it), then `repo #N`, its lines and comments; its failing checks or its checks' state at
 // the end; its state the glyph and tone alone. A click opens it beside the chat; its menu also opens
 // its diff (View diff).
-import type { StringKey, Translate } from "../../i18n";
-import type { SummaryPullRequest } from "../../summary/sessionSummary";
+import type { StringKey, Translate } from "../../../../chat/transcript/i18n";
+import type { SummaryPullRequest } from "../../../../chat/transcript/summary/sessionSummary";
 import {
   CHANGES_SHOWN,
   changesOrder,
@@ -20,7 +20,7 @@ import {
   type NativeInfoSection,
   type NativeInfoTone,
 } from "./model";
-import { nativeExternalUrl, safeExternalUrl } from "./links";
+import { nativeExternalUrl, safeExternalUrl } from "../../../../chat/transcript/session-info/native/links";
 import { openPullRequestDiff, pullRequestDiffUrl } from "../pullRequestDiff";
 
 const TONES: Record<PullRequestGlyphState, NativeInfoTone> = {

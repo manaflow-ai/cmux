@@ -65,7 +65,7 @@ type Sample = { ms: number[]; idleMs: number[]; renders: Record<string, number>;
 /// spread over the list (or, with `noop`, nothing) and resolves once the frame after it has rendered.
 async function installChanges({ kind, size }: { kind: Kind; size: number }) {
   type MockModule = typeof import("../src/agent-session/acpmux/mock");
-  type PerfModule = typeof import("../src/agent-session/acpmux/perf");
+  type PerfModule = typeof import("../src/chat/transcript/perf");
   // Served from the pane's Vite root, so the page's own modules (the live mock daemon) answer.
   const mockUrl = "/mock.ts";
   const perfUrl = "/perf.ts";

@@ -9,7 +9,7 @@
 // turn that is still running (Leo, 2026-11-22: "why am i seeing the edit option available after
 // you've already read it?"). A steer (`steer`, waiting or landed) never edits and resends: its turn
 // opened with another prompt, which a fork through the turn before would drop.
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 // `family`: the chat's family, or acpmux's own answer (`forksAnyTurn`, messageMenu.ts) when it gave one.
 const canEditThrough = (family: string | boolean | undefined) =>

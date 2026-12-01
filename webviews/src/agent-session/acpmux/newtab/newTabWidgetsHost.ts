@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } f
 import { appPanelsDevClient } from "../../../apps/scene/panelsClient";
 import { AppWidgetsClient, type WidgetsView } from "../../../apps/scene/widgetsClient";
 import type { PageClient } from "../../../pages/shared/pageClient";
-import { pageHostClient } from "../pageHostClient";
+import { pageHostClient } from "../../../chat/transcript/pageHostClient";
 
 const NOOP_SUBSCRIBE = () => () => undefined;
 const EMPTY: WidgetsView = { supported: false, listed: false, widgets: [], tiles: [] };

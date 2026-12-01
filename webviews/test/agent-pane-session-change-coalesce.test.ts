@@ -17,7 +17,7 @@ import { importWithDom } from "./support/importWithDom";
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
 const { keptTail, rememberTail, resetKeptTailsForTests } = await importWithDom(
-  () => import("../src/agent-session/acpmux/tailCache"),
+  () => import("../src/chat/transcript/tailCache"),
 );
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

@@ -2,7 +2,7 @@
 // presentation: the daemon decides home, shape, size, sleep and why; this turns them into words.
 // Mirrors the shared ComputerStatus shape (Rust serde snake_case).
 import { intl } from "../../../ui/intl";
-import type { StringKey, Translate } from "../i18n";
+import type { StringKey, Translate } from "../../../chat/transcript/i18n";
 import { SURVIVES_ROWS, type SurvivesRow } from "./survivesTable";
 
 export type ComputerHome = "this_mac" | "cloud" | "peer";

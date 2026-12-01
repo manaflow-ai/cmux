@@ -3,11 +3,11 @@
 // ```cmux-tour fence a reply draws as a card, and the sent bubble that reads as one line.
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "../src/agent-session/acpmux/conversation/Markdown";
-import { MessageScopeContext } from "../src/agent-session/acpmux/chips/messageScope";
-import { TranscriptReadOnly } from "../src/agent-session/acpmux/conversation/readOnly";
-import { TourStartContext } from "../src/agent-session/acpmux/repoTour/tourBlockModel";
-import { TourCard } from "../src/agent-session/acpmux/repoTour/TourCard";
+import { Markdown } from "../src/chat/transcript/conversation/Markdown";
+import { MessageScopeContext } from "../src/chat/transcript/chips/messageScope";
+import { TranscriptReadOnly } from "../src/chat/transcript/conversation/readOnly";
+import { TourStartContext } from "../src/chat/transcript/repoTour/tourBlockModel";
+import { TourCard } from "../src/chat/transcript/repoTour/TourCard";
 import {
   chipPath,
   dismissTour,
@@ -18,7 +18,7 @@ import {
   TOUR_ASK,
   TOUR_FENCE,
   TOUR_PROMPT,
-} from "../src/agent-session/acpmux/repoTour/tourModel";
+} from "../src/chat/transcript/repoTour/tourModel";
 
 const tourJson = JSON.stringify({
   head: "3f9c2e1a7b",

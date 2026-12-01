@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AutoAddingMachineLine, AutoIcon } from "./AutoWhere";
-import { autoAddingMachineLine } from "./autoWhereModel";
+import { autoAddingMachineLine } from "../../chat/transcript/autoWhereModel";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

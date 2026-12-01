@@ -1,5 +1,5 @@
-import type { AcpmuxPermission } from "./model";
-import type { PermissionClientState } from "./permissions/protocol";
+import type { AcpmuxPermission } from "../../chat/transcript/model";
+import type { PermissionClientState } from "../../chat/transcript/permissions/protocol";
 
 type PermissionOption = AcpmuxPermission["options"][number];
 

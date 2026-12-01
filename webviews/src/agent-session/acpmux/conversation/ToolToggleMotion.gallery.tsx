@@ -11,10 +11,10 @@ import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
-import type { FoldLook } from "./fold";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { FoldLook } from "../../../chat/transcript/conversation/fold";
 import { CARD_DRAFT, playScriptedTurn, scriptedHistory, TOGGLE_CALL_ID, type ScriptedView } from "./scriptedTurn";
-import { turnView } from "./turns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 import { MOTION_MS, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 
 const expanded = new Set<string>();
@@ -111,7 +111,7 @@ export default componentEntry<{ look: FoldLook }>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
       import("../bottomStack.css"),
     ]),

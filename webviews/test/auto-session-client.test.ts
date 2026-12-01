@@ -2,9 +2,9 @@
 // plans/cmux-next/auto-mode/DESIGN.md names, the shown chat's `autoSession` taken from the answer,
 // and an acpmux that predates Auto told apart from a host refusal (autoSession.ts `autoUnsupported`).
 import { expect, test } from "bun:test";
-import { autoUnsupported } from "../src/agent-session/acpmux/autoSession/autoSession";
+import { autoUnsupported } from "../src/chat/transcript/autoSession/autoSession";
 import type { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { AcpmuxRpcError } from "../src/agent-session/acpmux/handoff/protocol";
+import { AcpmuxRpcError } from "../src/chat/transcript/handoff/protocol";
 import { directClientStub } from "./support/directClientStub";
 
 type Sent = { method: string; params: unknown; deadline?: number };

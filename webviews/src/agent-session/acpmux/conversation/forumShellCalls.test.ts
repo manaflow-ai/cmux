@@ -3,14 +3,14 @@
 // into threads, hits and links (https only).
 import { expect, test } from "bun:test";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { forumCommand, forumShellCall, forumShellCallShown } from "./forumShellCalls";
+import { forumCommand, forumShellCall, forumShellCallShown } from "../../../chat/transcript/conversation/forumShellCalls";
 import { experimentArm } from "../../../experiments/experiment";
 import { settingArms } from "../../../experiments/hostSettings";
 import { setExperimentSwitches } from "../../../experiments/switches";
-import { translate } from "../i18n";
-import { forumCallLook } from "./forumCall.experiment";
-import { headLine } from "./ForumCallCard";
-import { toolGroups } from "./toolGroups";
+import { translate } from "../../../chat/transcript/i18n";
+import { forumCallLook } from "../../../chat/transcript/conversation/forumCall.experiment";
+import { headLine } from "../../../chat/transcript/conversation/ForumCallCard";
+import { toolGroups } from "../../../chat/transcript/conversation/toolGroups";
 import {
   SEARCH_OUTPUT,
   SHOW_OUTPUT,

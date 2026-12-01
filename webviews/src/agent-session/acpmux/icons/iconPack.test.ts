@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import bundled from "./cmuxIcons.json";
-import custom from "./cmuxIconsCustom.json";
-import neko from "./nekoCandidate.json";
-import rounds from "./nekoRounds.json";
-import { customIconPack, overlaidIconPack } from "./iconPack";
-import type { IconPack } from "./types";
+import bundled from "../../../chat/transcript/icons/cmuxIcons.json";
+import custom from "../../../chat/transcript/icons/cmuxIconsCustom.json";
+import neko from "../../../chat/transcript/icons/nekoCandidate.json";
+import rounds from "../../../chat/transcript/icons/nekoRounds.json";
+import { customIconPack, overlaidIconPack } from "../../../chat/transcript/icons/iconPack";
+import type { IconPack } from "../../../chat/transcript/icons/types";
 
 const repoRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
 

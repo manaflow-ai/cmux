@@ -57,7 +57,7 @@ afterAll(async () => {
 const TOKEN_URL = "http://127.0.0.1:47811?token=ad27875be63b0aa1c1ea76c048581e181e470bc39a1c71be";
 
 test("secret-looking query values read as •••; other parameters and the rest stay as written", async () => {
-  const { redactUrlText, isSecretParam } = await import("../src/agent-session/acpmux/chips/linkDisplay");
+  const { redactUrlText, isSecretParam } = await import("../src/chat/transcript/chips/linkDisplay");
   expect(redactUrlText(TOKEN_URL)).toBe("http://127.0.0.1:47811?token=•••");
   expect(redactUrlText("https://example.test/cb?code=abc123&state=xyz")).toBe(
     "https://example.test/cb?code=•••&state=xyz",
@@ -82,7 +82,7 @@ test("secret-looking query values read as •••; other parameters and the re
 });
 
 test("local and private addresses are recognized", async () => {
-  const { isPrivateUrl } = await import("../src/agent-session/acpmux/chips/linkDisplay");
+  const { isPrivateUrl } = await import("../src/chat/transcript/chips/linkDisplay");
   for (const url of [
     TOKEN_URL,
     "http://localhost:5173/",
@@ -120,9 +120,9 @@ async function renderChip(
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { seedLinkStore, resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { seedLinkStore, resetLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   const rootElement = dom.window.document.getElementById("root")!;
   const root = createRoot(rootElement);
   resetLinkStore();
@@ -184,7 +184,7 @@ const PR_PAGE_TITLE =
 
 async function seedLater(sites: Record<string, { title?: string; icon?: string }>) {
   const { act } = await import("react");
-  const { seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const { seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
   await act(async () => {
     seedLinkStore({ sites });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -259,10 +259,10 @@ test("a web card's head names the site; its address shows only when it says more
 test("path locality is hover text, with no persistent lock; open and text-only policies stay intact", async () => {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { PathChip, ElsewhereChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { seedLinkStore, resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const strings = (await import("../src/agent-session/acpmux/generated/strings.json")).default;
+  const { PathChip, ElsewhereChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { seedLinkStore, resetLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const strings = (await import("../src/chat/transcript/generated/strings.json")).default;
   const savedStrings = globalThis.__cmuxPaneStrings;
   globalThis.__cmuxPaneStrings = strings;
   const outside = "/tmp/example/cmux.json";

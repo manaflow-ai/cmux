@@ -12,7 +12,7 @@ import { mkdir } from "node:fs/promises";
 import { chromium, type Browser, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { papercutPane } from "./support/papercutChat";
-import { tickLength } from "../src/agent-session/acpmux/threadMinimap/model";
+import { tickLength } from "../src/chat/transcript/threadMinimap/model";
 import {
   SESSION_INFO,
   SESSION_INFO_SHOWN,

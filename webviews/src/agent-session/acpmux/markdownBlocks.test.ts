@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { lexer } from "marked";
-import { markdownBlocks, maySetextHeading } from "./model";
+import { markdownBlocks, maySetextHeading } from "../../chat/transcript/model";
 
 // The estimate's lexer skips marked's setext-heading rule only where it cannot match, so its tokens
 // are marked's own (bench/markdown-estimate-lex.bench.ts says what the skip saves).

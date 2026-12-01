@@ -28,7 +28,7 @@ await requireBrowserLane("new-tab-picker-clip.test.ts", async () => {
   // an entry with `source(none)`).
   let utilities = "";
   beforeAll(async () => {
-    const { compileTailwind } = await import("../scripts/agent-pane/tailwindCompile.mjs");
+    const { compileTailwind } = await import("../scripts/bundle/tailwindCompile.mjs");
     utilities = await compileTailwind(path.join(webviews, "src/agent-session/acpmux/tailwind.css"));
     vite = await createServer({
       root: webviews,

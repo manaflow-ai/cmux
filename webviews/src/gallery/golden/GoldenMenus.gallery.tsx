@@ -11,8 +11,8 @@ import looks from "virtual:cmux-gallery/looks";
 import { componentEntry } from "../format";
 import type { Play } from "../play";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../ui/Menu";
-import { PlanUsageCardBody } from "../../agent-session/acpmux/PlanUsageCard";
-import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
+import { PlanUsageCardBody } from "../../chat/transcript/PlanUsageCard";
+import type { AcpmuxUsageLimits } from "../../chat/transcript/model";
 
 /// The gallery's pinned clock, so the reset times read the same in every capture.
 const NOW = Date.UTC(2026, 10, 4, 3, 0);
@@ -84,7 +84,7 @@ export default componentEntry<Record<string, never>>({
       import("../../agent-session/acpmux/styles.css"),
       import("../../agent-session/acpmux/composerControls.css"),
       import("../../agent-session/acpmux/contextCard.css"),
-      import("../../agent-session/acpmux/planUsageCard.css"),
+      import("../../chat/transcript/planUsageCard.css"),
       import("./goldenMenus.css"),
     ]),
   load: async () => GoldenMenus,

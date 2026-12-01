@@ -8,7 +8,7 @@ import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { SelectionReplyChip } from "./SelectionReply";
+import { SelectionReplyChip } from "../../../chat/transcript/conversation/SelectionReply";
 import {
   configureSelectionReply,
   quoteMarkdown,
@@ -16,7 +16,7 @@ import {
   setQuoteReplySink,
   selectionReplyTarget,
   transcriptTextProbe,
-} from "./selectionReplyModel";
+} from "../../../chat/transcript/conversation/selectionReplyModel";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

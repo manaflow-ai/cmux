@@ -26,7 +26,7 @@ Object.assign(scope, replacements);
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useOpenNewSubagents } = await import("../src/agent-session/acpmux/subagents/subagentPanes");
-const { SUBAGENTS } = await import("../src/agent-session/acpmux/subagents/subagentFold");
+const { SUBAGENTS } = await import("../src/chat/transcript/subagents/subagentFold");
 
 afterAll(async () => {
   await teardownDom(saved, { scope });

@@ -3,7 +3,7 @@
 // with chats open, hidden panes included). The host lets exactly these params through.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { plainAttach } from "./attachParams";
+import { plainAttach } from "../../chat/transcript/attachParams";
 
 /// The params the host lets through for `method`: the one contract, schemas/agent-pane/methods.json,
 /// which AcpmuxPaneMethodContractsTests holds knownParams equal to. Read there, never a list copied

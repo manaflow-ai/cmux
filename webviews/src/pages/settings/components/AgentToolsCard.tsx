@@ -9,7 +9,7 @@
 // Copy: cmux never runs them.
 import { useCallback, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
+import { AgentMark } from "../../../chat/shared/AgentMark";
 import { useStore } from "../context";
 import type { AgentToolsCardRun, AgentToolsCardState } from "../ops";
 import { t } from "../strings";

@@ -11,8 +11,8 @@
 // - A finished turn with nothing sent after it draws no line.
 // Gallery: agent-pane.live-line-every-phase.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
 
 const START = Date.UTC(2026, 10, 4, 1, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

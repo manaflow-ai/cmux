@@ -3,8 +3,8 @@
 // in that menu), the Share dialog open on a fixture, and the copied-link toast (Share.gallery.ts). The fixture host answers `share.op` from memory, so every
 // step in the dialog works in the gallery the way it does against the daemon.
 import { useEffect, useState } from "react";
-import { PresenceStack } from "../multiplayer/Faces";
-import type { Participant } from "../multiplayer/participants";
+import { PresenceStack } from "../../../chat/transcript/multiplayer/Faces";
+import type { Participant } from "../../../chat/transcript/multiplayer/participants";
 import { ShareDialogHost } from "./ShareControl";
 import { shareToasts } from "./shareNotices";
 import { shareView, type ChatShare, type ShareCall, type ShareRole } from "./shareState";

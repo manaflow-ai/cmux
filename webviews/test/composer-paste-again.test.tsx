@@ -9,14 +9,14 @@ import { JSDOM } from "jsdom";
 import { act, createRef, type RefObject } from "react";
 import type { Root } from "react-dom/client";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { promptBlocks, withoutInlineTokens } = await importWithDom(
-  () => import("../src/agent-session/acpmux/attachments"),
+  () => import("../src/chat/transcript/attachments"),
 );
 
 const scope = globalThis as Record<string, unknown>;

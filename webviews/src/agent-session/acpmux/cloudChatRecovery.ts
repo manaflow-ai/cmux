@@ -1,7 +1,7 @@
 // Cloud chat recovery uses the native VM id and account, never a peer name. A failed list,
 // sign-out, or a different team's list cannot establish that this chat's machine was deleted.
 // Failed stages may still be paused; native attach resumes or reconnects either way.
-import type { ChatUnavailable } from "./chatUnavailable";
+import type { ChatUnavailable } from "../../chat/transcript/chatUnavailable";
 
 export type CloudChatIdentity = { id: string; account: (string | null)[] };
 export type CloudChatState = "paused" | "deleted" | "live";

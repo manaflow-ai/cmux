@@ -10,7 +10,7 @@ import { useState, useRef } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { Select } from "../../../ui/Select";
 import { Tabs, TabsList, TabsTrigger } from "../../../ui/Tabs";
-import { currentLanguage, useT, type StringKey, type Translate } from "../i18n";
+import { currentLanguage, useT, type StringKey, type Translate } from "../../../chat/transcript/i18n";
 import type { LedgerSaveOutcome } from "../ledger/LedgerScreen";
 import { formatCount, formatDuration, type LedgerExportKind } from "../ledger/ledgerModel";
 import {

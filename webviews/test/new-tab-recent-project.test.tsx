@@ -6,13 +6,13 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat, session } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/agent-session/acpmux/omnibar"));
-const { mostRecentProject } = await importWithDom(() => import("../src/agent-session/acpmux/sessionList"));
+const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/chat/transcript/omnibar"));
+const { mostRecentProject } = await importWithDom(() => import("../src/chat/transcript/sessionList"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const HOME = "/Users/you";
@@ -361,7 +361,7 @@ test("with no recent project known yet, the folder chip holds its place until th
 test("enabled recent chats show placeholders until the first session list settles", async () => {
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   setDeviceChats([]);
   act(() => root?.unmount());
   root = createRoot(host);

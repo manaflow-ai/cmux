@@ -9,7 +9,7 @@ import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { HatQuestions, type HatQuestionActions } from "./HatQuestions";
-import type { HatQuestion } from "./hatModel";
+import type { HatQuestion } from "../../../chat/transcript/question/hatModel";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

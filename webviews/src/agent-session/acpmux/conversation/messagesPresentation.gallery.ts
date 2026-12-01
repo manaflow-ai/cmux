@@ -3,7 +3,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
 import pendingQuestion from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/pending-single.json";
-import type { AgentQuestion } from "../question/model";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
 
 const snapshot = chat([
   user("Can you check why the retry test fails?", 3),

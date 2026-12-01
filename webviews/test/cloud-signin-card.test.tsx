@@ -53,13 +53,13 @@ const {
   signInURL,
   signsInByPage,
   takesApiKey,
-} = await import("../src/agent-session/acpmux/cloudAgentLogin");
+} = await import("../src/chat/transcript/cloudAgentLogin");
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-type TurnActions = import("../src/agent-session/acpmux/conversation/turnActions").TurnActions;
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+type TurnActions = import("../src/chat/transcript/conversation/turnActions").TurnActions;
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
@@ -675,7 +675,7 @@ test("a start reply whose page is not an allowed host is a failure, and nothing 
 });
 
 test("the wire log keeps no sign-in code, API key or device code", async () => {
-  const { AcpWireLog } = await import("../src/agent-session/acpmux/wire");
+  const { AcpWireLog } = await import("../src/chat/transcript/wire");
   const log = new AcpWireLog();
   const frame = (id: number, method: string, params: Record<string, unknown>) =>
     JSON.stringify({ jsonrpc: "2.0", id, method, params });

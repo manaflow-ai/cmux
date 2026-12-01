@@ -3,7 +3,7 @@
 // l10n-allow-file: test transcript text.
 import { afterAll, expect, spyOn, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
 
@@ -78,7 +78,7 @@ dom.window.HTMLElement.prototype.getClientRects = function (this: HTMLElement) {
   return (height === undefined ? [] : [rect(height)]) as unknown as DOMRectList;
 };
 
-const tailModule = await import("../src/agent-session/acpmux/conversation/tailGlide");
+const tailModule = await import("../src/chat/transcript/conversation/tailGlide");
 const realCreate = tailModule.createTailGlide;
 const glides: ReturnType<typeof realCreate>[] = [];
 const factory = spyOn(tailModule, "createTailGlide").mockImplementation(() => {
@@ -89,8 +89,8 @@ const factory = spyOn(tailModule, "createTailGlide").mockImplementation(() => {
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { acpmuxPerf } = await import("../src/agent-session/acpmux/perf");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
+const { acpmuxPerf } = await import("../src/chat/transcript/perf");
 const { openSettled } = await import("./support/openSettled");
 
 afterAll(async () => {
@@ -235,7 +235,7 @@ test("an unchanged-placement transcript commit refreshes active clearance before
 });
 
 test("row observation refreshes pinned clearance even when placement stays unchanged", async () => {
-  const { pinLiveLine, drawPinned } = await import("../src/agent-session/acpmux/conversation/pinnedLiveLine");
+  const { pinLiveLine, drawPinned } = await import("../src/chat/transcript/conversation/pinnedLiveLine");
   const root = createRoot(dom.window.document.getElementById("root")!);
   let thread: HTMLElement | undefined;
   try {

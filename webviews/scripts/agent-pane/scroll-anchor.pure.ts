@@ -1,6 +1,6 @@
 // Small dependency-free checks; run: bun scripts/agent-pane/scroll-anchor.pure.ts
 import assert from "node:assert/strict";
-import { preserveScrollAnchorTop, settleFollowBottom } from "../../src/agent-session/acpmux/conversation/scrollAnchor";
+import { preserveScrollAnchorTop, settleFollowBottom } from "../../src/chat/transcript/conversation/scrollAnchor";
 import { OlderPageDelay } from "../../src/agent-session/acpmux/conversation/olderPageDelay";
 
 const row = (id: string) => ({ id });

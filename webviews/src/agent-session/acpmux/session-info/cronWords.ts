@@ -3,7 +3,7 @@
 // 9:00 AM". A shape it does not know stays the raw string. Leo, 2026-11-03: "one shows a raw cron
 // string '17 * * * *' instead of 'hourly at :17'". `nextCronFire` is when a schedule next runs,
 // for a one-shot job's end (session-info/scheduled.ts).
-import type { PaneLanguage, Translate } from "../i18n";
+import type { PaneLanguage, Translate } from "../../../chat/transcript/i18n";
 import { intl } from "../../../ui/intl";
 
 type Fields = { minute: string; hour: string; day: string; month: string; weekday: string };

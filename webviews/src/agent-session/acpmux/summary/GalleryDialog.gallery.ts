@@ -75,7 +75,7 @@ const openGallery = async (ctx: PlayContext) => {
 // its title inside its own bar, as the image viewer does (Leo, 2026-11-05: "the file nameis also way at the top").
 const ROW = 38;
 const underTabRow = async (ctx: PlayContext) => {
-  const { setTabRow } = await import("../header/tabRow");
+  const { setTabRow } = await import("../../../chat/transcript/header/tabRow");
   setTabRow({ height: ROW, trailingInset: 0, soloTab: true });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-stage[data-solo-tab] > .acpmux-scroll .acpmux-row"));
   await openGallery(ctx);

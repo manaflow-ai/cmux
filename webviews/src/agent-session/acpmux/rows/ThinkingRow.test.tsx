@@ -4,19 +4,19 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "../../../../test/support/domTeardown";
-import { CloudAgentStartContext } from "../conversation/CloudAgentStartLine";
-import { WaitingOnContext, type WaitingOn } from "../conversation/waitingOn";
-import { setLiveGlyphTrigger, useLiveGlyphTrigger } from "../conversation/thinkingGlyphModel";
-import { LIVE_THINKING } from "../conversation/turns";
-import type { AcpmuxRow } from "../model";
+import { CloudAgentStartContext } from "../../../chat/transcript/conversation/CloudAgentStartLine";
+import { WaitingOnContext, type WaitingOn } from "../../../chat/transcript/conversation/waitingOn";
+import { setLiveGlyphTrigger, useLiveGlyphTrigger } from "../../../chat/transcript/conversation/thinkingGlyphModel";
+import { LIVE_THINKING } from "../../../chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 // Exercise the row's real hooks and startup line; the running turn's rendering has its own tests.
-const realThinking = { ...(await import("../conversation/Thinking")) };
-void mock.module("../conversation/Thinking", () => ({ Thinking: () => <span data-running-turn /> }));
+const realThinking = { ...(await import("../../../chat/transcript/conversation/Thinking")) };
+void mock.module("../../../chat/transcript/conversation/Thinking", () => ({ Thinking: () => <span data-running-turn /> }));
 afterAll(async () => {
-  await mock.module("../conversation/Thinking", () => realThinking);
+  await mock.module("../../../chat/transcript/conversation/Thinking", () => realThinking);
 });
-const { ThinkingRow } = await import("./ThinkingRow");
+const { ThinkingRow } = await import("../../../chat/transcript/rows/ThinkingRow");
 
 let root: Root | undefined;
 let dom: JSDOM | undefined;

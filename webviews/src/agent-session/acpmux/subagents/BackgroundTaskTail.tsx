@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { useT } from "../i18n";
-import { TerminalSquare } from "../conversation/icons";
-import { Icon } from "../icons/Icon";
+import { useT } from "../../../chat/transcript/i18n";
+import { TerminalSquare } from "../../../chat/transcript/conversation/icons";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { BackgroundTaskBody } from "../backgroundTasks/BackgroundTaskCard";
-import type { CommandLink } from "../session-info/commandRules";
-import type { BackgroundCommand } from "../session-info/processes";
+import type { CommandLink } from "../../../chat/transcript/session-info/commandRules";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 
 /// Expanded tray-only preview of a running command, the shared card's body
 /// (backgroundTasks/BackgroundTaskCard.tsx): the chat's Shell block (the command as typed, its latest

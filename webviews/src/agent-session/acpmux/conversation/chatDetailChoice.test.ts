@@ -3,14 +3,14 @@
 // writes go to the new map and the new setting `agentPane.display.detail`.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { chatDisplayValues, resetChatDisplayForTests, setChatDisplay } from "../chatDisplay";
+import { chatDisplayValues, resetChatDisplayForTests, setChatDisplay } from "../../../chat/transcript/chatDisplay";
 import {
   chatDetailOf,
   hasOwnChatDetail,
   makeChatDetailDefault,
   resetChatDetails,
   setChatDetail,
-} from "./chatDetailChoice";
+} from "../../../chat/transcript/conversation/chatDetailChoice";
 
 const scope = globalThis as Record<string, unknown>;
 let dom: JSDOM;

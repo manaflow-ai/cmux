@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef } from "react";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay, useLinkDownSaid } from "./afterDelay";
-import type { ChatUnavailable, OfflineWhy } from "./chatUnavailable";
-import { WaitSpinner } from "./conversation/WaitSpinner";
-import { relativeTime } from "./conversation/relativeTime";
-import { currentLanguage, useT } from "./i18n";
-import { offlineWhyWordsKey } from "./composerStatusModel";
+import type { ChatUnavailable, OfflineWhy } from "../../chat/transcript/chatUnavailable";
+import { WaitSpinner } from "../../chat/transcript/conversation/WaitSpinner";
+import { relativeTime } from "../../chat/transcript/conversation/relativeTime";
+import { currentLanguage, useT } from "../../chat/transcript/i18n";
+import { offlineWhyWordsKey } from "../../chat/transcript/composerStatusModel";
 import { shortSession } from "./chatUnavailableStateModel";
-import { useAutoRetry } from "./autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 
 /// The tab's chat is not here (`missingSession`): centered in place of the transcript, quiet, in the
 /// new chat hero's type (EmptyState.tsx), it says which case it is. Deleted: Remove from Sidebar

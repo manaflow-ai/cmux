@@ -7,19 +7,19 @@
 // command completed <command>".
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
-import { BackgroundTaskNote } from "../src/agent-session/acpmux/conversation/BackgroundTaskNote";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
+import { BackgroundTaskNote } from "../src/chat/transcript/conversation/BackgroundTaskNote";
 import { readFileSync } from "node:fs";
-import { CommandRow } from "../src/agent-session/acpmux/conversation/CommandRow";
-import { InStep } from "../src/agent-session/acpmux/conversation/toolFailureCauseModel";
-import { ToolGroupRow } from "../src/agent-session/acpmux/conversation/ToolGroupRow";
-import { ToolRun } from "../src/agent-session/acpmux/conversation/ToolRun";
-import { toolGroupLabel } from "../src/agent-session/acpmux/conversation/toolGroups";
-import { toolRunSummary } from "../src/agent-session/acpmux/conversation/toolRunSummary";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { CommandRow } from "../src/chat/transcript/conversation/CommandRow";
+import { InStep } from "../src/chat/transcript/conversation/toolFailureCauseModel";
+import { ToolGroupRow } from "../src/chat/transcript/conversation/ToolGroupRow";
+import { ToolRun } from "../src/chat/transcript/conversation/ToolRun";
+import { toolGroupLabel } from "../src/chat/transcript/conversation/toolGroups";
+import { toolRunSummary } from "../src/chat/transcript/conversation/toolRunSummary";
+import { translate } from "../src/chat/transcript/i18n";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
-const css = readFileSync(new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
 let ids = 0;
 const shell = (description: string | undefined, extra: Partial<Tool> = {}): AcpmuxActivity => {
   const tool: Tool = {

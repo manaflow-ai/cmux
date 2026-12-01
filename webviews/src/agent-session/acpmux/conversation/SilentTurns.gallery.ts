@@ -7,8 +7,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
 
 const opening = [
   user("Land #412 once CI passes", 6, { id: "silent-prompt" }),

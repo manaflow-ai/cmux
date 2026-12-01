@@ -44,7 +44,7 @@ export default componentEntry<Props>({
   widths: { normal: 620, narrow: 340 },
   covers: ["agent-session/acpmux/composer/inlineAttachments.tsx#useInlineAttachments"],
   styles: () =>
-    Promise.all([import("../styles.css"), import("../markdownField.css"), import("../composerAttachments.css")]).then(
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/markdownField.css"), import("../composerAttachments.css")]).then(
       () => undefined,
     ),
   load: () =>

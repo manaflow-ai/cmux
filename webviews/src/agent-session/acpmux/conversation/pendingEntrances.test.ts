@@ -2,7 +2,7 @@
 // Leo, 2026-11-21: "i srolled up and then bac k down and it replayed an animation" (O16, O17 in
 // design/chat-animation-ordering-map.md).
 import { expect, test } from "bun:test";
-import { ENTRANCE_MOUNT_MS, PendingEntrances } from "./pendingEntrances";
+import { ENTRANCE_MOUNT_MS, PendingEntrances } from "../../../chat/transcript/conversation/pendingEntrances";
 
 test("a row that mounts with its arrival enters; one mounted after a scroll back draws in place", () => {
   let now = 0;

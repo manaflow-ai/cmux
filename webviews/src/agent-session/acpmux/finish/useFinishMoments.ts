@@ -3,9 +3,9 @@
 // runs per render of the App, which already draws for these values; a streamed token changes none
 // of them, so it does no work per token.
 import { useEffect, useRef } from "react";
-import { callNative } from "../callNative";
-import { chatDisplayValues } from "../chatDisplay";
-import type { HeaderPullRequest } from "../header/headerState";
+import { callNative } from "../../../chat/transcript/callNative";
+import { chatDisplayValues } from "../../../chat/transcript/chatDisplay";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 import {
   endFinishMoment,
   longTurnEnded,

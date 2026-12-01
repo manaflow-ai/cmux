@@ -10,10 +10,10 @@ import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
 import { received } from "../incomingFixture";
-import { SINCE_DIVIDER, type AcpmuxRow } from "../model";
-import { sinceLook } from "./sinceLook.experiment";
-import { SUBAGENT_STARTED } from "../subagents/subagentRows";
-import { markUnreadRead } from "./unreadState";
+import { SINCE_DIVIDER, type AcpmuxRow } from "../../../chat/transcript/model";
+import { sinceLook } from "../../../chat/transcript/conversation/sinceLook.experiment";
+import { SUBAGENT_STARTED } from "../../../chat/transcript/subagents/subagentRows";
+import { markUnreadRead } from "../../../chat/transcript/conversation/unreadState";
 import { minutesAgo } from "../../../gallery/clock";
 
 const COORD = {

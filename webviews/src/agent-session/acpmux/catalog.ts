@@ -1,8 +1,8 @@
 import { keepPreviousData, notifyManager, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
-import { isDefaultChoice } from "./defaultChoice";
+import { isDefaultChoice } from "../../chat/transcript/defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 // TanStack Query holds acpmux server state the pane reads on request: today the
 // harness and model catalog. The transcript, session list, queue and permission

@@ -11,7 +11,7 @@
  *
  * Bun runs JavaScriptCore. No React, DOM or frame claim.
  */
-import { inlineText } from "../src/agent-session/acpmux/question/inlineText";
+import { inlineText } from "../src/chat/transcript/question/inlineText";
 
 const rows = Number(process.env.ROWS ?? 2_000);
 const passes = Number(process.env.PASSES ?? 40);

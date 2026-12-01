@@ -3,14 +3,14 @@
 // DictationListening's. When the person dictates with an app (`agentPane.dictationSource`,
 // dictationSources.ts), the button wears that app's icon and its press sends the app's shortcut.
 import React from "react";
-import { useSourceIcon } from "./composer/sourceBadgeModel";
+import { useSourceIcon } from "../../chat/transcript/composer/sourceBadgeModel";
 import { MicIcon, StopIcon } from "./ComposerPickers";
 import { lookRowInBox, useComposerLook } from "./composerLook";
-import { useComposerSettings } from "./composerSettings";
+import { useComposerSettings } from "../../chat/transcript/composerSettings";
 import { isActive, type Dictation } from "./dictation";
 import { dictationSourceName, isAppSource, refreshDictationApps, useDictationApps } from "./dictationSources";
-import { useT } from "./i18n";
-import { SHORTCUT_ACTIONS, tooltipProps, useShortcut } from "./shortcuts";
+import { useT } from "../../chat/transcript/i18n";
+import { SHORTCUT_ACTIONS, tooltipProps, useShortcut } from "../../chat/transcript/shortcuts";
 
 export function DictationButton({ dictation }: { dictation: Dictation }) {
   const t = useT();

@@ -23,7 +23,7 @@ Object.assign(globals, replacements);
 // src/ loads after the DOM is in place (test/import-order-lint.test.ts).
 const { EnvironmentCard } = await import("./StageCards");
 const { NEW_TAB_ADOPT_EVENT } = await import("./adoption");
-const { keepPlaces } = await import("../projectRepos");
+const { keepPlaces } = await import("../../../chat/transcript/projectRepos");
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope: globals });
 });

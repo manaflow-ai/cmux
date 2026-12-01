@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { chatMinimapPlaceholder } from "./placeholder.experiment";
+import { chatMinimapPlaceholder } from "../../../chat/transcript/chatMinimap/placeholder.experiment";
 
 // The VS Code Minimap (ChatMinimap.tsx) with the setting on, at the right edge of a 60-prompt chat.
 // While the last reply streams, the minimap is frozen and that reply's place is a placeholder; the

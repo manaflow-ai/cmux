@@ -3,9 +3,9 @@
 // is a store of its own: the asks are the Needs you items (needsYou/model.ts), which acpmux already
 // reports, and the counts are the session list's indicators. An answer leaves the island the moment
 // acpmux says it was answered, wherever it was answered.
-import type { AcpmuxPermission } from "../model";
-import type { NeedsYouItem, WatchedAsk } from "../needsYou/model";
-import { activityTime, type AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import type { NeedsYouItem, WatchedAsk } from "../../../chat/transcript/needsYou/model";
+import { activityTime, type AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 
 /// A chat whose agent stopped on an error: acpmux's `failed` dot, or `lost` (its machine is gone).
 export type IslandFailure = { sessionId: string; name: string; harness?: string; error?: string };

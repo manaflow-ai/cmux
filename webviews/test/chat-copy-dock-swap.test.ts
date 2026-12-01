@@ -42,7 +42,7 @@ import {
   SNAPSHOT_HOST_TAG,
   SNAPSHOT_THEME_GLOBAL,
   type ChatSnapshot,
-} from "../src/agent-session/acpmux/chatSnapshot/shared";
+} from "../src/chat/transcript/chatSnapshot/shared";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { PAPERCUT_CHAT, papercutEvents } from "./support/papercutChat";
 import { requireBrowserLane } from "./support/requireBrowserLane";

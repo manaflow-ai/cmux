@@ -9,9 +9,9 @@
 // never reached that row. The step belongs to the helper: its own view and the running tray, by name.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
-import { subagentsIn } from "../src/agent-session/acpmux/subagents/subagentRows";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnViewFrom } from "../src/chat/transcript/conversation/turns";
+import { subagentsIn } from "../src/chat/transcript/subagents/subagentRows";
 import { trayItems } from "../src/agent-session/acpmux/subagents/runningTray";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000c4";

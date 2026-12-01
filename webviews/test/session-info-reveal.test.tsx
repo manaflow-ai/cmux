@@ -9,23 +9,23 @@ import { afterEach, expect, test } from "bun:test";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { SessionInfoProcess } from "../src/agent-session/acpmux/session-info/processes";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import type { StartedSession } from "../src/agent-session/acpmux/started/startedSessions";
-import type { SummaryBackgroundTask } from "../src/agent-session/acpmux/summary/sessionSummary";
+import type { SessionInfoProcess } from "../src/chat/transcript/session-info/processes";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import type { StartedSession } from "../src/chat/transcript/started/startedSessions";
+import type { SummaryBackgroundTask } from "../src/chat/transcript/summary/sessionSummary";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { setChatDisplay } = await importWithDom(() => import("../src/agent-session/acpmux/chatDisplay"));
+const { setChatDisplay } = await importWithDom(() => import("../src/chat/transcript/chatDisplay"));
 const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/ChatHeaderTools"));
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
+const { setHeaderState } = await importWithDom(() => import("../src/chat/transcript/header/headerState"));
 const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
 const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
 const { resetSessionInfoState, setSessionInfoOpen } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { backgroundCommands, backgroundSection, processesOf } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/processes"),
+  () => import("../src/chat/transcript/session-info/processes"),
 );
 const { openPicker } = await importWithDom(() => import("../src/agent-session/acpmux/pickerOpeners"));
 const { activity, assistant, chat, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));

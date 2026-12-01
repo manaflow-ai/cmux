@@ -7,7 +7,7 @@
 // here and opens as before; one written at another size draws the pane's chrome only (shared.ts
 // `fitsChromeOnly`).
 import { paintSnapshot } from "./paint";
-import { askEarlyOpen } from "./earlyOpen";
+import { askEarlyOpen } from "../../../chat/transcript/chatSnapshot/earlyOpen";
 import {
   SNAPSHOT_BOOT_GLOBAL,
   SNAPSHOT_GLOBAL,
@@ -16,7 +16,7 @@ import {
   isChatSnapshot,
   misfit,
   type SnapshotLive,
-} from "./shared";
+} from "../../../chat/transcript/chatSnapshot/shared";
 
 const globals = self as unknown as Record<string, unknown>;
 let booted = false;

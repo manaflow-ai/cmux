@@ -6,7 +6,7 @@
 import { hostRecoveryLine, type HostRestoring } from "./hostRetry";
 import { CONNECTION_QUIET_MS } from "../../ui/lasting";
 import type { StringKey } from "./i18n";
-import type { FactKind, StatusAction, StatusKind, StatusLevel } from "./protocol/generated/types";
+import type { FactKind, StatusAction, StatusKind, StatusLevel } from "./protocol/wireTypes";
 
 export type { FactKind, StatusAction, StatusKind, StatusLevel };
 

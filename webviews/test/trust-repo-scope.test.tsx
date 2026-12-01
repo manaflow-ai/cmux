@@ -29,12 +29,12 @@ Object.assign(scope, replacements);
 const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
-const { useFolderTrustAsk } = await import("../src/agent-session/acpmux/useFolderTrustAsk");
-const { readTrust } = await import("../src/agent-session/acpmux/folderTrust");
+const { useFolderTrustAsk } = await import("../src/chat/transcript/useFolderTrustAsk");
+const { readTrust } = await import("../src/chat/transcript/folderTrust");
 const { TrustAsk } = await import("../src/agent-session/acpmux/TrustAsk");
 const { trustedLabel } = await import("../src/agent-session/acpmux/trustAskModel");
-const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
-type TrustSource = import("../src/agent-session/acpmux/folderTrust").TrustSource;
+const { translatorFor } = await import("../src/chat/transcript/i18n");
+type TrustSource = import("../src/chat/transcript/folderTrust").TrustSource;
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);

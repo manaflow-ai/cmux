@@ -11,13 +11,13 @@
 import { useEffect, useState } from "react";
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { McpCallRows } from "./McpCallRows";
-import { Thinking } from "./Thinking";
-import { ToolGroupRow } from "./ToolGroupRow";
-import { ToolRow } from "./ToolRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { WorkingCountsContext, type WorkingCounts } from "./workingForModel";
+import { McpCallRows } from "../../../chat/transcript/conversation/McpCallRows";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { WorkingCountsContext, type WorkingCounts } from "../../../chat/transcript/conversation/workingForModel";
 
 type Look = "shipped" | "bare" | "caret" | "split" | "condensed" | "words-now" | "words-plain";
 type Props = { look: Look; mode: "light" | "dark" };
@@ -184,7 +184,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/toolRowWords.experiment.ts",
   ],
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./ClaudeCodeToolRows.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./ClaudeCodeToolRows.gallery.css")]),
   load: async () => ClaudeCodeToolRows,
   keywords: [
     "claude",

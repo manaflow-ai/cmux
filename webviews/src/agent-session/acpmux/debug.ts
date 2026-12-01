@@ -1,12 +1,12 @@
-import { announceScroll } from "./threadMinimap/scrollMotion";
-import { userScrollIntent } from "./conversation/userScroll";
+import { announceScroll } from "../../chat/transcript/threadMinimap/scrollMotion";
+import { userScrollIntent } from "../../chat/transcript/conversation/userScroll";
 import * as automation from "./automation";
-import type { AcpmuxRow } from "./model";
-import type { PermissionDecision } from "./permissions/protocol";
-import { acpmuxPerf, frameStats, isBlank, median, round2, typingSummary } from "./perf";
-import { chatSnapshotTimes } from "./chatSnapshot/live";
+import type { AcpmuxRow } from "../../chat/transcript/model";
+import type { PermissionDecision } from "../../chat/transcript/permissions/protocol";
+import { acpmuxPerf, frameStats, isBlank, median, round2, typingSummary } from "../../chat/transcript/perf";
+import { chatSnapshotTimes } from "../../chat/transcript/chatSnapshot/live";
 import { openPicker, pickerLabels } from "./pickerOpeners";
-import { takeNativePosts } from "./native";
+import { takeNativePosts } from "../../chat/transcript/native";
 import type { StreamOptions } from "./streamDebug";
 import type {
   LoadRunOptions,
@@ -16,16 +16,16 @@ import type {
   LoadStreamStartOptions,
 } from "./loadDebug";
 import { shownPresence } from "./multiplayer/livePresenceModel";
-import { acpWire, type AcpWireLog } from "./wire";
+import { acpWire, type AcpWireLog } from "../../chat/transcript/wire";
 import { tickWatch } from "./tickWatch";
 import { focusRoute } from "../../ui/focusRoute";
 import { wantAllSessions } from "./sessionPages";
-import { followTrace } from "./followTrace";
+import { followTrace } from "../../chat/transcript/followTrace";
 import { composerChips, composerFrames, layoutWatch, type LayoutWatchOptions } from "./layoutWatch";
 import type { IdleProbeOptions } from "./idleProbe";
 import { queuedRowsState } from "./queuedRowsState";
 import { composerAttachmentsState } from "./composerAttachmentsState";
-import { cloudSignedInForDebug } from "./cloudMachines";
+import { cloudSignedInForDebug } from "../../chat/transcript/cloudMachines";
 import { chipProbe } from "./chipProbe";
 import type { SeedSnapshotFields } from "./waitingSteersFixture";
 import type { PasteProbeOptions } from "./pasteProbe";

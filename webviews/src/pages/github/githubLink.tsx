@@ -1,7 +1,7 @@
 // A link in a pull request's body or comment: it opens through the host only when it is https, on
 // the person's click (GitHubMarkdown.tsx and githubHTML.tsx draw them).
 import type { ReactNode } from "react";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 
 export type Open = (url: string) => void;
 

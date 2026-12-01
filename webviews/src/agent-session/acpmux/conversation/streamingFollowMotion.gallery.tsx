@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const paragraph = (index: number) =>
   `Streaming paragraph ${index}: the lighthouse keeper checked the glass, crossed the gallery, and watched the tide return beneath the window.`;
@@ -130,7 +130,7 @@ export default componentEntry<{ variant: MotionVariant }>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
       import("./streamingFollowMotion.css"),
     ]),

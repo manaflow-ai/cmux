@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
-import { Spinner } from "../../agent-session/acpmux/conversation/icons";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import { Spinner } from "../../chat/transcript/conversation/icons";
 import {
   sidebarGroups,
   sidebarTokens,

@@ -145,7 +145,7 @@ await requireBrowserLane("opened-run-estimate-browser.test.ts", async () => {
         async ([shown, width]) => {
           const model = (await import(
             /* @vite-ignore */ `${location.origin}/src/agent-session/acpmux/model.ts`
-          )) as typeof import("../src/agent-session/acpmux/model");
+          )) as typeof import("../src/chat/transcript/model");
           return model.layoutConversation(
             [shown as never],
             width,

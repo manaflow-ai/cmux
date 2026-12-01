@@ -8,8 +8,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "./model";
-import type { Participant } from "./multiplayer/participants";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import type { Participant } from "../../chat/transcript/multiplayer/participants";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const CY: Participant = { id: "guest:sh-1.g-1", name: "Cy Park" };
@@ -181,7 +181,7 @@ test("an approved guest prompt keeps its author when it runs: the owner's row sa
 });
 
 test("Needs you never approves a held prompt: Review opens its card, only where acpmux serves Approve", async () => {
-  const { needsYouItems } = await import("./needsYou/model");
+  const { needsYouItems } = await import("../../chat/transcript/needsYou/model");
   const { answerParams } = await import("./needsYou/useNeedsYou");
   const queue = [{ id: "g-1", prompt: ASK, author: CY, awaitingOwner: true, revision: 2 }];
   const open = { sessionId: "s", rows: [], queue };

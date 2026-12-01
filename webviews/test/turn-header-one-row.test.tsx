@@ -10,11 +10,11 @@
 // are still bad here".
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { WORKED, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { foldMessageRuns, messageRunSummary } from "../src/agent-session/acpmux/conversation/messageRuns";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { WORKED, turnView } from "../src/chat/transcript/conversation/turns";
+import { foldMessageRuns, messageRunSummary } from "../src/chat/transcript/conversation/messageRuns";
+import { translate } from "../src/chat/transcript/i18n";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -59,8 +59,8 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
-const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
+const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
+const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
 
 afterEach(() => {
   globalThis.cmuxExperiments = undefined;

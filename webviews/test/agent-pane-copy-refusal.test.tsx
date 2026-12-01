@@ -2,8 +2,8 @@
 // "Copied" acknowledgement. Exercises the real failed-turn and edit-diff controls.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { TurnFile } from "../src/agent-session/acpmux/diff";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { TurnFile } from "../src/chat/transcript/diff";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -66,9 +66,9 @@ Object.defineProperty(dom.window.document, "execCommand", {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { copyTextResult } = await import("../src/agent-session/acpmux/conversation/clipboard");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { EditDiff } = await import("../src/agent-session/acpmux/conversation/EditDiff");
+const { copyTextResult } = await import("../src/chat/transcript/conversation/clipboard");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { EditDiff } = await import("../src/chat/transcript/conversation/EditDiff");
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
 

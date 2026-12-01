@@ -1,10 +1,10 @@
 import { type Dispatch, type RefObject, type SetStateAction } from "react";
-import { type ComposerAttachment } from "../attachments";
-import { callNative } from "../callNative";
+import { type ComposerAttachment } from "../../../chat/transcript/attachments";
+import { callNative } from "../../../chat/transcript/callNative";
 import { type CloudComposeReservation } from "../cloudComposeReservation";
 import { type useChatCloudEnvironment } from "../chatCloudEnvironment";
-import { currentCloudPlan, readCloudPlanFresh } from "../cloudMachines";
-import { cloudPlanHoldsSend } from "../cloudPlans";
+import { currentCloudPlan, readCloudPlanFresh } from "../../../chat/transcript/cloudMachines";
+import { cloudPlanHoldsSend } from "../../../chat/transcript/cloudPlans";
 import {
   cloudPageRefusal,
   cloudRunsHere,
@@ -18,9 +18,9 @@ import {
   type grantedCloudStart,
   heldPromptShown,
   cloudPageFolderBack,
-} from "../cloudRun";
-import { type CloudSetupAction, type CloudSetupNeed, waitForCloudSetUp } from "../cloudSetup";
-import { startAfterSignIn, waitForCloudSignIn, type CloudSignInWait } from "../cloudSignIn";
+} from "../../../chat/transcript/cloudRun";
+import { type CloudSetupAction, type CloudSetupNeed, waitForCloudSetUp } from "../../../chat/transcript/cloudSetup";
+import { startAfterSignIn, waitForCloudSignIn, type CloudSignInWait } from "../../../chat/transcript/cloudSignIn";
 import { holdsDraft, promptBeforeTyped, type CloudStartDraft } from "../cloudStartCarry";
 import { cloudStartOpened } from "../cloudStartOpened";
 import {
@@ -29,15 +29,15 @@ import {
   cloudStartPlanHeld,
   cloudStartSignedIn,
   type CloudStartProgress,
-} from "../cloudStartProgress";
+} from "../../../chat/transcript/cloudStartProgress";
 import { type ComposerHandle } from "../Composer";
 import { restoreComposerDraft } from "../composerRestore";
 import { type HarnessSwitch } from "../harnessSwitch";
-import { translate } from "../i18n";
-import { type AcpmuxSnapshot } from "../model";
+import { translate } from "../../../chat/transcript/i18n";
+import { type AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { type PaneNotices } from "../paneToasts";
 import { type SandboxTab } from "../sandboxRun";
-import { harnessLabel } from "../subagents/agentRuns";
+import { harnessLabel } from "../../../chat/transcript/subagents/agentRuns";
 
 /// AcpmuxPane's Cloud send (RFD 0046 step 2.3): the prompt that starts a chat on a Cloud machine, the
 /// send held for the tab's check or the account's plan, and the start that waits on a sign-in. Plain

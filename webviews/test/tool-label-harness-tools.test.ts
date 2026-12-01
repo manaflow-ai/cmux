@@ -3,10 +3,10 @@
 // "ScheduleWakeup" row: "instead of this kind of thing and SendMessage, we can just... make it look
 // better? Scheduled Wakeup, sending message (like the sendmessage command is different from sent...)".
 import { expect, test } from "bun:test";
-import { HARNESS_TOOLS } from "../src/agent-session/acpmux/harnessToolLabels";
-import { isPlumbingName } from "../src/agent-session/acpmux/hiddenTools";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
-import { toolLabel } from "../src/agent-session/acpmux/toolPaths";
+import { HARNESS_TOOLS } from "../src/chat/transcript/harnessToolLabels";
+import { isPlumbingName } from "../src/chat/transcript/hiddenTools";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
+import { toolLabel } from "../src/chat/transcript/toolPaths";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const label = (name: string, status: Tool["status"], title = name) =>

@@ -12,8 +12,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity } from "../model";
-import { StepThought, ThoughtRow } from "./ThoughtRow";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { StepThought, ThoughtRow } from "../../../chat/transcript/conversation/ThoughtRow";
 import {
   THOUGHT_LIVE_PX,
   thoughtDuration,
@@ -24,9 +24,9 @@ import {
   thoughtParts,
   type ThoughtFoldThreshold,
   type ThoughtHeader,
-} from "./thoughtRowModel";
-import { foldMotion } from "./fold";
-import { ANCHORED_COLLAPSE_EVENT } from "./useAnchoredCollapse";
+} from "../../../chat/transcript/conversation/thoughtRowModel";
+import { foldMotion } from "../../../chat/transcript/conversation/fold";
+import { ANCHORED_COLLAPSE_EVENT } from "../../../chat/transcript/conversation/useAnchoredCollapse";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

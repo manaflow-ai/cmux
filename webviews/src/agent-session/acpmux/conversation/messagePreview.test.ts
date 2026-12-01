@@ -1,7 +1,7 @@
 // l10n-allow-file: message preview regression inputs, not shipped UI.
 import { expect, test } from "bun:test";
-import { messagePreview as sentPreview } from "./agentMessageRowModel";
-import { messagePreview as receivedPreview } from "./incomingMessage";
+import { messagePreview as sentPreview } from "../../../chat/transcript/conversation/agentMessageRowModel";
+import { messagePreview as receivedPreview } from "../../../chat/transcript/conversation/incomingMessage";
 
 for (const [direction, preview] of [
   ["sent", sentPreview],

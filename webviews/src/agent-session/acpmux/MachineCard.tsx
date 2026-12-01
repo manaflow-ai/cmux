@@ -11,11 +11,11 @@
 // so Continue on is that menu's list), chatgpt/live/sidebar-machine-details-hover-card (the machine
 // and its status dot together at the top) and claude/live/sidebar-project-groups-status-dots (a
 // dot, words only where there is something to read).
-import { WaitSpinner } from "./conversation/WaitSpinner";
-import { useT, type Translate } from "./i18n";
+import { WaitSpinner } from "../../chat/transcript/conversation/WaitSpinner";
+import { useT, type Translate } from "../../chat/transcript/i18n";
 import type { MachineCardModel } from "./machineCardModel";
 import { machineStatusWord } from "./machineCardText";
-import "./planUsageCard.css";
+import "../../chat/transcript/planUsageCard.css";
 import "./machineCard.css";
 
 const formatNumber = (value: number) =>

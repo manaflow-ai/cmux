@@ -132,7 +132,7 @@ async function render(summary: Record<string, unknown> | undefined) {
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
   const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const catalog = BUNDLED_MODEL_CATALOG.harnesses.map((entry) => ({
     id: entry.id,
     name: entry.name,
@@ -188,7 +188,7 @@ const accessLabel = () => {
 async function play(frames: Frame[]): Promise<{ label: string; shown: string | null }[]> {
   const { shownChrome } = await import("../src/agent-session/acpmux/shownChrome");
   const { emptySnapshot } = await import("../src/agent-session/acpmux/snapshotCache");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const chrome = shownChrome();
   let previous: Snapshot | undefined;
   const seen: { label: string; shown: string | null }[] = [];

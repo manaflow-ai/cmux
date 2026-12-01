@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useAutoRetry } from "./autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 import type { PeerLink } from "./peerLink";
 
 /// Redials a chat's machine link that is down on its own, on the shared backoff (autoRetry.ts), so

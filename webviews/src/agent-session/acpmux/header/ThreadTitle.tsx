@@ -1,11 +1,11 @@
 import { memo, Fragment } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
-import type { HarnessIconSpec } from "../../shared/harnessIcons";
+import type { HarnessIconSpec } from "../../../chat/shared/harnessIcons";
 import { AgentIdentityChip, type FkaTreatment } from "../AgentIdentityChip";
 import { intl } from "../../../ui/intl";
-import { usePaneLanguage, useT } from "../i18n";
-import { GLASS_TOOLBAR_SWITCH } from "./glassToolbar.experiment";
-import { useHeaderState } from "./headerState";
+import { usePaneLanguage, useT } from "../../../chat/transcript/i18n";
+import { GLASS_TOOLBAR_SWITCH } from "../../../chat/transcript/header/glassToolbar.experiment";
+import { useHeaderState } from "../../../chat/transcript/header/headerState";
 
 /**
  * The chat's name in the header: plain text, as Claude Code and ChatGPT desktop draw it. It is not

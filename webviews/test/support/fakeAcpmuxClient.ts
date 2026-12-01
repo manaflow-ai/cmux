@@ -1,6 +1,6 @@
 // A client attached to a stand-in acpmux over a fake socket (no browser): `history` is its log.
 import { AcpmuxDirectClient } from "../../src/agent-session/acpmux/direct";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/chat/transcript/model";
 
 export type FakeRecord = {
   sessionId: string;

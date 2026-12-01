@@ -13,18 +13,18 @@
 // their cmux account, and then they wouldn't have to enter their name that way, although they could
 // customize their name potentially if they wanted to"); anyone else types a name as before. The
 // redeem's `role` decides the composer: `talk` (a signed-in guest on a talk link) may send.
-import "./guest.css";
+import "../../chat/guest/guest.css";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AvatarContext } from "../../pages/home-channels/avatars";
-import { useAutoRetry } from "../acpmux/autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 import { useQuietConnect, useLasting } from "../../ui/lasting";
-import { useT } from "../acpmux/i18n";
-import type { AcpmuxSnapshot } from "../acpmux/model";
+import { useT } from "../../chat/transcript/i18n";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import type { GuestFeed } from "./GuestTranscript";
-import { Face, PresenceStack } from "../acpmux/multiplayer/Faces";
-import { displayName, participant, type Participant } from "../acpmux/multiplayer/participants";
-import { GuestComposer, GuestMessages, GuestQueue, runsAfterTurn } from "./GuestComposer";
-import { GuestPrompts } from "./guestPrompts";
+import { Face, PresenceStack } from "../../chat/transcript/multiplayer/Faces";
+import { displayName, participant, type Participant } from "../../chat/transcript/multiplayer/participants";
+import { GuestComposer, GuestMessages, GuestQueue, runsAfterTurn } from "../../chat/guest/GuestComposer";
+import { GuestPrompts } from "../../chat/guest/guestPrompts";
 import { GuestSendQueue } from "./guestSendQueue";
 import {
   type Accept,
@@ -44,7 +44,7 @@ import {
   type GuestParticipant,
   ShareSocket,
   type ShareSocketLike,
-} from "./shareSocket";
+} from "../../chat/guest/shareSocket";
 
 /** What ended the page: the share's end, or a redeem the room refused for good (spent, or this guest left). */
 export type GuestEnded = GuestEnd | "used" | "left";

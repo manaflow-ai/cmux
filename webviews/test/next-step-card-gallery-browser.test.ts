@@ -277,7 +277,7 @@ await requireBrowserLane("next-step-card-gallery-browser.test.ts", async () => {
           const model = "/gallery/src/agent-session/acpmux/model.ts";
           const { layoutConversation } = (await import(
             /* @vite-ignore */ model
-          )) as typeof import("../src/agent-session/acpmux/model");
+          )) as typeof import("../src/chat/transcript/model");
           const rows = [...document.querySelectorAll<HTMLElement>("article[data-row-id]")];
           return texts.map((text) => {
             const row = rows

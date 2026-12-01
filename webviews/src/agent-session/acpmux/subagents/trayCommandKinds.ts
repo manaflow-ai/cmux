@@ -6,9 +6,9 @@
 // kinds read as a coordinator's turn does: messages to other agents, reviews, test runs and builds
 // (local or sent to the fleet with cmux-ci), waits on CI, a PR, a timer or a log, servers, and the
 // rest as commands.
-import { acpmuxSend } from "../conversation/acpmuxSends";
-import type { StringKey } from "../i18n";
-import { servesCommand } from "../session-info/processes";
+import { acpmuxSend } from "../../../chat/transcript/conversation/acpmuxSends";
+import type { StringKey } from "../../../chat/transcript/i18n";
+import { servesCommand } from "../../../chat/transcript/session-info/processes";
 
 export type CommandKind = "sends" | "reviews" | "tests" | "builds" | "waits" | "servers" | "commands";
 

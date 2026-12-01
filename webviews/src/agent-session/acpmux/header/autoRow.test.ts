@@ -1,7 +1,7 @@
 // The chat menu's Auto rows (autoRow.ts) and where they sit (chatRows.ts `moveMachineRow`), in the
 // DOM menu and the native one (nativeMenuBindings.ts).
 import { expect, test } from "bun:test";
-import type { AutoSession } from "../autoSession/autoSession";
+import type { AutoSession } from "../../../chat/transcript/autoSession/autoSession";
 import { autoRows } from "./autoRow";
 import { moveMachineRow } from "./chatRows";
 import { nativeChatMenu } from "./nativeMenuBindings";

@@ -68,7 +68,7 @@ test("a pick without a crop is one chip with none; a bad value is none", async (
 
 test("a sent pick goes as its text, then its crop as an image", async () => {
   const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
-  const { promptBlocks } = await import("../src/agent-session/acpmux/attachments");
+  const { promptBlocks } = await import("../src/chat/transcript/attachments");
   const blocks = promptBlocks("fix these", designSelectionChips(card));
   expect(blocks.map((block) => block.type)).toEqual(["text", "image"]);
   const text = (blocks[0] as { text: string }).text;
@@ -107,7 +107,7 @@ test("picks that leave the composer (removed or sent) are named for the page, ot
 
 test("a pick's chip reads its number and comment over the element", async () => {
   const { browserPickRows, isBrowserPick, parseBrowserPick } =
-    await import("../src/agent-session/acpmux/composer/browserPickModel");
+    await import("../src/chat/transcript/composer/browserPickModel");
   const t = ((key: string, values?: Record<string, unknown>) =>
     key === "composer.browserPick.kind" ? "Page element" : `“${String(values?.text ?? "")}”`) as never;
   expect(isBrowserPick({ id: "design-abc", text: card.text })).toBe(true);

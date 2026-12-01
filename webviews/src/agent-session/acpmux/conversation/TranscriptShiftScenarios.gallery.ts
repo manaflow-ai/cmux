@@ -9,7 +9,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 /** A finished turn: a prompt, a run of commands with output, the reply and its footer. */
 function turn(index: number, minutes: number): AcpmuxRow[] {

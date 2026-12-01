@@ -8,21 +8,21 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { translatorFor } from "../i18n";
-import { FindReveal } from "./chatFind";
-import { ToolRows } from "./TurnRows";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { WorkingFor } from "./WorkingFor";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { translatorFor } from "../../../chat/transcript/i18n";
+import { FindReveal } from "../../../chat/transcript/conversation/chatFind";
+import { ToolRows } from "../../../chat/transcript/conversation/TurnRows";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { WorkingFor } from "../../../chat/transcript/conversation/WorkingFor";
 import {
   resetTranscriptDisclosure,
   DisclosureSession,
   forgetInsideTurn,
   useTranscriptDisclosure,
-} from "./transcriptDisclosureModel";
-import { turnFoldStyle } from "./turnFoldStyle";
-import { messageRunRowId } from "./messageRuns";
-import { workedLabel, mergeShortNotes, toggleTurnFold, turnInsideIds } from "./turns";
+} from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { turnFoldStyle } from "../../../chat/transcript/conversation/turnFoldStyle";
+import { messageRunRowId } from "../../../chat/transcript/conversation/messageRuns";
+import { workedLabel, mergeShortNotes, toggleTurnFold, turnInsideIds } from "../../../chat/transcript/conversation/turns";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

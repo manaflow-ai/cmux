@@ -1,11 +1,11 @@
 // The classic New Tab must use the same deferred picker path as the other templates.
 // Mount the real app boundary so choosing the active-chat fallback cannot pass unnoticed.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -293,7 +293,7 @@ test("a linked Cloud machine keeps its models selectable without a positive Clau
 });
 
 test.each([false, true])("returning from draft Cloud Connect starts no chat (later pick: %s)", async (laterPick) => {
-  const { installPageKey } = await import("../src/agent-session/acpmux/pageKey");
+  const { installPageKey } = await import("../src/chat/transcript/pageKey");
   const { cloudAgentPick, holdCloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
   const { calls, chatCalls } = await mount({ cloudDraft: true });
   uninstallPageKey = installPageKey(document);

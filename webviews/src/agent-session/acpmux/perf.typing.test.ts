@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { AcpmuxPerf, typingSummary } from "./perf";
+import { AcpmuxPerf, typingSummary } from "../../chat/transcript/perf";
 
 // The composer key listener (AcpmuxPerf.enable) on a fake page: a key's `to_work` ends inside the key's own task, in a
 // microtask after its `input` event reaches the document, whenever its frame runs (goal typing-latency).

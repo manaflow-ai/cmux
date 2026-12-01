@@ -8,8 +8,8 @@
 // streaming reply grew. Each past file's texts count the reads they get (a diff of a file reads both);
 // the update must read none of them, at N = 10 as at N = 100.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnFiles } from "../diff";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnFiles } from "../../../chat/transcript/diff";
 import { chatOutputs } from "./chatOutputs";
 
 const lines = (seed: string) => Array.from({ length: 500 }, (_, index) => `${seed} line ${index}`).join("\n");

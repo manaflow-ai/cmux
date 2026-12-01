@@ -1,8 +1,8 @@
 // The local Mac connector. Status is safe before opt-in; only an opened connected list reads threads.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { hasNativeHost, postNative } from "../native";
-import type { Translate } from "../i18n";
-import { useAutoRetry } from "../autoRetry";
+import { hasNativeHost, postNative } from "../../../chat/transcript/native";
+import type { Translate } from "../../../chat/transcript/i18n";
+import { useAutoRetry } from "../../../chat/transcript/autoRetry";
 
 export type IMessageStatus = "not_connected" | "needs_full_disk_access" | "needs_automation" | "connected";
 export type IMessageThread = {

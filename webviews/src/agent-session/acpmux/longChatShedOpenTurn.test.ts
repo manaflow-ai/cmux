@@ -6,7 +6,7 @@
 // Leo, 2026-11-14: "the dream is infinite chats of infinite length with flat or no growth in cpu/memory/even disk".
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { EventRecord } from "./eventRecord";
+import type { EventRecord } from "../../chat/transcript/eventRecord";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -87,7 +87,7 @@ type Pane = {
 async function throughSheds(stream: (sessionId: string, seq: number) => EventRecord, count: number) {
   const { AcpmuxDirectClient, HELD_RECORDS } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   forgetTail(mockHost.sessionId!);
   let target = "";
   let total = 0;
@@ -283,7 +283,7 @@ test(
 test("the mock host's streaming load (the typing bench's) keeps its turn open through every shed", async () => {
   const { AcpmuxDirectClient, HELD_RECORDS } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   forgetTail(mockHost.sessionId!);
   const frames: (() => void)[] = [];
   AcpmuxDirectClient.scheduleFrame = (run) => void frames.push(run);

@@ -5,15 +5,15 @@ import { afterEach, expect, test } from "bun:test";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ProcessRegistry } from "../src/agent-session/acpmux/session-info/processes";
+import type { ProcessRegistry } from "../src/chat/transcript/session-info/processes";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { setChatDisplay } = await importWithDom(() => import("../src/agent-session/acpmux/chatDisplay"));
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
+const { setChatDisplay } = await importWithDom(() => import("../src/chat/transcript/chatDisplay"));
+const { setHeaderState } = await importWithDom(() => import("../src/chat/transcript/header/headerState"));
 const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
 const { resetSessionInfoState, setSessionInfoOpen, setSessionInfoSection, setSessionInfoWidth } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { activity, assistant, chat, tool, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { SESSION_INFO } = await importWithDom(

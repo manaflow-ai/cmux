@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { countsFailed, toolGroups } from "./conversation/toolGroups";
+import { countsFailed, toolGroups } from "../../chat/transcript/conversation/toolGroups";
 import { toolSummaryRows } from "./toolSummaryFixture";
 
 test("the tool-summary fixture's run is one command group with mixed background and failed calls", () => {

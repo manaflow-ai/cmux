@@ -11,8 +11,8 @@ import { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import { ANSWER_HOLD_MS, RETRY_HOLD_MS, useAnswerHold, useAnswerHoldSet } from "./answerHold";
-import { AcpmuxRestartGate, RESTART_DEADLINE_MS } from "./hostRetry";
+import { ANSWER_HOLD_MS, RETRY_HOLD_MS, useAnswerHold, useAnswerHoldSet } from "../../chat/transcript/answerHold";
+import { AcpmuxRestartGate, RESTART_DEADLINE_MS } from "../../chat/transcript/hostRetry";
 import { liveAutoResume, turnPhase } from "./turnPhase";
 
 let dom: JSDOM | undefined;

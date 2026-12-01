@@ -1,7 +1,7 @@
 // l10n-allow-file: transcript fixture replies and paths, not shipped UI.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { toggleTurnFold, turnViewFrom, WORKED } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { toggleTurnFold, turnViewFrom, WORKED } from "../src/chat/transcript/conversation/turns";
 
 // These pin how a running turn's calls draw in sight, the `open` live arm they were written for;
 // the shipped `folded` keeps them under a closed "Working for" (#50987, live-turn-folds-to-line.test.ts).

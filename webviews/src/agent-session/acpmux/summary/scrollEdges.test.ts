@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { followScrollEdges } from "./scrollEdges";
+import { followScrollEdges } from "../../../chat/transcript/summary/scrollEdges";
 
 type ObserverRecord = {
   callback: (records: MutationRecord[]) => void;

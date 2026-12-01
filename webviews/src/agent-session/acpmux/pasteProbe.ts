@@ -4,9 +4,9 @@
 // (https://github.com/manaflow-ai/cmux/issues/41016, "Cmd+V of an image is slow"). The pasteboard
 // read itself is the engine's, before the paste event: a window that is never key cannot take a
 // real Cmd-V, so it is not in these numbers.
-import { instantPreview } from "./composer/attachmentIntakeModel";
-import { prepareImageOffThread } from "./composer/imagePool";
-import { callHost } from "./composer/attachmentSources";
+import { instantPreview } from "../../chat/transcript/composer/attachmentIntakeModel";
+import { prepareImageOffThread } from "../../chat/transcript/composer/imagePool";
+import { callHost } from "../../chat/transcript/composer/attachmentSources";
 
 export type PasteProbeOptions = {
   width?: number;

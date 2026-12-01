@@ -9,7 +9,7 @@
 // once, holds what it measured until the answer, then sends or drops it. An older acpmux answers
 // that method with an error, which reads as off.
 
-import { acpmuxPerf } from "./perf";
+import { acpmuxPerf } from "../../chat/transcript/perf";
 
 /** One frame at 60 Hz: the floor of any step that ends in a paint. */
 export const FRAME_FLOOR_US = 16_667;

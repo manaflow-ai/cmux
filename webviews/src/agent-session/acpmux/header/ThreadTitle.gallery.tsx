@@ -5,7 +5,7 @@ import type { Play } from "../../../gallery/play";
 import { ChatMenu } from "./ChatHeaderTools";
 import { menuGroups, type ChatMenuItem } from "./chatHeaderToolsModel";
 import { ThreadTitle } from "./ThreadTitle";
-import { FORK_ICON } from "../icons/forkIcon";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
 
 // The ⋮ menu's rows the title menu used to hold (the rest of the real menu is left out here).
 const menuRows = (move: "local" | "cloud", targets: readonly string[]): ChatMenuItem[] =>

@@ -12,10 +12,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AcpmuxActivity, AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../src/chat/transcript/model";
 import { mergeToolItem, textFromContent } from "../../src/agent-session/acpmux/direct";
-import { execWrapUp, isWrapUp, wrapUpAsk } from "../../src/agent-session/acpmux/conversation/wrapUp";
-import { NEXT_STEP, turnView } from "../../src/agent-session/acpmux/conversation/turns";
+import { execWrapUp, isWrapUp, wrapUpAsk } from "../../src/chat/transcript/conversation/wrapUp";
+import { NEXT_STEP, turnView } from "../../src/chat/transcript/conversation/turns";
 
 const root = process.argv[2] ?? join(homedir(), ".acpmux/sessions");
 const WRAP = /acpmux_wrap_up|mcp__acpmux__wrap_up/;

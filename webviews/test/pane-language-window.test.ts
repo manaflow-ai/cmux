@@ -11,7 +11,7 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { currentLanguage, setPaneLanguage, subscribeLanguage } = await importWithDom(
-  () => import("../src/agent-session/acpmux/i18n"),
+  () => import("../src/chat/transcript/i18n"),
 );
 
 const scope = globalThis as Record<string, unknown>;

@@ -6,12 +6,12 @@
 // them back by shipping workedLine's `outcome` arm; this pins every default that could do it again.
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { setExperimentSwitches } from "../../../experiments/switches";
-import { WORKED, turnView } from "./turns";
-import { WorkedFor } from "./TurnRows";
-import { workedLine } from "./workedLine.experiment";
-import { turnFoldSteered } from "./turnFoldSteered.experiment";
+import { WORKED, turnView } from "../../../chat/transcript/conversation/turns";
+import { WorkedFor } from "../../../chat/transcript/conversation/TurnRows";
+import { workedLine } from "../../../chat/transcript/conversation/workedLine.experiment";
+import { turnFoldSteered } from "../../../chat/transcript/conversation/turnFoldSteered.experiment";
 
 type ArmHost = { cmuxExperiments?: Record<string, string> };
 afterEach(() => {

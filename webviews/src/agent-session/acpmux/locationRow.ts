@@ -1,4 +1,4 @@
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 type LocationState = Pick<AcpmuxSnapshot, "sessionId" | "summary" | "rows" | "queue" | "isWorking" | "canLoadOlder"> &
   Partial<Pick<AcpmuxSnapshot, "switching">>;

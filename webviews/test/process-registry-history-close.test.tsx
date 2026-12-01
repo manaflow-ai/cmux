@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures, not shipped UI.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { ProcessRegistry, ProcessSource } from "../src/agent-session/acpmux/session-info/processes";
+import type { ProcessRegistry, ProcessSource } from "../src/chat/transcript/session-info/processes";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "http://localhost/" });
@@ -16,7 +16,7 @@ const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[k
 Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { useProcessRegistry, PROCESS_LIST_RECENT } = await import("../src/agent-session/acpmux/session-info/processes");
+const { useProcessRegistry, PROCESS_LIST_RECENT } = await import("../src/chat/transcript/session-info/processes");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

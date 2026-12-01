@@ -2,7 +2,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import { teardownDom } from "./support/domTeardown";
 const dom = new JSDOM("<!doctype html><div id=composer></div>", {
   url: "https://cmux.test/",
@@ -49,7 +49,7 @@ Object.assign(dom.window.Range.prototype, {
 const { act, createRef } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { Composer } = await import("../src/agent-session/acpmux/Composer");
-const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
 const { noChat } = await import("../src/gallery/fixtures/acpmux");
 const { readPersistedDraft, writePersistedDraft } = await import("../src/agent-session/acpmux/composerDraft");
 const host = document.getElementById("composer")!;

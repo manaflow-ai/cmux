@@ -83,7 +83,7 @@ afterEach(async () => {
   host.replaceChildren();
   dom.window.localStorage.clear();
   delete (dom.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions;
-  const { setCloudTeamForTest } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { setCloudTeamForTest } = await import("../src/chat/transcript/cloudMachines");
   setCloudTeamForTest(undefined);
 });
 
@@ -151,11 +151,11 @@ async function renderPage(cell: Cell, calls: Call[]) {
   const { NewTabComposerChips } = await import("../src/agent-session/acpmux/App");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   const { newTabScreenActions } = await import("../src/agent-session/acpmux/newtab/screenActions");
-  const { cloudStartFolder } = await import("../src/agent-session/acpmux/cloudRun");
-  const { setCloudTeamForTest } = await import("../src/agent-session/acpmux/cloudMachines");
-  await import("../src/agent-session/acpmux/lastPick");
+  const { cloudStartFolder } = await import("../src/chat/transcript/cloudRun");
+  const { setCloudTeamForTest } = await import("../src/chat/transcript/cloudMachines");
+  await import("../src/chat/transcript/lastPick");
   const { noChat } = await import("../src/gallery/fixtures/acpmux");
-  const { callNative } = await import("../src/agent-session/acpmux/callNative");
+  const { callNative } = await import("../src/chat/transcript/callNative");
 
   // The page's actions, as the connect installs them: each call is recorded and answered.
   const record =

@@ -3,7 +3,7 @@
 // build's state. Which build a child belongs to is a small index of its own, so a child's record
 // finds its row without a walk over the chat's rows.
 
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import {
   PLAN_BUILD_KIND,
   planBuildChildEnded,
@@ -11,7 +11,7 @@ import {
   planBuildKept,
   planBuildRowId,
   planBuildStarted,
-} from "./planBuild";
+} from "../../../chat/transcript/planBuild/planBuild";
 
 type Rows = Map<string, AcpmuxRow>;
 type RecordAt = { seq?: number; at: number };

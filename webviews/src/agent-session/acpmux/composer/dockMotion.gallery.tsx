@@ -11,9 +11,9 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
 import { Composer } from "../Composer";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "../conversation/turns";
-import { composerDockMotion } from "./dockMotion.experiment";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
+import { composerDockMotion } from "../../../chat/transcript/composer/dockMotion.experiment";
 import { COMPOSER_MD } from "../composerSelectors";
 
 const paragraph = (index: number) =>
@@ -100,7 +100,7 @@ export default componentEntry<Record<string, never>>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
       import("../bottomStack.css"),
     ]),

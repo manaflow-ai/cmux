@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Icon } from "./Icon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { IconsProvider } from "./IconsContext";
-import { Copy, Retry, Pin, Spinner, PlayTriangle, StopSquare } from "../conversation/icons";
-import { iconLayers } from "./iconLayers";
-import { rowIconSize } from "./iconSize";
-import type { IconPack } from "./types";
+import { Copy, Retry, Pin, Spinner, PlayTriangle, StopSquare } from "../../../chat/transcript/conversation/icons";
+import { iconLayers } from "../../../chat/transcript/icons/iconLayers";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import type { IconPack } from "../../../chat/transcript/icons/types";
 
 function renderedStrokes(markup: string): number[] {
   const width = Number(markup.match(/width="([\d.]+)"/)?.[1]);

@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { until } from "./support/until";
 import { settleReact } from "./support/domTeardown";
 
@@ -63,7 +63,7 @@ for (const key of domClasses) globals[key] = (dom.window as unknown as Record<st
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { liveToolOutput } = await import("../src/agent-session/acpmux/liveToolOutput");
+const { liveToolOutput } = await import("../src/chat/transcript/liveToolOutput");
 
 function fakeViewport(size: { width: number; height: number }) {
   const prototype = dom.window.HTMLElement.prototype;

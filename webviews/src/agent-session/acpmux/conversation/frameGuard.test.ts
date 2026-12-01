@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FrameGuard } from "./frameGuard";
+import { FrameGuard } from "../../../chat/transcript/conversation/frameGuard";
 
 /// A frame clock and an observer that delivers each new observation at the frame's end.
 function harness(options: { observer?: boolean } = {}) {

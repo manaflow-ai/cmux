@@ -27,7 +27,7 @@ Object.assign(scope, replacements);
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { setBookmarkTransport, useBookmarks } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
+const { setBookmarkTransport, useBookmarks } = await import("../src/chat/transcript/threadMinimap/bookmarks");
 
 afterAll(async () => {
   setBookmarkTransport(undefined);

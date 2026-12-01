@@ -1,5 +1,5 @@
-import { pullRequestStateSince, type HeaderPullRequest } from "../header/headerState";
-import type { SummaryPullRequest } from "../summary/sessionSummary";
+import { pullRequestStateSince, type HeaderPullRequest } from "../../../chat/transcript/header/headerState";
+import type { SummaryPullRequest } from "../../../chat/transcript/summary/sessionSummary";
 import type { PullRequestGlyphState } from "./pullRequestGlyphModel";
 
 /// Rows shown before Show more (Claude Code desktop's Changes shows five).

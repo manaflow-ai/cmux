@@ -3,8 +3,8 @@
 // later turn running (an agent's message, a background finish, the person's next prompt) it used to
 // vanish from every earlier turn, then come back when the chat went idle.
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "../model";
-import { canForkTurn, messageMenuTarget } from "./messageMenu";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { canForkTurn, messageMenuTarget } from "../../../chat/transcript/conversation/messageMenu";
 
 const rows = [
   { id: "u1", kind: "user", text: "first", at: 1 },
@@ -37,7 +37,7 @@ test("an unserved or disconnected chat forks nothing", () => {
 
 test("the running turn shows no Fork, and Fork Conversation (forkRefusal, forkToTarget) is unchanged", async () => {
   const { promptTurns } = await import("./editPrompt");
-  const { forkRefusal, forkToTarget } = await import("./messageMenu");
+  const { forkRefusal, forkToTarget } = await import("../../../chat/transcript/conversation/messageMenu");
   expect([...promptTurns(rows as never)]).toEqual([["u1", 7]]);
   expect(messageMenuTarget(snapshot("claude", true), "a2")?.forkSeq).toBeUndefined();
   expect(messageMenuTarget(snapshot("claude", true), "u2")?.forkSeq).toBeUndefined();

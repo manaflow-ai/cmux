@@ -2,8 +2,8 @@ import type React from "react";
 import { AtIcon, BuildIcon, PaperclipIcon, PlanIcon, SearchIcon, SlashIcon } from "./ComposerPickers";
 import { type Choice } from "./composerPickerModel";
 import { composerPlusSections, type ComposerPlusEntry, type ComposerPlusSection } from "./composerPlusRegistry";
-import { Icon } from "./icons/Icon";
-import { composerPlusCommands } from "./composerPlusCommands.experiment";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import { composerPlusCommands } from "../../chat/transcript/composerPlusCommands.experiment";
 
 export function composerActionIcon(entry: ComposerPlusEntry, planning: boolean): React.ReactNode {
   if (entry.id === "add.files") return <PaperclipIcon />;

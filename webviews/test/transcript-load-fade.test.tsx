@@ -6,7 +6,7 @@
 // live entrance (or none, for a big batch).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -55,7 +55,7 @@ const { act } = await import("react");
 
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { releaseReaderScroll } = await import("../src/agent-session/acpmux/summary/heldWhileScrolling");
+const { releaseReaderScroll } = await import("../src/chat/transcript/summary/heldWhileScrolling");
 
 afterAll(async () => {
   performance.now = realNow;

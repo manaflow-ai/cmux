@@ -11,8 +11,8 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 import { BACKGROUND_PANE } from "./backgroundPane";
 import { RUNNING_TRAY_LIST_LINE } from "../subagents/subagentSelectors";
 

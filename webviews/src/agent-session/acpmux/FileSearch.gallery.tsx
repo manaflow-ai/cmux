@@ -6,7 +6,7 @@ import { Composer } from "./Composer";
 import type { Play } from "../../gallery/play";
 import { FileSearch } from "./FileSearch";
 import { configureKeyStyle } from "../../ui/keyStyle";
-import type { FileSearchSource } from "./fileSearchModel";
+import type { FileSearchSource } from "../../chat/transcript/fileSearchModel";
 
 type Props = ComponentProps<typeof FileSearch>;
 

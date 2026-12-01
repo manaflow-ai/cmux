@@ -15,22 +15,22 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { File as PierreFile } from "@pierre/diffs";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { DiffHunk, TurnFile } from "../diff";
-import { ArtifactContext } from "./artifactPreview";
-import { codeActionsLook } from "./codeActions.experiment";
-import { CodeHeader } from "./CodeHeader";
-import { codeHeaderClass } from "./codeHeaderModel";
-import { AGENT_DIFF_THEME, AGENT_DIFF_THEME_LIGHT, registerAgentDiffTheme } from "../diffTheme";
-import { DiffsHost } from "./usePierreCode";
-import { cornerUnsafeCSS } from "./highlightedCodeModel";
-import { CopyButton } from "./CopyButton";
-import { cornerAction } from "./cornerActions";
-import { WrapLines } from "./icons";
-import { PlainCodeLines } from "./StreamingCode";
-import { EditDiff } from "./EditDiff";
-import { Markdown } from "./Markdown";
-import { ShellBlock } from "./ShellBlock";
-import { ToolOutput } from "./ToolOutputBody";
+import type { DiffHunk, TurnFile } from "../../../chat/transcript/diff";
+import { ArtifactContext } from "../../../chat/transcript/conversation/artifactPreview";
+import { codeActionsLook } from "../../../chat/transcript/conversation/codeActions.experiment";
+import { CodeHeader } from "../../../chat/transcript/conversation/CodeHeader";
+import { codeHeaderClass } from "../../../chat/transcript/conversation/codeHeaderModel";
+import { AGENT_DIFF_THEME, AGENT_DIFF_THEME_LIGHT, registerAgentDiffTheme } from "../../../chat/transcript/diffTheme";
+import { DiffsHost } from "../../../chat/transcript/conversation/usePierreCode";
+import { cornerUnsafeCSS } from "../../../chat/transcript/conversation/highlightedCodeModel";
+import { CopyButton } from "../../../chat/transcript/conversation/CopyButton";
+import { cornerAction } from "../../../chat/transcript/conversation/cornerActions";
+import { WrapLines } from "../../../chat/transcript/conversation/icons";
+import { PlainCodeLines } from "../../../chat/transcript/conversation/StreamingCode";
+import { EditDiff } from "../../../chat/transcript/conversation/EditDiff";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { ShellBlock } from "../../../chat/transcript/conversation/ShellBlock";
+import { ToolOutput } from "../../../chat/transcript/conversation/ToolOutputBody";
 
 type Surface = "code" | "highlighted" | "diff" | "output" | "table";
 /// How the scrolling text under an unlabeled card's corner glyphs is hidden (conversation.css).
@@ -340,7 +340,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/TableBlock.tsx",
   ],
   load: async () => Stage,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants,
   experiment: {
     definition: codeActionsLook,

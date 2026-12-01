@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TipHost } from "../../ui/featureTips/store";
-import { pageIsKey, watchPageKey } from "./pageKey";
+import { pageIsKey, watchPageKey } from "../../chat/transcript/pageKey";
 
 /// The one-time Cloud hint over a new chat's composer (CloudChatHint.tsx). Leo, 2026-11-08, on
 /// teammates starting a Cloud chat: "how would they know?". It says a chat can run in Cloud, with

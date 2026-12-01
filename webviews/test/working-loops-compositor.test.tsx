@@ -11,8 +11,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
-import { Spinner } from "../src/agent-session/acpmux/conversation/icons";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
+import { Spinner } from "../src/chat/transcript/conversation/icons";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("working-loops-compositor.test.tsx", async () => {

@@ -3,9 +3,9 @@ import { useEffect } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import { ToolGroupRow } from "./ToolGroupRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 const SESSION = "gallery-tool-group-expanded";
 const commands = (prefix: string, count: number) =>

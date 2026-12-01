@@ -33,14 +33,14 @@
 // lingers in the open hat a while and then expires (trayLinger.ts).
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { experimentArm } from "../../../experiments/experiment";
-import { setTrayTucked, type TrayHandleSide } from "../chatDisplay";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { NeedsYouMark } from "../needsYou/NeedsYouMark";
-import { composerHatLook } from "./composerHat.experiment";
+import { setTrayTucked, type TrayHandleSide } from "../../../chat/transcript/chatDisplay";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { NeedsYouMark } from "../../../chat/transcript/needsYou/NeedsYouMark";
+import { composerHatLook } from "../../../chat/transcript/subagents/composerHat.experiment";
 import { rememberTrayOpen } from "./trayFoldMemory";
 import { HatCount } from "./HatCount";
-import { hatCountMotion } from "./hatCount.experiment";
+import { hatCountMotion } from "../../../chat/transcript/subagents/hatCount.experiment";
 import { pullTabCountText, pullTabCountWidth } from "./trayPullTabModel";
 
 /// What the hat shows past its chevron: the needs-you dot or the running count.

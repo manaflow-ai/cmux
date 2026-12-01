@@ -2,8 +2,8 @@
 // The composer hat's one line (trayHeadKinds.ts `trayHeadLine`; Leo, 2026-11-25: "like claude code just
 // has this and they tuck it at the very bottom of the transcript after the latest message").
 import { expect, test } from "bun:test";
-import { translate } from "../i18n";
-import type { BackgroundCommand } from "../session-info/processes";
+import { translate } from "../../../chat/transcript/i18n";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 import { finishedTrayItems, trayItems } from "./runningTray";
 import { trayHeadLine } from "./trayHeadKinds";
 

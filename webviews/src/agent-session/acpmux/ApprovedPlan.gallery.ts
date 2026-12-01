@@ -7,8 +7,8 @@
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, chat, user } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
-import type { ApprovedPlan } from "./approvedPlan";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import type { ApprovedPlan } from "../../chat/transcript/approvedPlan";
 import { approvedPlanPlace } from "./approvedPlan.experiment";
 
 const PLAN = [

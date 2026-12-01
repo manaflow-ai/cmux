@@ -5,7 +5,7 @@
 // rules.test.ts runs them on hand-made documents. Clicks are judged with the Cloud ergonomics
 // measurement's own helpers (src/agent-session/acpmux/cloudErgonomics/classify.ts): what counts as a
 // control, what a person reads, and what words point outside the app.
-import { controlsIn, outOfAppWords, visibleText } from "../../agent-session/acpmux/cloudErgonomics/classify";
+import { controlsIn, outOfAppWords, visibleText } from "../../chat/transcript/cloudErgonomics/classify";
 
 export const RULES = [
   "error-without-next-step",

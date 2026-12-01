@@ -7,7 +7,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { GALLERY_NOW } from "../../../gallery/clock";
 import { assistant, chat, row, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import { SUBAGENTS } from "../subagents/subagentFold";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
 import { realWorkflowFixture } from "../realWorkflowFixture";
 import { workflowFixture, type WorkflowFixtureStage } from "./workflowFixture";
 

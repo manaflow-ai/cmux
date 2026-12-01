@@ -5,16 +5,16 @@
 // now asks both (chatSnapshot/earlyOpen.ts), and the bundle takes those answers once instead of asking again.
 import { afterAll, afterEach, beforeAll, expect, jest, test } from "bun:test";
 import { BridgeSocket } from "../src/agent-session/acpmux/bridgeSocket";
-import { postNative } from "../src/agent-session/acpmux/native";
+import { postNative } from "../src/chat/transcript/native";
 import { resetPageHostClientForTests } from "../src/agent-session/acpmux/pageHost";
 import {
   EARLY_OPEN_FRESH_MS,
   EARLY_OPEN_GLOBAL,
   EARLY_RPC_ID,
   askEarlyOpen,
-} from "../src/agent-session/acpmux/chatSnapshot/earlyOpen";
-import { OPEN_PAGE_BYTES, plainAttach } from "../src/agent-session/acpmux/attachParams";
-import { initializeParams } from "../src/agent-session/acpmux/initializeParams";
+} from "../src/chat/transcript/chatSnapshot/earlyOpen";
+import { OPEN_PAGE_BYTES, plainAttach } from "../src/chat/transcript/attachParams";
+import { initializeParams } from "../src/chat/transcript/initializeParams";
 
 const scope = globalThis as Record<string, unknown>;
 const hadWindow = "window" in scope;

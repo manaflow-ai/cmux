@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Tooltip } from "../../../ui/Tooltip";
-import { useT, type StringKey } from "../i18n";
+import { useT, type StringKey } from "../../../chat/transcript/i18n";
 import {
   directoryReason,
   readNavigator,

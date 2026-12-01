@@ -8,8 +8,8 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { reactCompilerPlugin } from "../scripts/agent-pane/reactCompilerPlugin.mjs";
-import { katexStylePlugin } from "../scripts/agent-pane/katexStylePlugin.mjs";
+import { reactCompilerPlugin } from "../scripts/bundle/reactCompilerPlugin.mjs";
+import { katexStylePlugin } from "../scripts/bundle/katexStylePlugin.mjs";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {

@@ -4,8 +4,8 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { assistant, summary, user } from "../../../gallery/fixtures/acpmux";
 import { VirtualTranscript } from "../App";
-import { gridLength, TRANSCRIPT_BLOCK_GAP } from "../transcriptGrid";
-import { turnView } from "./turns";
+import { gridLength, TRANSCRIPT_BLOCK_GAP } from "../../../chat/transcript/transcriptGrid";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const received = (name: string, text: string, id: string, minutes: number) =>
   user(text, minutes, {
@@ -133,7 +133,7 @@ export default componentEntry<SpacingProps>({
   pane: true,
   covers: ["agent-session/acpmux/VirtualTranscript.tsx#VirtualTranscript"],
   load: async () => TranscriptSpacing,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     shipped: {
       props: {},

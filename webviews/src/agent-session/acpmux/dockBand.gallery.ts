@@ -9,8 +9,8 @@
 import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
-import { dockBand } from "./dockBand.experiment";
-import type { DockBandArm } from "./conversation/besideStack";
+import { dockBand } from "../../chat/transcript/dockBand.experiment";
+import type { DockBandArm } from "../../chat/transcript/conversation/besideStack";
 
 const snapshot = chat(
   Array.from({ length: 20 }, (_, index) => [

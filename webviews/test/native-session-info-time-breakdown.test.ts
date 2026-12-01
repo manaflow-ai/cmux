@@ -1,9 +1,9 @@
 // l10n-allow-file: measured usage and turn fixtures.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { translate } from "../src/chat/transcript/i18n";
 import { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
 import { usageSection } from "../src/agent-session/acpmux/session-info/native/usage";
-import type { AcpmuxTimeBreakdown } from "../src/agent-session/acpmux/model";
+import type { AcpmuxTimeBreakdown } from "../src/chat/transcript/model";
 
 const time: AcpmuxTimeBreakdown = {
   totalMs: 1_000,

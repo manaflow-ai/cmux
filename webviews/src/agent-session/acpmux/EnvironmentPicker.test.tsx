@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { EnvironmentPicker } from "./EnvironmentPicker";
 import type { RunMode } from "./sandboxRun";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

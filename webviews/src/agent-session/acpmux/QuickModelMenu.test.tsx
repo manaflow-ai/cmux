@@ -6,8 +6,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { OnNewTab } from "./newTabComposer";
 import type { QuickFamily, QuickModel, QuickProviderLook, QuickSearchField } from "./quickModelMenuModel";
-import type { SessionAuth } from "./sessionAuth";
-import type { ChatAccountList } from "./chatAccounts";
+import type { SessionAuth } from "../../chat/transcript/sessionAuth";
+import type { ChatAccountList } from "../../chat/transcript/chatAccounts";
 import { effortLevel, openEffort } from "../../../test/support/effortDropdown";
 import { settleReact } from "../../../test/support/domTeardown";
 
@@ -1290,8 +1290,8 @@ test("the symbols row draws one tab per family and the Account row switches its 
 });
 
 test("ordinary placement changes the open picker and resetting it restores the legacy choice", async () => {
-  const { setComposerSettings } = await import("./composerSettings");
-  const { setChatDisplay } = await import("./chatDisplay");
+  const { setComposerSettings } = await import("../../chat/transcript/composerSettings");
+  const { setChatDisplay } = await import("../../chat/transcript/chatDisplay");
   const { HARNESS_PLACEMENT_KEY } = await import("../../ui/harnessPlacement");
   setComposerSettings({ harnessPlacement: "left" });
   setChatDisplay({});

@@ -6,10 +6,10 @@
 // The run's line (messageRuns.ts) folded those lines away, so the turn's "Received N messages" row
 // (laneNoticeBatches.ts) could not see them and named both messages again.
 import { expect, test } from "bun:test";
-import { foldMessageRuns } from "../src/agent-session/acpmux/conversation/messageRuns";
-import { projectInboxRows } from "../src/agent-session/acpmux/conversation/laneNoticeBatches";
+import { foldMessageRuns } from "../src/chat/transcript/conversation/messageRuns";
+import { projectInboxRows } from "../src/chat/transcript/conversation/laneNoticeBatches";
 import { inboxTurn } from "../src/agent-session/acpmux/conversation/TurnBoundaryGaps.gallery";
-import { LANE_NOTICE_BATCH, MESSAGE_RUN, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { LANE_NOTICE_BATCH, MESSAGE_RUN, type AcpmuxRow } from "../src/chat/transcript/model";
 
 const NONE = new Set<string>();
 

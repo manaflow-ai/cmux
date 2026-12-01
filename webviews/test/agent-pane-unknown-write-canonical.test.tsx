@@ -162,8 +162,8 @@ test("a file edited at ./ and then at its absolute path undoes, by the absolute 
     await editWithDiff("edit-c13a", "./x.txt", "a\n", "b\n", absolute),
     await editWithDiff("edit-c13b", absolute, "b\n", "c\n", absolute),
   ]);
-  const { turnChanges } = await import("../src/agent-session/acpmux/turnChanges/model");
-  const { turnFiles } = await import("../src/agent-session/acpmux/diff");
+  const { turnChanges } = await import("../src/chat/transcript/turnChanges/model");
+  const { turnFiles } = await import("../src/chat/transcript/diff");
   const files = turnChanges(row.id, [row], turnFiles([row])).files;
   expect(files.map(({ path, undo }) => ({ path, undo }))).toEqual([
     { path: absolute, undo: { kind: "revert", before: "a\n", after: "c\n" } },
@@ -181,7 +181,7 @@ test("an output opens at the last turn that changed it, whichever spelling that 
     prompt("prompt-2"),
     activity("turn-c14b", [await editWithDiff("edit-c14b", absolute, "b\n", "c\n", absolute)]),
   ];
-  const { lastChange } = await import("../src/agent-session/acpmux/diff");
+  const { lastChange } = await import("../src/chat/transcript/diff");
   expect(lastChange(rows, "./x.txt")).toEqual({ rowId: "turn-c14b", path: absolute });
   expect(lastChange(rows, `${FOLDER}/other.txt`)).toBeUndefined();
 });

@@ -6,8 +6,8 @@
 // (bench/chat-100k-flat.bench.ts, perf run 43793910041). The index is held as columns and the rail reads each prompt
 // only when it draws or looks one up (railRows.ts), so what a chat keeps is the same at 1000 prompts as at 4000.
 import { expect, test } from "bun:test";
-import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
-import { tickRows, turnRows } from "../src/agent-session/acpmux/threadMinimap/railRows";
+import { minimapTurns } from "../src/chat/transcript/threadMinimap/model";
+import { tickRows, turnRows } from "../src/chat/transcript/threadMinimap/railRows";
 import { fakeClient, records, settle } from "./support/fakeAcpmuxClient";
 
 const CHAT = "0190a000-0000-7000-8000-0000000c0de7";

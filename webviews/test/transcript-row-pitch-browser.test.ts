@@ -10,10 +10,10 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { incomingPrompt } from "../src/agent-session/acpmux/conversation/incomingMessage";
-import { batchLaneNotices } from "../src/agent-session/acpmux/conversation/laneNoticeBatches";
-import { PENDING_MESSAGES_ROW_ID, pendingMessagesRow } from "../src/agent-session/acpmux/conversation/pendingMessages";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { incomingPrompt } from "../src/chat/transcript/conversation/incomingMessage";
+import { batchLaneNotices } from "../src/chat/transcript/conversation/laneNoticeBatches";
+import { PENDING_MESSAGES_ROW_ID, pendingMessagesRow } from "../src/chat/transcript/conversation/pendingMessages";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 

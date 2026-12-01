@@ -4,12 +4,12 @@
 // admits the held start (`ready`), the start goes again by itself, once. Otherwise the card stays as it is and
 // the next return reads again. No timers, no polls.
 import { useSyncExternalStore } from "react";
-import { readCloudPlanFresh } from "./cloudMachines";
-import type { CloudPlanId, CloudPlanView } from "./cloudPlans";
-import { translate } from "./i18n";
-import { postNative } from "./native";
-import { pageIsKey, watchPageKey } from "./pageKey";
-import { errorMessage } from "./transportErrors";
+import { readCloudPlanFresh } from "../../chat/transcript/cloudMachines";
+import type { CloudPlanId, CloudPlanView } from "../../chat/transcript/cloudPlans";
+import { translate } from "../../chat/transcript/i18n";
+import { postNative } from "../../chat/transcript/native";
+import { pageIsKey, watchPageKey } from "../../chat/transcript/pageKey";
+import { errorMessage } from "../../chat/transcript/transportErrors";
 
 export type CloudPlanSubscribeState = {
   /// The plan whose Subscribe is with the host: the card's buttons wait.

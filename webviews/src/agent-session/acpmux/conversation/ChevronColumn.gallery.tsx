@@ -2,17 +2,17 @@
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { ToolGroupRow } from "./ToolGroupRow";
-import { ToolRun } from "./ToolRun";
-import { ThoughtRow } from "./ThoughtRow";
-import { CommandRow } from "./CommandRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import { ToolRun } from "../../../chat/transcript/conversation/ToolRun";
+import { ThoughtRow } from "../../../chat/transcript/conversation/ThoughtRow";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
 import { SessionStartNote } from "./SessionStartNote";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
 import { useEffect, useState, type ReactNode } from "react";
-import { AgentMessageRow } from "./AgentMessageRow";
-import { TerminalSquare } from "./icons";
+import { AgentMessageRow } from "../../../chat/transcript/conversation/AgentMessageRow";
+import { TerminalSquare } from "../../../chat/transcript/conversation/icons";
 
 const commandItems: AcpmuxActivity[] = [
   tool("Run the focused tests", "execute", "completed", {
@@ -145,7 +145,7 @@ export default componentEntry<Record<string, never>>({
   anchors: [{ selector: "[data-chevron-column]" }],
   covers: ["agent-session/acpmux/conversation/conversation.css"],
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./ChevronColumn.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./ChevronColumn.gallery.css")]),
   load: async () => ChevronColumnGallery,
   variants: {
     light: {

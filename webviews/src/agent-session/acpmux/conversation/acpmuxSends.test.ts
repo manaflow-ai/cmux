@@ -2,10 +2,10 @@
 // Shell calls that send another agent a message with `acpmux send` (acpmuxSends.ts), read from the
 // command line as a shell reads it, through the wrappers agents put around it.
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../model";
-import { acpmuxSend, acpmuxSendCall, recordedMessageBodyChanges, shellCommands } from "./acpmuxSends";
-import { sendLabel } from "../session-info/processes";
-import type { Translate } from "../i18n";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { acpmuxSend, acpmuxSendCall, recordedMessageBodyChanges, shellCommands } from "../../../chat/transcript/conversation/acpmuxSends";
+import { sendLabel } from "../../../chat/transcript/session-info/processes";
+import type { Translate } from "../../../chat/transcript/i18n";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

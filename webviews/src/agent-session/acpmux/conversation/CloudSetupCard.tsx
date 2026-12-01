@@ -1,10 +1,10 @@
 import { useId } from "react";
-import { useT } from "../i18n";
-import { cloudSetupAction, cloudSetupName, type CloudSetupAction, type CloudSetupNeed } from "../cloudSetup";
-import type { ConnectProgress } from "../claudeConnect";
-import { ConnectCard, type ConnectCardLook } from "../ConnectCard";
+import { useT } from "../../../chat/transcript/i18n";
+import { cloudSetupAction, cloudSetupName, type CloudSetupAction, type CloudSetupNeed } from "../../../chat/transcript/cloudSetup";
+import type { ConnectProgress } from "../../../chat/transcript/claudeConnect";
+import { ConnectCard, type ConnectCardLook } from "../../../chat/transcript/ConnectCard";
 import { CloudSetupSteps } from "./CloudSetupSteps";
-import { WaitSpinner } from "./WaitSpinner";
+import { WaitSpinner } from "../../../chat/transcript/conversation/WaitSpinner";
 import type { CloudSetupStepsLook } from "./cloudSetupStep";
 import { Button } from "../../../ui/Button";
 

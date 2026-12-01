@@ -4,15 +4,15 @@
 // one playful verb per turn where the pane gives verbs (English), and "Thinking" where it gives none.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
 import {
   THINKING_VERBS,
   thinkingVerb,
   thinkingVerbsFor,
   ThinkingVerbsContext,
-} from "../src/agent-session/acpmux/conversation/thinkingVerbs";
+} from "../src/chat/transcript/conversation/thinkingVerbs";
 
 const text = (html: string) =>
   html

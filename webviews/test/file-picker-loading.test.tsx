@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { FileSearchSource } from "../src/agent-session/acpmux/fileSearchModel";
+import type { FileSearchSource } from "../src/chat/transcript/fileSearchModel";
 import { settleReact } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;

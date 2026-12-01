@@ -11,9 +11,9 @@ import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { act, Profiler, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import * as i18n from "../i18n";
-import type { AcpmuxPermission } from "../model";
-import type { AgentQuestion } from "../question/model";
+import * as i18n from "../../../chat/transcript/i18n";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
 import { teardownDom } from "../../../../test/support/domTeardown";
 
 let cardRenders = 0;
@@ -21,17 +21,17 @@ const realUseT = i18n.useT;
 // mock.module replaces the module for the rest of the bun process: the real one goes back after this file.
 const realI18n = { ...i18n };
 afterAll(async () => {
-  await mock.module("../i18n", () => realI18n);
+  await mock.module("../../../chat/transcript/i18n", () => realI18n);
 });
-void mock.module("../i18n", () => ({
+void mock.module("../../../chat/transcript/i18n", () => ({
   ...i18n,
   useT: () => {
     cardRenders++;
     return realUseT();
   },
 }));
-const { QuestionCard } = await import("../question/QuestionCard");
-const { PermissionQuestion } = await import("../question/PermissionQuestion");
+const { QuestionCard } = await import("../../../chat/transcript/question/QuestionCard");
+const { PermissionQuestion } = await import("../../../chat/transcript/question/PermissionQuestion");
 
 const TOKENS = 200;
 const scope = globalThis as Record<string, unknown>;

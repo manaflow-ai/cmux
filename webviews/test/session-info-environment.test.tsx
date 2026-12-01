@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -23,10 +23,10 @@ const { environmentToSave } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/environmentSectionModel"),
 );
 const { resetSessionInfoState } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
-const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { setNativeHost } = await importWithDom(() => import("../src/chat/transcript/native"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { activity, chat, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;

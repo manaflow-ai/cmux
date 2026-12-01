@@ -8,7 +8,7 @@ import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { PaletteMenu } from "./PaletteMenu";
 import type { PaletteReturnLook, PaletteSection } from "./paletteMenuModel";
-import { Icon } from "./icons/Icon";
+import { Icon } from "../../chat/transcript/icons/Icon";
 
 const open: Play = async (ctx) => {
   await ctx.click({ selector: ".acpmux-picker-button" });

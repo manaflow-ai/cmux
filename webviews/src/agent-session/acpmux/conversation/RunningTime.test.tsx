@@ -9,12 +9,12 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity, AcpmuxBackgroundState } from "../model";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { CommandRow } from "./CommandRow";
-import { ToolRow } from "./ToolRow";
-import { McpCallRow } from "./McpCallRows";
-import { Thinking } from "./Thinking";
+import type { AcpmuxActivity, AcpmuxBackgroundState } from "../../../chat/transcript/model";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { McpCallRow } from "../../../chat/transcript/conversation/McpCallRows";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { subscribePageSecond } from "../../../ui/pageClock";
 

@@ -7,7 +7,7 @@
 // some sort of nice, comfortable transition"). A change of what the menu shows (another list, a
 // search typed) is no data change: its rows replace the old ones at once, as filtering always did.
 import { useEffect, useState } from "react";
-import { isAgentMotionOff } from "../shared/motion";
+import { isAgentMotionOff } from "../../chat/shared/motion";
 import { MOTION_MS } from "../../motion/scale.generated";
 
 /// How long a leaving row stays in the list: the menu row motion's length (`--agent-motion-move`,

@@ -8,8 +8,8 @@ import { afterEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { SubsessionCall } from "../src/agent-session/acpmux/conversation/subsessionCalls";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { SubsessionCall } from "../src/chat/transcript/conversation/subsessionCalls";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { importWithDom } from "./support/importWithDom";
 import { settleReact } from "./support/domTeardown";
 
@@ -24,12 +24,12 @@ const [
   { setExperimentSwitches },
 ] = await importWithDom(() =>
   Promise.all([
-    import("../src/agent-session/acpmux/i18n"),
+    import("../src/chat/transcript/i18n"),
     import("../src/agent-session/acpmux/NoticeSlot"),
     import("../src/agent-session/acpmux/AutoResumeNotice"),
-    import("../src/agent-session/acpmux/conversation/SubsessionCallCard"),
+    import("../src/chat/transcript/conversation/SubsessionCallCard"),
     import("../src/agent-session/acpmux/session-info/ConnectorsSection"),
-    import("../src/agent-session/acpmux/subagents/subsessions"),
+    import("../src/chat/transcript/subagents/subsessions"),
     import("../src/ui/lasting"),
     import("../src/experiments/switches"),
   ]),

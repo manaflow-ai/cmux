@@ -11,8 +11,8 @@
 // the line under it names the chat that passes it on. Nothing is ever sent to a target the composer
 // does not name. A started chat (an acpmux sub-session) has a session of its own and opens as its own
 // chat with its own composer; it never reaches this relay.
-import type { Translate } from "../i18n";
-import type { Subagent } from "./subagentFold";
+import type { Translate } from "../../../chat/transcript/i18n";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 /// Who a subagent pane's prompt is for: the subagent as the pane names it, the id its parent's
 /// harness reaches it by, and whether that harness is Claude Code (SendMessage).

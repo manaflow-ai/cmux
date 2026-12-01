@@ -10,19 +10,19 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { fileURLToPath } from "node:url";
 import { readCatalog } from "../scripts/pages/catalog.mjs";
-import { SubagentDoneLine } from "../src/agent-session/acpmux/subagents/SubagentDoneLine";
+import { SubagentDoneLine } from "../src/chat/transcript/subagents/SubagentDoneLine";
 import {
   RetryAffordanceContext,
   doneLineControls,
   spawnRefused,
   type RetryAffordance,
-} from "../src/agent-session/acpmux/subagents/subagentDoneLineModel";
-import { TurnActionsContext, type TurnActions } from "../src/agent-session/acpmux/conversation/turnActions";
-import { SUBAGENT_DONE } from "../src/agent-session/acpmux/subagents/subagentRows";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+} from "../src/chat/transcript/subagents/subagentDoneLineModel";
+import { TurnActionsContext, type TurnActions } from "../src/chat/transcript/conversation/turnActions";
+import { SUBAGENT_DONE } from "../src/chat/transcript/subagents/subagentRows";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 import { settleReact } from "./support/domTeardown";
-import { AUTO_RETRY_FIRST_MS } from "../src/agent-session/acpmux/autoRetry";
+import { AUTO_RETRY_FIRST_MS } from "../src/chat/transcript/autoRetry";
 
 const REFUSAL =
   "Concurrent subagent limit reached. You can run 40 subagents at once. Do not retry. If the user wants more concurrent subagents, ask them to increase CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS.";
@@ -248,7 +248,7 @@ test("a failed line's Retry waits for the pointer or keyboard focus, over the wo
 
 test('the catalog has no "Ask parent to retry"', () => {
   const catalog = readCatalog(
-    fileURLToPath(new URL("../src/agent-session/acpmux/Localizable.xcstrings.d", import.meta.url)),
+    fileURLToPath(new URL("../src/chat/transcript/Localizable.xcstrings.d", import.meta.url)),
   ) as { strings: Record<string, unknown> };
   expect(catalog.strings["retry.askParent"]).toBeUndefined();
 });

@@ -2,7 +2,7 @@
 // bubble-integrity rules (integrity.ts) at every step, and text conservation at the end. The live cases run in
 // test/chat-stream-scenarios.test.ts, which has the fake acpmux.
 import type { AcpmuxDirectClient, EventRecord } from "../direct";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { checkIntegrity, checkTextConserved, type IntegrityFinding } from "./integrity";
 import { createSimulation } from "./run";
 import type { SimScenario } from "./script";

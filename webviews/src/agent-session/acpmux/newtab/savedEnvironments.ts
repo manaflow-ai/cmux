@@ -4,7 +4,7 @@ import {
   type SavedEnvironmentDraft,
   type SavedEnvironmentHost,
   withSavedEnvironment,
-} from "../environments";
+} from "../../../chat/transcript/environments";
 
 /// The New Tab page's saved environments (preview): the host's list, read once the page has a
 /// host for them; the one the environment picker picked; and the one the inline panel edits (`null`:

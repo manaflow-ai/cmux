@@ -3,17 +3,17 @@
 // It heads the panel bare: rows only, always open.
 import { MACHINE_PLACE_KEYS, machinePlaceModes } from "../../hybrid/machinePlace";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
-import type { Translate } from "../../i18n";
-import type { AcpmuxSnapshot } from "../../model";
-import { homePath } from "../../sessionList";
+import type { Translate } from "../../../../chat/transcript/i18n";
+import type { AcpmuxSnapshot } from "../../../../chat/transcript/model";
+import { homePath } from "../../../../chat/transcript/sessionList";
 import { chatProject } from "../chatFolders";
-import { machineHue } from "../../machineColor";
+import { machineHue } from "../../../../chat/transcript/machineColor";
 import type { ProjectRowLook } from "../EnvironmentSection";
-import { chatMachine, type ChatPlace } from "../../chatMachine";
+import { chatMachine, type ChatPlace } from "../../../../chat/transcript/chatMachine";
 import type { AttachedCloudRepo, PendingCloudRepo } from "../cloudRepositoryPickerModel";
 import type { NativeInfoRect } from "./model";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
-import { nativeExternalUrl } from "./links";
+import { nativeExternalUrl } from "../../../../chat/transcript/session-info/native/links";
 import { SCREEN_SHARING_LABELS, type ScreenSharingKind } from "../screenSharing";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;

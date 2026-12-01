@@ -1,10 +1,10 @@
 // l10n-allow-file: test fixtures.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../model";
-import { translate } from "../i18n";
-import { dispatchCall } from "./dispatchCalls";
-import { briefAnchor, lineLabel } from "./dispatchCardModel";
-import { toolGroups } from "./toolGroups";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { translate } from "../../../chat/transcript/i18n";
+import { dispatchCall } from "../../../chat/transcript/conversation/dispatchCalls";
+import { briefAnchor, lineLabel } from "../../../chat/transcript/conversation/dispatchCardModel";
+import { toolGroups } from "../../../chat/transcript/conversation/toolGroups";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

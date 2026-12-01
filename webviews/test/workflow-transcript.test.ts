@@ -9,9 +9,9 @@ const { WorkflowTranscript, workflowPaneId, workflowPaneRequest } = await import
 const { openSubagentPane, revealedSubagent } = await importWithDom(
   () => import("../src/agent-session/acpmux/subagents/subagentPanes"),
 );
-const { SubagentFold } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentFold"));
+const { SubagentFold } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentFold"));
 const { createWorkflowAdapter } = await importWithDom(
-  () => import("../src/agent-session/acpmux/summary/foldWorkflows"),
+  () => import("../src/chat/transcript/summary/foldWorkflows"),
 );
 
 const request = { sessionId: "chat", runId: "wf_demo", agentId: "review" };

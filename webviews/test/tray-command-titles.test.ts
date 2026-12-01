@@ -3,12 +3,12 @@
 // hold" and "Command review result": "wtf are these holds"). The commands are the Claude Monitor
 // calls from that tray: `sleep 840; echo t` named "hold" and a wait for a file named "review result".
 import { describe, expect, test } from "bun:test";
-import { setPaneLanguage, translate } from "../src/agent-session/acpmux/i18n";
-import { commandRead } from "../src/agent-session/acpmux/session-info/commandRules";
-import { trimRawCommand } from "../src/agent-session/acpmux/conversation/shortCommand";
-import { backgroundCommands, processesOf } from "../src/agent-session/acpmux/session-info/processes";
+import { setPaneLanguage, translate } from "../src/chat/transcript/i18n";
+import { commandRead } from "../src/chat/transcript/session-info/commandRules";
+import { trimRawCommand } from "../src/chat/transcript/conversation/shortCommand";
+import { backgroundCommands, processesOf } from "../src/chat/transcript/session-info/processes";
 import { trayItems } from "../src/agent-session/acpmux/subagents/runningTray";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 
 setPaneLanguage("en");
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) =>

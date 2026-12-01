@@ -4,8 +4,8 @@
 // nothing: the fork matrix found an empty Claude chat forking into a chat that failed at its first
 // prompt, and a busy chat's palette fork silently doing nothing.
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "../model";
-import { canFork, forkRefusal, forkToTarget } from "./messageMenu";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { canFork, forkRefusal, forkToTarget } from "../../../chat/transcript/conversation/messageMenu";
 
 const snapshot = (over: Partial<AcpmuxSnapshot>): AcpmuxSnapshot =>
   ({ canFork: true, isWorking: false, connection: "connected", rows: [], ...over }) as unknown as AcpmuxSnapshot;

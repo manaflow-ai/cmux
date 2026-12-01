@@ -10,7 +10,7 @@
 // trying to reward hack, of course"; "ya ok i'd like us to aim for smooth 120hz tbh".
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { EventRecord } from "./eventRecord";
+import type { EventRecord } from "../../chat/transcript/eventRecord";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -111,7 +111,7 @@ async function grownLive(count: number, window: number) {
   const flush = () => {
     for (const run of frames.splice(0)) run();
   };
-  let snapshot: { rows: { kind: string; text?: string }[]; earlierPrompts?: import("./promptHeads").PromptHeads } = {
+  let snapshot: { rows: { kind: string; text?: string }[]; earlierPrompts?: import("../../chat/transcript/promptHeads").PromptHeads } = {
     rows: [],
   };
   const client = await AcpmuxDirectClient.connect(
@@ -121,7 +121,7 @@ async function grownLive(count: number, window: number) {
     () => new Chat() as unknown as WebSocket,
   );
   const inner = client as unknown as {
-    shownEarlierPrompts: () => unknown; shedPrompts: import("./promptHeads").PromptHeads;
+    shownEarlierPrompts: () => unknown; shedPrompts: import("../../chat/transcript/promptHeads").PromptHeads;
   };
   // The time the earlier prompts list takes, per span of `window` records.
   let spent = 0;
@@ -174,7 +174,7 @@ test("a chat grown live sheds its prompts to the rail at the same cost per recor
     // The newest turn is drawn.
     expect(text).toContain(`Grown answer ${COUNT / 4}:`);
     // The earlier prompts are every prompt shed, oldest first: the held shed list itself.
-    const { PromptHeads } = await import("./promptHeads");
+    const { PromptHeads } = await import("../../chat/transcript/promptHeads");
     const earlier = chat.snapshot().earlierPrompts!;
     const shed = chat.shed();
     expect(earlier.length).toBe(shed.length);

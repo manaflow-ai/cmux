@@ -3,16 +3,16 @@
 // an identical mounted-browser comparison. The optional gallery import is used only on head.
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { Thinking } from "../../src/agent-session/acpmux/conversation/Thinking";
-import { THINKING_VERBS, ThinkingVerbsContext } from "../../src/agent-session/acpmux/conversation/thinkingVerbs";
-import { setChatDisplay } from "../../src/agent-session/acpmux/chatDisplay";
-import { setPaneLanguage } from "../../src/agent-session/acpmux/i18n";
+import { Thinking } from "../../src/chat/transcript/conversation/Thinking";
+import { THINKING_VERBS, ThinkingVerbsContext } from "../../src/chat/transcript/conversation/thinkingVerbs";
+import { setChatDisplay } from "../../src/chat/transcript/chatDisplay";
+import { setPaneLanguage } from "../../src/chat/transcript/i18n";
 import { pageClocks } from "../../src/ui/pageClock";
 import type { ComponentEntry } from "../../src/gallery/format";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 
 const root = createRoot(document.getElementById("root")!);
 let generation = 0;
@@ -59,7 +59,7 @@ declare global {
 }
 
 window.__statusVerbs = {
-  ready: import("../../src/agent-session/acpmux/generated/strings.json").then(({ default: strings }) => {
+  ready: import("../../src/chat/transcript/generated/strings.json").then(({ default: strings }) => {
     globalThis.__cmuxPaneStrings = strings;
     setPaneLanguage("en");
   }),

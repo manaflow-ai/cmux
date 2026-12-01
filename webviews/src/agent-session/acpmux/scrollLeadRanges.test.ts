@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { scrollLeadRanges, type ConversationLayout } from "./model";
+import { scrollLeadRanges, type ConversationLayout } from "../../chat/transcript/model";
 
 // Leo, 2026-11-08: scrolling up and down quickly shows "hard cutoffs where there's no text at all
 // for a brief second". The rows the reader just passed were unmounted the frame they left the view,

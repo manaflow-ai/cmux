@@ -12,10 +12,10 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
 const { DEFAULT_SECTIONS, resetSessionInfoState, setSessionInfoMore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { chat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 

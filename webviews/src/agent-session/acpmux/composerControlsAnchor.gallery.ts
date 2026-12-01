@@ -10,7 +10,7 @@ import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
 import { SCREEN_RECORDING_POSTER_JPEG } from "../../gallery/fixtures/videoPoster";
 import type { PlayContext } from "../../gallery/play";
-import { composerControlsAnchor } from "./composerControlsAnchor.experiment";
+import { composerControlsAnchor } from "../../chat/transcript/composerControlsAnchor.experiment";
 
 const VIDEO_PATH = "/Users/dev/Desktop/Screen Recording 2026-11-18 at 2.51.03 PM.mov";
 const SCREENSHOT_PATH = "/Users/dev/Desktop/Screenshot.png";

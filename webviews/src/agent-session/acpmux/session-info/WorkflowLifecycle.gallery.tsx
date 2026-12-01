@@ -1,7 +1,7 @@
 // l10n-allow-file: synthetic workflow and gallery controls, not shipped UI.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { createWorkflowAdapter } from "../summary/foldWorkflows";
+import { createWorkflowAdapter } from "../../../chat/transcript/summary/foldWorkflows";
 import { workflowFixture } from "../summary/workflowFixture";
 import { WorkflowTasks } from "./WorkflowTasks";
 

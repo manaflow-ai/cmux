@@ -3,12 +3,12 @@ import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
-import { CommandRow } from "../src/agent-session/acpmux/conversation/CommandRow";
-import { MessageCard } from "../src/agent-session/acpmux/conversation/MessageCard";
-import { SentMessageLine } from "../src/agent-session/acpmux/conversation/SentMessageLine";
-import { ToolGroupRow } from "../src/agent-session/acpmux/conversation/ToolGroupRow";
-import { resetTranscriptDisclosure } from "../src/agent-session/acpmux/conversation/transcriptDisclosureModel";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
+import { CommandRow } from "../src/chat/transcript/conversation/CommandRow";
+import { MessageCard } from "../src/chat/transcript/conversation/MessageCard";
+import { SentMessageLine } from "../src/chat/transcript/conversation/SentMessageLine";
+import { ToolGroupRow } from "../src/chat/transcript/conversation/ToolGroupRow";
+import { resetTranscriptDisclosure } from "../src/chat/transcript/conversation/transcriptDisclosureModel";
 
 const activity = (n: number, background = false): AcpmuxActivity => ({
   kind: "tool",

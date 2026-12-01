@@ -13,7 +13,7 @@ import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { StyleSwitch } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/StyleSwitch"));
-const { pickNewTabStyle } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/templates"));
+const { pickNewTabStyle } = await importWithDom(() => import("../src/chat/transcript/newtab/templates"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;

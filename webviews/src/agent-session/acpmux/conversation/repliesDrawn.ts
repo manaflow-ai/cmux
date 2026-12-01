@@ -2,9 +2,9 @@
 // draws it (Leo, 2026-11-12: "I can't see the GUI coordinator talking to me right now ... you should
 // be able to detect that the messages aren't coming out from the coordinator"). The log is the
 // truth; the drawn rows are the transcript's own reducer (direct.ts) and fold (turns.ts).
-import type { EventRecord } from "../eventRecord";
+import type { EventRecord } from "../../../chat/transcript/eventRecord";
 import { replyRowKey } from "../replyRowKey";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 /// A turn the agent ended with something to read: its final reply as the log has it.
 export type TurnReply = {

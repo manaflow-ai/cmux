@@ -81,7 +81,7 @@ async function open(projects: { cwd: string; label: string; peer?: string; host?
 }
 
 test("each machine heads its own folders once, with its own colored symbol; This Mac has a symbol too", async () => {
-  const { machineColor } = await import("../src/agent-session/acpmux/machineColor");
+  const { machineColor } = await import("../src/chat/transcript/machineColor");
   // Newest first, machines interleaved: the chooser gathers each machine's folders together.
   const { labels, headings } = await open([
     { cwd: "/home/you/src/relay", label: "relay", peer: "my-vm", host: "my-vm" },

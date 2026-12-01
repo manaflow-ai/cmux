@@ -14,7 +14,7 @@ import type { ChatMenuItem } from "./chatHeaderToolsModel";
 import { ChatHeaderInlineStatus } from "./ChatHeaderStatus";
 import { ChatHeaderTools } from "./ChatHeaderTools";
 import { PanelToggle } from "./PanelToggle";
-import { tabRowStyle, useTabRowTools, type TabRow } from "./tabRow";
+import { tabRowStyle, useTabRowTools, type TabRow } from "../../../chat/transcript/header/tabRow";
 import { WatchBanner } from "../WatchBanner";
 
 type Props = { width: number; status?: string; banner?: boolean };

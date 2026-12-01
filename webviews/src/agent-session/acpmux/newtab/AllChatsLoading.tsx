@@ -1,5 +1,5 @@
 import type { AllChatsDesign } from "./allChatsListModel";
-import { useNt } from "./strings";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 import "./allChatsLoading.css";
 
 /** Static rows share the loaded list's geometry. No fake chats or focus targets. */

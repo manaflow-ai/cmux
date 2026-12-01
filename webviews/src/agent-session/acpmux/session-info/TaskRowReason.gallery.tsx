@@ -10,7 +10,7 @@ import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { chat } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import { sessionSummary } from "../summary/sessionSummary";
+import { sessionSummary } from "../../../chat/transcript/summary/sessionSummary";
 import { SessionInfo, SessionInfoPanel } from "./SessionInfo";
 
 type Arm = "tooltip" | "glyph" | "line";

@@ -21,7 +21,7 @@ import {
   serveBenchPage,
 } from "./support/benchPage";
 import { installPaintedFrames } from "../test/support/paintedFrames";
-import { frameStats } from "../src/agent-session/acpmux/perf";
+import { frameStats } from "../src/chat/transcript/perf";
 import { perfRow, TARGET_MS } from "./perfRow";
 import { startScrollCoverage, type ScrollCoverage } from "./scrollCoverage";
 
@@ -125,7 +125,7 @@ try {
     const initialTop = await page.evaluate(async () => {
       // The page's URL for the module, which tsc cannot resolve from here: a variable, not a literal.
       const perfUrl = "/src/agent-session/acpmux/perf.ts";
-      type PerfModule = typeof import("../src/agent-session/acpmux/perf");
+      type PerfModule = typeof import("../src/chat/transcript/perf");
       // The page hands over the pane's own measuring module (__acpmuxPerf); perfUrl is the dev
       // server's route for it, which a build does not serve (the module is inside a chunk).
       const { acpmuxPerf, isBlank } =

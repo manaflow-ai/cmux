@@ -10,7 +10,7 @@
 // design/transcript-oddities.md T1). While the finish waits for the next turn it draws nothing, so no
 // notice sits pinned under a running turn (Lucas, 2026-11-14: "it should keep its place in the
 // turn, not move and stay sticky"; "not sure this makes much sense ... outside of the main turn").
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 
 export type BgDone = { promptId: string; description: string; failed: boolean; exit?: number };
 

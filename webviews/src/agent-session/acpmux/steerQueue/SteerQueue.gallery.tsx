@@ -7,7 +7,7 @@ import { componentEntry } from "../../../gallery/format";
 import type { SteerAct } from "./log";
 import { steerQueue } from "./model";
 import type { SteerActions, SteerQueueLook } from "./SteerQueue";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 
 const NOW = Date.now();
 const ago = (minutes: number) => NOW - minutes * 60_000;

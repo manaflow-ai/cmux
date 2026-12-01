@@ -24,7 +24,7 @@ const repoRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
 const SOURCE = join(repoRoot, "design/icons/source");
 const WEB_SRC = join(repoRoot, "webviews/src");
 const ICONS_MODULE = "agent-session/acpmux/icons/";
-const BASELINE = fileURLToPath(new URL("./iconRegistryBaseline.json", import.meta.url));
+const BASELINE = fileURLToPath(new URL("../../../chat/transcript/icons/iconRegistryBaseline.json", import.meta.url));
 
 // MARK: (a) the registry follows SPEC.md
 

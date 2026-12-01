@@ -1,5 +1,5 @@
-import { translate, type Translate } from "./i18n";
-import type { AcpmuxSnapshot } from "./model";
+import { translate, type Translate } from "../../chat/transcript/i18n";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 export type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 

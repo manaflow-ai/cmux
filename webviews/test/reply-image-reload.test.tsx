@@ -3,7 +3,7 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { IMAGE_CACHE_MAX_ENTRIES } = await importWithDom(() => import("../src/agent-session/acpmux/chips/imageCache"));
+const { IMAGE_CACHE_MAX_ENTRIES } = await importWithDom(() => import("../src/chat/transcript/chips/imageCache"));
 
 // Reply images keep a bounded cache of what loaded on their own. An image the reader loaded with
 // "Load image" must still draw when it comes back into view: loading it again would need another
@@ -36,9 +36,9 @@ afterAll(async () => {
 test("a clicked image survives the automatic cache filling up; an evicted automatic one loads again", async () => {
   const { act, createElement } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { ReplyImage } = await import("../src/agent-session/acpmux/chips/ReplyImage");
-  const { resetLinkStore, seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { ReplyImage } = await import("../src/chat/transcript/chips/ReplyImage");
+  const { resetLinkStore, seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   const rootElement = dom.window.document.getElementById("root")!;
   const root = createRoot(rootElement);
   const loads: string[] = [];

@@ -11,7 +11,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo, recentRun } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 /** A call the pane made to the host, as the gallery logs it. */
 type PaneCall = { method: string; params?: { subagent?: string; focus?: boolean } };

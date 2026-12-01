@@ -5,18 +5,18 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { cardOpen } from "../turnChanges/openStore";
-import { resetPageSpaces, rowRevision } from "./disclosureStore";
-import { messageOpened } from "./incomingOpened";
-import { liveExpectations, resetLayoutWatch } from "./layoutWatch";
-import { type MotionList, transition } from "./motionOwner";
+import { cardOpen } from "../../../chat/transcript/turnChanges/openStore";
+import { resetPageSpaces, rowRevision } from "../../../chat/transcript/conversation/disclosureStore";
+import { messageOpened } from "../../../chat/transcript/conversation/incomingOpened";
+import { liveExpectations, resetLayoutWatch } from "../../../chat/transcript/conversation/layoutWatch";
+import { type MotionList, transition } from "../../../chat/transcript/conversation/motionOwner";
 import {
   DisclosureMotion,
   DisclosureRow,
   resetTranscriptDisclosure,
   type RunDisclosure,
-} from "./transcriptDisclosureModel";
-import { type Disclosure, type DisclosureKey, useDisclosure } from "./useDisclosure";
+} from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { type Disclosure, type DisclosureKey, useDisclosure } from "../../../chat/transcript/conversation/useDisclosure";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

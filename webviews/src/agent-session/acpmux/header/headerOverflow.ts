@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import { TAB_ROW_ACCESSORY } from "./tabRow";
+import { TAB_ROW_ACCESSORY } from "../../../chat/transcript/header/tabRow";
 
 /// One quick-action button's share of the row at the default interface size: its 24px square and
 /// the 2px gap (header.css). useHeaderFold measures the real pitch, which scales with the interface

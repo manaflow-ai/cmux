@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { SlashMenu } from "../../../src/agent-session/acpmux/SlashMenu";
-import type { SlashMatch } from "../../../src/agent-session/acpmux/slashCommands";
+import type { SlashMatch } from "../../../src/chat/transcript/slashCommands";
 import { caseItems, type VisibleListCase } from "./case";
 
 const matchesOf = (n: number): SlashMatch[] =>

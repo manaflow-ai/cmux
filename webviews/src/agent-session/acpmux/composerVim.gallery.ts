@@ -4,7 +4,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import type { PlayContext } from "../../gallery/play";
 import { assistant, chat, user } from "../../gallery/fixtures/acpmux";
-import { setComposerSettings } from "./composerSettings";
+import { setComposerSettings } from "../../chat/transcript/composerSettings";
 
 const snapshot = () =>
   chat(

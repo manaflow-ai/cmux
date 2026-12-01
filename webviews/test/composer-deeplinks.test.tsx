@@ -9,15 +9,15 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { deeplinks } = await importWithDom(() => import("../src/agent-session/acpmux/composer/deeplinks"));
-const { WEB_DEEPLINK_CLASS } = await importWithDom(() => import("../src/agent-session/acpmux/composer/deeplinkTokens"));
-const { PromptTyped } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/PromptText"));
+const { deeplinks } = await importWithDom(() => import("../src/chat/transcript/composer/deeplinks"));
+const { WEB_DEEPLINK_CLASS } = await importWithDom(() => import("../src/chat/transcript/composer/deeplinkTokens"));
+const { PromptTyped } = await importWithDom(() => import("../src/chat/transcript/conversation/PromptText"));
 
 const WORKSPACE = "cmux-nightly://workspace/ws_cca525bafd4d2b969dad8fdb549b0c61";
 const AGENT = "cmux://agent/claude/9b2f4c1e-5d7a-4e3b-8c6f-1a2b3c4d5e6f";
@@ -162,7 +162,7 @@ test("a cmux.com deeplink nothing names is plain text in the draft, not markdown
   const { field, sent } = await composer(typed);
   const link = host.querySelector<HTMLAnchorElement>(".acpmux-md a")!;
   expect(link.querySelector(`.${WEB_DEEPLINK_CLASS}`)?.textContent).toBe(WEB_AGENT);
-  const css = readFileSync(new URL("../src/agent-session/acpmux/markdownField.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/chat/transcript/markdownField.css", import.meta.url), "utf8");
   expect(css).toMatch(new RegExp(`\\.acpmux-md a:has\\(\\.${WEB_DEEPLINK_CLASS}\\) \\{\\s*text-decoration: none;`));
   await act(async () => {
     field.dispatchEvent(

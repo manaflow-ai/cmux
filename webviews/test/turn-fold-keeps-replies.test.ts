@@ -8,9 +8,9 @@
 // no count reads a reply as a call.
 // Gallery: agent-pane.turn-fold-replies.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { MESSAGE_RUN, type AcpmuxActivity, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { incomingPrompt } from "../src/agent-session/acpmux/conversation/incomingMessage";
-import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
+import { MESSAGE_RUN, type AcpmuxActivity, type AcpmuxRow } from "../src/chat/transcript/model";
+import { incomingPrompt } from "../src/chat/transcript/conversation/incomingMessage";
+import { turnView, WORKED } from "../src/chat/transcript/conversation/turns";
 
 const START = Date.UTC(2026, 10, 6, 21, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

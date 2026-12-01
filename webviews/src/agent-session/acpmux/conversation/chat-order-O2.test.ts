@@ -5,8 +5,8 @@
 // more than a frame's bound per frame, and the rows must be home when the first step would have ended
 // or soon after, never in one frame (B2.3: "a 20 px move plays in max(2 ms, frames*8.3 ms)").
 import { expect, test } from "bun:test";
-import { currentChatMetrics } from "../chatDisplay";
-import { ARRIVAL_FRAME_LINES, arrivalStepMs, createFollowChase } from "./followChase";
+import { currentChatMetrics } from "../../../chat/transcript/chatDisplay";
+import { ARRIVAL_FRAME_LINES, arrivalStepMs, createFollowChase } from "../../../chat/transcript/conversation/followChase";
 
 /// Same fixture as followChase.test.ts: a thread whose frames the test runs one at a time (8.33 ms).
 function fixture() {

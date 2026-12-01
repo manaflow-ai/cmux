@@ -6,8 +6,8 @@
 // line drew over his steer (chat-sim d-steer-order). Leo, on cmux#52785: "we need to compare against
 // current behaviour. current im still seeing a few weird folds/animations".
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { lateSteersLast } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { lateSteersLast } from "../../../chat/transcript/conversation/turns";
 
 const row = (id: string, kind: AcpmuxRow["kind"], at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>
   ({ id, version: 1, at, kind, ...extra }) as AcpmuxRow;

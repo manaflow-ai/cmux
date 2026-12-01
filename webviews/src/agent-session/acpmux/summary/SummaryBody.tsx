@@ -1,22 +1,22 @@
 import React, { useMemo, type ReactNode } from "react";
-import { Counts } from "../changes/Counts";
-import { usePaneLanguage, useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import type { TurnFile } from "../diff";
+import { Counts } from "../../../chat/transcript/changes/Counts";
+import { usePaneLanguage, useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import type { TurnFile } from "../../../chat/transcript/diff";
 import { cronWords } from "../session-info/cronWords";
 import { sourceLabels } from "../session-info/sourcesSectionModel";
-import { type BackgroundCommand, backgroundCommands } from "../session-info/processes";
+import { type BackgroundCommand, backgroundCommands } from "../../../chat/transcript/session-info/processes";
 import { TASK_ICONS } from "../session-info/taskIcons";
-import { projectPathAllowed, type SessionSummary } from "./sessionSummary";
+import { projectPathAllowed, type SessionSummary } from "../../../chat/transcript/summary/sessionSummary";
 import { SourcesAddMenu, type ChatToolsControl } from "./SourcesAddMenu";
 import { SubagentStack } from "./SubagentStack";
 import { SummarySection } from "./SummarySection";
 import { summaryOutputLookup } from "./summaryOutputLookup";
 import { SummaryTasks } from "./SummaryTasks";
 import { WorkflowSummaries, WorkflowSummaryRow, type WorkflowActions } from "./WorkflowSummary";
-import type { WorkflowSummary } from "./workflow";
-import type { WorkflowCapacitySignal } from "./foldWorkflows";
+import type { WorkflowSummary } from "../../../chat/transcript/summary/workflow";
+import type { WorkflowCapacitySignal } from "../../../chat/transcript/summary/foldWorkflows";
 
 const ROW_ICON = rowIconSize(12);
 

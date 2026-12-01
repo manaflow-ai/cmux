@@ -2,7 +2,7 @@
 // icons cut along a straight line beside the composer card's rounded corner, "where as chatgpt allows
 // it like this").
 import { expect, test } from "bun:test";
-import { bandMask, besideMask, clippedRect, joinMasks } from "./besideStack";
+import { bandMask, besideMask, clippedRect, joinMasks } from "../../../chat/transcript/conversation/besideStack";
 
 const card = { left: 16, top: 460, right: 684, bottom: 556, radiusLeft: 22, radiusRight: 22 };
 

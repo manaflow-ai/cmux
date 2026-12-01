@@ -1,5 +1,5 @@
-import { translate } from "../i18n";
-import type { AcpmuxRow } from "../model";
+import { translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import type { AttachTicket, RunArtifact, RunAttempt, RunBoardSnapshot } from "./model";
 export type { AttachTicket } from "./model";
 

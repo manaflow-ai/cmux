@@ -3,7 +3,7 @@
 // list is Claude Code's as Leo's screenshot showed it: its aliases named as the releases they run,
 // its 1M and plan modes, then every release, the aliases' ones again.
 import { describe, expect, test } from "bun:test";
-import { retryModelSections } from "../src/agent-session/acpmux/conversation/retryModelSections";
+import { retryModelSections } from "../src/chat/transcript/conversation/retryModelSections";
 import { topModelsFor } from "../src/agent-session/acpmux/topModels";
 
 const claude = [

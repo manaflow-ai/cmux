@@ -16,14 +16,14 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useEffect, useImperativeHandle, useLayoutEffect, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { UploadResult } from "../src/agent-session/acpmux/cloudUploads";
-import type { AttachmentIntakeOptions } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { UploadResult } from "../src/chat/transcript/cloudUploads";
+import type { AttachmentIntakeOptions } from "../src/chat/transcript/composer/attachmentIntakeModel";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { useAttachmentIntake } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composer/attachmentIntakeModel"),
+  () => import("../src/chat/transcript/composer/attachmentIntakeModel"),
 );
 
 const scope = globalThis as Record<string, unknown>;

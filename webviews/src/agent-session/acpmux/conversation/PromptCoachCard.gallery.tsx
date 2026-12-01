@@ -5,8 +5,8 @@
 // eight lines; a read-only state shows the card with Copy and no ×. Copy goes to a stand-in here.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { PromptCoachCard, type PromptCoachLook } from "./PromptCoachCard";
-import type { PromptCoach } from "./promptCoach";
+import { PromptCoachCard, type PromptCoachLook } from "../../../chat/transcript/conversation/PromptCoachCard";
+import type { PromptCoach } from "../../../chat/transcript/conversation/promptCoach";
 
 const SHORT: PromptCoach = {
   coachId: "gallery-short",
@@ -68,7 +68,7 @@ export default componentEntry<{ look: PromptCoachLook; readOnly?: boolean }>({
   height: 460,
   widths: { narrow: 420, normal: 640, wide: 820 },
   covers: ["agent-session/acpmux/conversation/PromptCoachCard.tsx"],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => CoachLooks,
   variants: {
     card: {

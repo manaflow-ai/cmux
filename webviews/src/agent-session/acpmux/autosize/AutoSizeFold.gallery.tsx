@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { componentEntry } from "../../../gallery/format";
-import type { AutoSizeRow } from "./autosizeModel";
+import type { AutoSizeRow } from "../../../chat/transcript/autosize/autosizeModel";
 import { GREW_FOR_MEMORY, HELD_AT_PLAN_LIMIT, HELD_SHARED, SHRANK_IDLE } from "./autosizeModel.fixtures";
 
 type Props = { rows: AutoSizeRow[]; open?: boolean };

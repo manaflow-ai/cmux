@@ -4,11 +4,11 @@
 // now and an idle one through its latest finished turn, in every harness and place.
 import { afterEach, expect, test } from "bun:test";
 import type { CmuxCommandDeps } from "../src/agent-session/acpmux/pane/cmuxCommands";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { importWithDom } from "./support/importWithDom";
 
 const { handleCmuxCommand } = await importWithDom(() => import("../src/agent-session/acpmux/pane/cmuxCommands"));
-const { CMUX_COMMANDS } = await importWithDom(() => import("../src/agent-session/acpmux/cmuxCommands"));
+const { CMUX_COMMANDS } = await importWithDom(() => import("../src/chat/transcript/cmuxCommands"));
 
 const named = (name: string) => {
   const command = CMUX_COMMANDS.find((candidate) => candidate.name === name);

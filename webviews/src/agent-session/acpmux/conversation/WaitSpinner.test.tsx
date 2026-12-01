@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { WaitSpinner } from "./WaitSpinner";
+import { WaitSpinner } from "../../../chat/transcript/conversation/WaitSpinner";
 
 afterEach(() => {
   delete globalThis.cmuxExperiments;

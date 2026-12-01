@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { planAheadOfPace, planEvenPace } from "./usageLimits";
+import { planAheadOfPace, planEvenPace } from "../../chat/transcript/usageLimits";
 
 const NOW = Date.UTC(2026, 10, 23, 12, 0);
 const s = NOW / 1000;

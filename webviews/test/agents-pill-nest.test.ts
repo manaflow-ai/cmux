@@ -3,7 +3,7 @@
 // section's order (subagents/agentsPillModel.ts `nestAgents`).
 import { describe, expect, test } from "bun:test";
 import { nestAgents } from "../src/agent-session/acpmux/subagents/agentsPillModel";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 
 const agent = (id: string, parent: string | null = null): Subagent => ({
   id,

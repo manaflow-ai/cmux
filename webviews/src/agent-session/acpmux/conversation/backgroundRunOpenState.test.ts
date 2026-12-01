@@ -5,9 +5,9 @@
 // tool call expanded, the auto folding situation shouldn't collapse it when a new tool call comes in
 // and the folds reformat").
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { backgroundRunRowId, foldBackgroundRuns } from "./backgroundRuns";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { backgroundRunRowId, foldBackgroundRuns } from "../../../chat/transcript/conversation/backgroundRuns";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
 
 // These pin the line look (backgroundTurnLook.experiment.ts `line`): the default draws no run line
 // (backgroundTurnInline.test.ts).
@@ -49,7 +49,7 @@ test("a background run the reader opened stays open when a reply that draws noth
 
 test("two background runs the reader opened, joined into one, close with one click", async () => {
   // turns.ts `foldCovers` and `toggleTurnFold` with it, as the transcript's click passes them.
-  const { foldCovers, toggleTurnFold } = await import("./turns");
+  const { foldCovers, toggleTurnFold } = await import("../../../chat/transcript/conversation/turns");
   at = 0;
   const before = [line("a"), line("b"), row("reply", "assistant", { text: "Still going." }), line("c"), line("d")];
   const runs = foldBackgroundRuns(before, new Set()).filter((entry) => entry.backgroundRun);
@@ -67,8 +67,8 @@ test("two background runs the reader opened, joined into one, close with one cli
 });
 
 test("a message run's line covers every member's key, so a joined run closes with one click", async () => {
-  const { foldCovers, toggleTurnFold } = await import("./turns");
-  const { messageRunRowId } = await import("./messageRuns");
+  const { foldCovers, toggleTurnFold } = await import("../../../chat/transcript/conversation/turns");
+  const { messageRunRowId } = await import("../../../chat/transcript/conversation/messageRuns");
   const lineRow: AcpmuxRow = {
     id: messageRunRowId("m1"),
     kind: "messageRun",

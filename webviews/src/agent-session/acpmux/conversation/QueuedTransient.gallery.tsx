@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxSnapshot } from "../model";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { TRANSIENT_SHOW_MS } from "../afterDelay";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { useShownQueue } from "./queuedMessages";
@@ -155,7 +155,7 @@ export default componentEntry<{ variant: Variant }>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./QueuedTransient.gallery.css"),
     ]),
   load: async () => QueuedTransientGallery,

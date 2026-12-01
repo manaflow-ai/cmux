@@ -5,8 +5,8 @@
 // key finds it. Before: a live send keyed on its delivery and a replayed one on its row id, so the
 // same prompt changed keys and its tick was mounted again.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { minimapTurns, turnKey } from "../src/agent-session/acpmux/threadMinimap/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { minimapTurns, turnKey } from "../src/chat/transcript/threadMinimap/model";
 import { fakeClient, records } from "./support/fakeAcpmuxClient";
 
 const CHAT = "0190a000-0000-7000-8000-0000000c0de1";
@@ -123,7 +123,7 @@ test("a streamed token beside a repeated key keeps the same ticks", () => {
 });
 
 test("older turns arriving find the anchored tick, not an earlier one with its prompt's key", async () => {
-  const { prependedBy } = await import("../src/agent-session/acpmux/threadMinimap/threadMinimapModel");
+  const { prependedBy } = await import("../src/chat/transcript/threadMinimap/threadMinimapModel");
   const user = (id: string, promptId: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>
     ({ id, version: 1, at: 0, kind: "user", text: id, promptId, ...extra }) as AcpmuxRow;
   // acpmux's echo of p-7, then the pane's retried send of it (one promptId), then a later prompt.
@@ -144,7 +144,7 @@ test("older turns arriving find the anchored tick, not an earlier one with its p
 });
 
 test("an older echo with the first tick's promptId arriving above moves no tick to its key", async () => {
-  const { prependedBy, tickIndex } = await import("../src/agent-session/acpmux/threadMinimap/threadMinimapModel");
+  const { prependedBy, tickIndex } = await import("../src/chat/transcript/threadMinimap/threadMinimapModel");
   const user = (id: string, promptId: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>
     ({ id, version: 1, at: 0, kind: "user", text: id, promptId, ...extra }) as AcpmuxRow;
   // The rail starts at the pane's retried send of p-7 (no echo of it loaded yet), then two more.

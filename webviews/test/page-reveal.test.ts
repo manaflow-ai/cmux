@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
 const { entranceAllowed, finishPageAnimations, installRevealSettle } = await importWithDom(
-  () => import("../src/agent-session/shared/pageReveal"),
+  () => import("../src/chat/shared/pageReveal"),
 );
 
 type Fake = { playState: AnimationPlayState; finished: number; effect: { getComputedTiming(): { endTime: number } } };
@@ -96,7 +96,7 @@ test("a document without getAnimations finishes nothing", () => {
 });
 
 test("motion off is not away: a paced view keeps its pace and catches up only on return", async () => {
-  const { pageAway } = await import("../src/agent-session/shared/pageReveal");
+  const { pageAway } = await import("../src/chat/shared/pageReveal");
   const { doc, set, frame } = page();
   installRevealSettle(doc);
   doc.documentElement.dataset.agentMotion = "off";

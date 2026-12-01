@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { headerBreadcrumb } from "./headerState";
+import { headerBreadcrumb } from "../../../chat/transcript/header/headerState";
 import { ThreadTitle } from "./ThreadTitle";
 import { settleReact } from "../../../../test/support/domTeardown";
 

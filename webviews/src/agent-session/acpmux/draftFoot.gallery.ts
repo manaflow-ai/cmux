@@ -9,7 +9,7 @@ import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, user } from "../../gallery/fixtures/acpmux";
 import { COMPOSER_MD_FIELD } from "./composerSelectors";
-import { draftFoot, type DraftFootArm } from "./draftFoot.experiment";
+import { draftFoot, type DraftFootArm } from "../../chat/transcript/draftFoot.experiment";
 
 const draft = Array.from(
   { length: 30 },

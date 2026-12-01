@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { pageHostClient } from "../pageHostClient";
+import { pageHostClient } from "../../../chat/transcript/pageHostClient";
 import { barState, refusalMessage, type CustomizeBarState, type CustomizeVerb } from "./customizeBarModel";
 import type { CustomizeBarOutcome } from "./CustomizeBar";
 

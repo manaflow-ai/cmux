@@ -12,10 +12,10 @@
 //   shortcut. A held pair and another computer's chat have no answers here: the row opens the chat.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
 import type { HomeInboxOutcome } from "../src/agent-session/acpmux/homeInboxModel";
-import type { NeedsYouItem, WatchedAsk } from "../src/agent-session/acpmux/needsYou/model";
-import type { AttentionTab } from "../src/agent-session/acpmux/needsYou/attentionTabs";
+import type { NeedsYouItem, WatchedAsk } from "../src/chat/transcript/needsYou/model";
+import type { AttentionTab } from "../src/chat/transcript/needsYou/attentionTabs";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -52,10 +52,10 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { HomeLists } = await import("../src/agent-session/acpmux/HomeLists");
 const { answerFromHome } = await import("../src/agent-session/acpmux/homeInboxModel");
-const { NativeError } = await import("../src/agent-session/acpmux/nativeError");
+const { NativeError } = await import("../src/chat/transcript/nativeError");
 const { callPageHost } = await import("../src/agent-session/acpmux/pageHost");
 const { pageError } = await import("../src/pages/shared/pageClient");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { translate } = await import("../src/chat/transcript/i18n");
 const { session } = await import("../src/gallery/fixtures/acpmux");
 const { minutesAgo } = await import("../src/gallery/clock");
 
@@ -398,7 +398,7 @@ test("answerFromHome: a question's choice goes as its card's reply, with its ans
 });
 
 test("questionAnswers: a generic interactive ask and a question with previews open their chat", async () => {
-  const { questionAnswers } = await import("../src/agent-session/acpmux/needsYou/model");
+  const { questionAnswers } = await import("../src/chat/transcript/needsYou/model");
   const ask = (harness: string, preview?: { text: string; format: string }) =>
     ({
       id: "p",
@@ -423,7 +423,7 @@ test("questionAnswers: a generic interactive ask and a question with previews op
 });
 
 test("replyElsewhere: an Other answer goes in the person's own words", async () => {
-  const { reply, selection } = await import("../src/agent-session/acpmux/question/model");
+  const { reply, selection } = await import("../src/chat/transcript/question/model");
   const { replyElsewhere } = await import("../src/agent-session/acpmux/homeInboxModel");
   const question = {
     id: "p-auth",

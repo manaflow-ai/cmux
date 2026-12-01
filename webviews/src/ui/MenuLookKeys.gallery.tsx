@@ -8,8 +8,8 @@
 // the things for context menu styling and such maybne in those repos too and the layout and
 // proportions as well".
 import { useLayoutEffect } from "react";
-import { PlanUsageCardBody } from "../agent-session/acpmux/PlanUsageCard";
-import type { AcpmuxUsageLimits } from "../agent-session/acpmux/model";
+import { PlanUsageCardBody } from "../chat/transcript/PlanUsageCard";
+import type { AcpmuxUsageLimits } from "../chat/transcript/model";
 import { componentEntry } from "../gallery/format";
 import type { Play } from "../gallery/play";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup, MenuSeparator, Submenu } from "./Menu";
@@ -120,7 +120,7 @@ export default componentEntry<Props>({
       import("./popupSurface.css"),
       import("../agent-session/acpmux/styles.css"),
       import("../agent-session/acpmux/contextCard.css"),
-      import("../agent-session/acpmux/planUsageCard.css"),
+      import("../chat/transcript/planUsageCard.css"),
       import("./MenuLookKeys.gallery.css"),
     ]),
   checks: {

@@ -6,17 +6,17 @@
 // one that failed. The test reads computed styles: the CSS that once named the old
 // DisclosureRow classes must reach the new rows.
 import { createRoot } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import { IncomingMessageLine } from "../../src/agent-session/acpmux/conversation/IncomingMessageCard";
-import { PendingMessagesCard } from "../../src/agent-session/acpmux/conversation/PendingMessagesCard";
-import { AcpmuxSendLine } from "../../src/agent-session/acpmux/conversation/SentMessageLine";
-import { acpmuxSendCall } from "../../src/agent-session/acpmux/conversation/acpmuxSends";
-import { SubsessionContext, SubsessionStore } from "../../src/agent-session/acpmux/subagents/subsessions";
-import type { AcpmuxSessionEntry } from "../../src/agent-session/acpmux/sessionList";
+import type { AcpmuxActivity, AcpmuxRow } from "../../src/chat/transcript/model";
+import { IncomingMessageLine } from "../../src/chat/transcript/conversation/IncomingMessageCard";
+import { PendingMessagesCard } from "../../src/chat/transcript/conversation/PendingMessagesCard";
+import { AcpmuxSendLine } from "../../src/chat/transcript/conversation/SentMessageLine";
+import { acpmuxSendCall } from "../../src/chat/transcript/conversation/acpmuxSends";
+import { SubsessionContext, SubsessionStore } from "../../src/chat/transcript/subagents/subsessions";
+import type { AcpmuxSessionEntry } from "../../src/chat/transcript/sessionList";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 
 const message = (text: string, name = "release-rings-32") => ({ name, sessionId: "lane-1", text, raw: text });
 const waiting = (id: string, text: string, name?: string) =>

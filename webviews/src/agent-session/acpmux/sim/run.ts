@@ -7,16 +7,16 @@
 //
 // No DOM needed: runs under plain `bun`, scales to 10k+ rows (past `rowsInTraceUpTo` the trace holds probes only).
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
-import { preserveScrollAnchorTop } from "../conversation/scrollAnchor";
-import { turnViewFrom, type TurnView } from "../conversation/turns";
+import { preserveScrollAnchorTop } from "../../../chat/transcript/conversation/scrollAnchor";
+import { turnViewFrom, type TurnView } from "../../../chat/transcript/conversation/turns";
 import {
   layoutConversation,
   type AcpmuxRow,
   type AcpmuxSnapshot,
   type ConversationLayout,
   rowFrameKey,
-} from "../model";
-import { acpmuxSendCall } from "../conversation/acpmuxSends";
+} from "../../../chat/transcript/model";
+import { acpmuxSendCall } from "../../../chat/transcript/conversation/acpmuxSends";
 import {
   MARK_STEP,
   ROW_GAP_LOOKS,
@@ -26,12 +26,12 @@ import {
   TRANSCRIPT_TURN_GAP,
   transcriptGap,
   TRANSCRIPT_RUN_GAP,
-} from "../transcriptGrid";
+} from "../../../chat/transcript/transcriptGrid";
 import { STARTED_LINE_NAMES, withSubagentLines, type DoneLineCache } from "../subagents/runningTray";
-import { SUBAGENT_STARTED } from "../subagents/subagentRows";
-import { subagentNamed } from "../subagents/subsessions";
+import { SUBAGENT_STARTED } from "../../../chat/transcript/subagents/subagentRows";
+import { subagentNamed } from "../../../chat/transcript/subagents/subsessions";
 import { checkIntegrity, opensTurn as integrityTurnOpens, type IntegrityRule } from "./integrity";
-import { continuesTurn } from "../turnStart";
+import { continuesTurn } from "../../../chat/transcript/turnStart";
 import type { SimScenario, SimStep } from "./script";
 
 /** One drawn row as a probe sees it. */

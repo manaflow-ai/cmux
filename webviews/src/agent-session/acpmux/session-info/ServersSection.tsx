@@ -6,13 +6,13 @@
 // 2026-11-05, Session Info lab: "if its a server ... recognise that and give it a stop icon"). Only
 // what the command says is shown: a port it does not name is never guessed, and a server with none is
 // its command alone.
-import { formatDuration } from "../conversation/turns";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import { useNow } from "../subagents/subagentGroupModel";
-import { previewAddress } from "../conversation/previewChipModel";
-import { serverUrl, type SessionInfoServer } from "./processes";
+import { formatDuration } from "../../../chat/transcript/conversation/turns";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { useNow } from "../../../chat/transcript/subagents/subagentGroupModel";
+import { previewAddress } from "../../../chat/transcript/conversation/previewChipModel";
+import { serverUrl, type SessionInfoServer } from "../../../chat/transcript/session-info/processes";
 import { StopButton } from "./TasksSection";
 import { Clock } from "../../../ui/Typography";
 

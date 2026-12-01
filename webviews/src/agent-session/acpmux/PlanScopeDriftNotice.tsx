@@ -1,7 +1,7 @@
 import { memo } from "react";
-import { translate, useT } from "./i18n";
+import { translate, useT } from "../../chat/transcript/i18n";
 import { Notice as UiNotice } from "../../ui/Notice";
-import { useNoticeTurn } from "./noticeSlotModel";
+import { useNoticeTurn } from "../../chat/transcript/noticeSlotModel";
 import { untilLinked } from "./offlineSends";
 import {
   dismissPlanScopeDrift,

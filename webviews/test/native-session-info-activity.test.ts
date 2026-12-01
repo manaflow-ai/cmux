@@ -1,6 +1,6 @@
 // l10n-allow-file: deterministic Session Info activity fixtures.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { translate } from "../src/chat/transcript/i18n";
 import { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
 import { subagentsSection } from "../src/agent-session/acpmux/session-info/native/subagents";
 import { tasksSection } from "../src/agent-session/acpmux/session-info/native/tasks";
@@ -9,9 +9,9 @@ import {
   SESSION_INFO_WAVE_PERIOD_MS,
   SESSION_INFO_WAVE_STEP_MS,
 } from "../src/agent-session/acpmux/session-info/native/wave";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { IDLE_AFTER_MS } from "../src/agent-session/acpmux/subagents/idle";
-import { agentTone } from "../src/agent-session/acpmux/subagents/agentTones";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import { IDLE_AFTER_MS } from "../src/chat/transcript/subagents/idle";
+import { agentTone } from "../src/chat/transcript/subagents/agentTones";
 
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) =>
   translate(key, values, "en");

@@ -9,8 +9,8 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
-import type { InboxNotice, InboxThread } from "../src/agent-session/acpmux/conversation/inboxNotice";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
+import type { InboxNotice, InboxThread } from "../src/chat/transcript/conversation/inboxNotice";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -57,10 +57,10 @@ afterAll(async () => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { InboxNoticeCard } = await import("../src/agent-session/acpmux/conversation/InboxNoticeCard");
-const { senderHarness } = await import("../src/agent-session/acpmux/conversation/incomingMessageCardModel");
-const { groupSender } = await import("../src/agent-session/acpmux/conversation/messageGroupHeadModel");
-const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
+const { InboxNoticeCard } = await import("../src/chat/transcript/conversation/InboxNoticeCard");
+const { senderHarness } = await import("../src/chat/transcript/conversation/incomingMessageCardModel");
+const { groupSender } = await import("../src/chat/transcript/conversation/messageGroupHeadModel");
+const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
 
 const entry = (fields: Partial<AcpmuxSessionEntry> & { sessionId: string }) =>
   ({ displayTitle: fields.name ?? "", pendingPermissions: 0, ...fields }) as AcpmuxSessionEntry;

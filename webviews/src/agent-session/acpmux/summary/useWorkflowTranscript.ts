@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { useAutoRetry } from "../autoRetry";
-import { useT } from "../i18n";
-import type { AcpmuxRow } from "../model";
-import type { WorkflowAgent } from "./workflow";
+import { useAutoRetry } from "../../../chat/transcript/autoRetry";
+import { useT } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { WorkflowAgent } from "../../../chat/transcript/summary/workflow";
 import { workflowPaneRequest, WorkflowTranscript, type TranscriptRead } from "./workflowTranscript";
 
 /// Selection owns the reader lifetime; its run's progress and this agent's state request a refresh.

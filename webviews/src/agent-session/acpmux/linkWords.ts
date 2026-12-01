@@ -1,4 +1,4 @@
-import type { Translate } from "./i18n";
+import type { Translate } from "../../chat/transcript/i18n";
 import type { PeerLink } from "./peerLink";
 
 /// acpmux's peer link state in the sidebar machine header's words ("Reconnecting…", "Offline"), or what

@@ -12,7 +12,7 @@ await requireBrowserLane("new-tab-create-strip-scroll.test.ts", async () => {
   let browser: Browser | undefined;
   let utilities = "";
   beforeAll(async () => {
-    const { compileTailwind } = await import("../scripts/agent-pane/tailwindCompile.mjs");
+    const { compileTailwind } = await import("../scripts/bundle/tailwindCompile.mjs");
     utilities = await compileTailwind(path.join(webviews, "src/agent-session/acpmux/tailwind.css"));
     vite = await createServer({
       root: webviews,

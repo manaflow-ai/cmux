@@ -1,5 +1,5 @@
 import { StableLabel } from "../../../ui/StableLabel";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import type { PullRequestOps } from "./pullRequestOps";
 import { Button } from "../../../ui/Button";
 

@@ -60,7 +60,7 @@ const nextTurns = () =>
 test("a mounted Quick Chat's asks and composer are what the app's toasts avoid, with or without a thread", async () => {
   const { createRoot } = await import("react-dom/client");
   const { QuickSurface } = await import("../src/agent-session/acpmux/QuickSurface");
-  const { setNativeHost } = await import("../src/agent-session/acpmux/native");
+  const { setNativeHost } = await import("../src/chat/transcript/native");
   const { resetToastAvoidanceReports } = await import("../src/agent-session/acpmux/toastAvoidance");
   resetToastAvoidanceReports();
   const reports: unknown[] = [];

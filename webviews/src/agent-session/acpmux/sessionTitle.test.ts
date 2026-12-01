@@ -2,7 +2,7 @@
 // (`cloud-item-14`, `optchat-sub-6b68ac4a-a26`) yields to the chat's title (Leo 2026-11-02:
 // "that's the agents naming them like that").
 import { expect, test } from "bun:test";
-import { isOpaqueName, sessionEntry, sessionTitle } from "./sessionList";
+import { isOpaqueName, sessionEntry, sessionTitle } from "../../chat/transcript/sessionList";
 
 test("names that read as ids or counters are opaque, task names are not", () => {
   for (const name of ["cloud-item-14", "optchat-sub-6b68ac4a-a26", "optchat-chief-h0me", "dispatch-019a3f2e"])

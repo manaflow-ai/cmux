@@ -6,7 +6,7 @@ import {
   AGENT_DIFF_THEME,
   AGENT_DIFF_THEME_LIGHT,
   registerAgentDiffTheme,
-} from "../../src/agent-session/acpmux/diffTheme";
+} from "../../src/chat/transcript/diffTheme";
 
 type Mode = "none" | "word-alt";
 const pools = new Map<Mode, WorkerPoolManager>();

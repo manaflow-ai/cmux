@@ -1,17 +1,17 @@
 import React, { memo } from "react";
-import { useStableCallback } from "./stableCallback";
+import { useStableCallback } from "../../chat/transcript/stableCallback";
 
 import { HomeAge, HomeInbox, type HomeInboxActions, type HomeInboxLook } from "./HomeInbox";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 
-import { type WatchedAsk } from "./needsYou/model";
-import type { AttentionTab } from "./needsYou/attentionTabs";
-import { activityTime, type AcpmuxSessionEntry, projectLabel } from "./sessionList";
+import { type WatchedAsk } from "../../chat/transcript/needsYou/model";
+import type { AttentionTab } from "../../chat/transcript/needsYou/attentionTabs";
+import { activityTime, type AcpmuxSessionEntry, projectLabel } from "../../chat/transcript/sessionList";
 import { HOME_LABELS, homeLists } from "./homeListsModel";
 import { pressToOpen } from "../../ui/pressToOpen";
 import { settledShelf } from "./settledChats";
 import { SettledShelf } from "./SettledShelf";
-import { WithFacts } from "./chips/FactsHoverCard";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 /// The lists under a new chat's composer. Each row opens its session. Renders
 /// nothing when neither list has a row, so the home is the hero and composer alone.
 export function HomeLists({

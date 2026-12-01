@@ -12,7 +12,7 @@
 // resizes; a step grows back only with room to spare (hysteresis), so a boundary never flaps. The
 // line fills the header's free room, so the time and the controls after it never move or clip.
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 import { PHASE_DWELL_MS } from "./hatStep";
 import { useDwell } from "./useDwell";
 import type { TrayItem } from "./runningTray";

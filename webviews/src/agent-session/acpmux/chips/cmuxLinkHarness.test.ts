@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { cmuxLinkInfoFrom } from "./cmuxLinkResolve";
-import { cmuxLinkTarget } from "../conversation/cmuxLinks";
-import { agentMaskUrl } from "../../shared/agentBrandMask";
+import { cmuxLinkInfoFrom } from "../../../chat/transcript/chips/cmuxLinkResolve";
+import { cmuxLinkTarget } from "../../../chat/transcript/conversation/cmuxLinks";
+import { agentMaskUrl } from "../../../chat/shared/agentBrandMask";
 
 // Leo, 2026-11-29: "i wonder why these dont simply have the claude icon". A chat link's chip
 // carries its harness so it draws the agent's mark, not the generic chat glyph.

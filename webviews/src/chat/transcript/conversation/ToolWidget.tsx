@@ -10,7 +10,7 @@ import { ChatWidgetMount } from "../../../apps/scene/chatWidgetClient";
 import { appPanelsDevClient } from "../../../apps/scene/panelsClient";
 import { SceneMount } from "../../../apps/scene/panels";
 import { useExperimentSwitch } from "../../../experiments/switches";
-import { pageHostClient } from "../pageHost";
+import { pageHostClient } from "../pageHostClient";
 import type { AcpmuxActivity } from "../model";
 import { ChatWidgetClientContext, widgetTool } from "./toolWidgetModel";
 

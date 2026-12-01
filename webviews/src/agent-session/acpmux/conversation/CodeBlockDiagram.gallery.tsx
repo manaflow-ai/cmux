@@ -6,8 +6,8 @@
 // `normal` lets a fallback glyph (↓) make its line taller; 20px is the old card, gaps between every │.
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { UnlabeledHeaderLookContext, type UnlabeledHeaderLook } from "./codeHeaderModel";
-import { Markdown } from "./Markdown";
+import { UnlabeledHeaderLookContext, type UnlabeledHeaderLook } from "../../../chat/transcript/conversation/codeHeaderModel";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
 
 type Lines = "snug" | "normal" | "tall";
 type Props = { look: UnlabeledHeaderLook; lines: Lines };
@@ -57,7 +57,7 @@ export default componentEntry<Props>({
   ],
   load: async () => Stage,
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./CodeBlockDiagram.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./CodeBlockDiagram.gallery.css")]),
   variants: {
     "corner-snug": {
       note: "Shipped: no header row; lines at 1.15 so every │ meets the next; the long line scrolls inside the card.",

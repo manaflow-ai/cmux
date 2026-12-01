@@ -4,8 +4,8 @@
 // a steer record at its `seq`; in the `arrival` arm of waitingMessagesOrder it draws there, above a
 // steer of the person's that came in after it, never pulled into the end group under it.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnViewFrom } from "../src/chat/transcript/conversation/turns";
 
 let armsBefore: typeof globalThis.cmuxExperiments;
 beforeEach(() => {

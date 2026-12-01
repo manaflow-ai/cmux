@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { newKinds, readHeaderControls, readLastKind, repeatKind, writeLastKind } from "./headerTrio";
+import { newKinds, readHeaderControls, readLastKind, repeatKind, writeLastKind } from "../../../chat/transcript/header/headerTrio";
 
 const memory = () => {
   const items = new Map<string, string>();

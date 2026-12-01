@@ -4,7 +4,7 @@
 // chip to a bare "Mode" in every new workspace (2026-10-24). acpmux's own refusal still means none.
 import { expect, test } from "bun:test";
 import type { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { AcpmuxRpcError } from "../src/agent-session/acpmux/handoff/protocol";
+import { AcpmuxRpcError } from "../src/chat/transcript/handoff/protocol";
 import { directClientStub } from "./support/directClientStub";
 
 function clientRefusing(error: AcpmuxRpcError): AcpmuxDirectClient {

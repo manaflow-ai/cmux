@@ -8,8 +8,8 @@
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
-import type { RetryNote } from "./retryState";
-import type { Subagent } from "./subagentFold";
+import type { RetryNote } from "../../../chat/transcript/subagents/retryState";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 type Surface = "tray" | "sessionInfo" | "tab";
 /** `refused`: acpmux answers with this note; `busy`: it never answers (the request is under way). */
@@ -77,8 +77,8 @@ export default componentEntry<Props>({
     const { SubagentTray } = await import("./SubagentTray");
     const { SubagentsSection } = await import("../session-info/SubagentsSection");
     const { SubagentViewCorner } = await import("./SubagentViewCorner");
-    const { TurnActionsContext } = await import("../conversation/turnActions");
-    const { RESUME_CAPABILITY } = await import("./resumeState");
+    const { TurnActionsContext } = await import("../../../chat/transcript/conversation/turnActions");
+    const { RESUME_CAPABILITY } = await import("../../../chat/transcript/subagents/resumeState");
     const retryCapabilities = new Set([RESUME_CAPABILITY]);
     return function GallerySubagentResume({ surface, answer }: Props) {
       const resume = {
@@ -122,7 +122,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./subagents.css"),
       import("../session-info/sessionInfo.css"),
     ]),

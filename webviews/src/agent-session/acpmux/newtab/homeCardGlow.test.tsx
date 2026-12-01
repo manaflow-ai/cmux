@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { ChatCards } from "./ChatCards";
 import { experimentArm } from "../../../experiments/experiment";
-import { homeCardGlow, homeCardTint } from "./homeCardGlow.experiment";
-import type { ChatCard } from "./screenModel";
+import { homeCardGlow, homeCardTint } from "../../../chat/transcript/newtab/homeCardGlow.experiment";
+import type { ChatCard } from "../../../chat/transcript/newtab/screenModel";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

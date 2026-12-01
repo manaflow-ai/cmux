@@ -2,7 +2,7 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../format";
 import { GALLERY_NOW, minutesAgo } from "../clock";
 import { activity, assistant, chat, row, tool, user } from "../fixtures/acpmux";
-import { SUBAGENTS } from "../../agent-session/acpmux/subagents/subagentFold";
+import { SUBAGENTS } from "../../chat/transcript/subagents/subagentFold";
 import { RUNNING_TRAY_LINE } from "../../agent-session/acpmux/subagents/subagentSelectors";
 
 const commands = [

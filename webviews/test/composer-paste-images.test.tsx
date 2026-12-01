@@ -8,17 +8,17 @@ import { JSDOM } from "jsdom";
 import { act, createRef, type ComponentProps, type RefObject } from "react";
 import type { Root } from "react-dom/client";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment, DroppedKind } from "../src/agent-session/acpmux/attachments";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { ComposerAttachment, DroppedKind } from "../src/chat/transcript/attachments";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { promptBlocks } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
-const { droppedPaths } = await importWithDom(() => import("../src/agent-session/acpmux/composer/intakeFiles"));
+const { promptBlocks } = await importWithDom(() => import("../src/chat/transcript/attachments"));
+const { droppedPaths } = await importWithDom(() => import("../src/chat/transcript/composer/intakeFiles"));
 const { liftInlineImages, withoutDataUris } = await importWithDom(
-  () => import("../src/agent-session/acpmux/inlineImages"),
+  () => import("../src/chat/transcript/inlineImages"),
 );
 
 const scope = globalThis as Record<string, unknown>;
@@ -80,7 +80,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings({ attachmentView: "strip" });
   await teardownDom(saved, { window: dom.window, scope });
 });
@@ -182,7 +182,7 @@ async function openComposer(
   const { Composer } = await import("../src/agent-session/acpmux/Composer");
   // These tests read each placed attachment's chip in the text: the inline view. The strip view (the
   // default since #55723) draws no chip in its hidden nodes since #65738.
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings({ attachmentView: "inline" });
   const handle = createRef<ComposerHandle>();
   opened = handle;
@@ -445,7 +445,7 @@ test("a send made while a paste's twins are still compared waits for its image",
 });
 
 test("a gesture's files keep every different file, and answer at once when none could be a twin", async () => {
-  const { filesOnce } = await import("../src/agent-session/acpmux/attachments");
+  const { filesOnce } = await import("../src/chat/transcript/attachments");
   const [one, two] = [screenshot(1), screenshot(2)];
   // Two screenshots of one size are two: only the same bytes are one.
   expect(await filesOnce([one, two])).toEqual([one, two]);
@@ -551,7 +551,7 @@ test("a data: URI written as text stays as written: in code, a source map, a CSS
 });
 
 test("re-dropping the same local link replaces the chip instead of duplicating it", async () => {
-  const { appendAttachments } = await import("../src/agent-session/acpmux/composer/attachmentIntakeModel");
+  const { appendAttachments } = await import("../src/chat/transcript/composer/attachmentIntakeModel");
   const link = (name: string, path: string): ComposerAttachment => ({
     id: `link:${path}`,
     kind: "link",
@@ -567,7 +567,7 @@ test("re-dropping the same local link replaces the chip instead of duplicating i
 });
 
 test("re-attaching design selection chips replaces both stable ids", async () => {
-  const { appendAttachments } = await import("../src/agent-session/acpmux/composer/attachmentIntakeModel");
+  const { appendAttachments } = await import("../src/chat/transcript/composer/attachmentIntakeModel");
   const { designSelectionChips } = await import("../src/agent-session/acpmux/designSelection");
   const selection = {
     id: "card-1",
@@ -581,7 +581,7 @@ test("re-attaching design selection chips replaces both stable ids", async () =>
 
 test("attachment intake wires local link deduplication through its hook state", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { useAttachmentIntake } = await import("../src/agent-session/acpmux/composer/attachmentIntakeModel");
+  const { useAttachmentIntake } = await import("../src/chat/transcript/composer/attachmentIntakeModel");
   let held: ComposerAttachment[] = [];
   function Field() {
     const result = useAttachmentIntake({
@@ -662,7 +662,7 @@ test("a file chosen in + > Attach files asks the host where it came from, and it
     },
     "attachment.sourceIcon": () => ({ src: "data:image/png;base64,iVBORw0KGgo=" }),
   };
-  const { resetSourceIcons } = await import("../src/agent-session/acpmux/composer/sourceBadgeModel");
+  const { resetSourceIcons } = await import("../src/chat/transcript/composer/sourceBadgeModel");
   resetSourceIcons();
   try {
     const composer = await openComposer();
@@ -735,7 +735,7 @@ test("a slow source answer never holds a ready chip; the source is added when it
 // read's chip alone: only the read that owns the id settles it.
 test("an undone cancel's chip is settled by its new read, never by the cancelled one", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { useAttachmentIntake } = await import("../src/agent-session/acpmux/composer/attachmentIntakeModel");
+  const { useAttachmentIntake } = await import("../src/chat/transcript/composer/attachmentIntakeModel");
   const answers: ((result: { paths: string[] } | { error: string }) => void)[] = [];
   let intake!: ReturnType<typeof useAttachmentIntake>;
   function Field() {
@@ -780,7 +780,7 @@ test("an undone cancel's chip is settled by its new read, never by the cancelled
 // are, rather than leaving the text with nothing.
 test("an undone cancel of a file still being made reads it once its bytes are made", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { useAttachmentIntake } = await import("../src/agent-session/acpmux/composer/attachmentIntakeModel");
+  const { useAttachmentIntake } = await import("../src/chat/transcript/composer/attachmentIntakeModel");
   let intake!: ReturnType<typeof useAttachmentIntake>;
   function Field() {
     intake = useAttachmentIntake({
@@ -813,7 +813,7 @@ test("an undone cancel of a file still being made reads it once its bytes are ma
 
 test("an image copied as HTML into a plain text field comes in as a chip and the text still goes in", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { useAttachmentIntake } = await import("../src/agent-session/acpmux/composer/attachmentIntakeModel");
+  const { useAttachmentIntake } = await import("../src/chat/transcript/composer/attachmentIntakeModel");
   let held: ComposerAttachment[] = [];
   function Field() {
     const { attachments } = useAttachmentIntake({
@@ -855,7 +855,7 @@ test("a prompt copied from a bubble with `![…](data:…)` text pastes as an at
 
 test("the same text pasted into a plain text field leaves its text there without the image", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { useAttachmentIntake } = await import("../src/agent-session/acpmux/composer/attachmentIntakeModel");
+  const { useAttachmentIntake } = await import("../src/chat/transcript/composer/attachmentIntakeModel");
   let held: ComposerAttachment[] = [];
   function Field() {
     const { attachments } = useAttachmentIntake({
@@ -896,7 +896,7 @@ test("odd input stays fast: an unclosed image before a long run of spaces, a lon
 
 test("a bubble never draws a data: URI: each image reads as its name", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
+  const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
   const row: AcpmuxRow = {
     id: "user-1",
     version: 1,
@@ -915,7 +915,7 @@ test("a bubble never draws a data: URI: each image reads as its name", async () 
 });
 
 test("inline images keep the text on both sides in the sent prompt", async () => {
-  const { inlineToken } = await import("../src/agent-session/acpmux/attachments");
+  const { inlineToken } = await import("../src/chat/transcript/attachments");
   const sent: { text: string; attachments: ComposerAttachment[] }[] = [];
   const composer = await openComposer(sent);
   const image: ComposerAttachment = {
@@ -961,7 +961,7 @@ test("a new chat's unsent draft leaves out the token of an attachment still uplo
 });
 
 test("settling a new chat's draft sends its words without its attachments' tokens", async () => {
-  const { inlineToken } = await import("../src/agent-session/acpmux/attachments");
+  const { inlineToken } = await import("../src/chat/transcript/attachments");
   const drafts: string[] = [];
   const composer = await openComposer([], { onUnsentDraft: (text) => void drafts.push(text) }, true);
   const image: ComposerAttachment = {
@@ -980,7 +980,7 @@ test("settling a new chat's draft sends its words without its attachments' token
 });
 
 test("a chat's draft read before its kept attachments places them once they come", async () => {
-  const { inlineToken } = await import("../src/agent-session/acpmux/attachments");
+  const { inlineToken } = await import("../src/chat/transcript/attachments");
   const image: ComposerAttachment = {
     id: "kept-later",
     kind: "image",
@@ -1002,7 +1002,7 @@ test("a chat's draft read before its kept attachments places them once they come
 // text. They went with the first prompt: an undo of the clear brings back the words, and a resend
 // (in the undo's own task too) sends the words with no token and no attachment.
 test("sending, undoing the clear, and resending never sends a sent attachment's token", async () => {
-  const { inlineToken } = await import("../src/agent-session/acpmux/attachments");
+  const { inlineToken } = await import("../src/chat/transcript/attachments");
   const sent: { text: string; attachments: ComposerAttachment[] }[] = [];
   const composer = await openComposer(sent);
   const image: ComposerAttachment = {
@@ -1114,7 +1114,7 @@ test("an attachment asked again keeps its id and its place in the text, wherever
 // its send (a refusal, Edit on a failed prompt) lost its attachments: the same ids come back, and
 // they are the composer's again.
 test("a prompt put back after its send keeps its inline attachment, and sends it again", async () => {
-  const { inlineToken } = await import("../src/agent-session/acpmux/attachments");
+  const { inlineToken } = await import("../src/chat/transcript/attachments");
   const sent: { text: string; attachments: ComposerAttachment[] }[] = [];
   const composer = await openComposer(sent);
   const image: ComposerAttachment = {
@@ -1149,7 +1149,7 @@ test.each([
   ["/tmp", true],
   ["/plan", false],
 ] as const)("a prompt starting %s keeps its inline image in place: %p", async (head, keeps) => {
-  const { inlineToken } = await import("../src/agent-session/acpmux/attachments");
+  const { inlineToken } = await import("../src/chat/transcript/attachments");
   const sent: { text: string; attachments: ComposerAttachment[] }[] = [];
   const composer = await openComposer(sent);
   const image: ComposerAttachment = {
@@ -1234,7 +1234,7 @@ const blockTexts = (sent: { text: string; attachments: ComposerAttachment[] }) =
   );
 
 async function withPlacedImage(id: string) {
-  const { inlineToken } = await import("../src/agent-session/acpmux/attachments");
+  const { inlineToken } = await import("../src/chat/transcript/attachments");
   const sent: { text: string; attachments: ComposerAttachment[] }[] = [];
   const composer = await openComposer(sent);
   const image: ComposerAttachment = {

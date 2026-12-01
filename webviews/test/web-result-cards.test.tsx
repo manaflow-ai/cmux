@@ -7,16 +7,16 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { resetLinkStore, seedLinkStore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/linkStore"),
+  () => import("../src/chat/transcript/chips/linkStore"),
 );
-const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
+const { setChipHost } = await importWithDom(() => import("../src/chat/transcript/chips/host"));
 const { fetchedPage, webSources } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/webSourceList"),
+  () => import("../src/chat/transcript/conversation/webSourceList"),
 );
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -69,7 +69,7 @@ const call = (extra: Partial<Tool>): Tool =>
 
 async function draw(tool: Tool) {
   const { createRoot } = await import("react-dom/client");
-  const { WebSources } = await import("../src/agent-session/acpmux/conversation/WebSources");
+  const { WebSources } = await import("../src/chat/transcript/conversation/WebSources");
   root = createRoot(host);
   await act(async () => root!.render(<WebSources sources={webSources(tool)} fetched={fetchedPage(tool)} />));
 }

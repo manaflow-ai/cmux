@@ -3,7 +3,7 @@
 // the queue splits the image from its text (Leo, 2026-11-25: "wait that message got split up and
 // queued"; his screenshots did not reach the agent).
 import { expect, test } from "bun:test";
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 import { sentPromptShape } from "./direct/queue";
 import { editHeld, heldQueueRows, whereHeldGoes, type TrustHeldPrompt } from "./trustHeld";
 

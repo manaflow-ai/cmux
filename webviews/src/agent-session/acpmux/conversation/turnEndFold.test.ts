@@ -1,9 +1,9 @@
 // A turn's end is the update that takes the running turn's line away (turnEndFold.ts): only then
 // does the end-of-turn fold play.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { endsTurn, hasLiveLine, turnEndLook, drawsCopy } from "./turnEndFold";
-import { LIVE_THINKING } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { endsTurn, hasLiveLine, turnEndLook, drawsCopy } from "../../../chat/transcript/conversation/turnEndFold";
+import { LIVE_THINKING } from "../../../chat/transcript/conversation/turns";
 
 const row = (id: string, kind: AcpmuxRow["kind"] = "assistant"): AcpmuxRow => ({ id, version: 1, at: 1, kind });
 
@@ -109,7 +109,7 @@ test("the look comes from the nearest attribute, else the shipped fade", () => {
 
 test("a capture from another chat plays nothing and draws nothing of it", async () => {
   const { JSDOM } = await import("jsdom");
-  const { playTurnEnd } = await import("./turnEndFold");
+  const { playTurnEnd } = await import("../../../chat/transcript/conversation/turnEndFold");
   const dom = new JSDOM("<!doctype html><div id=thread></div>", { pretendToBeVisual: true });
   const thread = dom.window.document.getElementById("thread")!;
   const reply = dom.window.document.createElement("div");
@@ -134,7 +134,7 @@ test("a capture from another chat plays nothing and draws nothing of it", async 
 
 test("folded work stays between the header and final answer while they move", async () => {
   const { JSDOM } = await import("jsdom");
-  const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("./turnEndFold");
+  const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("../../../chat/transcript/conversation/turnEndFold");
   const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
   const thread = dom.window.document.querySelector<HTMLElement>("main")!;
   const proto = dom.window.HTMLElement.prototype;
@@ -222,10 +222,10 @@ test("a long fold resolves on the settle, its frames under the bound up to what 
   // Leo, 2026-11-11, on the long fold that ran up to 1.2 s: "It looks like the f***ing Star Wars
   // scroll-up animation ... it should not be slow." Every fold now ends with the settle; review of
   // #40350 (F1) still holds where the straight line can: no 120 Hz frame past the bound.
-  const { turnEndFoldTiming } = await import("./turnEndFold");
+  const { turnEndFoldTiming } = await import("../../../chat/transcript/conversation/turnEndFold");
   const { bezierAt, parseBezier } = await import("../../../ui/cubicBezier");
-  const { currentChatMetrics } = await import("../chatDisplay");
-  const { ARRIVAL_FRAME_LINES } = await import("./followChase");
+  const { currentChatMetrics } = await import("../../../chat/transcript/chatDisplay");
+  const { ARRIVAL_FRAME_LINES } = await import("../../../chat/transcript/conversation/followChase");
   const { MOTION_SETTLE, MOTION_SETTLE_MS } = await import("../../../motion/scale.generated");
   const line = currentChatMetrics().lineHeight;
   const frame = 1000 / 120;
@@ -249,7 +249,7 @@ test("a long fold resolves on the settle, its frames under the bound up to what 
 });
 
 test("the fold's curve search picks the least lean that fits, and the straight line past it", async () => {
-  const { turnEndFoldTiming } = await import("./turnEndFold");
+  const { turnEndFoldTiming } = await import("../../../chat/transcript/conversation/turnEndFold");
   const { MOTION_SETTLE, MOTION_SETTLE_MS } = await import("../../../motion/scale.generated");
   const timing = (px: number) => turnEndFoldTiming(px, MOTION_SETTLE_MS, MOTION_SETTLE);
   expect(timing(100)).toEqual({ ms: MOTION_SETTLE_MS, easing: "cubic-bezier(0.236, 0.708, 0.46, 0.854)" });
@@ -262,7 +262,7 @@ test("the fold's curve search for a 2000 px move stays under half a millisecond"
   // Review of #40627 (F1): the search ran synchronously in the placement pass, 9.6 ms for 274 px and
   // 12.9 ms for 800 px, past the 8.33 ms of a 120 Hz frame it protects. Each run is cold (the memo
   // forgotten), after a warm-up; the median keeps a slow runner's stray pause out.
-  const fold = (await import("./turnEndFold")) as typeof import("./turnEndFold") & {
+  const fold = (await import("../../../chat/transcript/conversation/turnEndFold")) as typeof import("../../../chat/transcript/conversation/turnEndFold") & {
     clearTurnEndFoldMemo?: () => void;
   };
   const { MOTION_SETTLE, MOTION_SETTLE_MS } = await import("../../../motion/scale.generated");
@@ -280,7 +280,7 @@ test("the fold's curve search for a 2000 px move stays under half a millisecond"
 test("a copy of a row that went draws only outside the rows that come over it", async () => {
   // agent-pane-stream-row-overlap: the copy of a folded call ("Checked git status") fading where it
   // was while the reply slid up over it drew its text under the reply's in the fold's first frames.
-  const { coverClip } = await import("./turnFold");
+  const { coverClip } = await import("../../../chat/transcript/conversation/turnFold");
   const row = (from: number, to: number, height: number) => ({ from, to, height, padTop: 0, padBottom: 8 });
   // The copy at 100..132 (text to 124); the reply starts under it at 140 and slides up to 60.
   const copy = { from: 100, to: 100, height: 32, padTop: 0, padBottom: 8 };
@@ -314,7 +314,7 @@ test("a copy of a row that went draws only outside the rows that come over it", 
 test("a wipe's edge runs over the changed rows only, never pausing on the rows between", async () => {
   // cmux#50299: run from the top of the changed rows to their bottom, the edge crossed the unchanged
   // rows between them, and the view stood still for frames between two motions (78 seeds of 500).
-  const { wipeSpans, wipeEdge, wipeReach } = await import("./turnEndFold");
+  const { wipeSpans, wipeEdge, wipeReach } = await import("../../../chat/transcript/conversation/turnEndFold");
   const spans = wipeSpans(
     [
       { top: 300, height: 40 },
@@ -396,7 +396,7 @@ test("a turn that ends on a tool call keeps its work's copy in sight while the f
   // first row, it took the copies of the work with it on the fold's first frame, and the view stood
   // blank for 108 ms (the fold matrix's `ends-on-tool` cell). A turn ending on its calls must never
   // show a blank view.
-  const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("./turnEndFold");
+  const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("../../../chat/transcript/conversation/turnEndFold");
   const { dom, thread, frames, draw } = await foldDom();
   // The running header (turns.ts `turnHeaderId`: one row, two phases), its chevron held unseen.
   draw("worked-u", "worked", 0, 34).innerHTML = '<svg class="cv-worked__chevron is-reserved"></svg>';
@@ -447,7 +447,7 @@ test("a reply the swap grew opens to its full height on the fold's clock", async
   // cmux#50299: the reply's last lines show in the render that ends the turn. Grown at once, they
   // drew a frame of motion of their own before the fold's; clipped to the height it drew, the reply
   // opens with the fold, one motion.
-  const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("./turnEndFold");
+  const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("../../../chat/transcript/conversation/turnEndFold");
   const { dom, thread, frames, draw } = await foldDom();
   // The running header (turns.ts `turnHeaderId`: one row, two phases), its chevron held unseen.
   draw("worked-u", "worked", 0, 34).innerHTML = '<svg class="cv-worked__chevron is-reserved"></svg>';

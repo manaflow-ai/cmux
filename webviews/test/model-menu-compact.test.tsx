@@ -9,12 +9,12 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
-import type { UpdateOffer } from "../src/agent-session/acpmux/harnessHealthNoticeModel";
+import type { UpdateOffer } from "../src/chat/transcript/harnessHealthNoticeModel";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { DEFAULT_COMPOSER, setComposerSettings } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composerSettings"),
+  () => import("../src/chat/transcript/composerSettings"),
 );
 
 const scope = globalThis as Record<string, unknown>;
@@ -115,13 +115,13 @@ async function mount(
   } = {},
 ) {
   const { createRoot } = await import("react-dom/client");
-  const { UpdateOfferContext } = await import("../src/agent-session/acpmux/harnessHealthNoticeModel");
+  const { UpdateOfferContext } = await import("../src/chat/transcript/harnessHealthNoticeModel");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
   const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
-  const { ChatAccountsContext, readChatAccounts } = await import("../src/agent-session/acpmux/chatAccounts");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  const { ChatAccountsContext, readChatAccounts } = await import("../src/chat/transcript/chatAccounts");
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const acpmux: Snapshot["catalog"] = [
     ...BUNDLED_MODEL_CATALOG.harnesses.map((harness) => ({
       id: harness.id,
@@ -531,7 +531,7 @@ test("a row's star stars and unstars its model, and ⌘D is left to Split Right"
 test("every harness tab on the rail is a mark with no visible text, its name only its label", async () => {
   // Leo 2026-10-31: "NOBODY FUCKING ASKED FOR THE HARNESSES TO HAVE FUCKING LABELED FUCKING TEXT ON
   // THEM THAT'S THE POINT". A glyph-only harness (no brand mark behind it) draws its initial.
-  const { rememberHarnessIcons } = await import("../src/agent-session/shared/harnessIcons");
+  const { rememberHarnessIcons } = await import("../src/chat/shared/harnessIcons");
   rememberHarnessIcons([{ id: "glyph-harness", iconSpec: { kind: "glyph", name: "terminal", source: "default" } }]);
   await mount({ routes: [] }, { glyphHarness: true });
   await open();
@@ -1044,7 +1044,7 @@ test.each([
 test.each(["claude", "codex"])(
   "Add account submits a local native request and refreshes the picker without switching routes (%s)",
   async (family) => {
-    const { postNative, setNativeHost } = await import("../src/agent-session/acpmux/native");
+    const { postNative, setNativeHost } = await import("../src/chat/transcript/native");
     const calls: { method: string; params: Record<string, unknown> }[] = [];
     const listed = {
       family,

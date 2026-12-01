@@ -49,7 +49,7 @@ let root: Root | undefined;
 
 const { createRoot } = await import("react-dom/client");
 const { QueueScreen } = await import("../src/agent-session/acpmux/queue/QueueScreen");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { translate } = await import("../src/chat/transcript/i18n");
 const { createQueueCache } = await import("../src/agent-session/acpmux/queue/useQueue");
 const { createComments } = await import("../src/agent-session/acpmux/queue/comments");
 type Comments = import("../src/agent-session/acpmux/queue/comments").Comments;

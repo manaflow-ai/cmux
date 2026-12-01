@@ -9,8 +9,8 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { turnFoldSteered } from "./turnFoldSteered.experiment";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { turnFoldSteered } from "../../../chat/transcript/conversation/turnFoldSteered.experiment";
 
 const run = (description: string, command: string, background = false): AcpmuxActivity =>
   tool(command, "execute", "completed", {

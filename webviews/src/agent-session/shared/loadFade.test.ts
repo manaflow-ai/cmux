@@ -2,7 +2,7 @@
 // within the window after, fades on a first mount soon after it arrived; a mount long after (a
 // scroll reaching it) and a second mount never fade.
 import { expect, test } from "bun:test";
-import { LOAD_FADE_MOUNT_MS, LOAD_FADE_WINDOW_MS, LoadFadeWindow } from "./loadFade";
+import { LOAD_FADE_MOUNT_MS, LOAD_FADE_WINDOW_MS, LoadFadeWindow } from "../../chat/shared/loadFade";
 
 function clocked() {
   let now = 1000;

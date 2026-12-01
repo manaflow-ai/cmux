@@ -2,7 +2,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "../conversation/incomingMessage";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
 
 // The prompt rail's foot and its preview card in the whole pane, composer included (Leo, 2026-11-03:
 // "this left scroll rail prob goes a little bit too far down now and also the hover previews are
@@ -43,7 +43,7 @@ const railReady = (ctx: PlayContext) =>
   ctx.waitFor(() => ctx.document.querySelector(".acpmux-minimap__list [data-tick]"));
 /// A one-tab pane: the transcript runs up under its floating tab row (header/tabRow.ts `soloTab`).
 const solo = async (ctx: PlayContext) => {
-  const { setTabRow } = await import("../header/tabRow");
+  const { setTabRow } = await import("../../../chat/transcript/header/tabRow");
   setTabRow({ height: 38, trailingInset: 0, soloTab: true });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-stage[data-solo-tab] .acpmux-minimap__rail"));
 };

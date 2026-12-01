@@ -4,9 +4,9 @@
 /// list never disagree; its keys are the composer's keyboard (Composer.tsx `keyDown`) as one table
 /// here, and the host-bound shortcuts (shortcuts.ts) with the keycaps the host pushes.
 
-import type { StringKey, Translate } from "./i18n";
-import { SHORTCUT_ACTIONS, type ShortcutLabels } from "./shortcuts";
-import { shownName, type SlashCommand } from "./slashCommands";
+import type { StringKey, Translate } from "../../chat/transcript/i18n";
+import { SHORTCUT_ACTIONS, type ShortcutLabels } from "../../chat/transcript/shortcuts";
+import { shownName, type SlashCommand } from "../../chat/transcript/slashCommands";
 
 export type HelpSection = "commands" | "skills" | "keys";
 

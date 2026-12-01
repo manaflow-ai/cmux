@@ -6,9 +6,9 @@
 // visible. Only recorded values show: a missing stamp says unknown, a measured zero stays zero, and
 // no client clock runs for an open turn. It reads once when the tab opens (Refresh reads again).
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { clockTime } from "./inspectorModel";
-import { spanTime } from "./conversation/turnWaterfallModel";
+import { spanTime } from "../../chat/transcript/conversation/turnWaterfallModel";
 import "./InspectorTiming.css";
 import { Button } from "../../ui/Button";
 import { Tooltip } from "../../ui/Tooltip";

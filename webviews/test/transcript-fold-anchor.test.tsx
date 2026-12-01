@@ -9,7 +9,7 @@
 // they were drawn, the rows it reveals fade in and copies of the rows it hides fade out.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { openSettled } from "./support/openSettled";
 
@@ -49,8 +49,8 @@ for (const key of Object.getOwnPropertyNames(dom.window))
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
 const { MOTION_SETTLE_MS } = await import("../src/motion/scale.generated");
-const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
-const { FOLD_SETTLE_MS } = await import("../src/agent-session/acpmux/conversation/foldAnchor");
+const { turnView, WORKED } = await import("../src/chat/transcript/conversation/turns");
+const { FOLD_SETTLE_MS } = await import("../src/chat/transcript/conversation/foldAnchor");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => VIEWPORT });
@@ -116,7 +116,7 @@ performance.now = () => clock() + skew;
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { endTurnFold, startTurnFold } = await import("../src/agent-session/acpmux/conversation/turnFold");
+const { endTurnFold, startTurnFold } = await import("../src/chat/transcript/conversation/turnFold");
 
 afterAll(async () => {
   performance.now = clock;

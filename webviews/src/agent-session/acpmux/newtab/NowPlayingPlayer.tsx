@@ -13,7 +13,7 @@ import { useState } from "react";
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { usePageNow } from "../../../ui/pageClock";
 import { type NowPlayingTrack, progress, useNowPlaying } from "./nowPlaying";
-import { useNt } from "./strings";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 import { type NowPlayingCommand, nowPlayingMenuItems } from "./nowPlayingPlayerModel";
 function Glyph({ name }: { name: "play" | "pause" | "previous" | "next" | "note" }) {
   const paths = {

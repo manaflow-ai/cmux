@@ -8,7 +8,7 @@
 // the view box; a click jumps there.
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 setDefaultTimeout(120_000);
 
@@ -50,7 +50,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport in a 1040 px pane, and a scroll offset.
 const VIEWPORT = 600;
@@ -78,10 +78,10 @@ strings.__cmuxPaneStrings = { en: { "chatMinimap.label": "Chat minimap", "minima
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
-const { ChatMinimap } = await import("../src/agent-session/acpmux/chatMinimap/ChatMinimap");
-const { REDRAW_MS } = await import("../src/agent-session/acpmux/chatMinimap/chatMinimapModel");
-const { setBookmarkTransport } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
+const { setChatDisplay } = await import("../src/chat/transcript/chatDisplay");
+const { ChatMinimap } = await import("../src/chat/transcript/chatMinimap/ChatMinimap");
+const { REDRAW_MS } = await import("../src/chat/transcript/chatMinimap/chatMinimapModel");
+const { setBookmarkTransport } = await import("../src/chat/transcript/threadMinimap/bookmarks");
 const noBookmarks = async (sessionId: string) => ({ sessionId, bookmarks: [] });
 setBookmarkTransport({ get: noBookmarks, set: noBookmarks });
 
@@ -378,7 +378,7 @@ test("absolute minimap keys clear a fractional origin while relative keys keep i
   setChatDisplay({ "agentPane.display.vscodeMinimap": true });
   const pane = await mount();
   const { layoutScrollTop, scrollOrigin, writeAnchorScrollTop } =
-    await import("../src/agent-session/acpmux/conversation/scrollCoordinates");
+    await import("../src/chat/transcript/conversation/scrollCoordinates");
   try {
     await pane.render("Done.");
     await act(async () => flushFrames());

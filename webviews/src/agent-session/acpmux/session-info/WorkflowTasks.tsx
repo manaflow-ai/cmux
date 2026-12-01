@@ -15,18 +15,18 @@
 // An agent names its model only where it is not the workflow's. A running agent is a spinner, never
 // a pulsing dot.
 import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
-import { compactTokens } from "../conversation/compactionNoteModel";
-import { Spinner } from "../conversation/icons";
-import { CountLine } from "../summary/LiveCount";
-import { type CountPart } from "../summary/countParts";
-import { Markdown } from "../conversation/Markdown";
-import { formatDuration, spanDuration } from "../conversation/turns";
-import { useT, type Translate } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import { useNow } from "../subagents/subagentGroupModel";
-import { modelName, phaseAgents, tally, workflowDetailRequest, type Tally } from "../summary/foldWorkflows";
-import type { WorkflowAgent, WorkflowPhase, WorkflowSummary } from "../summary/workflow";
+import { compactTokens } from "../../../chat/transcript/conversation/compactionNoteModel";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
+import { CountLine } from "../../../chat/transcript/summary/LiveCount";
+import { type CountPart } from "../../../chat/transcript/summary/countParts";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { formatDuration, spanDuration } from "../../../chat/transcript/conversation/turns";
+import { useT, type Translate } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { useNow } from "../../../chat/transcript/subagents/subagentGroupModel";
+import { modelName, phaseAgents, tally, workflowDetailRequest, type Tally } from "../../../chat/transcript/summary/foldWorkflows";
+import type { WorkflowAgent, WorkflowPhase, WorkflowSummary } from "../../../chat/transcript/summary/workflow";
 import {
   agentEnded,
   agentLine,
@@ -36,17 +36,17 @@ import {
   splitAgents,
   sharedModel,
   type WorkflowCommands,
-} from "../summary/workflowView";
-import { commandLabel, sendLabel, type BackgroundCommand } from "./processes";
+} from "../../../chat/transcript/summary/workflowView";
+import { commandLabel, sendLabel, type BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 import { StopButton } from "./TasksSection";
 import { COMMAND_STATE } from "./tasksSectionModel";
 import { TASK_ICONS } from "./taskIcons";
 import "./sessionInfo.css";
 import "./WorkflowTasks.css";
-import "../summary/workflowDots.css";
+import "../../../chat/transcript/summary/workflowDots.css";
 import { WindowedRows } from "./WindowedRows";
-import { orderedCountParts } from "./subagentsSectionModel";
-import { StateMark } from "../summary/StateMark";
+import { orderedCountParts } from "../../../chat/transcript/session-info/subagentsSectionModel";
+import { StateMark } from "../../../chat/transcript/summary/StateMark";
 import { Clock } from "../../../ui/Typography";
 
 const ROW_ICON = rowIconSize(12);

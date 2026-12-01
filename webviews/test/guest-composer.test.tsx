@@ -50,10 +50,10 @@ const { createRoot } = await import("react-dom/client");
 const { GuestPage, loadGuestTranscript } = await import("../src/agent-session/guest/GuestPage");
 // The transcript is its own chunk (GuestTranscript.tsx); load it once so the room's frames draw at once.
 await loadGuestTranscript();
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { translate } = await import("../src/chat/transcript/i18n");
 const { joinFrames, memoryStorage, workingRecords } = await import("../src/agent-session/guest/fixtures/liveChat");
-const { PROMPT_MAX_BYTES } = await import("../src/agent-session/guest/guestPrompts");
-type Socket = import("../src/agent-session/guest/shareSocket").ShareSocketLike;
+const { PROMPT_MAX_BYTES } = await import("../src/chat/guest/guestPrompts");
+type Socket = import("../src/chat/guest/shareSocket").ShareSocketLike;
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

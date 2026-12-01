@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DataUrlCache } from "../src/agent-session/acpmux/chips/imageCache";
+import { DataUrlCache } from "../src/chat/transcript/chips/imageCache";
 
 // Reply images keep their loaded data URLs so a row scrolled back into view draws at once. The
 // cache must stay bounded: a long session of screenshots used to keep every one for the life of

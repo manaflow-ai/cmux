@@ -4,10 +4,10 @@
 // server/trust_gate.rs). The pane shows its own sentence for that reason, in the pane's language,
 // and never the code or the daemon's words.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { AcpmuxRpcError } from "../src/agent-session/acpmux/handoff/protocol";
+import { translate } from "../src/chat/transcript/i18n";
+import { AcpmuxRpcError } from "../src/chat/transcript/handoff/protocol";
 import { HarnessSwitch } from "../src/agent-session/acpmux/harnessSwitch";
-import { errorMessage, isHostRefusal } from "../src/agent-session/acpmux/transportErrors";
+import { errorMessage, isHostRefusal } from "../src/chat/transcript/transportErrors";
 
 const pending = () =>
   new AcpmuxRpcError({

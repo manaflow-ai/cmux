@@ -1,6 +1,6 @@
-import { type ComposerAttachment } from "../attachments";
+import { type ComposerAttachment } from "../../../chat/transcript/attachments";
 import { type KeptAttachments } from "../composer/keptAttachments";
-import { callNative } from "../callNative";
+import { callNative } from "../../../chat/transcript/callNative";
 import { draftAttachmentsStore } from "../composer/draftAttachmentsStore";
 import { onDraftActionsChanged } from "../composerDraft";
 import { composerFilledReporter } from "../conversation/toggleDraft";

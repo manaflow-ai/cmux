@@ -14,18 +14,18 @@
 // on the next run.
 import type { ReactElement } from "react";
 import { summary } from "../../../gallery/fixtures/acpmux";
-import type { CloudSignIn } from "../cloudAgentLogin";
+import type { CloudSignIn } from "../../../chat/transcript/cloudAgentLogin";
 import cloudStartGallery from "../CloudStartView.gallery";
 import { CloudStartView } from "../CloudStartView";
 import { createCloudPlanSubscribe } from "../cloudPlanSubscribe";
-import { cloudStartEnded, type CloudStartProgress } from "../cloudStartProgress";
-import type { FailureKind, FailureRoute } from "../failureCopy";
+import { cloudStartEnded, type CloudStartProgress } from "../../../chat/transcript/cloudStartProgress";
+import type { FailureKind, FailureRoute } from "../../../chat/transcript/failureCopy";
 import repoRecoveryGallery from "../conversation/RepoRecoveryCard.gallery";
-import { RepoRecoveryCard } from "../conversation/RepoRecoveryCard";
-import { TurnFooter } from "../conversation/TurnRows";
-import { TurnActionsContext, type TurnActions } from "../conversation/turnActions";
-import { FailedSendsContext, type FailedSends } from "../conversation/promptDeliveryModel";
-import type { Effect } from "./classify";
+import { RepoRecoveryCard } from "../../../chat/transcript/conversation/RepoRecoveryCard";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { TurnActionsContext, type TurnActions } from "../../../chat/transcript/conversation/turnActions";
+import { FailedSendsContext, type FailedSends } from "../../../chat/transcript/conversation/promptDeliveryModel";
+import type { Effect } from "../../../chat/transcript/cloudErgonomics/classify";
 import { TURN_FAILURES, turnFailureRoute } from "./turnFailureFixtures";
 
 export type Recorder = (effect: Effect) => void;

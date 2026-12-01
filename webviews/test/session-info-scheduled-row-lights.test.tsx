@@ -10,10 +10,10 @@ import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TasksSectionInput } from "../src/agent-session/acpmux/session-info/native/tasks";
-import type { SummaryWakeup } from "../src/agent-session/acpmux/summary/sessionSummary";
+import type { SummaryWakeup } from "../src/chat/transcript/summary/sessionSummary";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { NativeInfoActions } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/native/model"),
 );

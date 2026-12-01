@@ -1,9 +1,9 @@
 // Prompts sent while a new chat starts leave the composer at once as queued rows and go out in
 // order once the chat takes the one before (startingSends.ts).
 import { expect, test } from "bun:test";
-import { inlineToken, type ComposerAttachment } from "./attachments";
-import { LIVE_THINKING, turnView } from "./conversation/turns";
-import { inlinePrompt } from "./inlinePrompt";
+import { inlineToken, type ComposerAttachment } from "../../chat/transcript/attachments";
+import { LIVE_THINKING, turnView } from "../../chat/transcript/conversation/turns";
+import { inlinePrompt } from "../../chat/transcript/inlinePrompt";
 import { emptySnapshot } from "./snapshotCache";
 import {
   queuedStartingSends,

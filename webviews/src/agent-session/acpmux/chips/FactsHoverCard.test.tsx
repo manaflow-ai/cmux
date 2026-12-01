@@ -6,7 +6,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { describedText, factsCardText, renderInDom } from "../../../../test/support/factsCard";
-import { WithFacts, Described } from "./FactsHoverCard";
+import { WithFacts, Described } from "../../../chat/transcript/chips/FactsHoverCard";
 
 const PATH = "/Users/you/fun/very/long/folder/that/the/row/cuts/payments-service";
 let close: (() => Promise<void>) | undefined;

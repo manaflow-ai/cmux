@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clipEnteringAbove } from "./enteringAbove";
+import { clipEnteringAbove } from "../../../chat/transcript/conversation/enteringAbove";
 
 const ids = (count: number) => Array.from({ length: count }, (_, index) => `row-${index}`);
 

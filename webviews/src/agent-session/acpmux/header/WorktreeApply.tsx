@@ -1,6 +1,6 @@
 // The shared operation state outlives this popover's content (worktreeOps.ts).
 import { StableLabel } from "../../../ui/StableLabel";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import type { WorktreeOps } from "./worktreeOps";
 export type { Applying } from "./worktreeOps";
 

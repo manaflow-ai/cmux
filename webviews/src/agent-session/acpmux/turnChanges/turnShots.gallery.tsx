@@ -8,10 +8,10 @@ import { componentEntry } from "../../../gallery/format";
 import { activity, tool } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
 import type { CompareMode } from "../../../ui/MediaCompare";
-import { EditedFilesCard } from "../conversation/EditedFilesCard";
-import { setCardOpen } from "./openStore";
+import { EditedFilesCard } from "../../../chat/transcript/conversation/EditedFilesCard";
+import { setCardOpen } from "../../../chat/transcript/turnChanges/openStore";
 import { PAGE_AFTER, PAGE_BEFORE } from "./turnShotFixtures";
-import { TurnShotsContext, type TurnShotPair, type TurnShotsReader } from "./turnShots";
+import { TurnShotsContext, type TurnShotPair, type TurnShotsReader } from "../../../chat/transcript/turnChanges/turnShots";
 
 type Props = { mode?: CompareMode; arriveMs?: number };
 

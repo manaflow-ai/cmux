@@ -12,7 +12,7 @@ import {
   newJudgeState,
   type RowBox,
   type WatchFrame,
-} from "./layoutWatch";
+} from "../../../chat/transcript/conversation/layoutWatch";
 
 const frame = (
   n: number,

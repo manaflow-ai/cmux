@@ -1,10 +1,10 @@
 import { memo, startTransition, useMemo, useState } from "react";
 import { useScrollEdges } from "../../../ui/scrollEdges";
-import { SessionMark } from "../../shared/AgentMark";
-import { WithFacts } from "../chips/FactsHoverCard";
-import { useT } from "../i18n";
-import { activityTime, listed, sessionTitle, type AcpmuxSessionEntry } from "../sessionList";
-import { linkedSessions, matchingWorkspaces, type BrowserWorkspaceChat, type BrowserWorkspaces } from "./workspaces";
+import { SessionMark } from "../../../chat/shared/AgentMark";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
+import { useT } from "../../../chat/transcript/i18n";
+import { activityTime, listed, sessionTitle, type AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
+import { linkedSessions, matchingWorkspaces, type BrowserWorkspaceChat, type BrowserWorkspaces } from "../../../chat/transcript/browser/workspaces";
 
 export const BrowserSidebar = memo(function BrowserSidebar({
   sessions,

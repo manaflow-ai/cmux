@@ -3,11 +3,11 @@
 // attachments, while unsafe attachments have no fallback.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { TurnFooter } from "./TurnRows";
-import { offersRetry, retryTargetIn, turnView } from "./turns";
-import { RetryTargetContext, TurnActionsContext, type TurnActions } from "./turnActions";
-import { UserBubble } from "./UserBubble";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { offersRetry, retryTargetIn, turnView } from "../../../chat/transcript/conversation/turns";
+import { RetryTargetContext, TurnActionsContext, type TurnActions } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
 
 const actions: TurnActions = { retry: () => {} };
 const image = { id: "image-1", mimeType: "image/png", name: "screenshot.png" };

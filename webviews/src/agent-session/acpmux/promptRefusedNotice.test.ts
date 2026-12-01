@@ -47,7 +47,7 @@ const refused = (promptId: string) => ({
 test("a live refusal of a prompt this pane did not send says why; one in the history does not", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { translate } = await import("./i18n");
+  const { translate } = await import("../../chat/transcript/i18n");
   const socket = new MockAcpmuxSocket(() => Promise.resolve());
   const daemon = socket as unknown as Daemon;
   // Refused before the pane opened the chat: history.

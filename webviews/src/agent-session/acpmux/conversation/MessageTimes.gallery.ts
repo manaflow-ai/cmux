@@ -12,7 +12,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxSnapshot } from "../model";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 const HOUR = 60;
 const DAY = 24 * HOUR;

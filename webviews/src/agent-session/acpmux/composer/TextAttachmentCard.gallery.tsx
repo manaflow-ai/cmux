@@ -10,7 +10,7 @@
 // (PastedTextChip.tsx, gallery agent-pane.composer-paste-chip), beside a text file's card.
 import React from "react";
 import { componentEntry } from "../../../gallery/format";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import type { PlayContext } from "../../../gallery/play";
 
 type Look = "page" | "page-body" | "header" | "tile";

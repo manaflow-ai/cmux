@@ -6,11 +6,11 @@
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import type { ComponentProps } from "react";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { ComposerContext } from "./ComposerContext";
 import type { Project } from "./ProjectChooser";
 import { fleetPeers } from "../../gallery/fixtures/acpmux";
-import { thisMacName } from "./environments";
+import { thisMacName } from "../../chat/transcript/environments";
 
 /// The Cloud face says only Cloud, whole: neither the chip nor the menu's Cloud row names the team
 /// (https://github.com/manaflow-ai/cmux/issues/45695; Austin, 2026-11-16: "get rid of the austin wang's team part just have cloud and

@@ -4,14 +4,14 @@
 // answers (Leo, 2026-11-12: "try what? no, it should just automatically do stuff").
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { failedSendText, retryHelps, sendCause } from "./sendFailure";
+import { failedSendText, retryHelps, sendCause } from "../../chat/transcript/sendFailure";
 import {
   SEND_RETRY_FIRST_MS,
   heldStartStop,
   sendWaitsForHost,
   sendsHeldForHost,
   untilHostAnswers,
-} from "./sendWhenReady";
+} from "../../chat/transcript/sendWhenReady";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -215,7 +215,7 @@ test("a wait whose timer fires past the deadline starts no further try", async (
 // Leo, 2026-11-24: "it should just fix itself automtically". Which failed sends go again by
 // themselves (the way there failed) and which say why in one line (the same refusal would come back).
 test("a send whose way there failed goes again by itself; a refusal that would repeat does not", async () => {
-  const { sendRetriesItself } = await import("./sendFailure");
+  const { sendRetriesItself } = await import("../../chat/transcript/sendFailure");
   for (const fields of [
     { code: "timeout" },
     { code: "native.not_connected" },

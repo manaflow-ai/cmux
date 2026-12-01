@@ -12,10 +12,10 @@
 import React from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import type { ComposerAttachment } from "../attachments";
-import type { ChipCollapse } from "./contentChipModel";
-import type { PasteChipDesign } from "./pastedTextChipModel";
-import type { UIPickLabelForm } from "./uiPickModel";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
+import type { ChipCollapse } from "../../../chat/transcript/composer/contentChipModel";
+import type { PasteChipDesign } from "../../../chat/transcript/composer/pastedTextChipModel";
+import type { UIPickLabelForm } from "../../../chat/transcript/composer/uiPickModel";
 
 type State = "closed" | "open" | "opening";
 type Props = { label: UIPickLabelForm; collapse: ChipCollapse; paste: PasteChipDesign | null; state: State };
@@ -134,16 +134,16 @@ export default componentEntry<Props>({
     "agent-session/acpmux/composer/UIPickChip.tsx",
     "agent-session/acpmux/conversation/SentUIPick.tsx",
   ],
-  styles: () => Promise.all([import("../styles.css"), import("../conversation/conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: () =>
     Promise.all([
       import("./attachmentIntake"),
       import("./PastedTextChip"),
-      import("./UIPickChip"),
-      import("./pastedTextChipModel"),
-      import("./uiPickModel"),
-      import("../conversation/PromptText"),
-      import("../attachments"),
+      import("../../../chat/transcript/composer/UIPickChip"),
+      import("../../../chat/transcript/composer/pastedTextChipModel"),
+      import("../../../chat/transcript/composer/uiPickModel"),
+      import("../../../chat/transcript/conversation/PromptText"),
+      import("../../../chat/transcript/attachments"),
     ]).then(
       ([
         { AttachmentStrip },

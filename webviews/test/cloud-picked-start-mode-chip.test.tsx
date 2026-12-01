@@ -106,7 +106,7 @@ afterAll(async () => {
   }
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 type Summary = NonNullable<Snapshot["summary"]>;
 
 const FOLDER = "/home/dev/cloud-proof";
@@ -231,7 +231,7 @@ test("with Cloud picked, a Codex chat's chip names the bridge's Full access", as
 // this Mac's remembered pick stays as it was. A move back to This Mac shows this Mac's chat again.
 test("with Cloud picked, a held Codex pick is what the chips show; this Mac starts nothing for it", async () => {
   const { holdCloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
-  const { lastPick } = await import("../src/agent-session/acpmux/lastPick");
+  const { lastPick } = await import("../src/chat/transcript/lastPick");
   const calls: string[] = [];
   (dom.window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions = new Proxy(
     {},
@@ -448,7 +448,7 @@ test("with Cloud picked and no harness listed yet, the chip names the machine's 
 });
 
 test("the Cloud start request carries the picked mode to the host, and only a pick", async () => {
-  const { startCloudChat } = await import("../src/agent-session/acpmux/cloudRun");
+  const { startCloudChat } = await import("../src/chat/transcript/cloudRun");
   const calls: Record<string, unknown>[] = [];
   const call = async (_method: string, params: Record<string, unknown>) => void calls.push(params);
   await startCloudChat(call, { task: "go", harness: "claude", mode: "bypassPermissions" }, "k");
@@ -458,7 +458,7 @@ test("the Cloud start request carries the picked mode to the host, and only a pi
 });
 
 test("a start in another mode is another start; one with no pick keeps its key", async () => {
-  const { cloudStartFingerprint } = await import("../src/agent-session/acpmux/cloudRun");
+  const { cloudStartFingerprint } = await import("../src/chat/transcript/cloudRun");
   const plain = cloudStartFingerprint({ task: "go", harness: "claude" });
   expect(cloudStartFingerprint({ task: "go", harness: "claude", mode: "bypassPermissions" })).not.toBe(plain);
   expect(cloudStartFingerprint({ task: "go", harness: "claude" })).toBe(plain);
@@ -469,8 +469,8 @@ test("a start in another mode is another start; one with no pick keeps its key",
 // shows Cloud's own last pick (cloudLastPick.ts), never the agent This Mac picked last; This Mac's page
 // still shows This Mac's.
 test("with Cloud picked and nothing held on the page, the chips show Cloud's last pick, not This Mac's", async () => {
-  const { rememberCloudPick } = await import("../src/agent-session/acpmux/cloudLastPick");
-  const { rememberPick, lastPick } = await import("../src/agent-session/acpmux/lastPick");
+  const { rememberCloudPick } = await import("../src/chat/transcript/cloudLastPick");
+  const { rememberPick, lastPick } = await import("../src/chat/transcript/lastPick");
   const sent: { method: string; params: Record<string, unknown> }[] = [];
   const post = async (method: string, params: Record<string, unknown>) => void sent.push({ method, params });
   rememberPick({ harness: "claude", model: "default" }, FOLDER, post);

@@ -18,8 +18,8 @@
 //     blur) and fades into the rows over 12 px below it. No line, as the Blocks rule wants, and
 //     no shadow, which would read as a card lifted above the glass.
 import { useCallback, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { AgentMark } from "../agent-session/shared/AgentMark";
-import { Spinner } from "../agent-session/acpmux/conversation/icons";
+import { AgentMark } from "../chat/shared/AgentMark";
+import { Spinner } from "../chat/transcript/conversation/icons";
 import { STATUS_UNREAD } from "../theme/statusColors";
 import { motionMode } from "../ui/motion/motionMode";
 import { capProjects } from "./projectCapsFixtures";

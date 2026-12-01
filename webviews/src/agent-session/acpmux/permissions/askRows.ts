@@ -1,5 +1,5 @@
-import type { AcpmuxRow } from "../model";
-import type { PermissionClientState } from "./protocol";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { PermissionClientState } from "../../../chat/transcript/permissions/protocol";
 import { permissionReading } from "./upkeep";
 
 /// The transcript without the tool calls a permission ask waits on (`groupAskedCalls`): while it

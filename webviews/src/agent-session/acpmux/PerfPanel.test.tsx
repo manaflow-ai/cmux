@@ -6,9 +6,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { PerfPanel } from "./PerfPanel";
-import { PerfReporter, type PerfReporterEnv } from "./perfReporter";
-import { AcpmuxPerf } from "./perf";
-import { AcpWireLog } from "./wire";
+import { PerfReporter, type PerfReporterEnv } from "../../chat/transcript/perfReporter";
+import { AcpmuxPerf } from "../../chat/transcript/perf";
+import { AcpWireLog } from "../../chat/transcript/wire";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

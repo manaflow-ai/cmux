@@ -46,8 +46,8 @@ export default componentEntry<Props>({
   load: async () => {
     const { ClaudeConnectRow } = await import("./ClaudeConnectRow");
     const { useClaudeConnectFlow } = await import("./useClaudeConnectFlow");
-    const { ClaudeConnectContext } = await import("./claudeConnect");
-    const { ConnectCard } = await import("./ConnectCard");
+    const { ClaudeConnectContext } = await import("../../chat/transcript/claudeConnect");
+    const { ConnectCard } = await import("../../chat/transcript/ConnectCard");
     const Section = ({ children }: { children: ReactNode }) => (
       <div className="acpmux-shell" style={{ padding: "var(--ds-space-3)" }}>
         <div

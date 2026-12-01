@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures quoting the daemon's English failure text.
 // The failed-turn fixtures and coverage notes for the Cloud ergonomics measurement (states.tsx), kept out of
 // the .tsx so a save there Fast Refreshes instead of reloading the page.
-import type { FailureKind, FailureRoute } from "../failureCopy";
+import type { FailureKind, FailureRoute } from "../../../chat/transcript/failureCopy";
 
 const CLOUD_ROUTE: FailureRoute = { harness: "claude", name: "Claude Code", hostKind: "cloud" };
 

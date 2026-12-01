@@ -10,9 +10,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChoiceGroup } from "../../../ui/ChoiceGroup";
 import { type IndicatorTravel, useSlidingIndicator } from "../../../ui/motion/SlidingIndicator";
-import { FOCUS_LOCATION_EVENT } from "../newTabModel";
-import { useNt } from "./strings";
-import { PAGE_STYLES, type PageStyle } from "./templates";
+import { FOCUS_LOCATION_EVENT } from "../../../chat/transcript/newTabModel";
+import { useNt } from "../../../chat/transcript/newtab/strings";
+import { PAGE_STYLES, type PageStyle } from "../../../chat/transcript/newtab/templates";
 import { focusRingShown } from "../../../ui/focusModality";
 
 /// How long a pick's name stays before it fades.

@@ -6,8 +6,8 @@
 // collapsed"). The table case is Leo's regression shape: opened, the answer is never lost.
 import { afterEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnViewFrom } from "../src/chat/transcript/conversation/turns";
 
 const CHAT = "answer-before-tool-replay";
 const START = Date.UTC(2026, 10, 13, 0, 50, 0);

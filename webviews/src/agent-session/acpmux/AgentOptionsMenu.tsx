@@ -1,10 +1,10 @@
 import React, { useContext, useEffect, useState } from "react";
-import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
+import { SHORTCUT_ACTIONS, useShortcut } from "../../chat/transcript/shortcuts";
 import { Menu, MenuButton, MenuGroup, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../ui/Menu";
 import { type ConfigOption, optionValueName } from "./agentOptions";
 import { ChevronIcon } from "./ComposerPickers";
 import { unrestricted } from "./composerPickerModel";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { registerPicker, ChatViewParked } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 

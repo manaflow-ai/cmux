@@ -5,7 +5,7 @@
 import type { ComponentProps } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { ChatCards } from "./ChatCards";
-import type { ChatCard } from "./screenModel";
+import type { ChatCard } from "../../../chat/transcript/newtab/screenModel";
 
 const live: ChatCard[] = [
   {

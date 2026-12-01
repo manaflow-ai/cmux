@@ -9,10 +9,10 @@
 // the second card stayed a waiting "Needs your input" card; the first asking, which only another
 // agent's turn followed, stayed one too.
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { decisionOf, pickedAnswer } from "./nextStepAsk";
-import { NEXT_STEP, turnView, turnViewFrom, waitingAsks } from "./turns";
-import { resetAnswerClaims } from "./waitingAskStore";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { decisionOf, pickedAnswer } from "../../../chat/transcript/conversation/nextStepAsk";
+import { NEXT_STEP, turnView, turnViewFrom, waitingAsks } from "../../../chat/transcript/conversation/turns";
+import { resetAnswerClaims } from "../../../chat/transcript/conversation/waitingAskStore";
 
 beforeEach(() => {
   globalThis.localStorage?.clear();

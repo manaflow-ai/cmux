@@ -2,9 +2,9 @@
 // experiment is on. The asks are the Needs you items read from the same snapshot (needsYouItems),
 // whether or not the Needs you badge is installed, so the island needs no list of its own.
 import { useMemo } from "react";
-import type { AcpmuxSnapshot } from "../model";
-import { useAttentionTabs } from "../needsYou/attentionTabs";
-import { needsYouItems } from "../needsYou/model";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { useAttentionTabs } from "../../../chat/transcript/needsYou/attentionTabs";
+import { needsYouItems } from "../../../chat/transcript/needsYou/model";
 import { islandState, type IslandState } from "./model";
 
 export function useStatusIsland(

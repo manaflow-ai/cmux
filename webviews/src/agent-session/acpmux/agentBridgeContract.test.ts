@@ -405,7 +405,7 @@ describe("agent bridge contract (schemas/agent-bridge/contract.json)", () => {
     const file = {
       path: "webviews/src/agent-session/acpmux/fake.ts",
       text: `
-        import { postNative } from "./native";
+        import { postNative } from "../../chat/transcript/native";
         function callNative(method: string, params: Record<string, unknown> = {}) {
           const direct = window.cmuxAcpmuxActions?.[method];
           return direct ? direct(params) : postNative(method, params);

@@ -5,10 +5,10 @@
 // "Worked for" its calls belong to. Seen in a Claude chat on 2026-11-28: "Edited 2 files", then
 // "Ran 8 commands", below "Still compiling. I wait for its end notice."
 import { afterEach, expect, test } from "bun:test";
-import { isEditCard, type AcpmuxActivity, type AcpmuxRow } from "../model";
-import { isRunPart } from "./runPartId";
-import { cutLongRuns } from "./runParts";
-import { turnView, WORKED } from "./turns";
+import { isEditCard, type AcpmuxActivity, type AcpmuxRow } from "../../../chat/transcript/model";
+import { isRunPart } from "../../../chat/transcript/conversation/runPartId";
+import { cutLongRuns } from "../../../chat/transcript/conversation/runParts";
+import { turnView, WORKED } from "../../../chat/transcript/conversation/turns";
 
 const row = (id: string, at: number, kind: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

@@ -2,8 +2,8 @@
 // App's last edited turn). Each edit is diffed once while its change is the same object, not once per
 // tool call: a 50-call burst with 13 edits spent 43 ms in myers before (bench/tool-call-burst.bench.ts).
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "./model";
-import { toolFiles } from "./diff";
+import type { AcpmuxActivity } from "../../chat/transcript/model";
+import { toolFiles } from "../../chat/transcript/diff";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

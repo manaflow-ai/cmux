@@ -1,10 +1,10 @@
 // The chat menu's Fork submenu and Copy session ID: Fork names each turn by the prompt that began
 // it, newest first, and Copy lists the session id last.
 import { expect, test } from "bun:test";
-import { earlierForkPrompts, forkablePrompts } from "../src/agent-session/acpmux/conversation/messageMenu";
+import { earlierForkPrompts, forkablePrompts } from "../src/chat/transcript/conversation/messageMenu";
 import { copyRow } from "../src/agent-session/acpmux/header/copyRow";
 import { opensBesideRows, sideChatRow } from "../src/agent-session/acpmux/header/sideChatRow";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 test("Fork names each turn by its first prompt, newest first", () => {
   const rows = [

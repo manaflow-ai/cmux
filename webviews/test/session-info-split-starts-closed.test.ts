@@ -3,7 +3,7 @@
 // it open by default on the right like it doesn't need to inherit that" and "if they want it open
 // they can just do it on the right split one"). Each pane is its own store over one storage.
 import { expect, test } from "bun:test";
-import { createSessionInfoStore, sessionInfoPaneKey } from "../src/agent-session/acpmux/session-info/sessionInfoState";
+import { createSessionInfoStore, sessionInfoPaneKey } from "../src/chat/transcript/session-info/sessionInfoState";
 
 function memoryStorage(): Storage {
   const map = new Map<string, string>();

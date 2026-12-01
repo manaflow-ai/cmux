@@ -5,8 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { MemoryOfferCard } from "./MemoryOfferCard";
-import { memoryOfferFromRecord, memoryRequestFailed, settleMemoryOffer } from "./memoryInbox";
+import { MemoryOfferCard } from "../../../chat/transcript/conversation/MemoryOfferCard";
+import { memoryOfferFromRecord, memoryRequestFailed, settleMemoryOffer } from "../../../chat/transcript/conversation/memoryInbox";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

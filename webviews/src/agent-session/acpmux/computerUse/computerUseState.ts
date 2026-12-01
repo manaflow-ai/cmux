@@ -6,9 +6,9 @@
 // organization turned it off). The page never asks and never waits: a send reads the state as it is
 // now. An app too old to push it leaves it unknown, and nothing is held.
 import { useSyncExternalStore } from "react";
-import type { StringKey } from "../i18n";
-import { toolMentionsIn } from "../toolMentions";
-import type { ComposerAttachment } from "../attachments";
+import type { StringKey } from "../../../chat/transcript/i18n";
+import { toolMentionsIn } from "../../../chat/transcript/toolMentions";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 
 export type ComputerUseState = "ready" | "starting" | "needs_setup" | "unavailable" | "disabled";
 

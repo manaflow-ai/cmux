@@ -2,8 +2,8 @@
 // rows a record did not change stay the objects drawn before (`steadyLiveRows`), so the transcript's
 // layout and row memos keep them and a record costs what it changed, not the whole running turn.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnViewFrom } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnViewFrom } from "../../../chat/transcript/conversation/turns";
 
 // These pin how a running turn's calls draw in sight, the `open` live arm they were written for;
 // the shipped `folded` keeps them under a closed "Working for" (#50987, live-turn-folds-to-line.test.ts).

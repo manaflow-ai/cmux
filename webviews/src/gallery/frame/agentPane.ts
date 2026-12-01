@@ -9,7 +9,7 @@ import type { StageContext } from "./context";
 import { installChipHost } from "./chips";
 import { installPaneStrings } from "./paneStrings";
 import { resetSummaryCards } from "../../agent-session/acpmux/summary/cardState";
-import { setChatDisplay } from "../../agent-session/acpmux/chatDisplay";
+import { setChatDisplay } from "../../chat/transcript/chatDisplay";
 import { prepareMockTransport } from "../../agent-session/acpmux/mockTransport";
 import { setPreviewComposerLook } from "../../agent-session/acpmux/composerLook";
 import { lookComposerLook, lookDisplay, schemeOf } from "../golden/look";
@@ -237,7 +237,7 @@ export async function mountAgentPane(variant: AgentPaneVariant, context: StageCo
     (await import("../../experiments/switches")).setExperimentSwitches(state.experimentSwitches);
   // Opened before the chat binds: the first chat's own choice (a new pane starts with it closed).
   if (state.sessionInfoOpen)
-    (await import("../../agent-session/acpmux/session-info/sessionInfoState")).setSessionInfoOpen(true);
+    (await import("../../chat/transcript/session-info/sessionInfoState")).setSessionInfoOpen(true);
   const { mountAcpmux } = await import("../../agent-session/acpmux/mountModel");
   // Static chat previews already have their final snapshot. Do not first mount an empty shell
   // and simulate a network delivery of data we hold. Scenes specifying a handshake, New Tab

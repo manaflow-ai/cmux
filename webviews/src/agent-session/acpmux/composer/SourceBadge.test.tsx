@@ -5,9 +5,9 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AttachmentSource } from "../attachments";
-import { SourceBadge } from "./SourceBadge";
-import { ICON_RETRY_MS, resetSourceIcons, withSourceLabel } from "./sourceBadgeModel";
+import type { AttachmentSource } from "../../../chat/transcript/attachments";
+import { SourceBadge } from "../../../chat/transcript/composer/SourceBadge";
+import { ICON_RETRY_MS, resetSourceIcons, withSourceLabel } from "../../../chat/transcript/composer/sourceBadgeModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";

@@ -18,7 +18,7 @@ import {
 import { parseRecords, sanitizeRecords, scrubText } from "../src/agent-session/acpmux/sim/sanitize";
 import { replayScenario, SIM_SESSION } from "../src/agent-session/acpmux/sim/script";
 import { SCENARIOS, longRun, FORK_MID_STREAM, forkMidStream } from "../src/agent-session/acpmux/sim/scenarios";
-import { TRANSCRIPT_LIVE_STEP_GAP, TRANSCRIPT_RUN_GAP } from "../src/agent-session/acpmux/transcriptGrid";
+import { TRANSCRIPT_LIVE_STEP_GAP, TRANSCRIPT_RUN_GAP } from "../src/chat/transcript/transcriptGrid";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "chat-sim");
 const broken = (result: SimResult, prefix: string) =>

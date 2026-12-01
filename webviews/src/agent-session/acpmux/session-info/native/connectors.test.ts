@@ -3,7 +3,7 @@
 // asked again on their own with one quiet line past the deadline, never a Try again button (Leo,
 // 2026-11-22: "vacuous decisions like that should be just done").
 import { describe, expect, test } from "bun:test";
-import type { Translate } from "../../i18n";
+import type { Translate } from "../../../../chat/transcript/i18n";
 import { IMESSAGE_INITIAL, type IMessageData, type IMessageView } from "../imessage";
 import { connectorsSection } from "./connectors";
 import { NativeInfoActions } from "./model";

@@ -1,4 +1,4 @@
-import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 
 /** What the agent is working on, for a terminal or browser tab opened from its chat (#16620). */
 export type PaneContext = { cwd?: string; urls: string[] };

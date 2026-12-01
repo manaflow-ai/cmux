@@ -8,7 +8,7 @@
 // of those frames replaced the whole snapshot, so the mode chip went and came back with the attach.
 // Here the frames before the attach keep what the page showed of the same chat wherever they name
 // nothing; the attach's frame, and every one after it, is drawn as the client gives it.
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 

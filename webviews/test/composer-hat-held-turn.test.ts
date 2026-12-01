@@ -10,12 +10,12 @@ import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOLD_MS, TurnPresence } from "../src/agent-session/acpmux/composer/turnPresence";
-import type { BackgroundCommand } from "../src/agent-session/acpmux/session-info/processes";
+import type { BackgroundCommand } from "../src/chat/transcript/session-info/processes";
 import { runSimulation } from "../src/agent-session/acpmux/sim/run";
 import { parseRecords } from "../src/agent-session/acpmux/sim/sanitize";
 import { replayScenario, sim, type SimScenario } from "../src/agent-session/acpmux/sim/script";
 import { trayItems } from "../src/agent-session/acpmux/subagents/runningTray";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "chat-sim");
 

@@ -4,9 +4,9 @@ import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, user } from "../../gallery/fixtures/acpmux";
 import { Composer } from "./Composer";
-import type { CloudSignIn as CloudSignInActions } from "./cloudAgentLogin";
+import type { CloudSignIn as CloudSignInActions } from "../../chat/transcript/cloudAgentLogin";
 import { HarnessHealthNotice } from "./HarnessHealthNotice";
-import { type HarnessHealth, type UpdateOffer } from "./harnessHealthNoticeModel";
+import { type HarnessHealth, type UpdateOffer } from "../../chat/transcript/harnessHealthNoticeModel";
 import { NoticeSlot } from "./NoticeSlot";
 
 /// The started Codex chat the notice sits in.

@@ -11,7 +11,7 @@
 //
 // Two timers: the idle one, armed on a keystroke and cleared on off, on a chat switch and on close;
 // and a refused off's retry, cleared when it lands, gives up, or typing starts again.
-import { chatPresence, type ChatPresence } from "./participants";
+import { chatPresence, type ChatPresence } from "../../../chat/transcript/multiplayer/participants";
 
 /// acpmux drops an `on` after 8 s; a pane still typing says so again before that.
 export const TYPING_REFRESH_MS = 5_000;

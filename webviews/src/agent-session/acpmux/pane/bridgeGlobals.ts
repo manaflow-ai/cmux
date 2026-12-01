@@ -1,10 +1,10 @@
 import React from "react";
-import { type AcpmuxRow, type AcpmuxSnapshot } from "../model";
+import { type AcpmuxRow, type AcpmuxSnapshot } from "../../../chat/transcript/model";
 import type { MockScript } from "../mock";
 import { type AcpmuxDebug } from "../debug";
 import { type ComposerReadback } from "../composer/externalAttach";
-import type { DictationUpdate } from "../dictationText";
-import { type MeasurableRenderer } from "../rows/rowProps";
+import type { DictationUpdate } from "../../../chat/transcript/dictationText";
+import { type MeasurableRenderer } from "../../../chat/transcript/rows/rowProps";
 import type { TogglePlace } from "../conversation/togglePlace";
 
 declare global {

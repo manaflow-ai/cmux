@@ -1,5 +1,5 @@
-import { CLOUD_CHAT_NOT_SHOWN, type CloudStartProgress } from "./cloudStartProgress";
-import { translate } from "./i18n";
+import { CLOUD_CHAT_NOT_SHOWN, type CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
+import { translate } from "../../chat/transcript/i18n";
 
 /// A Cloud start the host opened, until its chat shows (Austin, 2026-11-27: "the initial chat loads and then when we
 /// do a “transition” to a cloud chat it likes blinks out and then changes the chat… sometimes there is an error and

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { ShellRow } from "./ShellRow";
-import { ShellActionsContext, type ShellActions } from "./shellRowModel";
-import type { ShellRun } from "./shellRuns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { ShellRow } from "../../../chat/transcript/shell/ShellRow";
+import { ShellActionsContext, type ShellActions } from "../../../chat/transcript/shell/shellRowModel";
+import type { ShellRun } from "../../../chat/transcript/shell/shellRuns";
 
 const run = (overrides: Partial<ShellRun> = {}): ShellRun => ({
   id: "test-shell",

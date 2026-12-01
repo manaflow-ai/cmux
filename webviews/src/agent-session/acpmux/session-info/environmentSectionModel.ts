@@ -1,7 +1,7 @@
-import { type StringKey } from "../i18n";
-import type { SavedEnvironmentDraft } from "../environments";
-import type { AcpmuxSnapshot } from "../model";
-import { chatMachine, type ChatPlace } from "../chatMachine";
+import { type StringKey } from "../../../chat/transcript/i18n";
+import type { SavedEnvironmentDraft } from "../../../chat/transcript/environments";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { chatMachine, type ChatPlace } from "../../../chat/transcript/chatMachine";
 import { chatProject } from "./chatFolders";
 
 export type Summary = NonNullable<AcpmuxSnapshot["summary"]>;

@@ -3,7 +3,7 @@
 // on every key (launchRows.ts); this adds a typed path's subfolders once the field stays still,
 // and a read for older text is dropped when it lands.
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FolderListing } from "./launchRows";
+import type { FolderListing } from "../../../chat/transcript/newtab/launchRows";
 
 /// How long before a typed path's folder is listed: a path is typed a part at a time.
 export const FOLDER_LIST_SETTLE_MS = 60;

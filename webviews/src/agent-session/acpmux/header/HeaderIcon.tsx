@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { harnessSymbolsSnapshot, loadHarnessSymbol, subscribeHarnessIcons } from "../../shared/harnessIcons";
-import { Icon } from "../icons/Icon";
+import { harnessSymbolsSnapshot, loadHarnessSymbol, subscribeHarnessIcons } from "../../../chat/shared/harnessIcons";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 
 // Use the host's SF Symbol templates, as the native toolbar does. The bundled glyph keeps its
 // footprint while the template loads and in a browser gallery without a macOS symbol host.

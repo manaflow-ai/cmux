@@ -8,12 +8,12 @@ import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { CardCopyLookContext, CardCopyWriterContext, type CardCopyLook } from "./cardCopyModel";
-import { IncomingMessageLine } from "./IncomingMessageCard";
-import { SubsessionCallCard } from "./SubsessionCallCard";
-import { subsessionCall } from "./subsessionCalls";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { CardCopyLookContext, CardCopyWriterContext, type CardCopyLook } from "../../../chat/transcript/conversation/cardCopyModel";
+import { IncomingMessageLine } from "../../../chat/transcript/conversation/IncomingMessageCard";
+import { SubsessionCallCard } from "../../../chat/transcript/conversation/SubsessionCallCard";
+import { subsessionCall } from "../../../chat/transcript/conversation/subsessionCalls";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 type Props = { look: CardCopyLook; card: "prompt" | "message" };
 
@@ -129,7 +129,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/IncomingMessageCard.tsx",
   ],
   load: async () => Stage,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     "prompt-rest": variant("faint", "prompt", "rest", NOTES.promptRest),
     "prompt-hover": variant("faint", "prompt", "hover", NOTES.promptHover),

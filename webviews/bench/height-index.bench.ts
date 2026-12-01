@@ -21,8 +21,8 @@ import {
   placeRowsIndexed,
   type ConversationLayout,
   type PlacedLayout,
-} from "../src/agent-session/acpmux/model";
-import { MARK_MESSAGE, MARK_PROMPT, MARK_STEP, MARK_FOOTER_ROW } from "../src/agent-session/acpmux/transcriptGrid";
+} from "../src/chat/transcript/model";
+import { MARK_MESSAGE, MARK_PROMPT, MARK_STEP, MARK_FOOTER_ROW } from "../src/chat/transcript/transcriptGrid";
 
 const rows = Number(process.env.ROWS ?? 9_000);
 const passes = Number(process.env.PASSES ?? 300);

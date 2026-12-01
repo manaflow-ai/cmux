@@ -3,8 +3,8 @@ import { agentPaneEntry } from "../format";
 import { minutesAgo } from "../clock";
 import { activity, assistant, chat, row, summary, tool, user } from "../fixtures/acpmux";
 import { UPLOADED_AVATAR } from "../fixtures/agentAvatar";
-import { SUBAGENTS, type Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
-import type { AcpmuxRow } from "../../agent-session/acpmux/model";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 import editedReference, { referenceEditRow } from "./editedFilesReference.gallery";
 
 const REPORT =

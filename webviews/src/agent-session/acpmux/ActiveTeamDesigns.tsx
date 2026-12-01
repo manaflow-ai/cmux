@@ -4,9 +4,9 @@
 // draws the account menu, Switch Active Team and the Cloud row with the same team data; the menu
 // and the palette are native, so they are drawn here as their shape, with the real TeamTag for the
 // web surfaces. `list` is the one that ships.
-import { Icon } from "./icons/Icon";
+import { Icon } from "../../chat/transcript/icons/Icon";
 import { TeamTag } from "./TeamTag";
-import { teamIconName, type ActiveTeamTag } from "./teamTagModel";
+import { teamIconName, type ActiveTeamTag } from "../../chat/transcript/teamTagModel";
 
 export type ActiveTeamDesign = "list" | "submenu" | "header" | "badge";
 

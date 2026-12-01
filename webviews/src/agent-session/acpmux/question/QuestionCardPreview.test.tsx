@@ -10,8 +10,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { AgentQuestion } from "./model";
-import { QuestionCard } from "./QuestionCard";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
+import { QuestionCard } from "../../../chat/transcript/question/QuestionCard";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const FIXTURE = fileURLToPath(

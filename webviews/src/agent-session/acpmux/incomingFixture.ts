@@ -5,8 +5,8 @@
 // chat here, whose name opens it and which takes a Reply. Each is its own turn, as a message that
 // finds the chat busy waits for the turn to end. Each prompt goes through the
 // page's own reading (incomingPrompt), as direct.ts reads a recorded `user_message`.
-import { incomingPrompt } from "./conversation/incomingMessage";
-import type { AcpmuxRow } from "./model";
+import { incomingPrompt } from "../../chat/transcript/conversation/incomingMessage";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 /// A cmux agent message as cmux stores it (agent_message_store.rs): `sender` is `cli` for a shell,
 /// `acp:<session id>` for a chat here.

@@ -9,7 +9,7 @@
 // The two live cases of the mixed run test the `runs` arm of live-turn-work, not the shipped `line` arm:
 // their calls are finished calls of a turn that still runs, which only `runs` draws
 // (support/liveTurnRuns.ts). The other cases take the shipped arms.
-import { ROW_METRIC } from "../src/agent-session/acpmux/rowMetric";
+import { ROW_METRIC } from "../src/chat/transcript/rowMetric";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";

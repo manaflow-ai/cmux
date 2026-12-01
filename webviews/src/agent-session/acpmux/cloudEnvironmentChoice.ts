@@ -11,7 +11,7 @@
 ///   cmux-platform `GET /v1/cloud-environments`), sent as `cloud.startChat`'s `environment`.
 
 import type { CloudEnvironment } from "../../pages/cloud/environmentModel";
-import { composerSettingsSnapshot } from "./composerSettings";
+import { composerSettingsSnapshot } from "../../chat/transcript/composerSettings";
 
 /// The pick that sends no environment.
 export const AUTO_ENVIRONMENT = "auto";

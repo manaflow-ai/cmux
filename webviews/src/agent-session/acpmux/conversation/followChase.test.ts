@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { MOTION_SEND_CURVE, MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 import { bezierAt } from "../../../ui/cubicBezier";
-import { currentChatMetrics } from "../chatDisplay";
+import { currentChatMetrics } from "../../../chat/transcript/chatDisplay";
 import {
   ARRIVAL_BURST_S,
   ARRIVAL_FRAME_LINES,
@@ -19,8 +19,8 @@ import {
   STEADY_MIN_SPEED,
   type SteadyState,
   steadyStep,
-} from "./followChase";
-import type { FollowMotionArm } from "./followMotion.experiment";
+} from "../../../chat/transcript/conversation/followChase";
+import type { FollowMotionArm } from "../../../chat/transcript/conversation/followMotion.experiment";
 
 /// A thread with a stand-in window whose frames the test runs one at a time (8.33 ms apart).
 function fixture(

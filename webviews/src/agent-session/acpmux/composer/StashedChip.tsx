@@ -4,7 +4,7 @@
 // as the machine link does, so the mode, the model and the ring never move when it comes or goes:
 // it is always drawn and opens from no width (`data-shown`), in one frame under the motion gate.
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup } from "../../../ui/Menu";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { stashPreview, type StashedDraft } from "./draftStash";
 import "./stashedChip.css";
 

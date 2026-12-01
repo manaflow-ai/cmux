@@ -14,8 +14,8 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { incomingPrompt } from "./incomingMessage";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
 
 const run = (description: string, command: string): AcpmuxActivity =>
   tool(command, "execute", "completed", { description, command, output: "ok\n", exitCode: 0 });

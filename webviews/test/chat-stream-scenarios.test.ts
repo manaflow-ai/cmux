@@ -13,7 +13,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { connectClient, FakeDaemon, VirtualClock } from "../bench/stateGrowth";
-import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
+import { turnViewFrom } from "../src/chat/transcript/conversation/turns";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
 import { checkIntegrity, checkTextConserved, openSpans } from "../src/agent-session/acpmux/sim/integrity";
 import { dedupe, messageIndex, runMapScenario, type MapFinding } from "../src/agent-session/acpmux/sim/mapRun";

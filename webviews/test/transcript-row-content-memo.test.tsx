@@ -8,15 +8,15 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { act, memo } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { RowProps } from "../src/agent-session/acpmux/rows/rowProps";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { RowProps } from "../src/chat/transcript/rows/rowProps";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { LIVE_THINKING, THINKING } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
-const { RowContent } = await importWithDom(() => import("../src/agent-session/acpmux/VirtualTranscript"));
-const { sameRowFrame } = await importWithDom(() => import("../src/agent-session/acpmux/virtualTranscriptModel"));
-const { MessageRow } = await importWithDom(() => import("../src/agent-session/acpmux/rows/MessageRow"));
+const { LIVE_THINKING, THINKING } = await importWithDom(() => import("../src/chat/transcript/conversation/turns"));
+const { RowContent } = await importWithDom(() => import("../src/chat/transcript/VirtualTranscript"));
+const { sameRowFrame } = await importWithDom(() => import("../src/chat/transcript/virtualTranscriptModel"));
+const { MessageRow } = await importWithDom(() => import("../src/chat/transcript/rows/MessageRow"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

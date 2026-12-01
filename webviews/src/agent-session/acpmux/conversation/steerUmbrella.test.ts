@@ -6,8 +6,8 @@
 // splits nothing: one "Working for" over the whole turn, live and ended, every steer drawn in place.
 // A steer after a reply still splits, as `in-order` does, so that reply stays in sight above it.
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const T = 1_800_000_000_000;
 

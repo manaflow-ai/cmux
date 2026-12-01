@@ -1,7 +1,7 @@
 // l10n-allow-file: harness mode names and descriptions appear exactly as each harness's own app shows them (like model names), never reworded by cmux. Menu headings and the Recommended badge are pane strings (Localizable.xcstrings).
 // The mode menu lists the harness's OWN modes, labels, descriptions and order (Leo 2026-10-21: "WHY ARE YOU HALLUCINATING THINGS?"). acpmux and the Codex bridge report mode ids; unlisted harnesses show what they report.
 
-import type { StringKey } from "./i18n";
+import type { StringKey } from "../../chat/transcript/i18n";
 
 export type ModeIconName = "hand" | "terminal-shield" | "shield-alert";
 

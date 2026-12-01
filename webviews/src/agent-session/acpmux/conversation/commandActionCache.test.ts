@@ -1,8 +1,8 @@
 // A live line asks for the same running command's action on every render: it is read once and kept
 // (settled-page bench, chat_switch stream), and the kept reads stay bounded.
 import { expect, test } from "bun:test";
-import { translatorFor } from "../i18n";
-import { commandAction, commandActionsKept, commandSaid, runningSaidKept } from "./commandActions";
+import { translatorFor } from "../../../chat/transcript/i18n";
+import { commandAction, commandActionsKept, commandSaid, runningSaidKept } from "../../../chat/transcript/conversation/commandActions";
 
 const t = translatorFor("en");
 const runningShell = (command: string) =>

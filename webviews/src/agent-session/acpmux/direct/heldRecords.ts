@@ -1,5 +1,5 @@
-import type { AcpmuxRow } from "../model";
-import { type EventRecord, startsTurn, mergeEventRecords } from "./records";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { type EventRecord, startsTurn, mergeEventRecords } from "../../../chat/transcript/direct/records";
 
 /// Records one older page asks for at most (`limit`), with OLDER_PAGE_BYTES.
 export const OLDER_PAGE_RECORDS = 2000;

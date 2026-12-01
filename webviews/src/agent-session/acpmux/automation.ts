@@ -1,9 +1,9 @@
-import { focusedArea } from "./composerFocus";
-import { sessionModels } from "./modelCatalog";
-import { turnFiles, turnPathsOnly } from "./diff";
-import { pathKey, type AcpmuxRow, type AcpmuxSnapshot } from "./model";
+import { focusedArea } from "../../chat/transcript/composerFocus";
+import { sessionModels } from "../../chat/transcript/modelCatalog";
+import { turnFiles, turnPathsOnly } from "../../chat/transcript/diff";
+import { pathKey, type AcpmuxRow, type AcpmuxSnapshot } from "../../chat/transcript/model";
 import { permissionKeys, permissionOption } from "./permissionKeys";
-import type { PermissionDecision } from "./permissions/protocol";
+import type { PermissionDecision } from "../../chat/transcript/permissions/protocol";
 import type { RunMode } from "./sandboxRun";
 
 // Automation verbs for the DEBUG `debug.agent_pane` socket method (window.cmuxAcpmuxDebug).

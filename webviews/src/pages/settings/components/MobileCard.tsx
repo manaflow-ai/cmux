@@ -6,7 +6,7 @@ import { Button } from "../../../ui/Button";
 import { SignInButton } from "../../../ui/SignInButton";
 import { useSettingsState, useStore } from "../context";
 import { ActionRow } from "./ActionRow";
-import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
+import { LOAD_FADE_CLASS, useLoadFade } from "../../../chat/shared/loadFade";
 
 export function MobileCard() {
   const store = useStore();

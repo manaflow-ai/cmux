@@ -25,7 +25,7 @@ import {
   type FolderMotion,
   type TreeArm,
 } from "./treeMotion";
-import { isAgentMotionOff } from "../../shared/motion";
+import { isAgentMotionOff } from "../../../chat/shared/motion";
 
 type Snapshot = {
   time: number;

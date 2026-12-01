@@ -8,7 +8,7 @@
 import { minutesAgo } from "../../../gallery/clock";
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import { SUBAGENTS } from "../subagents/subagentFold";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
 
 const CI_ID = "a6c31b7ee45d67550";
 const PANE_ID = "a1f04c9d2b7e83a60";

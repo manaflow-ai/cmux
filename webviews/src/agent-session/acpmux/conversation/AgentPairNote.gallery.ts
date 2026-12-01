@@ -5,7 +5,7 @@
 // resumed, one quiet line with how many it delivered and, apart, how many it dropped.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, row, summary, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxAgentPair } from "../model";
+import type { AcpmuxAgentPair } from "../../../chat/transcript/model";
 
 const peer = "0190a000-0000-7000-8000-00000000beef";
 const held = [

@@ -6,9 +6,9 @@
 // Before: the self-started turn had no live line and ended in an empty footer laid over the gap, so
 // its end pushed the composer 26 down (restBand), and its reply had no Copy footer.
 import { expect, test } from "bun:test";
-import { layoutConversation, type AcpmuxRow } from "../model";
-import { MARK_FOOTER_ROW, MARK_FOOTER_SLOT, TRANSCRIPT_FOOTER_CONTROL, TRANSCRIPT_FOOTER_GAP } from "../transcriptGrid";
-import { turnView } from "./turns";
+import { layoutConversation, type AcpmuxRow } from "../../../chat/transcript/model";
+import { MARK_FOOTER_ROW, MARK_FOOTER_SLOT, TRANSCRIPT_FOOTER_CONTROL, TRANSCRIPT_FOOTER_GAP } from "../../../chat/transcript/transcriptGrid";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const row = (id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

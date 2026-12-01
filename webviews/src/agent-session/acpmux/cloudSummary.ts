@@ -1,4 +1,4 @@
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 /// The remote Cloud handshake identifies the machine even when its acpmux summary predates the
 /// host-kind field. Keep the daemon's host/name fields intact and add only the missing kind so every

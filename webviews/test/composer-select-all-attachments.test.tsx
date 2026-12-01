@@ -5,19 +5,19 @@
 // same order, and Cut takes both out (composer/composerCopy.ts, composer/inlineNode.ts).
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
+import { setComposerSettings } from "../src/chat/transcript/composerSettings";
 import { act, createRef, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { inlineToken } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+const { inlineToken } = await importWithDom(() => import("../src/chat/transcript/attachments"));
 const { composerCopy, forgetCopy, pastePlan, rememberCopy, writeComposerCopy } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composer/composerCopy"),
+  () => import("../src/chat/transcript/composer/composerCopy"),
 );
 
 const scope = globalThis as Record<string, unknown>;

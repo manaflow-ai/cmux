@@ -4,11 +4,11 @@ import { useAccountSignIn, type AccountSignInTransport } from "../../pages/share
 import { ChoiceGroup } from "../../ui/ChoiceGroup";
 import { Dialog } from "../../ui/Dialog";
 import { DialogButton } from "../../ui/DialogButton";
-import { CLAUDE_SETUP_TOKEN_COMMAND, normalizeClaudeToken } from "../shared/claudeSetupToken";
-import type { LoginOpened, NewChatAccount } from "./chatAccounts";
-import { checkToken } from "./claudeConnect";
-import { CopyButton } from "./conversation/CopyButton";
-import { useT, type StringKey } from "./i18n";
+import { CLAUDE_SETUP_TOKEN_COMMAND, normalizeClaudeToken } from "../../chat/shared/claudeSetupToken";
+import type { LoginOpened, NewChatAccount } from "../../chat/transcript/chatAccounts";
+import { checkToken } from "../../chat/transcript/claudeConnect";
+import { CopyButton } from "../../chat/transcript/conversation/CopyButton";
+import { useT, type StringKey } from "../../chat/transcript/i18n";
 import "./addAccount.css";
 import { accountIdFor } from "./addAccountDialogModel";
 import { signsInInPlace } from "./localAccountSignIn";

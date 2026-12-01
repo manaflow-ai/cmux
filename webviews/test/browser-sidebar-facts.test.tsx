@@ -5,8 +5,8 @@
 // lost must still show somewhere visible").
 import { afterEach, expect, test } from "bun:test";
 import { BrowserSidebar } from "../src/agent-session/acpmux/browser/BrowserSidebar";
-import type { BrowserWorkspaces } from "../src/agent-session/acpmux/browser/workspaces";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { BrowserWorkspaces } from "../src/chat/transcript/browser/workspaces";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { factsCardText, renderInDom } from "./support/factsCard";
 
 const session: AcpmuxSessionEntry = {

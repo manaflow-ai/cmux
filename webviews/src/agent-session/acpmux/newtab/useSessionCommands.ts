@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { SlashCommand } from "../slashCommands";
+import type { SlashCommand } from "../../../chat/transcript/slashCommands";
 
 /// Watches a session's command list: calls the listener on each new list, returns the unsubscribe.
 export type WatchSessionCommands = (sessionId: string, listener: () => void) => () => void;

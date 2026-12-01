@@ -15,9 +15,9 @@
 // line, and the message steered in then and the next call went into it too. Now that run stays open
 // until the agent's next paragraph ends it (messageRuns.ts `messageRunFoldLook`).
 import { afterEach, expect, test } from "bun:test";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { layoutConversation, MESSAGE_RUN, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { TRANSCRIPT_RUN_GAP, TRANSCRIPT_LIVE_STEP_GAP } from "../src/agent-session/acpmux/transcriptGrid";
+import { turnView } from "../src/chat/transcript/conversation/turns";
+import { layoutConversation, MESSAGE_RUN, type AcpmuxRow } from "../src/chat/transcript/model";
+import { TRANSCRIPT_RUN_GAP, TRANSCRIPT_LIVE_STEP_GAP } from "../src/chat/transcript/transcriptGrid";
 import { connect, fakeDaemon, record, type Step } from "./support/agentPairDaemon";
 
 afterEach(() => {

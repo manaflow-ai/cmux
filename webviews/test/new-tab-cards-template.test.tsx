@@ -21,7 +21,7 @@ const {
   screenTemplate,
   shownTemplate,
   RETIRED_NEW_TAB_TEMPLATES,
-} = await importWithDom(() => import("../src/agent-session/acpmux/newtab/templates"));
+} = await importWithDom(() => import("../src/chat/transcript/newtab/templates"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

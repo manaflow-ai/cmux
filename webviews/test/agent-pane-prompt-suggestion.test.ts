@@ -9,7 +9,7 @@
 // reducer's ordering can be checked, and the live test sends it as acpmux does.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import {
   mockSessions,
   PROMPT_SUGGESTION,

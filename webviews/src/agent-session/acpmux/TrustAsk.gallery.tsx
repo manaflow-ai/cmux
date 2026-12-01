@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import type { TrustRepo } from "./folderTrust";
+import type { TrustRepo } from "../../chat/transcript/folderTrust";
 import { TrustAsk } from "./TrustAsk";
-import { answerFolder, type FolderTrustAsk } from "./useFolderTrustAsk";
+import { answerFolder, type FolderTrustAsk } from "../../chat/transcript/useFolderTrustAsk";
 
 type Props = {
   initialAsk: FolderTrustAsk;

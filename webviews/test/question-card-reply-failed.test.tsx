@@ -9,15 +9,15 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AgentQuestion } from "../src/agent-session/acpmux/question/model";
+import type { AgentQuestion } from "../src/chat/transcript/question/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { AcpmuxRpcError } = await importWithDom(() => import("../src/agent-session/acpmux/handoff/protocol"));
-const { NativeError } = await importWithDom(() => import("../src/agent-session/acpmux/nativeError"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
+const { AcpmuxRpcError } = await importWithDom(() => import("../src/chat/transcript/handoff/protocol"));
+const { NativeError } = await importWithDom(() => import("../src/chat/transcript/nativeError"));
 const { RequestBudget } = await importWithDom(() => import("../src/agent-session/acpmux/requestBudget"));
-const { QuestionCard } = await importWithDom(() => import("../src/agent-session/acpmux/question/QuestionCard"));
+const { QuestionCard } = await importWithDom(() => import("../src/chat/transcript/question/QuestionCard"));
 const { directClientStub } = await importWithDom(() => import("./support/directClientStub"));
 
 let dom: JSDOM | undefined;

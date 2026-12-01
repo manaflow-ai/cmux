@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { threadMinimapLit } from "./lit.experiment";
+import { threadMinimapLit } from "../../../chat/transcript/threadMinimap/lit.experiment";
 
 // The compact rail's lit band (the prompts on screen) at each brightness lit.experiment.ts keeps,
 // side by side in the compare view: 60% (#22228), 70%, 75% (the default) and 85%, over resting ticks

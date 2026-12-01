@@ -10,12 +10,12 @@
 // It is the content chip (ContentChip.tsx) with a paste's parts: its label ("Pasted text",
 // "· 57 lines", "· 6.3K characters") drops the size, then the line count, when it has no room.
 import { type ReactNode, useContext } from "react";
-import { FileDoc } from "../conversation/icons";
-import { usePaneLanguage, useT } from "../i18n";
-import { ContentChip } from "./ContentChip";
-import type { ChipAction } from "./contentChipModel";
-import { PASTE_CHIP_PREVIEW_CHARS, PasteChipDesignContext, pastedSizeParts } from "./pastedTextChipModel";
-import { UIPickDesignContext } from "./uiPickModel";
+import { FileDoc } from "../../../chat/transcript/conversation/icons";
+import { usePaneLanguage, useT } from "../../../chat/transcript/i18n";
+import { ContentChip } from "../../../chat/transcript/composer/ContentChip";
+import type { ChipAction } from "../../../chat/transcript/composer/contentChipModel";
+import { PASTE_CHIP_PREVIEW_CHARS, PasteChipDesignContext, pastedSizeParts } from "../../../chat/transcript/composer/pastedTextChipModel";
+import { UIPickDesignContext } from "../../../chat/transcript/composer/uiPickModel";
 import { TEXT_CARD_LINES, textPreview } from "./textAttachmentCardModel";
 
 export function PastedTextChip({

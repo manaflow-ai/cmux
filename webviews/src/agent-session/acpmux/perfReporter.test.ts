@@ -2,7 +2,7 @@
 // what happened since the last one (renders reset, bytes summed by method), and the spans the page
 // owns are assembled from their marks.
 import { describe, expect, test } from "bun:test";
-import { AcpmuxPerf } from "./perf";
+import { AcpmuxPerf } from "../../chat/transcript/perf";
 import {
   bytesByMethod,
   keyPaintSpan,
@@ -14,8 +14,8 @@ import {
   type PerfReporterEnv,
   chatSwitchSpan,
   sendSpan,
-} from "./perfReporter";
-import { AcpWireLog } from "./wire";
+} from "../../chat/transcript/perfReporter";
+import { AcpWireLog } from "../../chat/transcript/wire";
 
 function harness(extra: Partial<PerfReporterEnv> = {}) {
   const perf = new AcpmuxPerf();

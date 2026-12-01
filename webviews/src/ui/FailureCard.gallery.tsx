@@ -9,8 +9,8 @@
 import { componentEntry } from "../gallery/format";
 import type { ComponentVariant } from "../gallery/format";
 import type { Play } from "../gallery/play";
-import { TurnFooter } from "../agent-session/acpmux/conversation/TurnRows";
-import { TurnActionsContext } from "../agent-session/acpmux/conversation/turnActions";
+import { TurnFooter } from "../chat/transcript/conversation/TurnRows";
+import { TurnActionsContext } from "../chat/transcript/conversation/turnActions";
 import { HarnessHealthNotice } from "../agent-session/acpmux/HarnessHealthNotice";
 import { HostError } from "../agent-session/acpmux/HostError";
 import { NoticeSlot } from "../agent-session/acpmux/NoticeSlot";
@@ -151,7 +151,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../agent-session/acpmux/styles.css"),
-      import("../agent-session/acpmux/conversation/conversation.css"),
+      import("../chat/transcript/conversation/conversation.css"),
       import("./ui.css"),
     ]),
   variants,

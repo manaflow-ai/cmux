@@ -2,7 +2,7 @@
 // from the acpmux mailbox by the daemon, with a direct reply to the sending session. A reply never
 // changes the report; one that was not sent keeps its draft, and sent again keeps its id.
 import { memo } from "react";
-import { sameJson } from "../../agent-session/acpmux/sameJson";
+import { sameJson } from "../../chat/transcript/sameJson";
 import { Button } from "../../ui/Button";
 import { cx } from "../../ui/cx";
 import { VirtualList } from "../../ui/VirtualList";

@@ -26,14 +26,14 @@
 // hidden while it is outside the window and dimmed once it stays still. Both are metadata from the
 // host, drawn over the frame; neither is in the frame's pixels.
 import { memo, useState, type CSSProperties, useRef, type PointerEvent } from "react";
-import { useT } from "../i18n";
-import { Check, Close, Expand } from "../conversation/icons";
-import { Icon } from "../icons/Icon";
+import { useT } from "../../../chat/transcript/i18n";
+import { Check, Close, Expand } from "../../../chat/transcript/conversation/icons";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { useUnderSessionInfoRoom } from "../session-info/underSessionInfo";
 import { useLeavingCard, useLoadedFrame } from "./cardMotion";
 import { AgentCursorArt, PersonPointerArt } from "./cursorArt";
 import { cursorStyle, personPointerStyle } from "./cursorArtModel";
-import { usePaneView } from "../paneViewStore";
+import { usePaneView } from "../../../chat/transcript/paneViewStore";
 import {
   closeComputerUsePreview,
   computerUsePreviewTitle,

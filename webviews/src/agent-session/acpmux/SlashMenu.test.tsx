@@ -11,7 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { popupItems } from "../../ui/popupHost";
 import { SlashMenu } from "./SlashMenu";
-import type { SlashMatch } from "./slashCommands";
+import type { SlashMatch } from "../../chat/transcript/slashCommands";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

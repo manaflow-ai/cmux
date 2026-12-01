@@ -15,7 +15,7 @@
 // row has no room for drops whole. The time never clips. The same layout narrow and wide.
 import { agentPaneEntry } from "../../../gallery/format";
 import { burst, head, lone, mixed, settled, tallyHolds, twelve } from "../../../gallery/fixtures/composerHat";
-import { trayFoldHeadLook } from "./trayFoldHead.experiment";
+import { trayFoldHeadLook } from "../../../chat/transcript/subagents/trayFoldHead.experiment";
 
 export default agentPaneEntry({
   id: "agent-pane.composer-hat-tally",

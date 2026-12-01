@@ -36,7 +36,7 @@ const theme = {
 };
 
 test("each card style reaches the root; standard, a theme without it and an unknown value clear it", async () => {
-  const { applyAgentTheme } = await import("../src/agent-session/shared/theme");
+  const { applyAgentTheme } = await import("../src/chat/shared/theme");
   type Theme = Parameters<typeof applyAgentTheme>[0];
   const root = document.documentElement;
   for (const style of ["flat", "raised", "glass"] as const) {

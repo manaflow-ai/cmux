@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
-import { translate as t, type StringKey } from "./i18n";
-import { type Environment, type EnvironmentSection } from "./environments";
-import { type CloudMachine, isCloudMachineRow } from "./cloudMachines";
+import { translate as t, type StringKey } from "../../chat/transcript/i18n";
+import { type Environment, type EnvironmentSection } from "../../chat/transcript/environments";
+import { type CloudMachine, isCloudMachineRow } from "../../chat/transcript/cloudMachines";
 
 /// The sections (environments.ts `environmentSections`): This Mac, My machines, Cloud and VMs.
 export const SECTION_LABELS: Record<EnvironmentSection, StringKey> = {

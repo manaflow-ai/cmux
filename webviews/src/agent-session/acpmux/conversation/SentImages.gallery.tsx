@@ -16,13 +16,13 @@ import {
   type Shot,
   useAttachmentView,
 } from "../../../gallery/fixtures/sentMedia";
-import type { AcpmuxRow, PromptImage } from "../model";
+import type { AcpmuxRow, PromptImage } from "../../../chat/transcript/model";
 import { attachmentRetry } from "../../../pages/shared/attachmentRetry";
-import { primeSentImages } from "./imageEntries";
-import { ImageViewerContext } from "./imageViewerContext";
-import { PresentationContext } from "./presentationContextModel";
-import { TurnActionsContext, type TurnActions } from "./turnActions";
-import { SentImages, UserBubble } from "./UserBubble";
+import { primeSentImages } from "../../../chat/transcript/conversation/imageEntries";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import { PresentationContext } from "../../../chat/transcript/conversation/presentationContextModel";
+import { TurnActionsContext, type TurnActions } from "../../../chat/transcript/conversation/turnActions";
+import { SentImages, UserBubble } from "../../../chat/transcript/conversation/UserBubble";
 
 type Props = {
   /// `unread`: acpmux's read of it keeps failing (a reconnect that outlasts the tries again).

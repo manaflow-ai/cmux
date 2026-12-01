@@ -18,8 +18,8 @@
 //     page holds the same record at every seq the two share (`sameForkHistory`). Any other answer
 //     (a copy whose log ran past `forkSeq`, a store that changed) is a chat the rows are not of:
 //     the page alone is the fork, as for any tail of another session.
-import type { EventRecord } from "./eventRecord";
-import { KEPT_EVENTS, type KeptTail } from "./tailCache";
+import type { EventRecord } from "../../chat/transcript/eventRecord";
+import { KEPT_EVENTS, type KeptTail } from "../../chat/transcript/tailCache";
 
 /// The records a fork shows of its chat (acpmux `store/fork_view.rs` `HISTORY_KINDS`).
 export const FORK_HISTORY_KINDS: ReadonlySet<string> = new Set([

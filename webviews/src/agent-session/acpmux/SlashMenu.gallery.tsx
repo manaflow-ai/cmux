@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import { SlashMenu } from "./SlashMenu";
-import type { SlashMatch } from "./slashCommands";
+import type { SlashMatch } from "../../chat/transcript/slashCommands";
 
 const matches: SlashMatch[] = Array.from({ length: 40 }, (_, index) => ({
   command: { name: `review-${index}`, description: `Review step ${index}` },

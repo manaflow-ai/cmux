@@ -11,10 +11,10 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { MockAppPanelsClient } from "../../../apps/scene/panelsMock";
 import { setExperimentSwitches } from "../../../experiments/switches";
-import type { AcpmuxActivity } from "../model";
-import { ToolRow } from "./ToolRow";
-import { ChatWidgetClientContext } from "./toolWidgetModel";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { ChatWidgetClientContext } from "../../../chat/transcript/conversation/toolWidgetModel";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
 
 type Look = "hairline" | "flat" | "titled";
 type Props = { look: Look };
@@ -71,7 +71,7 @@ export default componentEntry<Props>({
     Promise.all([
       import("../styles.css"),
       import("../../../ui/controls.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./ToolWidget.gallery.css"),
     ]),
   height: 420,

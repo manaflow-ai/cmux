@@ -5,15 +5,15 @@
 // actions on their line, each with a short and a long text: another agent's message (its hover row,
 // AgentMessageRow.tsx) and a notice line (DisclosureRow.tsx `actions`).
 import { createRoot } from "react-dom/client";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import { UserBubble } from "../../src/agent-session/acpmux/conversation/UserBubble";
-import { TurnActionsContext } from "../../src/agent-session/acpmux/conversation/turnActions";
-import { IncomingMessageLine } from "../../src/agent-session/acpmux/conversation/IncomingMessageCard";
-import { DisclosureRow } from "../../src/agent-session/acpmux/subagents/DisclosureRow";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
+import { UserBubble } from "../../src/chat/transcript/conversation/UserBubble";
+import { TurnActionsContext } from "../../src/chat/transcript/conversation/turnActions";
+import { IncomingMessageLine } from "../../src/chat/transcript/conversation/IncomingMessageCard";
+import { DisclosureRow } from "../../src/chat/transcript/subagents/DisclosureRow";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 
 const SHORT = "Ship it";
 const LONG = "Rebase onto the base branch first, then run the whole suite and ship it once it is green";

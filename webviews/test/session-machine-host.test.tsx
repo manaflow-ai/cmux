@@ -15,17 +15,17 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { resetKeptTailsForTests } = await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
+const { resetKeptTailsForTests } = await importWithDom(() => import("../src/chat/transcript/tailCache"));
 const { EnvironmentSection } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/EnvironmentSection"),
 );
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { environmentSection } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/native/environment"),
 );

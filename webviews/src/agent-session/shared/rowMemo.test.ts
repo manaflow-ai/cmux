@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RowMemo } from "./rowMemo";
+import { RowMemo } from "../../chat/shared/rowMemo";
 
 describe("RowMemo", () => {
   test("keeps a value until two retirements pass it unread", () => {

@@ -7,8 +7,8 @@ import type {
   AcpmuxContextBreakdown,
   AcpmuxRow,
   AcpmuxSnapshot,
-} from "../../agent-session/acpmux/model";
-import type { AcpmuxSessionEntry } from "../../agent-session/acpmux/sessionList";
+} from "../../chat/transcript/model";
+import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 import { minutesAgo } from "../clock";
 
 export const SESSION_ID = "gallery-session";

@@ -10,28 +10,28 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { InboxMessage, InboxNotice } from "../src/agent-session/acpmux/conversation/inboxNotice";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { InboxMessage, InboxNotice } from "../src/chat/transcript/conversation/inboxNotice";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { InboxNoticeCard } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/InboxNoticeCard"),
+  () => import("../src/chat/transcript/conversation/InboxNoticeCard"),
 );
-const { inboxThreadKey } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/inboxNotice"));
+const { inboxThreadKey } = await importWithDom(() => import("../src/chat/transcript/conversation/inboxNotice"));
 const { setMessageOpened } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/incomingOpened"),
+  () => import("../src/chat/transcript/conversation/incomingOpened"),
 );
 const { configureInboxThreadLook } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/inboxThreadLook"),
+  () => import("../src/chat/transcript/conversation/inboxThreadLook"),
 );
 const { configureReceivedLook } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/receivedLook"),
+  () => import("../src/chat/transcript/conversation/receivedLook"),
 );
 const { newestWholeKey, readForIds, setThreadRead, THREAD_PAGE } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/inboxThreadRead"),
+  () => import("../src/chat/transcript/conversation/inboxThreadRead"),
 );
-const { clockTime } = await importWithDom(() => import("../src/agent-session/acpmux/clock"));
+const { clockTime } = await importWithDom(() => import("../src/chat/transcript/clock"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -174,7 +174,7 @@ test('"+N more" opens every message in place, oldest first, each with sender and
 });
 
 test("shut, a short one-line newest message reads on the line, with no card, and measures as one line", async () => {
-  const { layoutConversation } = await import("../src/agent-session/acpmux/model");
+  const { layoutConversation } = await import("../src/chat/transcript/model");
   const notice = (newest: string): InboxNotice => ({
     threads: [
       {
@@ -323,7 +323,7 @@ test("the drill look opens the thread as rows, a row drills into its message, an
 });
 
 test("the row estimator cuts a shut line's long newest message to eight lines, whole once shown", async () => {
-  const { layoutConversation } = await import("../src/agent-session/acpmux/model");
+  const { layoutConversation } = await import("../src/chat/transcript/model");
   const long = Array.from({ length: 40 }, (_, index) => `Line ${index + 1} of the landing report.`).join("\n");
   const row = (id: string, text: string): AcpmuxRow => ({
     id,
@@ -364,7 +364,7 @@ test("the row estimator cuts a shut line's long newest message to eight lines, w
 
 test("in the card look a direct message shows its words under its line, shut, no first line on it", async () => {
   configureReceivedLook("card");
-  const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
+  const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
   const text = "**Landed #2231.**\n\n- the band ends on the tick\n- no pop-in after the fold";
   const container = await render(
     <IncomingMessageLine
@@ -381,7 +381,7 @@ test("in the card look a direct message shows its words under its line, shut, no
 });
 
 test("in the card look the row estimator gives a shut direct message its words, cut to eight lines", async () => {
-  const { layoutConversation } = await import("../src/agent-session/acpmux/model");
+  const { layoutConversation } = await import("../src/chat/transcript/model");
   const row = (id: string, text: string): AcpmuxRow => ({
     id,
     version: 1,
@@ -411,7 +411,7 @@ test("in the card look the row estimator gives a shut direct message its words, 
 });
 
 test("a notice that held the newest message whole draws it at once and reads the thread only when opened", async () => {
-  const { inboxNotice } = await import("../src/agent-session/acpmux/conversation/inboxNotice");
+  const { inboxNotice } = await import("../src/chat/transcript/conversation/inboxNotice");
   const whole = "Broker refusal on #28564.\n\nCan you land it from a host with a token?";
   // acpmux past 4 KB (hub/inbox.rs `render`): previews, and the newest message whole under its bound.
   const notice = inboxNotice("[inbox] New messages from other agents in 1 thread.", {

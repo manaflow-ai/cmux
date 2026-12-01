@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
 const { hostGlassCover, chatUnderHoverCard } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chatUnderGlass"),
+  () => import("../src/chat/transcript/chatUnderGlass"),
 );
 const { attachSeeThroughBlur, KEEPS_UNDERLAY_ATTRIBUTE, OVER_ATTRIBUTE } = await importWithDom(
   () => import("../src/ui/glass/seeThroughBlur"),

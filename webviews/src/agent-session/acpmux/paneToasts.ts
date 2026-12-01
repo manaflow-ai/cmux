@@ -13,8 +13,8 @@
 // only without a native host (the browser dev page) or when the host refuses it.
 import { anchorMemory } from "../../ui/anchors";
 import { createNoticeQueue, type NoticeQueue } from "../../ui/NoticeStack";
-import { translate } from "./i18n";
-import { hasNativeHost, postNative } from "./native";
+import { translate } from "../../chat/transcript/i18n";
+import { hasNativeHost, postNative } from "../../chat/transcript/native";
 
 /** The shown chat's notice lines (DirectClient.notice). */
 export interface TranscriptNotices {

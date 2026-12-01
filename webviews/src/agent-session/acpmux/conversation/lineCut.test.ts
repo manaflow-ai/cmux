@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { cutBetween, wholeLineCut } from "./lineCut";
+import { cutBetween, wholeLineCut } from "../../../chat/transcript/conversation/lineCut";
 const span = (top: number, bottom: number) => ({ top, bottom });
 test.each([
   [[], 160, 160],

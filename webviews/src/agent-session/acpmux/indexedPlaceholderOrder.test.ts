@@ -5,7 +5,7 @@
 // mounted all of them in one view (bench/chat-fast-scroll.bench.ts rail_click_paint).
 import { describe, expect, test } from "bun:test";
 import { withPlaceholders } from "./direct";
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 const row = (id: string, kind: AcpmuxRow["kind"], seq?: number): AcpmuxRow =>
   ({ id, version: 1, at: 1_000, kind, ...(seq !== undefined ? { seq } : {}) }) as AcpmuxRow;

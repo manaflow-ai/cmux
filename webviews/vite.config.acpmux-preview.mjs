@@ -1,4 +1,4 @@
-import { artifactRuntimeVite } from "./scripts/agent-pane/artifactRuntimePlugin.mjs";
+import { artifactRuntimeVite } from "./scripts/bundle/artifactRuntimePlugin.mjs";
 import { reactWithCompiler } from "./reactCompiler.mjs";
 import { jsonDevSourceMap } from "./dev-server/jsonDevSourceMap.mjs";
 import { defineConfig } from "vite";

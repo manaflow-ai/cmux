@@ -3,9 +3,9 @@
 // (each is laid out, measured and rendered again downstream) and the time to shape and lay out.
 // A coordinator's running turn holds thousands of rows (steers keep it open), so this is the work a
 // token does in Leo's long chat. Run: bun src/agent-session/acpmux/conversation/liveTurnChurn.bench.ts
-import type { AcpmuxRow } from "../model";
-import { layoutConversation } from "../model";
-import { turnViewFrom, type TurnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { layoutConversation } from "../../../chat/transcript/model";
+import { turnViewFrom, type TurnView } from "../../../chat/transcript/conversation/turns";
 
 const sizes = (process.env.CHURN_SIZES ?? "100,1000,4000").split(",").map(Number);
 const records = Number(process.env.CHURN_RECORDS ?? 60);

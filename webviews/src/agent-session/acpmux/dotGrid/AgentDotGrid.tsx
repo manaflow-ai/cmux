@@ -1,5 +1,5 @@
-import { useT } from "../i18n";
-import { sessionTitle, type AcpmuxSessionEntry } from "../sessionList";
+import { useT } from "../../../chat/transcript/i18n";
+import { sessionTitle, type AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 import { agentDots, DOT_LABELS, DOT_STATES, dotCounts } from "./dotGridModel";
 import "./agentDotGrid.css";
 

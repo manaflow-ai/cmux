@@ -7,7 +7,7 @@
 // bench, chat_switch: two whole shapes a switch, a switch back included). These hold a switch to the
 // turns kept for the chat (a switch back's, or those shaped ahead, pane/useTurnActions.ts `shapeAhead`).
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { turnRowsShownFrom, type TurnRowsShownDeps } from "../src/agent-session/acpmux/pane/useTurnActions";
 
 let at = 0;

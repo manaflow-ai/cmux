@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Translate } from "../../i18n";
+import type { Translate } from "../../../../chat/transcript/i18n";
 
 /// Sources keeps the web row's transient failure feedback, with one bounded timer per failed file.
 export function useNativeSourceFiles(open: ((path: string) => unknown) | undefined, t: Translate) {

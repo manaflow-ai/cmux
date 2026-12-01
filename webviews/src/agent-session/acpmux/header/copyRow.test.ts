@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { conversationMarkdown, copyRow } from "./copyRow";
 
 describe("conversationMarkdown", () => {

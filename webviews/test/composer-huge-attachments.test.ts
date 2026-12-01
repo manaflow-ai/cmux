@@ -5,9 +5,9 @@
 // - an upload the person cancels stops at its next chunk and the host drops what it staged;
 // - a paste past what a prompt carries goes as a file (pastedText.ts).
 import { afterEach, expect, test } from "bun:test";
-import { uploadToMachine } from "../src/agent-session/acpmux/cloudUploads";
-import { imageSize, MAX_DECODE_PIXELS, prepareImage } from "../src/agent-session/acpmux/composer/imageWork";
-import { PASTE_FILE_CHARS, pastedTextFile } from "../src/agent-session/acpmux/pastedText";
+import { uploadToMachine } from "../src/chat/transcript/cloudUploads";
+import { imageSize, MAX_DECODE_PIXELS, prepareImage } from "../src/chat/transcript/composer/imageWork";
+import { PASTE_FILE_CHARS, pastedTextFile } from "../src/chat/transcript/pastedText";
 
 const g = globalThis as Record<string, unknown>;
 afterEach(() => {

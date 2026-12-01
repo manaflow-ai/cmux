@@ -1,7 +1,7 @@
 // The listener serves the same pane as the app. It supplies the listener token in the
 // fragment so it never reaches the HTTP server. Only this origin can receive either proof.
-import { followBrowserTheme } from "../../guest/theme";
-import { setNativeHost } from "../native";
+import { followBrowserTheme } from "../../../chat/guest/theme";
+import { setNativeHost } from "../../../chat/transcript/native";
 import { installBrowserNavigation, type BrowserChatRoute } from "../../browser/routes";
 
 export function isBrowserPane(url: URL): boolean {

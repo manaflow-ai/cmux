@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { HarnessStatusCard } from "./HarnessStatusCard";
 import { ContextRing } from "./ComposerPickers";
 import { ImageViewer } from "./conversation/ImageViewer";
@@ -225,7 +225,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("./styles.css"),
-      import("./conversation/conversation.css"),
+      import("../../chat/transcript/conversation/conversation.css"),
       import("./harnessStatus.css"),
       import("./summary/summary.css"),
     ]),

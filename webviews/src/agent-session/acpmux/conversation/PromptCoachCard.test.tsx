@@ -5,8 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { PromptCoachCard } from "./PromptCoachCard";
-import { coachLines, COACH_MAX_LINES, promptCoachFromRecord } from "./promptCoach";
+import { PromptCoachCard } from "../../../chat/transcript/conversation/PromptCoachCard";
+import { coachLines, COACH_MAX_LINES, promptCoachFromRecord } from "../../../chat/transcript/conversation/promptCoach";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

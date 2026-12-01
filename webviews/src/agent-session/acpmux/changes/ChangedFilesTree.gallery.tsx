@@ -5,9 +5,9 @@
 import { componentEntry, type ArmMeasurement } from "../../../gallery/format";
 import { MANY_FILES } from "../../../gallery/fixtures/changedFiles";
 import type { PlayContext } from "../../../gallery/play";
-import type { TurnFile } from "../diff";
-import { diffTreeDisclosure } from "./treeMotion.experiment";
-import measurements from "./treeMotion.measurements.json";
+import type { TurnFile } from "../../../chat/transcript/diff";
+import { diffTreeDisclosure } from "../../../chat/transcript/changes/treeMotion.experiment";
+import measurements from "../../../chat/transcript/changes/treeMotion.measurements.json";
 
 type Props = { files: TurnFile[] };
 

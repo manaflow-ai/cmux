@@ -8,9 +8,9 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import { translate } from "../i18n";
-import type { AcpmuxRow } from "../model";
-import { WorkingFor } from "./WorkingFor";
+import { translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { WorkingFor } from "../../../chat/transcript/conversation/WorkingFor";
 
 const header: AcpmuxRow = {
   id: "worked-u",

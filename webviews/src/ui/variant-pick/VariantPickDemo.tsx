@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { useState } from "react";
-import { RenderVariantsPick } from "../../agent-session/acpmux/conversation/RenderVariantsPick";
+import { RenderVariantsPick } from "../../chat/transcript/conversation/RenderVariantsPick";
 import { VariantPick } from "./VariantPick";
 import { noopFeedSink } from "./sinks";
 

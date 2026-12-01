@@ -11,7 +11,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { importWithDom } from "./support/importWithDom";
 
 const { pageClocks } = await importWithDom(() => import("../src/ui/pageClock"));
@@ -22,15 +22,15 @@ const { WorkflowAgentRow, WorkflowTasks } = await importWithDom(
 const { finishedTrayItems, trayItems, withSubagentLines } = await importWithDom(
   () => import("../src/agent-session/acpmux/subagents/runningTray"),
 );
-const { SUBAGENTS } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentFold"));
+const { SUBAGENTS } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentFold"));
 const { SUBAGENT_DONE, SUBAGENT_STARTED, WORKFLOW_CARD } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subagentRows"),
+  () => import("../src/chat/transcript/subagents/subagentRows"),
 );
-const { WorkflowCard } = await importWithDom(() => import("../src/agent-session/acpmux/summary/WorkflowCard"));
+const { WorkflowCard } = await importWithDom(() => import("../src/chat/transcript/summary/WorkflowCard"));
 const { WorkflowSideTab } = await importWithDom(() => import("../src/agent-session/acpmux/summary/WorkflowSideTab"));
-const { turnViewFrom } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
+const { turnViewFrom } = await importWithDom(() => import("../src/chat/transcript/conversation/turns"));
 const { createWorkflowAdapter, modelName, phaseState, tally } = await importWithDom(
-  () => import("../src/agent-session/acpmux/summary/foldWorkflows"),
+  () => import("../src/chat/transcript/summary/foldWorkflows"),
 );
 const { workflowFixture } = await importWithDom(() => import("../src/agent-session/acpmux/summary/workflowFixture"));
 

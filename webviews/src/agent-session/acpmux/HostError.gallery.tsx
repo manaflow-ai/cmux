@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import { Spinner } from "./conversation/icons";
+import { Spinner } from "../../chat/transcript/conversation/icons";
 import {
   HostError,
   HostUnavailableLine,
@@ -177,7 +177,7 @@ export default componentEntry<Props>({
   widths: { narrow: 360, normal: 520, wide: 720 },
   anchors: [{ selector: "[data-host-error-fixture]" }],
   covers: ["agent-session/acpmux/HostError.tsx#HostError", "agent-session/acpmux/HostError.tsx#HostUnavailableLine"],
-  styles: () => Promise.all([import("./styles.css"), import("./conversation/conversation.css")]).then(() => undefined),
+  styles: () => Promise.all([import("./styles.css"), import("../../chat/transcript/conversation/conversation.css")]).then(() => undefined),
   load: async () => GalleryHostError,
   variants: {
     reconnecting: {

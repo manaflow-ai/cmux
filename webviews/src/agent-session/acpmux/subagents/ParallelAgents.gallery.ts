@@ -12,8 +12,8 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, row, summary, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
-import { trayLatestLook } from "./trayLatest.experiment";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { trayLatestLook } from "../../../chat/transcript/subagents/trayLatest.experiment";
 import { RUNNING_TRAY_LINE } from "./subagentSelectors";
 
 const agent = (slug: string, task: string, minutes: number, fields: Partial<Subagent> = {}): Subagent => ({

@@ -8,23 +8,23 @@ import { watchKeys } from "./schedule/keyFrame";
 import { UiProvider } from "../../ui/UiProvider";
 import { nativePopupHost } from "../../ui/popupHost";
 import { installNativeMenu } from "../../ui/nativeMenu";
-import { postNative } from "./native";
-import { pageHostFlickerSend, startFlickerLog } from "./flickerLog";
-import { pageHostClient } from "./pageHostClient";
+import { postNative } from "../../chat/transcript/native";
+import { pageHostFlickerSend, startFlickerLog } from "../../chat/transcript/flickerLog";
+import { pageHostClient } from "../../chat/transcript/pageHostClient";
 import { appPopupHost } from "../../pages/shared/pagePopupHost";
-import { installMessageMenuReporter } from "./conversation/messageMenu";
+import { installMessageMenuReporter } from "../../chat/transcript/conversation/messageMenu";
 import { installDragOut } from "./conversation/dragOut";
-import { installPageKey } from "./pageKey";
+import { installPageKey } from "../../chat/transcript/pageKey";
 import { installAppLanguage } from "../../pages/shared/appLanguage";
-import { installRevealSettle } from "../shared/pageReveal";
-import { setHarnessSymbolHost } from "../shared/harnessIcons";
+import { installRevealSettle } from "../../chat/shared/pageReveal";
+import { setHarnessSymbolHost } from "../../chat/shared/harnessIcons";
 import { experimentArm } from "../../experiments/experiment";
 import { liveBackground } from "../../ui/liveBackground/liveBackground.experiment";
 import { reportHostGlass } from "../../ui/glass/hostGlass";
-import { chatUnderHoverCard, hostGlassCover } from "./chatUnderGlass";
+import { chatUnderHoverCard, hostGlassCover } from "../../chat/transcript/chatUnderGlass";
 import { installUiPointer, type UiPointerControl } from "./uiPointer/picker";
-import { reportChatSnapshot } from "./chatSnapshot/live";
-import { PaneViewContext } from "./paneViewStore";
+import { reportChatSnapshot } from "../../chat/transcript/chatSnapshot/live";
+import { PaneViewContext } from "../../chat/transcript/paneViewStore";
 
 // The chat's snapshot drew in the document's first frame (chatSnapshot/boot.ts): the host shows the
 // page now, before the handshake, instead of keeping its loading state until the rows are read.

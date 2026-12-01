@@ -1,14 +1,14 @@
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { Notice } from "../../ui/Notice";
 import { Clock } from "../../ui/Typography";
-import { type HostRestoring, hostRecoveryLine } from "./hostRetry";
-import { noteHostLine } from "./flickerLog";
-import { useNow } from "./subagents/subagentGroupModel";
-import { useT } from "./i18n";
+import { type HostRestoring, hostRecoveryLine } from "../../chat/transcript/hostRetry";
+import { noteHostLine } from "../../chat/transcript/flickerLog";
+import { useNow } from "../../chat/transcript/subagents/subagentGroupModel";
+import { useT } from "../../chat/transcript/i18n";
 import { waitedText } from "./hostErrorModel";
 import { useDotSaysRecovery } from "./composerStatusStore";
-import { Icon } from "./icons/Icon";
-import "./conversation/cardFit.css";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import "../../chat/transcript/conversation/cardFit.css";
 
 /// A chat acpmux would not start (a folder harness without its Enable or Trust): the reason shows above
 /// the composer as the shared notice (ui/Notice.tsx) with its own `hint` (null: none) and button

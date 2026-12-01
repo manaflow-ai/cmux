@@ -12,7 +12,7 @@ import { readShippedThemes, readWebThemeBootstrap } from "../dev-server/galleryH
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { applyAgentTheme } = await importWithDom(() => import("../src/agent-session/shared/theme"));
+const { applyAgentTheme } = await importWithDom(() => import("../src/chat/shared/theme"));
 const { appliedTheme, BASE_STATE, failures, glassContrast, KNOBS, readSurfaces, runPropagationMatrix } =
   await importWithDom(() => import("../src/gallery/theme/propagation"));
 const { themeTokens } = await importWithDom(() => import("../src/gallery/theme/web"));

@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { componentEntry } from "../../gallery/format";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { Switch } from "../../pages/settings/editors/ToggleEditor";
-import { setComposerSettings, setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
+import { setComposerSettings, setScrollToBottomOnSend, useComposerSettings } from "../../chat/transcript/composerSettings";
 import { shouldScrollToBottomAfterSend } from "./sendScrollSetting";
 // The settings page's sheets in their cascade order (page.css), never one alone.
 import "../../pages/settings/page.css";

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setExperimentSwitches } from "../../../experiments/switches";
-import { setNativeHost } from "../native";
-import { type Artifact, ArtifactContext } from "./artifactPreview";
-import { openBeside, opensBeside, WrittenArtifactButtons } from "./writtenArtifacts";
+import { setNativeHost } from "../../../chat/transcript/native";
+import { type Artifact, ArtifactContext } from "../../../chat/transcript/conversation/artifactPreview";
+import { openBeside, opensBeside, WrittenArtifactButtons } from "../../../chat/transcript/conversation/writtenArtifacts";
 
 const page: Artifact = { kind: "html", lang: "html", code: "<!doctype html>", path: "/work/report.html" };
 const write = {

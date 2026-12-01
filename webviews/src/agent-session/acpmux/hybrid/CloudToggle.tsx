@@ -5,10 +5,10 @@
 // keeps running in Cloud. The turn-on plays once, on the person's own click, never when a chat
 // that is already on is drawn; reduced motion shows the lit cloud at once.
 import { useId, useState } from "react";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { Tooltip } from "../../../ui/Tooltip";
 import { cx } from "../../../ui/cx";
-import type { HybridLook, HybridView } from "./hybridModel";
+import type { HybridLook, HybridView } from "../../../chat/transcript/hybrid/hybridModel";
 import "./cloudToggle.css";
 import { cssEscape } from "../../../cssEscape";
 

@@ -22,8 +22,8 @@ import {
   type HighlightFloor,
 } from "../../../ui/highlightContrast";
 import { SELECTION_BASE } from "../../../ui/adaptiveSelection";
-import { ChatFindBar } from "./ChatFindBar";
-import { useChatFind } from "./chatFind";
+import { ChatFindBar } from "../../../chat/transcript/conversation/ChatFindBar";
+import { useChatFind } from "../../../chat/transcript/conversation/chatFind";
 
 type Strategy = "theme-colors" | "fit-soft" | "fit" | "fit-strong";
 type Floors = { selection: HighlightFloor; match: HighlightFloor; current: HighlightFloor };
@@ -165,7 +165,7 @@ function Board({ strategy }: { strategy: Strategy }) {
           className="cv-codeblock"
           style={{ margin: 0, padding: "var(--ds-space-2) var(--ds-space-3)", background: "var(--cv-codeblock-bg)" }}
         >
-          <code>{`import { load } from "./library";\nconst config = load(); // library cache`}</code>
+          <code>{`import { load } from "../../../chat/transcript/conversation/library";\nconst config = load(); // library cache`}</code>
         </pre>
         <div
           className="ui-card ui-glass"
@@ -190,7 +190,7 @@ export default componentEntry<{ strategy: Strategy }>({
   height: 520,
   covers: ["agent-session/acpmux/conversation/ChatFindBar.tsx#ChatFindBar", "ui/Tooltip.tsx#Tooltip"],
   load: async () => Board,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   widths: { normal: 640 },
   variants: {
     "theme-colors": variant(

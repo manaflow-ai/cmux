@@ -2,8 +2,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "../conversation/incomingMessage";
-import { RAIL_SHOW_KEY } from "./railShow";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { RAIL_SHOW_KEY } from "../../../chat/transcript/threadMinimap/railShow";
 
 // Messages from other sessions on the compact rail: each keeps its row and the person's tick (one
 // column at rest, Leo 2026-11-02: "WTF ARE THESE" about #31681's set-in ticks), and its card names the

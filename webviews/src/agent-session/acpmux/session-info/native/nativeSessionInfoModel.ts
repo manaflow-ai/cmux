@@ -1,5 +1,5 @@
-import { type Translate } from "../../i18n";
-import { sectionOrder } from "../sectionOrder";
+import { type Translate } from "../../../../chat/transcript/i18n";
+import { sectionOrder } from "../../../../chat/transcript/session-info/sectionOrder";
 import { type NativeInfoSection } from "./model";
 
 /// Sections retain the person's single order, including drags across the three groups. The ones the

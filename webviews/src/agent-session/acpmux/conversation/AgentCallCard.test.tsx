@@ -5,10 +5,10 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity } from "../model";
-import { AgentCallCard } from "./AgentCallCard";
-import { agentCall } from "./agentCalls";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { AgentCallCard } from "../../../chat/transcript/conversation/AgentCallCard";
+import { agentCall } from "../../../chat/transcript/conversation/agentCalls";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

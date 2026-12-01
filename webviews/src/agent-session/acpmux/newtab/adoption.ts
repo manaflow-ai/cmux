@@ -3,11 +3,11 @@
 // the real one at the key (AgentPaneView.adoptNewTab), before any later key, so the screen gets every key.
 import { useCallback, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
-import { newTabHost, type NewTabHost } from "../newTabModel";
-import { EMPTY_OMNIBAR, omnibarActions, omnibarContext } from "../omnibar";
-import { lacksSharedPart, wholeNewTab } from "./sharedPart";
+import { newTabHost, type NewTabHost } from "../../../chat/transcript/newTabModel";
+import { EMPTY_OMNIBAR, omnibarActions, omnibarContext } from "../../../chat/transcript/omnibar";
+import { lacksSharedPart, wholeNewTab } from "../../../chat/transcript/newtab/sharedPart";
 import { revealedSubagent } from "../subagents/subagentPanes";
-import { keepHandedTail } from "../tailCache";
+import { keepHandedTail } from "../../../chat/transcript/tailCache";
 
 export const NEW_TAB_ADOPT_EVENT = "acpmux-newtab-adopt";
 /// Host's open tabs/workspaces changed while the page shows (AgentPaneView.refreshNewTabPlaces).

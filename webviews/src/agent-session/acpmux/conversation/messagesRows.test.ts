@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { messagesRows } from "./messagesRows";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { messagesRows } from "../../../chat/transcript/conversation/messagesRows";
 
 const row = (id: string, kind: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

@@ -16,8 +16,8 @@ import { useCallback, useEffect, useId, useState, type PointerEvent as ReactPoin
 import { experimentArm } from "../../experiments/experiment";
 import { StatusCard } from "./composerStatusCard";
 import { HOVER_INTENT, HoverBridge, KeyHint, focusAfterEscape, tooltipsWarm } from "./composerStatusHover";
-import { composerFooterFacts } from "./composerFooterFacts.experiment";
-import { composerMachineAtRest } from "./composerMachineAtRest.experiment";
+import { composerFooterFacts } from "../../chat/transcript/composerFooterFacts.experiment";
+import { composerMachineAtRest } from "../../chat/transcript/composerMachineAtRest.experiment";
 import {
   counterText,
   dedupe,
@@ -36,17 +36,17 @@ import {
   type HostRecovery,
   type StatusAction,
   type StatusItem,
-} from "./composerStatusModel";
+} from "../../chat/transcript/composerStatusModel";
 import { useHostRecovery } from "./composerStatusStore";
-import { relativeTime } from "./conversation/relativeTime";
+import { relativeTime } from "../../chat/transcript/conversation/relativeTime";
 import { waitedText } from "./hostErrorModel";
-import { useT, usePaneLanguage, type StringKey, type StringValues, type Translate } from "./i18n";
-import { Icon } from "./icons/Icon";
+import { useT, usePaneLanguage, type StringKey, type StringValues, type Translate } from "../../chat/transcript/i18n";
+import { Icon } from "../../chat/transcript/icons/Icon";
 import { MachineLinkStatus } from "./MachineLinkStatus";
 import { useLinkRedial } from "./useLinkRedial";
 import { peekPin, peekPinOpen, type PeekPinEvent, type PeekPinState } from "./peekPin";
 import type { PeerLink } from "./peerLink";
-import { useNow } from "./subagents/subagentGroupModel";
+import { useNow } from "../../chat/transcript/subagents/subagentGroupModel";
 import { focusRingShown } from "../../ui/focusModality";
 import { focusRoute } from "../../ui/focusRoute";
 import { intl } from "../../ui/intl";

@@ -9,8 +9,8 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { IncomingRelation } from "../src/agent-session/acpmux/conversation/incomingMessage";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { IncomingRelation } from "../src/chat/transcript/conversation/incomingMessage";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -44,7 +44,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
+const { translatorFor } = await import("../src/chat/transcript/i18n");
 const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
@@ -57,10 +57,10 @@ afterAll(async () => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
-const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
-const { setChiefFaceHost } = await import("../src/agent-session/acpmux/chiefFace");
-const { incomingPrompt } = await import("../src/agent-session/acpmux/conversation/incomingMessage");
+const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
+const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
+const { setChiefFaceHost } = await import("../src/chat/transcript/chiefFace");
+const { incomingPrompt } = await import("../src/chat/transcript/conversation/incomingMessage");
 
 const t = translatorFor("en");
 const entry = (fields: Partial<AcpmuxSessionEntry> & { sessionId: string }) =>
@@ -172,7 +172,7 @@ test("a sender found only by its name gains no child relationship", async () => 
 // `session_message`). acpmux names the Chief (`fromChief`, prompt_provenance.rs `stamp_chief`); the
 // line names the Chief and draws its avatar as the sidebar does, not the turn's session name
 // (`optchat-<home>-<n>`) and a robot, and its name never opens the turn's session.
-const { setMessageOpened } = await import("../src/agent-session/acpmux/conversation/incomingOpened");
+const { setMessageOpened } = await import("../src/chat/transcript/conversation/incomingOpened");
 const sent = "Sidebar fix is up; CI is green.";
 const chiefMessages = {
   agent_message: {
@@ -224,11 +224,11 @@ for (const [kind, provenance] of Object.entries(chiefMessages)) {
 }
 
 test("a mounted agent identity takes a late profile icon without a parent render", async () => {
-  const { AgentIdentity } = await import("../src/agent-session/acpmux/subagents/AgentIdentity");
-  const { rememberHarnessIcons } = await import("../src/agent-session/shared/harnessIcons");
+  const { AgentIdentity } = await import("../src/chat/transcript/subagents/AgentIdentity");
+  const { rememberHarnessIcons } = await import("../src/chat/shared/harnessIcons");
   // Sender Badge: None, the mark alone as before the badge (SenderIcon.test.tsx covers the badge).
   const { configureSenderIconLook, SENDER_ICON_BADGE_KEY } =
-    await import("../src/agent-session/acpmux/subagents/senderIconLook");
+    await import("../src/chat/transcript/subagents/senderIconLook");
   configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "none" });
   root = createRoot(host);
   await act(async () =>
@@ -330,7 +330,7 @@ test("a sender nothing describes keeps no tooltip", async () => {
 // a plain pill a click did nothing on. Where acpmux resolves sessions (`_acpmux/resolve`, the
 // `HOST/NAME` refs' resolver, sessionRefs.ts), its chip is the session link: a click opens the
 // session acpmux names, on whatever machine, and a name acpmux has no chat for says so.
-const refs = await import("../src/agent-session/acpmux/conversation/sessionRefs");
+const refs = await import("../src/chat/transcript/conversation/sessionRefs");
 
 async function asked(
   name: string,

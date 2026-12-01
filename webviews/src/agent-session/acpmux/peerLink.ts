@@ -1,4 +1,4 @@
-import type { AcpmuxLink, LinkCause, PeerLinkDetail } from "./linkState";
+import type { AcpmuxLink, LinkCause, PeerLinkDetail } from "../../chat/transcript/linkState";
 
 /// The link of the acpmux peer a chat runs on, as the composer's quiet row draws it
 /// (MachineLinkStatus.tsx): only what acpmux reports for that peer's link (`link`, linkState.ts;

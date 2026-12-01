@@ -7,7 +7,7 @@
 import { expect, test } from "bun:test";
 import { longestRunningFirst, runSince } from "./trayHeadOrder";
 import { trayItems, type TrayItem } from "./runningTray";
-import type { BackgroundCommand } from "../session-info/processes";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 
 const NOW = 1_794_000_000_000;
 const MIN = 60_000;

@@ -1,5 +1,5 @@
-import type { Translate } from "../i18n";
-import type { PlaceState } from "./placeModel";
+import type { Translate } from "../../../chat/transcript/i18n";
+import type { PlaceState } from "../../../chat/transcript/place/placeModel";
 
 /// The place's name: the chat's own VM when known.
 export function cloudLabel(place: PlaceState, t: Translate): string {

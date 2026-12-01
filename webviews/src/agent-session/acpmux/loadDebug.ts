@@ -1,4 +1,4 @@
-import { userScrollIntent } from "./conversation/userScroll";
+import { userScrollIntent } from "../../chat/transcript/conversation/userScroll";
 // `debug.agent_pane load_seed` and `load_run`: the chat under load, through the real client.
 // load_seed records a session of thousands of heavy turns (loadFixture.ts) in the mock daemon
 // and opens it, so the whole transcript comes in through attach, the reducer and the snapshot
@@ -10,7 +10,7 @@ import { userScrollIntent } from "./conversation/userScroll";
 // 120 Hz display needs more than 8.33 ms however fast the display under the run is.
 import { MockAcpmuxSocket } from "./mock";
 import { subscribePageSecond } from "../../ui/pageClock";
-import { acpmuxPerf, frameStats, isBlank, median, percentile, round2 } from "./perf";
+import { acpmuxPerf, frameStats, isBlank, median, percentile, round2 } from "../../chat/transcript/perf";
 
 export type LoadRunOptions = {
   seconds?: number;

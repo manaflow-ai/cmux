@@ -10,7 +10,7 @@ import {
   steerQueue,
   steerReason,
 } from "../src/agent-session/acpmux/steerQueue/model";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 
 const NOW = 1_800_000_000_000;
 const ago = (minutes: number) => NOW - minutes * 60_000;

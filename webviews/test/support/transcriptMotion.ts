@@ -33,7 +33,7 @@
 // rides a house-curve animation.
 import { MAIN_DOCK } from "../../src/agent-session/acpmux/composerSelectors";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SETTLE, MOTION_SPRING } from "../../src/motion/scale.generated";
-import { ARRIVAL_EASE } from "../../src/agent-session/acpmux/conversation/followChase";
+import { ARRIVAL_EASE } from "../../src/chat/transcript/conversation/followChase";
 
 /** A move or resize under this (px) in one frame is layout rounding. */
 export const STILL_PX = 1;

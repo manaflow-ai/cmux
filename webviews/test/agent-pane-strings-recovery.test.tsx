@@ -8,8 +8,8 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { recoverStrings, useT } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { useNt } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/strings"));
+const { recoverStrings, useT } = await importWithDom(() => import("../src/chat/transcript/i18n"));
+const { useNt } = await importWithDom(() => import("../src/chat/transcript/newtab/strings"));
 
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();

@@ -3,9 +3,9 @@
 // team and offers the person's own (cloudPlanTeams.ts), from the host's `details` (CloudAuth `planRefusalTeams`).
 import { expect, test } from "bun:test";
 import planTeamGallery from "./CloudPlanTeam.gallery";
-import { cloudPlanTeamRefusal, isPersonalTeamId } from "./cloudPlanTeams";
-import { startCloudChat, cloudStartKeys, cloudStartTeam, type CloudStart } from "./cloudRun";
-import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
+import { cloudPlanTeamRefusal, isPersonalTeamId } from "../../chat/transcript/cloudPlanTeams";
+import { startCloudChat, cloudStartKeys, cloudStartTeam, type CloudStart } from "../../chat/transcript/cloudRun";
+import { cloudStartEnded, type CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
 
 const PERSONAL = "team_0123456789abcdef0123";
 // The team menu as cmux#39950 lists it: the personal row first, then Stack's teams by their Stack ids.

@@ -1,4 +1,4 @@
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import {
   CHECKPOINT_OPS,
   checkpointList,

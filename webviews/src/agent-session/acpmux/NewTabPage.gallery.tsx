@@ -6,12 +6,12 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import { componentEntry } from "../../gallery/format";
 import { CATALOG, manySessions, noChat } from "../../gallery/fixtures/acpmux";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { NewTabPage } from "./NewTabPage";
-import type { OmnibarContext } from "./omnibar";
+import type { OmnibarContext } from "../../chat/transcript/omnibar";
 import type { Project } from "./ProjectChooser";
 import type { Play, PlayContext } from "../../gallery/play";
-import type { MarkdownFieldElement } from "./MarkdownField";
+import type { MarkdownFieldElement } from "../../chat/transcript/MarkdownField";
 
 import wallpaper from "../../gallery/fixtures/assets/liquid-glass-wallpaper.jpg?inline";
 

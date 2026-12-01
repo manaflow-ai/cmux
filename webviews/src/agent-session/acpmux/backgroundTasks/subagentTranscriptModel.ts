@@ -1,7 +1,7 @@
 import { createContext, type ReactNode } from "react";
-import { countsFailed, isRunning } from "../conversation/toolGroups";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { SUBAGENTS } from "../subagents/subagentFold";
+import { countsFailed, isRunning } from "../../../chat/transcript/conversation/toolGroups";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
 
 /// Rows mounted at first, and how many more each scroll to the top adds.
 export const WINDOW = 60;

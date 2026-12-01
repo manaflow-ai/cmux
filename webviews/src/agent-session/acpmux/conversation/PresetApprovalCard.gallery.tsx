@@ -7,14 +7,14 @@
 // declined card's note.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { PresetApprovalCard, type PresetApprovalLook } from "./PresetApprovalCard";
+import { PresetApprovalCard, type PresetApprovalLook } from "../../../chat/transcript/conversation/PresetApprovalCard";
 import {
   presetApprovalAsk,
   presetApprovalClosed,
   presetApprovalFailed,
   presetApprovalSending,
   type PresetApproval,
-} from "./presetApproval";
+} from "../../../chat/transcript/conversation/presetApproval";
 
 const ask = (data: Record<string, unknown>) => presetApprovalAsk(data)!;
 
@@ -85,7 +85,7 @@ export default componentEntry<{ look: PresetApprovalLook }>({
   widths: { narrow: 420, normal: 640, wide: 820 },
   anchors: [{ selector: "[data-preset-approval-fixture]" }],
   covers: ["agent-session/acpmux/conversation/PresetApprovalCard.tsx"],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => PresetApprovalLooks,
   variants: {
     card: {

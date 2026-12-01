@@ -12,16 +12,16 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { layoutConversation, type AcpmuxActivity, type AcpmuxRow } from "./model";
-import { TRANSCRIPT_LINE_ROW as LINE } from "./transcriptGrid";
-import { TranscriptDisclosureProvider } from "./conversation/transcriptDisclosure";
+import { layoutConversation, type AcpmuxActivity, type AcpmuxRow } from "../../chat/transcript/model";
+import { TRANSCRIPT_LINE_ROW as LINE } from "../../chat/transcript/transcriptGrid";
+import { TranscriptDisclosureProvider } from "../../chat/transcript/conversation/transcriptDisclosure";
 import {
   resetTranscriptDisclosure,
   useTranscriptDisclosure,
   type DisclosureSetter,
-} from "./conversation/transcriptDisclosureModel";
-import { groupDisclosureKey, runDisclosureKey } from "./conversation/turnRowsModel";
-import { runStretches, toolGroups } from "./conversation/toolGroups";
+} from "../../chat/transcript/conversation/transcriptDisclosureModel";
+import { groupDisclosureKey, runDisclosureKey } from "../../chat/transcript/conversation/turnRowsModel";
+import { runStretches, toolGroups } from "../../chat/transcript/conversation/toolGroups";
 import { settleReact } from "../../../test/support/domTeardown";
 import { setExperimentSwitches } from "../../experiments/switches";
 

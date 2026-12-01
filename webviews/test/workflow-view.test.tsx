@@ -11,17 +11,17 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import type { WorkflowAgent } from "../src/agent-session/acpmux/summary/workflow";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { WorkflowAgent } from "../src/chat/transcript/summary/workflow";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { importWithDom } from "./support/importWithDom";
 
-const { backgroundCommands } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/processes"));
+const { backgroundCommands } = await importWithDom(() => import("../src/chat/transcript/session-info/processes"));
 const { WorkflowTasks } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/WorkflowTasks"));
 const { createWorkflowAdapter } = await importWithDom(
-  () => import("../src/agent-session/acpmux/summary/foldWorkflows"),
+  () => import("../src/chat/transcript/summary/foldWorkflows"),
 );
-const { WorkflowCard } = await importWithDom(() => import("../src/agent-session/acpmux/summary/WorkflowCard"));
+const { WorkflowCard } = await importWithDom(() => import("../src/chat/transcript/summary/WorkflowCard"));
 const { parallelWorkflowProcesses, workflowFixture } = await importWithDom(
   () => import("../src/agent-session/acpmux/summary/workflowFixture"),
 );
@@ -38,14 +38,14 @@ const {
   runningPhases,
   splitAgents,
   workflowModel,
-} = await importWithDom(() => import("../src/agent-session/acpmux/summary/workflowView"));
+} = await importWithDom(() => import("../src/chat/transcript/summary/workflowView"));
 const { backgroundGroups } = await importWithDom(
   () => import("../src/agent-session/acpmux/backgroundTasks/backgroundTasks"),
 );
 const { BackgroundTasksPanel } = await importWithDom(
   () => import("../src/agent-session/acpmux/backgroundTasks/BackgroundTasksPanel"),
 );
-const { SUBAGENTS } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentFold"));
+const { SUBAGENTS } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentFold"));
 
 const NOW = 1_800_000_000_000;
 const parallel = () => createWorkflowAdapter()(workflowFixture("parallel", NOW), "s1")[0]!;

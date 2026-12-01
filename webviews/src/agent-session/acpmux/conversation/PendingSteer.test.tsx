@@ -2,10 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { PendingSteer } from "./PendingSteer";
-import { markSentNow, NewestSteerContext, SteerChatContext, takesSteersBack } from "./pendingSteerModel";
-import { TurnActionsContext } from "./turnActions";
-import type { AcpmuxRow } from "../model";
+import { PendingSteer } from "../../../chat/transcript/conversation/PendingSteer";
+import { markSentNow, NewestSteerContext, SteerChatContext, takesSteersBack } from "../../../chat/transcript/conversation/pendingSteerModel";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

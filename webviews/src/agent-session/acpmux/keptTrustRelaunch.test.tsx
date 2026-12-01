@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { TrustSource } from "./folderTrust";
+import type { TrustSource } from "../../chat/transcript/folderTrust";
 import { importWithDom } from "../../../test/support/importWithDom";
 const { keptTrustFrom, keptTrustText, relaunchKeptTrust, useFolderTrustAsk } = await importWithDom(
-  () => import("./useFolderTrustAsk"),
+  () => import("../../chat/transcript/useFolderTrustAsk"),
 );
 import { settleReact } from "../../../test/support/domTeardown";
 

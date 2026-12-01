@@ -1,7 +1,7 @@
 // The composer hat's step slot (hatStep.experiment.ts): what a running subagent does now, in a slot
 // whose width never changes, at most one change per dwell (hatStep.ts).
 import { type ReactNode } from "react";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { HAT_PHASES, hatPhaseWord, PHASE_DWELL_MS, SAMPLE_DWELL_MS, type HatPhase } from "./hatStep";
 import { useDwell } from "./useDwell";
 

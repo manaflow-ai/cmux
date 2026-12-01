@@ -5,8 +5,8 @@
 // Details with Copy. Compare arms shows the three surfaces of the `turn-error-card` experiment.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, CATALOG, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import { TURN_RETRY } from "../model";
-import { turnErrorCard } from "./turnErrorCard.experiment";
+import { TURN_RETRY } from "../../../chat/transcript/model";
+import { turnErrorCard } from "../../../chat/transcript/conversation/turnErrorCard.experiment";
 
 const prompt = "Run the sidebar tests and fix what fails";
 /// The machine's acpmux runs the agent's own login (`agent-login-v1`), as a current Cloud machine's

@@ -1,6 +1,6 @@
-import { useT } from "./i18n";
-import { isAgentHome, projectLabel } from "./sessionList";
-import { type FolderAsk } from "./startFolderModel";
+import { useT } from "../../chat/transcript/i18n";
+import { isAgentHome, projectLabel } from "../../chat/transcript/sessionList";
+import { type FolderAsk } from "../../chat/transcript/startFolderModel";
 /// New Worktree's refusal above the composer: what happened in plain words, Retry (when the folder
 /// is known, the same ask again) and Dismiss. The host's own words are in the log.
 /// `message`: the host's own words for the failure (a GitHub repository's clone), in place of the plain one.

@@ -7,7 +7,7 @@
 // first frame instead, as acpmux's draft last seen, until that read answers (Composer.tsx
 // `applyDraftRead`): untouched, the read's draft replaces it; typed on, what was typed stays.
 
-import { SNAPSHOT_HOST_TAG } from "./shared";
+import { SNAPSHOT_HOST_TAG } from "../../../chat/transcript/chatSnapshot/shared";
 
 /// The global the host's `__snapshot/chat.js` sets to the restored tab's chat (AgentPaneChatSnapshots.swift).
 const RESTORED_CHAT = "__cmuxRestoredChat";

@@ -7,8 +7,8 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxSnapshot } from "../model";
-import { sendMenuLook } from "./sendMenuLook.experiment";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { sendMenuLook } from "../../../chat/transcript/composer/sendMenuLook.experiment";
 
 const SEND = { selector: ".acpmux-composer .acpmux-send" };
 const DRAFT = "Also cover the timeout path in the retry test";

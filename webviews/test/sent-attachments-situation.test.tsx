@@ -7,7 +7,7 @@
 // tiles in the screenshot are not a bug: the pasted image itself is a crop of a spinner tile.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -46,11 +46,11 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-const { sentVideoOf, sentVideosOf } = await import("../src/agent-session/acpmux/conversation/sentVideos");
-const { shownFileSize } = await import("../src/agent-session/acpmux/fileAttachmentModel");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { setChipHost } = await import("../src/chat/transcript/chips/host");
+const { sentVideoOf, sentVideosOf } = await import("../src/chat/transcript/conversation/sentVideos");
+const { shownFileSize } = await import("../src/chat/transcript/fileAttachmentModel");
 
 const UPLOADS = "/Users/leoli/.acpmux/uploads/01a18a35-b1e8-7951-ba2f-703bf916b9a6";
 const uri = (path: string) => `file://${path.split("/").map(encodeURIComponent).join("/")}`;

@@ -19,26 +19,26 @@ import {
   TURN_END_RECAP_ATTR,
   TURN_END_SNAPSHOT_ATTR,
   TURN_END_SUBAGENT_ATTR,
-} from "../../src/agent-session/acpmux/conversation/turnEndFold";
-import { TURN_FOLD_GHOST } from "../../src/agent-session/acpmux/conversation/turnFold";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
+} from "../../src/chat/transcript/conversation/turnEndFold";
+import { TURN_FOLD_GHOST } from "../../src/chat/transcript/conversation/turnFold";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
 import { fuzzScenario, strayScenario, leoFoldScenario } from "./fold-fuzz.scenario";
 import { defineTranscriptMotion, TRANSCRIPT_MOTION } from "../support/transcriptMotion";
 import { runSimulationAsync } from "../../src/agent-session/acpmux/sim/run";
 import { parseRecords } from "../../src/agent-session/acpmux/sim/sanitize";
 import { replayScenario, sim, type SimScenario, SIM_START } from "../../src/agent-session/acpmux/sim/script";
-import strings from "../../src/agent-session/acpmux/generated/strings.json";
+import strings from "../../src/chat/transcript/generated/strings.json";
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
 import "katex/dist/katex.min.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import "../../src/agent-session/acpmux/chips/chips.css";
+import "../../src/chat/transcript/conversation/conversation.css";
+import "../../src/chat/transcript/chips/chips.css";
 import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/bottomStack.css";
-import "../../src/agent-session/acpmux/markdownField.css";
+import "../../src/chat/transcript/markdownField.css";
 
 globalThis.__cmuxPaneStrings = { en: strings.en };
 const query = new URLSearchParams(location.search);

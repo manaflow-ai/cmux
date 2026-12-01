@@ -6,10 +6,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { settleReact } from "../../../test/support/domTeardown";
 import { JSDOM } from "jsdom";
-import { promptBlocks, type ComposerAttachment, type PromptBlock } from "./attachments";
+import { promptBlocks, type ComposerAttachment, type PromptBlock } from "../../chat/transcript/attachments";
 import { PROMPT_INLINE_BUDGET, inlineBytes, uploadsToFit } from "./promptBudget";
 import { uploadForSend } from "./sendUploads";
-import { setNativeHost } from "./native";
+import { setNativeHost } from "../../chat/transcript/native";
 
 const MIB = 1024 * 1024;
 const pdf = (index: number, bytes = 9 * MIB): ComposerAttachment => ({

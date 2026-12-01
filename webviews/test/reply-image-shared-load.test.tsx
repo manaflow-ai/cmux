@@ -11,16 +11,16 @@ const dom = useDom();
 const data = "data:image/png;base64,aW1hZ2U=";
 
 afterEach(async () => {
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const { resetLinkStore } = await import("../src/chat/transcript/chips/linkStore");
   setChipHost(undefined);
   resetLinkStore();
 });
 
 async function setup(reply: (call: number) => unknown) {
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const { seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { ReplyImage } = await import("../src/agent-session/acpmux/chips/ReplyImage");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const { seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { ReplyImage } = await import("../src/chat/transcript/chips/ReplyImage");
   seedLinkStore({ policy: { remoteImages: "always" } });
   const releases: (() => void)[] = [];
   let calls = 0;
@@ -101,9 +101,9 @@ test("every tile waiting on a failed load hears the retry that follows", async (
 });
 
 test("two files with identical bytes keep their own entries in the image viewer", async () => {
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const { seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { ReplyImage } = await import("../src/agent-session/acpmux/chips/ReplyImage");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const { seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { ReplyImage } = await import("../src/chat/transcript/chips/ReplyImage");
   const { viewerImages } = await import("../src/agent-session/acpmux/summary/chatGallery");
   const { activity, tool } = await import("../src/gallery/fixtures/acpmux");
   const a = "/project/a.png";
@@ -132,9 +132,9 @@ test("two files with identical bytes keep their own entries in the image viewer"
 
 test("a load that ends before the second tile subscribes still reaches it", async () => {
   const src = "https://example.com/shared-fast.png";
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const { seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { ReplyImage } = await import("../src/agent-session/acpmux/chips/ReplyImage");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const { seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { ReplyImage } = await import("../src/chat/transcript/chips/ReplyImage");
   seedLinkStore({ policy: { remoteImages: "always" } });
   let calls = 0;
   // The host answers at once, so the first load ends in microtasks, before effects subscribe.

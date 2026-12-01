@@ -23,7 +23,7 @@ import {
   BOUNDARY_MESSAGES,
   BOUNDARY_VARIANTS,
 } from "../src/agent-session/acpmux/conversation/TurnBoundaryGaps.gallery";
-import { LONE_SYSTEM_ROWS } from "../src/agent-session/acpmux/transcriptSpacing";
+import { LONE_SYSTEM_ROWS } from "../src/chat/transcript/transcriptSpacing";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";

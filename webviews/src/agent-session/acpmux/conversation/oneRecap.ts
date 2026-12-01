@@ -4,8 +4,8 @@
 // still holds a recap per return. Drawn here, only the newest recap shows, and none at or before
 // one the person dismissed on this device (recapDismissed.ts): dismissing the newest never brings
 // an older one back.
-import { SINCE_DIVIDER, type AcpmuxRow } from "../model";
-import { PrefixFilter, PrefixFlatCache } from "./prefixFlatMap";
+import { SINCE_DIVIDER, type AcpmuxRow } from "../../../chat/transcript/model";
+import { PrefixFilter, PrefixFlatCache } from "../../../chat/transcript/conversation/prefixFlatMap";
 import { dismissedRecapKeys } from "./recapDismissed";
 
 /// A recap key's chat and seq (`chat:seq`, direct.ts).

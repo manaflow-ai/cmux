@@ -4,7 +4,7 @@
 // outputs and diffs etc"): the worktree Claude's Agent call reports, the subagent's own folder and
 // branch, never the chat's, and only its own processes, background shells and nested subagents.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../src/chat/transcript/model";
 import {
   descendants,
   subagentChangesFolder,
@@ -13,8 +13,8 @@ import {
   withChatEnds,
   worktreeOfRows,
 } from "../src/agent-session/acpmux/session-info/subagentScope";
-import { SubagentFold, worktreeIn, type Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { sessionSummary } from "../src/agent-session/acpmux/summary/sessionSummary";
+import { SubagentFold, worktreeIn, type Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import { sessionSummary } from "../src/chat/transcript/summary/sessionSummary";
 import { activity, tool } from "../src/gallery/fixtures/acpmux";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;

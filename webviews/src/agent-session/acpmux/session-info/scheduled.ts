@@ -10,10 +10,10 @@
 // item ends (`nextScheduledChange`), never a per-second poll, and clears it on unmount or when the
 // items change.
 import { useContext, useEffect, useState } from "react";
-import { SubagentClockContext } from "../subagents/subagentGroupModel";
-import type { SummaryWakeup } from "../summary/sessionSummary";
-import { spanDuration } from "../conversation/turns";
-import type { PaneLanguage, StringKey, Translate } from "../i18n";
+import { SubagentClockContext } from "../../../chat/transcript/subagents/subagentGroupModel";
+import type { SummaryWakeup } from "../../../chat/transcript/summary/sessionSummary";
+import { spanDuration } from "../../../chat/transcript/conversation/turns";
+import type { PaneLanguage, StringKey, Translate } from "../../../chat/transcript/i18n";
 import { cronWords, nextCronFire } from "./cronWords";
 import { intl } from "../../../ui/intl";
 

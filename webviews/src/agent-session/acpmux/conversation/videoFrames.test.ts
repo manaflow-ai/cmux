@@ -3,8 +3,8 @@
 // blocks, the video's name from its path, its length, size and each frame's time from its note,
 // however the note is worded; any other call, a running or failed one, or one with no frame is not one.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../model";
-import { frameLabel, needsTenths, parseTime, videoFrames } from "./videoFrames";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { frameLabel, needsTenths, parseTime, videoFrames } from "../../../chat/transcript/conversation/videoFrames";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

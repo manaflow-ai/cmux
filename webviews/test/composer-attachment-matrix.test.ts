@@ -16,9 +16,9 @@ import {
   promptBlocks,
   type ComposerAttachment,
   type LinkItem,
-} from "../src/agent-session/acpmux/attachments";
-import { type UploadResult } from "../src/agent-session/acpmux/cloudUploads";
-import { intakeFiles } from "../src/agent-session/acpmux/composer/intakeFiles";
+} from "../src/chat/transcript/attachments";
+import { type UploadResult } from "../src/chat/transcript/cloudUploads";
+import { intakeFiles } from "../src/chat/transcript/composer/intakeFiles";
 
 // A PNG's signature and IHDR (640x480): the composer reads a picture's size from its header before
 // it decodes it (composer/imageWork.ts imageSize), and refuses to decode one it cannot size.

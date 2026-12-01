@@ -13,7 +13,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
 import { JSDOM } from "jsdom";
 import { SEE_THROUGH_ATTRIBUTE, updateSeeThrough } from "../src/pages/shared/desktop";
-import { gridScale } from "../src/agent-session/acpmux/transcriptGrid";
+import { gridScale } from "../src/chat/transcript/transcriptGrid";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -109,7 +109,7 @@ test("the column's page zoom loads with no computed read and follows the host's 
   root().style.setProperty("--cmux-ui-scale", "1.25");
   // A module of its own (the query), so its load-time read happens here, in this window.
   const fresh = "../src/agent-session/acpmux/chatWidth.ts?start-style-reads";
-  const { uiScale } = (await import(fresh)) as typeof import("../src/agent-session/acpmux/chatWidth");
+  const { uiScale } = (await import(fresh)) as typeof import("../src/chat/transcript/chatWidth");
   expect(uiScale()).toBe(1.25);
   root().style.setProperty("--cmux-ui-scale", "1.5");
   dom.window.dispatchEvent(new dom.window.Event("cmux-ui-scale-change"));

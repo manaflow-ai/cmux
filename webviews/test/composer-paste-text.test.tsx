@@ -8,21 +8,21 @@ import { JSDOM } from "jsdom";
 import { act, createRef, type RefObject } from "react";
 import type { Root } from "react-dom/client";
 import type { ComposerEditCommand, ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { backspacedAttachment } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
-import type { AttachmentView } from "../src/agent-session/acpmux/composerSettings";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
+import { backspacedAttachment } from "../src/chat/transcript/composer/attachmentIntakeModel";
+import type { AttachmentView } from "../src/chat/transcript/composerSettings";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { inlineToken, inlineTokenIds, promptBlocks, withoutInlineTokens } = await importWithDom(
-  () => import("../src/agent-session/acpmux/attachments"),
+  () => import("../src/chat/transcript/attachments"),
 );
 const { PASTE_CHIP_CHARS, PASTE_CHIP_WORDS, isLargePaste, pastedTextAttachment, resentAttachments, shownPrompt } =
-  await importWithDom(() => import("../src/agent-session/acpmux/pastedText"));
+  await importWithDom(() => import("../src/chat/transcript/pastedText"));
 const { keptChips } = await importWithDom(() => import("../src/agent-session/acpmux/composer/keptAttachments"));
-const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
+const { setComposerSettings } = await importWithDom(() => import("../src/chat/transcript/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

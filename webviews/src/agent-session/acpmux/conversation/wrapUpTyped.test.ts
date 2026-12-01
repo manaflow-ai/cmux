@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture prompts, not shipped UI.
 import { expect, test } from "bun:test";
-import { wrapUpAsk } from "./wrapUp";
+import { wrapUpAsk } from "../../../chat/transcript/conversation/wrapUp";
 
 const ask = (args: unknown) =>
   wrapUpAsk({ title: "wrap_up", status: "completed", inputSummary: JSON.stringify(args) } as never);

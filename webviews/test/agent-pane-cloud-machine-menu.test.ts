@@ -19,9 +19,9 @@ import {
   readUntilMoved,
   setCloudMachinesForTest,
   type CloudMachine,
-} from "../src/agent-session/acpmux/cloudMachines";
+} from "../src/chat/transcript/cloudMachines";
 import type { ChatMenuItem } from "../src/agent-session/acpmux/header/chatHeaderToolsModel";
-import { translate as t } from "../src/agent-session/acpmux/i18n";
+import { translate as t } from "../src/chat/transcript/i18n";
 
 const machines: CloudMachine[] = [
   { id: "vm_run", name: "Dev-VM-2", stage: "ready" },

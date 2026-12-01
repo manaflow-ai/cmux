@@ -24,15 +24,15 @@
 import { Button } from "../../../ui/Button";
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { experimentArm } from "../../../experiments/experiment";
-import { entranceAllowed } from "../../shared/pageReveal";
-import { useFold } from "../conversation/fold";
-import { Markdown } from "../conversation/Markdown";
-import { Bot, Spinner } from "../conversation/icons";
-import { toolRunSummary } from "../conversation/toolRunSummary";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { SUBAGENTS } from "../subagents/subagentFold";
+import { entranceAllowed } from "../../../chat/shared/pageReveal";
+import { useFold } from "../../../chat/transcript/conversation/fold";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { Bot, Spinner } from "../../../chat/transcript/conversation/icons";
+import { toolRunSummary } from "../../../chat/transcript/conversation/toolRunSummary";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
 import {
   WINDOW,
   MOUNTED,

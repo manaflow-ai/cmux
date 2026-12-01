@@ -4,8 +4,8 @@
 // through it, so the footer's buttons hold still when Enter goes (Leo, 2026-11-25: "layout shifts and
 // awkward looking animations").
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

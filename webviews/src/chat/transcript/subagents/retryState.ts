@@ -11,7 +11,7 @@
 import type { ConnectionQuietKeys } from "../../../ui/lasting";
 import { AutoRetryLoop, type AutoRetryOptions } from "../autoRetry";
 import type { StringKey, Translate } from "../i18n";
-import type { RetrySummary } from "../protocol/generated/types";
+import type { RetrySummary } from "../protocol/wireTypes";
 import type { Subagent } from "./subagent";
 
 /// A retry acpmux scheduled: attempt, of, reason, and when it runs (epoch ms). The session row's

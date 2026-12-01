@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { activityCue, headerMotionOf, motionCues, motionMorphs, motionSprings } from "./headerMotion";
-import { headerState, resetHeaderStateForTests, setHeaderState } from "./headerState";
+import { activityCue, headerMotionOf, motionCues, motionMorphs, motionSprings } from "../../../chat/transcript/header/headerMotion";
+import { headerState, resetHeaderStateForTests, setHeaderState } from "../../../chat/transcript/header/headerState";
 
 afterEach(() => resetHeaderStateForTests());
 

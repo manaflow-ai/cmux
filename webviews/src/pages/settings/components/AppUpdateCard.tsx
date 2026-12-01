@@ -10,7 +10,7 @@ import { useRowState, useSettingsState, useStore } from "../context";
 import type { AppUpdateAction, AppUpdateState, PreviousBuild } from "../ops";
 import { ActionRow } from "./ActionRow";
 import { PreviousBuildRow } from "./PreviousBuildRow";
-import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
+import { LOAD_FADE_CLASS, useLoadFade } from "../../../chat/shared/loadFade";
 
 export function AppUpdateCard() {
   const store = useStore();

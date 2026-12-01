@@ -5,7 +5,7 @@
 // Environment (session-info/EnvironmentSection.tsx) shows only with Debug Settings `agent.sessionInfo`
 // on. Once trust is decided the trust bar is gone, so without this row a trusted folder had no
 // visible way back with default settings.
-import { type Translate, translate } from "../i18n";
+import { type Translate, translate } from "../../../chat/transcript/i18n";
 import type { AccessGrant } from "../session-info/EnvironmentSection";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 

@@ -1,7 +1,7 @@
 // Session Info's parts as tests and galleries find them in the DOM. One spelling per part;
 // scripts/check-pane-selectors.ts refuses these strings typed raw in a test or gallery and names the
 // constant to import.
-import { TRANSCRIPT_OVERLAYS } from "../overlayLayout";
+import { TRANSCRIPT_OVERLAYS } from "../../../chat/transcript/overlayLayout";
 
 const PANEL = TRANSCRIPT_OVERLAYS.sessionInfo.className;
 

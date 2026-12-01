@@ -213,7 +213,7 @@ test("a failed history page asks again on its own, and Enter on a focused contro
   await act(async () => requests[0]!.resolve({ chats: pageRows, nextCursor: "page-2", ready: true }));
   await settle();
   expect(requests).toHaveLength(2);
-  const { AUTO_RETRY_FIRST_MS } = await import("../src/agent-session/acpmux/autoRetry");
+  const { AUTO_RETRY_FIRST_MS } = await import("../src/chat/transcript/autoRetry");
   jest.useFakeTimers();
   try {
     await act(async () => requests[1]!.reject(new Error("daemon unavailable")));

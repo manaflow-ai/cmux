@@ -9,7 +9,7 @@ import {
   subagentTrayRows,
 } from "../src/agent-session/acpmux/subagentsFixture";
 import { finishedTrayItems, trayItems } from "../src/agent-session/acpmux/subagents/runningTray";
-import { subagentsIn } from "../src/agent-session/acpmux/subagents/subagentRows";
+import { subagentsIn } from "../src/chat/transcript/subagents/subagentRows";
 
 const AT = Date.UTC(2026, 9, 28, 9);
 

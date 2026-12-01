@@ -6,8 +6,8 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { leadEdge } from "../../../gallery/invariants";
 
-const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
-const liveCount = readFileSync(new URL("../summary/LiveCount.tsx", import.meta.url), "utf8");
+const css = readFileSync(new URL("../../../chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
+const liveCount = readFileSync(new URL("../../../chat/transcript/summary/LiveCount.tsx", import.meta.url), "utf8");
 
 test("the live count's mark centres in the glyph slot, its lead edge on the icon column", () => {
   const rule = css.match(/\.cv-thinking > \.acpmux-live-count > svg \{([^}]*)\}/)?.[1] ?? "";

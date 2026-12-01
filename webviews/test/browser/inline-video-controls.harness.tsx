@@ -2,18 +2,18 @@
 // `MediaPlayer`) with the pane's stylesheets, playing the gallery's recording. `?tool` puts it in a
 // tool's output (conversation.css `.cv-tool-images`, a smaller frame); `?width=N` narrows the column.
 import { createRoot } from "react-dom/client";
-import { setPaneLanguage } from "../../src/agent-session/acpmux/i18n";
-import { MediaPlayer } from "../../src/agent-session/acpmux/chips/ReplyMedia";
-import { setChipHost } from "../../src/agent-session/acpmux/chips/host";
+import { setPaneLanguage } from "../../src/chat/transcript/i18n";
+import { MediaPlayer } from "../../src/chat/transcript/chips/ReplyMedia";
+import { setChipHost } from "../../src/chat/transcript/chips/host";
 import { LOGIN_TESTS_MP4 } from "../../src/gallery/fixtures/toolImages";
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/glass/glass.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import "../../src/agent-session/acpmux/chips/chips.css";
+import "../../src/chat/transcript/conversation/conversation.css";
+import "../../src/chat/transcript/chips/chips.css";
 
-globalThis.__cmuxPaneStrings ??= (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
+globalThis.__cmuxPaneStrings ??= (await import("../../src/chat/transcript/generated/strings.json")).default;
 setPaneLanguage("en");
 // Open in tab asks the host; here nothing answers.
 const actions: string[] = [];

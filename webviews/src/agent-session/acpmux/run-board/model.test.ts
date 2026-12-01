@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { activity, tool } from "../../../gallery/fixtures/acpmux";
-import { sessionSummary } from "../summary/sessionSummary";
+import { sessionSummary } from "../../../chat/transcript/summary/sessionSummary";
 import { replayedBoardFixture, runBoardFixture } from "./fixtures";
 import { canApprove, evidenceReady, initialBoard, reduceBoard, type RunBoardState } from "./model";
 

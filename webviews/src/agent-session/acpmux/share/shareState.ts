@@ -4,7 +4,7 @@
 // never takes a chat from the page. This module only reads its answer into the dialog's rows and
 // names the steps: people (accounts invited with a role), General access (a viewer link, or none),
 // and the link Copy link puts on the clipboard.
-import { postNative } from "../native";
+import { postNative } from "../../../chat/transcript/native";
 
 export type ShareRole = "view" | "talk" | "drive";
 export type GeneralAccess = "restricted" | "anyone";

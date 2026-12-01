@@ -1,5 +1,5 @@
-import { type StringKey, translate } from "../i18n";
-import { invalidReply } from "../invalidReply";
+import { type StringKey, translate } from "../../../chat/transcript/i18n";
+import { invalidReply } from "../../../chat/transcript/invalidReply";
 export const CHECKPOINT_OPS = {
   create: "git.checkpoint.create",
   get: "git.checkpoint.get",

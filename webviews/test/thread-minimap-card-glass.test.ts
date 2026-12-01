@@ -13,7 +13,7 @@ const css = readFileSync(
   new URL("../src/agent-session/acpmux/threadMinimap/threadMinimap.css", import.meta.url),
   "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
-const tsx = readFileSync(new URL("../src/agent-session/acpmux/threadMinimap/PreviewCard.tsx", import.meta.url), "utf8");
+const tsx = readFileSync(new URL("../src/chat/transcript/threadMinimap/PreviewCard.tsx", import.meta.url), "utf8");
 /// The declarations of the rule whose whole selector is `selector`.
 const rule = (selector: string) => {
   const at = css.search(new RegExp(`(^|\\})\\s*${selector.replaceAll(".", "\\.")}\\s*\\{`));

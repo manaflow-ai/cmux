@@ -2,9 +2,9 @@
 // A Claude Task or Agent call no subagent record claimed (an adopted chat's replay, adopt_tools.rs)
 // reads as its subagent and draws as its card (AgentCallCard.tsx), never as a plain "Agent: …" row.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../model";
-import { agentCall, splitReport } from "./agentCalls";
-import { staysInSight, toolGroups } from "./toolGroups";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { agentCall, splitReport } from "../../../chat/transcript/conversation/agentCalls";
+import { staysInSight, toolGroups } from "../../../chat/transcript/conversation/toolGroups";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

@@ -4,7 +4,7 @@
 import { useLayoutEffect, type ComponentProps } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { GALLERY_NOW, minutesAgo } from "../../../gallery/clock";
-import { CHAT_LIST_STATUS_PILLS_KEY, setChatDisplay } from "../chatDisplay";
+import { CHAT_LIST_STATUS_PILLS_KEY, setChatDisplay } from "../../../chat/transcript/chatDisplay";
 import type { ActiveChat, AllChatsList } from "./AllChatsList";
 import type { AllChatsPage } from "./allChatsListModel";
 

@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setChipHost } from "../chips/host";
-import { AnsweredBy, AuthorChip, Face, PresenceStack, TypingLine } from "./Faces";
+import { setChipHost } from "../../../chat/transcript/chips/host";
+import { AnsweredBy, AuthorChip, Face, PresenceStack, TypingLine } from "../../../chat/transcript/multiplayer/Faces";
 import { ANA, JORDAN, MEI, SAM } from "./people.fixtures";
 import { settleReact } from "../../../../test/support/domTeardown";
 
@@ -84,10 +84,10 @@ test("a prompt's author picture is a person's face at the author face token, not
 });
 
 test("the author face token derives from the grid scale, and the row estimate matches its line", () => {
-  const css = readFileSync(new URL("./multiplayer.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../chat/transcript/multiplayer/multiplayer.css", import.meta.url), "utf8");
   expect(css).toMatch(/--cv-author-face:\s*calc\(var\(--grid-base\) \* 5\);/);
   // The line is the 20 face (scaled with the interface) plus the 4 under it (model.ts authorHeight).
-  const model = readFileSync(new URL("../model.ts", import.meta.url), "utf8");
+  const model = readFileSync(new URL("../../../chat/transcript/model.ts", import.meta.url), "utf8");
   expect(model).toMatch(/const AUTHOR_FACE = 20;/);
   expect(model).toMatch(/Math\.max\(AUTHOR_LINE, AUTHOR_FACE \* chromeScale\) \+ AUTHOR_GAP/);
 });

@@ -8,7 +8,7 @@ import {
   type AutomationCompose,
   type AutomationHost,
 } from "../src/agent-session/acpmux/automation";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import type { RunMode } from "../src/agent-session/acpmux/sandboxRun";
 
 function host(compose?: AutomationCompose): AutomationHost {

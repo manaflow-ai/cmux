@@ -4,7 +4,7 @@ import { JSDOM } from "jsdom";
 
 const css = readFileSync(
   process.env.TRANSCRIPT_HOVER_CSS ??
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
   "utf8",
 );
 const dom = new JSDOM("<!doctype html>");
@@ -119,7 +119,7 @@ test("a received line's action slot keeps its room and paints no plate", () => {
   const held = new JSDOM("<!doctype html>").window.document;
   const sheet = held.createElement("style");
   sheet.textContent = readFileSync(
-    new URL("../src/agent-session/acpmux/multiplayer/multiplayer.css", import.meta.url),
+    new URL("../src/chat/transcript/multiplayer/multiplayer.css", import.meta.url),
     "utf8",
   );
   held.head.append(sheet);

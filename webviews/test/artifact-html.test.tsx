@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
-import { artifactKind } from "../src/agent-session/acpmux/conversation/artifactPreview";
+import { artifactKind } from "../src/chat/transcript/conversation/artifactPreview";
 import { outputArtifacts } from "../src/agent-session/acpmux/session-info/outputsSectionModel";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import {
   artifactCanRender,
   artifactFrameURL,
   artifactGallery,
   artifactNeedsRun,
-} from "../src/agent-session/acpmux/conversation/artifactSandbox";
+} from "../src/chat/transcript/conversation/artifactSandbox";
 import { uniqueArtifacts } from "../src/agent-session/acpmux/conversation/artifactDedupe";
-import { writtenArtifacts } from "../src/agent-session/acpmux/conversation/writtenArtifactsModel";
+import { writtenArtifacts } from "../src/chat/transcript/conversation/writtenArtifactsModel";
 
 const page = '<title>Counter</title><button onclick="this.textContent++">0</button>';
 const rows = (tool: NonNullable<AcpmuxActivity["tool"]>): AcpmuxRow[] => [

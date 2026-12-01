@@ -7,7 +7,7 @@ import { MockWidgetsHost } from "../../../apps/scene/widgetsMock";
 import { noChat } from "../../../gallery/fixtures/acpmux";
 import type { AddWidgetLook } from "./AddWidgetGallery";
 import { NewTabScreen } from "./NewTabScreen";
-import type { ScreenTemplate } from "./templates";
+import type { ScreenTemplate } from "../../../chat/transcript/newtab/templates";
 import { NewTabWidgets, type WidgetTileLook } from "./NewTabWidgets";
 import { NewTabWidgetsHost } from "./newTabWidgetsHost";
 import type { WidgetEditLook } from "./WidgetEditing";

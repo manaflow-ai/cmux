@@ -15,7 +15,7 @@
 // The page is the pane's dev entry (vite.config.acpmux-pane.mjs) talking JSON-RPC over a WebSocket
 // to a stand-in acpmux daemon (as agent-pane-suggested-tasks.test.ts). Real Chromium from
 // Playwright; CI fails the file when it cannot launch (requireBrowserLane).
-import { ROW_METRIC } from "../src/agent-session/acpmux/rowMetric";
+import { ROW_METRIC } from "../src/chat/transcript/rowMetric";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright";

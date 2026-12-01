@@ -7,11 +7,11 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { CloudMachine } from "../src/agent-session/acpmux/cloudMachines";
+import type { CloudMachine } from "../src/chat/transcript/cloudMachines";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate: t } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -73,7 +73,7 @@ afterEach(async () => {
   root = undefined;
   host.replaceChildren();
   delete (dom.window as unknown as { webkit?: unknown }).webkit;
-  (await import("../src/agent-session/acpmux/cloudMachines")).setCloudMachinesForTest([]);
+  (await import("../src/chat/transcript/cloudMachines")).setCloudMachinesForTest([]);
 });
 
 afterAll(async () => {
@@ -150,7 +150,7 @@ const pickerRows = () =>
   );
 
 test("only the signed-in answer is kept across pages, never the account's machines", async () => {
-  const cloud = await import("../src/agent-session/acpmux/cloudMachines");
+  const cloud = await import("../src/chat/transcript/cloudMachines");
   const storage = dom.window.localStorage;
   scope.localStorage = storage;
   try {
@@ -181,7 +181,7 @@ test("only the signed-in answer is kept across pages, never the account's machin
 // Leo, 2026-11-07, of the menu showing Cloud and Sign in for Cloud and then dropping the sign-in
 // row: "The thing becomes just one state instead of rapidly switching to another." One row, never two.
 test("signed out, the Cloud row is Sign in for Cloud: one row, never Cloud and sign-in together", async () => {
-  const { setCloudMachinesForTestAccount } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { setCloudMachinesForTestAccount } = await import("../src/chat/transcript/cloudMachines");
   setCloudMachinesForTestAccount(false);
   const calls: string[] = [];
   await mount(true, { cloudMachines: [], onConnect: (kind: string) => calls.push(kind) });
@@ -196,7 +196,7 @@ test("signed out, the Cloud row is Sign in for Cloud: one row, never Cloud and s
   await act(async () => rows.find((row) => label(row) === "Sign in for Cloud")!.click());
   // Sign-in only: New Cloud Machine (`cloud`) would sign in and then create a machine.
   expect(calls).toEqual(["cloudSignIn"]);
-  const { CONNECT_ACTIONS } = await import("../src/agent-session/acpmux/environments");
+  const { CONNECT_ACTIONS } = await import("../src/chat/transcript/environments");
   expect(CONNECT_ACTIONS.cloudSignIn).toBe("palette.auth.signIn");
 });
 
@@ -205,7 +205,7 @@ test("signed out, the Cloud row is Sign in for Cloud: one row, never Cloud and s
 // Cloud and with no new chat to point there (no `runMode`) has no Cloud row (cmux#47677, #47734), so
 // the next menu has neither row (the account-state tests below).
 test("a sign-in answer that lands while the menu is open moves none of its rows", async () => {
-  const { setCloudMachinesForTestAccount } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { setCloudMachinesForTestAccount } = await import("../src/chat/transcript/cloudMachines");
   setCloudMachinesForTestAccount(false);
   await mount(true, { cloudMachines: [], onConnect: () => undefined });
   await openPicker();
@@ -220,7 +220,7 @@ test("a sign-in answer that lands while the menu is open moves none of its rows"
 });
 
 test("with the account state kept from an earlier page, the menu's first rows are its settled rows", async () => {
-  const cloud = await import("../src/agent-session/acpmux/cloudMachines");
+  const cloud = await import("../src/chat/transcript/cloudMachines");
   const storage = dom.window.localStorage;
   scope.localStorage = storage;
   try {
@@ -274,7 +274,7 @@ test("with the account state kept from an earlier page, the menu's first rows ar
 // sign-in row). Signed in or unanswered, a chat not on Cloud with no `runMode` has no Cloud row at all
 // (cmux#47677, #47734: picking it made nothing).
 test("an absent Cloud account state offers no sign-in; only an explicit signed-out answer does", async () => {
-  const { setCloudMachinesForTestAccount } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { setCloudMachinesForTestAccount } = await import("../src/chat/transcript/cloudMachines");
   const rows = async () => {
     await openPicker();
     return [...doc().querySelectorAll<HTMLElement>(".acpmux-location-menu .acpmux-menu-item")].filter((item) =>
@@ -299,7 +299,7 @@ test("an absent Cloud account state offers no sign-in; only an explicit signed-o
 });
 
 test("the Where list has one Cloud row, Cloud, whatever the account state (Send signs in)", async () => {
-  const { setCloudMachinesForTestAccount } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { setCloudMachinesForTestAccount } = await import("../src/chat/transcript/cloudMachines");
   const whereRows = async () => {
     const button = [...host.querySelectorAll<HTMLButtonElement>(".acpmux-location-button")].find((candidate) =>
       (candidate.getAttribute("aria-label") ?? "").startsWith(t("composer.computer") + ":"),
@@ -335,7 +335,7 @@ test("the Where list has one Cloud row, Cloud, whatever the account state (Send 
 // The plain Computer menu follows the same rule (Leo, 2026-11-07: "that shouldn't be showing by
 // default"): Sign in for Cloud only once the app says signed out, never before any answer.
 test("the plain Computer picker offers Cloud sign-in only once the app says signed out", async () => {
-  const { setCloudMachinesForTestAccount } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { setCloudMachinesForTestAccount } = await import("../src/chat/transcript/cloudMachines");
   const items = async () => {
     await openPicker();
     return [...doc().querySelectorAll<HTMLElement>(".acpmux-location-menu .acpmux-menu-item")];
@@ -370,7 +370,7 @@ test("the plain Computer picker offers Cloud sign-in only once the app says sign
 
 for (const result of ["failed", "signed out"] as const) {
   test(`a ${result} revalidation removes the previous account's machines`, async () => {
-    const { refreshCloudMachines } = await import("../src/agent-session/acpmux/cloudMachines");
+    const { refreshCloudMachines } = await import("../src/chat/transcript/cloudMachines");
     const posted: { method: string; params: unknown }[] = [];
     answerAsTheApp(posted);
     await mount(false, { cloudMachines: undefined, peers: [] });
@@ -395,7 +395,7 @@ for (const result of ["failed", "signed out"] as const) {
 }
 
 test("a reply lists the account's machines only once the app holds the signed-in account's list", async () => {
-  const { cloudMachinesFromReply } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { cloudMachinesFromReply } = await import("../src/chat/transcript/cloudMachines");
   const machines = [{ id: "vm-1", name: "one", stage: "paused" }];
   expect(cloudMachinesFromReply({ signedIn: true, loaded: true, machines })).toEqual(machines);
   expect(cloudMachinesFromReply({ signedIn: true, loaded: false, machines })).toEqual([]);
@@ -411,7 +411,7 @@ test("a reply lists the account's machines only once the app holds the signed-in
 });
 
 test("a machine acpmux already lists keeps acpmux's row; a paused one resumes, any other opens", async () => {
-  const { cloudMachineRows, cloudMachineAction } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { cloudMachineRows, cloudMachineAction } = await import("../src/chat/transcript/cloudMachines");
   const rows = cloudMachineRows(account, [{ id: "gpu-box", label: "gpu-box" }]);
   expect(rows.map((row) => row.label)).toEqual(["build box", "eval box", "fresh box"]);
   expect(rows.every((row) => row.kind === "cloud" && row.connected === false)).toBe(true);
@@ -419,7 +419,7 @@ test("a machine acpmux already lists keeps acpmux's row; a paused one resumes, a
 });
 
 test("a list read in flight when a pick runs is not the one that shows the new stage", async () => {
-  const { refreshCloudMachines, runCloudMachine } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { refreshCloudMachines, runCloudMachine } = await import("../src/chat/transcript/cloudMachines");
   const calls: string[] = [];
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -436,7 +436,7 @@ test("a list read in flight when a pick runs is not the one that shows the new s
 });
 
 test("a pick asks the app to resume or open the machine, then reads the list again", async () => {
-  const { runCloudMachine } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { runCloudMachine } = await import("../src/chat/transcript/cloudMachines");
   const calls: unknown[][] = [];
   const call = async (method: string, params?: Record<string, unknown>) => {
     calls.push([method, params]);
@@ -620,7 +620,7 @@ test("a machine the account stops listing ends the wait for good, even when it i
 });
 
 test("a refused resume shows the machine as Couldn't start, not Starting… for ever", async () => {
-  const { runCloudMachine, setCloudMachinesForTest } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { runCloudMachine, setCloudMachinesForTest } = await import("../src/chat/transcript/cloudMachines");
   setCloudMachinesForTest(account);
   const call = async (method: string) => {
     if (method === "cloudMachine.resume") throw new Error("refused");
@@ -643,7 +643,7 @@ test("a machine that failed to start says so, not Not connected", async () => {
 });
 
 test("a resume shows as starting at once, before the app's list comes back", async () => {
-  const { runCloudMachine, setCloudMachinesForTest } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { runCloudMachine, setCloudMachinesForTest } = await import("../src/chat/transcript/cloudMachines");
   setCloudMachinesForTest(account);
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -755,7 +755,7 @@ test("previews off: the plain Computer menu reads the app's list as it opens too
 });
 
 test("a host an earlier Cloud chat ran on gives way to the account's machine of that name", async () => {
-  const { withCloudMachines } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { withCloudMachines } = await import("../src/chat/transcript/cloudMachines");
   const listed = [
     { id: "local", label: "this-mac", kind: "local" as const },
     { id: "gpu-box", label: "gpu-box", kind: "ssh" as const },
@@ -792,7 +792,7 @@ test("previews on: a paused machine an earlier chat ran on resumes; it starts no
 // on the ui side". A machine acpmux lists, lost, that the account says sleeps reads Paused or
 // Resuming, never Reconnecting; a paused one is a pick that resumes it.
 test("a lost Cloud peer the account says is paused reads Paused and is a pick that resumes it", async () => {
-  const { withCloudSleep } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { withCloudSleep } = await import("../src/chat/transcript/cloudMachines");
   const listed = [
     { id: "This Mac", label: "This Mac", kind: "local" as const },
     { id: "Cloud machine", label: "Cloud machine", kind: "cloud" as const, state: "reconnecting" },
@@ -835,7 +835,7 @@ test("the composer's chip and list say a lost, paused Cloud peer is Paused, neve
 });
 
 test("the server's resuming stage reads as a resume, in the account row and on a lost peer", async () => {
-  const { withCloudSleep, cloudMachineAsleep } = await import("../src/agent-session/acpmux/cloudMachines");
+  const { withCloudSleep, cloudMachineAsleep } = await import("../src/chat/transcript/cloudMachines");
   const machines: CloudMachine[] = [{ id: "vm-a", name: "box", stage: "resuming" }];
   expect(cloudMachineAsleep("box", machines)).toBe(true);
   expect(withCloudSleep([{ id: "box", label: "box", kind: "cloud", state: "offline" }], machines, true)[0]!.state).toBe(

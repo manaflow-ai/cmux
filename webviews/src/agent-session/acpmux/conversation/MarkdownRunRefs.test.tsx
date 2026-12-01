@@ -3,7 +3,7 @@
 // and a link's label keep them as written.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
 
 const RUN = "https://github.com/manaflow-ai/cmux/actions/runs/42709495104";
 const hrefs = (markdown: string, githubRepository?: string) =>

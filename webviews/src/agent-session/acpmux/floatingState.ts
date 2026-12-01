@@ -1,4 +1,4 @@
-import { viewStore } from "./paneViewStore";
+import { viewStore } from "../../chat/transcript/paneViewStore";
 
 /// Start Agent's floating chat (CmuxNextAgentPane AgentPaneFloatingState, cx-b9qi): whether the panel
 /// holds a running chat, floats over other windows, and is folded to its compact bar. The App pushes

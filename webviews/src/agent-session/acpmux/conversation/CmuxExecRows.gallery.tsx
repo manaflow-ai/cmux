@@ -8,14 +8,14 @@
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
 import { useEffect, useId, useMemo } from "react";
-import { useT } from "../i18n";
-import type { AcpmuxActivity } from "../model";
-import { ChevronRight, ToolGroup } from "./icons";
-import { CmuxExecDetails, McpCallDetails, McpCallRows } from "./McpCallRows";
-import { mcpCall, mcpLabel, mcpRawName } from "./mcpCalls";
-import { ToolLabel, ToolVerbColumn } from "./ToolVerb";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { useT } from "../../../chat/transcript/i18n";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { ChevronRight, ToolGroup } from "../../../chat/transcript/conversation/icons";
+import { CmuxExecDetails, McpCallDetails, McpCallRows } from "../../../chat/transcript/conversation/McpCallRows";
+import { mcpCall, mcpLabel, mcpRawName } from "../../../chat/transcript/conversation/mcpCalls";
+import { ToolLabel, ToolVerbColumn } from "../../../chat/transcript/conversation/ToolVerb";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 type Look = "before" | "after" | "running";
 type Props = { look: Look; mode: "light" | "dark" };

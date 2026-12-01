@@ -4,15 +4,15 @@
 // bottom stack as the pane builds it: the pinned asks (conversation/PendingAsks.tsx) over the hat
 // (HatQuestions.tsx), whose list goes through the pane's own selector (hatSeen.ts
 // `hatQuestionsShown`), so a pinned ask leaves the hat and the hat keeps every other question.
-import { NextStepCard } from "../conversation/NextStepCard";
-import { nextStepAsk } from "../conversation/nextStepAsk";
+import { NextStepCard } from "../../../chat/transcript/conversation/NextStepCard";
+import { nextStepAsk } from "../../../chat/transcript/conversation/nextStepAsk";
 import { PendingAsks } from "../conversation/PendingAsks";
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxRow } from "../model";
-import type { HatQuestion } from "./hatModel";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { HatQuestion } from "../../../chat/transcript/question/hatModel";
 import { HatQuestions, type HatQuestionActions } from "./HatQuestions";
 import { hatQuestionsShown, stackCardKeys } from "./hatSeen";
-import { askKey } from "../conversation/waitingAskStore";
+import { askKey } from "../../../chat/transcript/conversation/waitingAskStore";
 
 type Props = {
   /// Another turn came after the ask, so it is pinned (`waitingAsks`); before that the hat holds it.

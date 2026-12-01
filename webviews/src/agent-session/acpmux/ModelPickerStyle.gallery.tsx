@@ -8,7 +8,7 @@
 import { useLayoutEffect } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import { MODEL_PICKER_STYLE_KEY, type ModelPickerStyle, setChatDisplay } from "./chatDisplay";
+import { MODEL_PICKER_STYLE_KEY, type ModelPickerStyle, setChatDisplay } from "../../chat/transcript/chatDisplay";
 import type { ModelPickerProps } from "./modelPickerLayout";
 import { MODEL_PICKER } from "./composerSelectors";
 

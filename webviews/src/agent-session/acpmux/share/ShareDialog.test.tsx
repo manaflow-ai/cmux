@@ -8,7 +8,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ShareDialogBody } from "./ShareDialog";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import type { ShareView } from "./shareState";
 import { settleReact } from "../../../../test/support/domTeardown";
 

@@ -1,7 +1,7 @@
 // Session Info's Connectors, drawn by the App (ConnectorsSection.tsx): one row per MCP server the
 // chat's harness loaded with its state; a failed one has Reconnect where acpmux reconnects one.
-import type { AcpmuxSnapshot } from "../../model";
-import type { Translate } from "../../i18n";
+import type { AcpmuxSnapshot } from "../../../../chat/transcript/model";
+import type { Translate } from "../../../../chat/transcript/i18n";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection, NativeInfoTone } from "./model";
 import { summarizeConnectors } from "../connectorState";
 import { imessageError, type IMessageView } from "../imessage";

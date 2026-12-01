@@ -5,8 +5,8 @@
 // Always, with nothing left to draw, still revokes, and a read that keeps failing keeps its backoff
 // and its quiet line instead of starting over each time a retry clears the error.
 import { useEffect, useRef } from "react";
-import { useAutoRetry } from "../autoRetry";
-import type { PermissionClientState } from "./protocol";
+import { useAutoRetry } from "../../../chat/transcript/autoRetry";
+import type { PermissionClientState } from "../../../chat/transcript/permissions/protocol";
 
 type Actions = { onRetry(): void; onRevoke(): void; onRefresh(): void };
 

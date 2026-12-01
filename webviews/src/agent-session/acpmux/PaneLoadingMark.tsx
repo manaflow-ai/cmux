@@ -4,7 +4,7 @@
 // (the host's animations-off setting forces every delay to 0): it fires once, or is cleared when the
 // page draws and this leaves. The status is announced all along; only the spinner waits.
 import { useEffect, useState } from "react";
-import { Spinner } from "./conversation/icons";
+import { Spinner } from "../../chat/transcript/conversation/icons";
 
 /// The host's beat before its loading spinner shows (AgentPaneLoadingView.markDelay).
 const LATE_MS = 600;

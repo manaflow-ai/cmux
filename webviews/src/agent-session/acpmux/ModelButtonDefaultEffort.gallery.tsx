@@ -3,8 +3,8 @@ import { useMemo, useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { ComposerPickers } from "./ComposerPickers";
-import { UpdateOfferContext, type UpdateOffer } from "./harnessHealthNoticeModel";
-import type { AcpmuxSnapshot } from "./model";
+import { UpdateOfferContext, type UpdateOffer } from "../../chat/transcript/harnessHealthNoticeModel";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "./modelCatalogData";
 
 // Leo 2026-10-22 on a claude-sr2 chat: "this should just show the effort too right? and then the

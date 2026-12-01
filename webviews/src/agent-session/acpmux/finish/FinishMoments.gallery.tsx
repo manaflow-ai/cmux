@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { HeaderPullRequest } from "../header/headerState";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 import { PullRequestChip } from "../header/PullRequestChip";
 import { endFinishMoment, startFinishMoment, type FinishKind } from "./finishMoments";
 
@@ -70,7 +70,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../header/header.css"),
       import("./finish.css"),
       import("./FinishMoments.gallery.css"),

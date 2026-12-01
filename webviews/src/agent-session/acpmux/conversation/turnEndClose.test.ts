@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { TurnEndWatch } from "./turnEndClose";
-import { WORKED } from "./turns";
+import { WORKED } from "../../../chat/transcript/conversation/turns";
 
 const user = (id: string) => ({ id, version: 1, at: 1, kind: "user", text: "Run the build" }) as AcpmuxRow;
 const rows = [user("first"), user("second")];

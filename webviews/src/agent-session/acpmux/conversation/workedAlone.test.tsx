@@ -4,9 +4,9 @@
 // reply keeps its rule.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { WorkedFor } from "./TurnRows";
-import { WORKED, turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { WorkedFor } from "../../../chat/transcript/conversation/TurnRows";
+import { WORKED, turnView } from "../../../chat/transcript/conversation/turns";
 
 const run = (id: string, at: number): AcpmuxRow =>
   ({

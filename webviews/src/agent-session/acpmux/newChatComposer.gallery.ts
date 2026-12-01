@@ -15,8 +15,8 @@
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, chat, CWD, manySessions, noChat, user } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
-import { setComposerSettings } from "./composerSettings";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { setComposerSettings } from "../../chat/transcript/composerSettings";
 
 const AGENT_HOME = "/Users/you/Library/Application Support/cmux/agent-home/6b16a112-289d-4467-9675-8e6feee99481";
 

@@ -11,14 +11,14 @@
 // (transcriptSpacing.ts footer-to-received); now it does under a reply too (transcriptGrid.ts
 // MARK_TOPS_TURN).
 import { expect, test } from "bun:test";
-import { gridMark, layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { gridMark, layoutConversation, type AcpmuxRow } from "../src/chat/transcript/model";
 import {
   MARK_TOPS_TURN,
   TRANSCRIPT_BLOCK_GAP,
   TRANSCRIPT_RUN_GAP,
   baseMark,
   transcriptGap,
-} from "../src/agent-session/acpmux/transcriptGrid";
+} from "../src/chat/transcript/transcriptGrid";
 
 let clock = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

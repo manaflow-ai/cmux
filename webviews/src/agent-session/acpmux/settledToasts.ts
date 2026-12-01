@@ -4,9 +4,9 @@
 // the native `pane.toast`, which has no actions.
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { NoticeQueue, ToastSpec } from "../../ui/NoticeStack";
-import { type Translate, translate } from "./i18n";
+import { type Translate, translate } from "../../chat/transcript/i18n";
 import { createSettleWatch, isSettleUndoKey, settledToastText } from "./settledChats";
-import type { AcpmuxSessionEntry } from "./sessionList";
+import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 
 /// How long a settle toast stays up.
 export const SETTLE_TOAST_MS = 5000;

@@ -1,5 +1,5 @@
 import type React from "react";
-import type { StringKey } from "./i18n";
+import type { StringKey } from "../../chat/transcript/i18n";
 
 /// Picker copy. English defaults until the host passes localized labels, as the rest of the pane does today.
 export const PICKER_LABELS = {

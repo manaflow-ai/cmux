@@ -25,7 +25,7 @@ import { gateFocusVisible } from "../scripts/postcss/focusRingGate.mjs";
 import { focusByKey } from "./support/focusByKey";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { gridLength } from "../src/agent-session/acpmux/transcriptGrid";
+import { gridLength } from "../src/chat/transcript/transcriptGrid";
 import { COMPOSER_MD, MODEL_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("composer-model-quiet.test.ts", async () => {

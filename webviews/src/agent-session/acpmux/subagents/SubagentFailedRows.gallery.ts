@@ -9,7 +9,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
-import { SubagentFold } from "./subagentFold";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
 
 const CHAT = "gallery-session";
 const PUSH = `${CHAT}/toolu_push_relay`;

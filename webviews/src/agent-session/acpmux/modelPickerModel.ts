@@ -1,5 +1,5 @@
-import { knownMark } from "../shared/AgentMark";
-import { agentName } from "./agents";
+import { knownMark } from "../../chat/shared/AgentMark";
+import { agentName } from "../../chat/transcript/agents";
 import { type ModelPickerProps } from "./modelPickerLayout";
 
 /// acpmux's own Claude Code backend (claude_stdio): its every chat offers Ultracode on a model that

@@ -5,7 +5,7 @@
 // "get that gui agent chat sped up to be nearly as fast as the terminal coming back ... essentially lickety split
 // instantly rendered properly, in the right place". Pure, so test/restart-settled.test.ts checks it without a
 // browser.
-import { type FrameMetrics, type FrameRecord, MOVE_TOLERANCE_PX } from "../src/agent-session/acpmux/firstLoadFrames";
+import { type FrameMetrics, type FrameRecord, MOVE_TOLERANCE_PX } from "../src/chat/transcript/firstLoadFrames";
 
 export type RestartSettled = {
   /// The first frame with a transcript row in view, ms from navigation.

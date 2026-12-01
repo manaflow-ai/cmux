@@ -1,13 +1,13 @@
 import type { ChipFace } from "./chipFace";
 // The composer model picker's props, combos and height bounds (ModelPicker.tsx).
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import type { Choice, Combo } from "./composerPickerModel";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import type { QuickSetup, UsedLook } from "./quickModelMenuModel";
 import type { SetupPick } from "./harnessSetup";
 import type { PickerProfile } from "./pickerProfiles";
-import type { SessionAuth } from "./sessionAuth";
-import type { ClaudeConnectRowProps } from "./claudeConnect";
+import type { SessionAuth } from "../../chat/transcript/sessionAuth";
+import type { ClaudeConnectRowProps } from "../../chat/transcript/claudeConnect";
 
 /// From ComposerPickers. Picks go through `onLand` (model, then effort once the agent reports it) and `onEffort`.
 export type ModelPickerProps = {

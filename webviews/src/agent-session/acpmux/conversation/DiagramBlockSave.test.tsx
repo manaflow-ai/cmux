@@ -6,9 +6,9 @@ import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import * as clipboard from "./clipboard";
+import * as clipboard from "../../../chat/transcript/conversation/clipboard";
 import * as diagrams from "../../../pages/markdown/diagrams";
-import { setNativeHost } from "../native";
+import { setNativeHost } from "../../../chat/transcript/native";
 
 type Call = { method: string; params: Record<string, unknown> };
 const calls: Call[] = [];
@@ -26,7 +26,7 @@ const realDiagrams = { ...diagrams };
 const realClipboard = { ...clipboard };
 afterAll(async () => {
   await mock.module("../../../pages/markdown/diagrams", () => realDiagrams);
-  await mock.module("./clipboard", () => realClipboard);
+  await mock.module("../../../chat/transcript/conversation/clipboard", () => realClipboard);
 });
 await mock.module("../../../pages/markdown/diagrams", () => ({
   DiagramLibraries: class {},
@@ -38,8 +38,8 @@ await mock.module("../../../pages/markdown/diagrams", () => ({
   cancelDiagram: () => undefined,
 }));
 const copied: string[] = [];
-await mock.module("./clipboard", () => ({ ...clipboard, copyText: async (text: string) => void copied.push(text) }));
-const { DiagramBlock } = await import("./DiagramBlock");
+await mock.module("../../../chat/transcript/conversation/clipboard", () => ({ ...clipboard, copyText: async (text: string) => void copied.push(text) }));
+const { DiagramBlock } = await import("../../../chat/transcript/conversation/DiagramBlock");
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

@@ -1,10 +1,10 @@
 import codexRecording from "./fixtures/agent-session-events.ndjson?raw";
 import claudeRecording from "./fixtures/claude-live-notifications.ndjson?raw";
 import { permissionFromMessage } from "../acpmux/direct";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../acpmux/model";
-import type { AgentQuestion } from "../acpmux/question/model";
-import { commandsFromUpdate } from "../acpmux/slashCommands";
-import { sessionEntry } from "../acpmux/sessionList";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
+import type { AgentQuestion } from "../../chat/transcript/question/model";
+import { commandsFromUpdate } from "../../chat/transcript/slashCommands";
+import { sessionEntry } from "../../chat/transcript/sessionList";
 import { workedTurnRows } from "../acpmux/workedTurn";
 
 const catalog = [

@@ -15,7 +15,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { SYSTEM_ROW_PITCH, TRANSCRIPT_SPACING_KINDS } from "../src/agent-session/acpmux/transcriptSpacing";
+import { SYSTEM_ROW_PITCH, TRANSCRIPT_SPACING_KINDS } from "../src/chat/transcript/transcriptSpacing";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

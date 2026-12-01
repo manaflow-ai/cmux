@@ -14,7 +14,7 @@ import { pinKindsHead } from "../../../gallery/fixtures/kindsHead";
 import { chat, row, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo, recentRun } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 import { hatFacesLook } from "./hatFaces.experiment";
 
 const TASKS = [

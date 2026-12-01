@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 import type { SpinnerAnimation } from "../src/ui/spinnerClock";
 import { importWithDom } from "./support/importWithDom";
 

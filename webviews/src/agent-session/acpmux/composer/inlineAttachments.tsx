@@ -9,11 +9,11 @@ import {
   inlineTokenIds,
   inlineCopyParent,
   orderedByMarks,
-} from "../attachments";
-import type { MarkdownFieldHandle } from "../MarkdownField";
-import type { PendingAttachment } from "./attachmentIntakeModel";
+} from "../../../chat/transcript/attachments";
+import type { MarkdownFieldHandle } from "../../../chat/transcript/MarkdownField";
+import type { PendingAttachment } from "../../../chat/transcript/composer/attachmentIntakeModel";
 import { reordered } from "./stripReorder";
-import { TILE_SHAPE_EVENT } from "./fieldGrowthEvent";
+import { TILE_SHAPE_EVENT } from "../../../chat/transcript/composer/fieldGrowthEvent";
 import { InlineChip } from "./InlineChip";
 
 type Options = {

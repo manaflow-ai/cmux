@@ -1,4 +1,4 @@
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 
 type ComposerRestoreHandle = {
   restore(text: string, attachments: ComposerAttachment[]): void;

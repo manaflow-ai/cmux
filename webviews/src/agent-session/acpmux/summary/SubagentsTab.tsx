@@ -6,18 +6,18 @@
 // session-info/ChildSessionRows.tsx) follow the subagents in each list, a waiting or running one under
 // Active and the rest under Done; a row opens that chat (`onOpenSession`).
 import React from "react";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { ChildSessionRows } from "../session-info/ChildSessionRows";
-import { sessionStatus } from "../session-info/childSessionRowsModel";
-import type { AcpmuxRow } from "../model";
-import type { StartedSession } from "../started/startedSessions";
-import { SubagentListRow } from "../subagents/SubagentGroup";
-import { SubagentPaneContext } from "../subagents/subagentGroupModel";
-import { TurnActionsContext } from "../conversation/turnActions";
-import type { ResumeActions } from "../subagents/ResumeControl";
-import type { Subagent } from "../subagents/subagentFold";
-import { SUBAGENT_ROW } from "../subagents/subagentRows";
-import { subagentStatus } from "./subagentStatusListModel";
+import { sessionStatus } from "../../../chat/transcript/session-info/childSessionRowsModel";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
+import { SubagentListRow } from "../../../chat/transcript/subagents/SubagentGroup";
+import { SubagentPaneContext } from "../../../chat/transcript/subagents/subagentGroupModel";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import type { ResumeActions } from "../../../chat/transcript/subagents/ResumeControl";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { SUBAGENT_ROW } from "../../../chat/transcript/subagents/subagentRows";
+import { subagentStatus } from "../../../chat/transcript/summary/subagentStatusListModel";
 
 /// Subagent rows as SubagentListRow draws them; each carries its place in its list (`status`).
 function listRows(agents: readonly Subagent[]): AcpmuxRow[] {

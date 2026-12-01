@@ -5,13 +5,13 @@
 // report as Markdown. Other background turns keep their line.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { BackgroundTurnLine } from "../conversation/BackgroundTurnLine";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "../conversation/backgroundTurns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BackgroundTurnLine } from "../../../chat/transcript/conversation/BackgroundTurnLine";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
 import { withSubagentLines } from "./runningTray";
-import { SUBAGENT_DONE, SUBAGENT_STARTED } from "./subagentRows";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
-import { SubagentViewsContext } from "./subagentGroupModel";
+import { SUBAGENT_DONE, SUBAGENT_STARTED } from "../../../chat/transcript/subagents/subagentRows";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { SubagentViewsContext } from "../../../chat/transcript/subagents/subagentGroupModel";
 
 // As Claude's live records name them: acpmux's subagent is `<session>/<tool call>`, the
 // notification's origin the bare call.

@@ -5,7 +5,7 @@ import { SessionInfoPanel } from "./SessionInfo";
 import { TasksSection } from "./TasksSection";
 import { ServersSection } from "./ServersSection";
 import { SubagentsSection } from "./SubagentsSection";
-import type { Subagent } from "../subagents/subagentFold";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 type Props = { section: "tasks" | "servers" | "subagents" };
 const tasks = Array.from({ length: 40 }, (_, index) => ({

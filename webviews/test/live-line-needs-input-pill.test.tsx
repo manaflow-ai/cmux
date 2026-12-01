@@ -5,7 +5,7 @@
 import { afterAll, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { readFileSync } from "node:fs";
-import type { WaitingOn } from "../src/agent-session/acpmux/conversation/waitingOn";
+import type { WaitingOn } from "../src/chat/transcript/conversation/waitingOn";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -35,8 +35,8 @@ afterAll(async () => {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { Thinking } = await import("../src/agent-session/acpmux/conversation/Thinking");
-const { WaitingOnContext } = await import("../src/agent-session/acpmux/conversation/waitingOn");
+const { Thinking } = await import("../src/chat/transcript/conversation/Thinking");
+const { WaitingOnContext } = await import("../src/chat/transcript/conversation/waitingOn");
 
 test("the waiting line is its words alone: no dot or pill while waiting, none once answered", async () => {
   const host = dom.window.document.getElementById("root")!;
@@ -111,7 +111,7 @@ test("under a running turn's header the live line says nothing while waiting: th
 // its own (Leo, 2026-11-22), and the dot and pill styles are gone.
 test("no waiting line draws a dot or pill, or has a colour of its own", () => {
   const css = readFileSync(
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
     "utf8",
   );
   const rule = (selector: string) => {

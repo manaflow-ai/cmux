@@ -3,8 +3,8 @@
 // says so with a spinner. cmuxterm-hq#4755: "a paused machine's chat reads 'offline'. There is no
 // Resume in the pane".
 import { useEffect, useState } from "react";
-import { refreshCloudMachines, runCloudMachine, useCloudMachines, type CloudMachine } from "./cloudMachines";
-import { postNative } from "./native";
+import { refreshCloudMachines, runCloudMachine, useCloudMachines, type CloudMachine } from "../../chat/transcript/cloudMachines";
+import { postNative } from "../../chat/transcript/native";
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 

@@ -17,23 +17,23 @@ import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:t
 import { act, useMemo, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import type { StartedSession } from "../src/agent-session/acpmux/started/startedSessions";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import type { StartedSession } from "../src/chat/transcript/started/startedSessions";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { transcriptColumn } = await importWithDom(() => import("../src/agent-session/acpmux/model"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { transcriptColumn } = await importWithDom(() => import("../src/chat/transcript/model"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { SESSION_INFO_PLACEMENT_KEY, setChatDisplay } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chatDisplay"),
+  () => import("../src/chat/transcript/chatDisplay"),
 );
 const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/ChatHeaderTools"));
-const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
+const { setChipHost } = await importWithDom(() => import("../src/chat/transcript/chips/host"));
 const { resetPullRequestStore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/pullRequestStore"),
+  () => import("../src/chat/transcript/chips/pullRequestStore"),
 );
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
+const { setHeaderState } = await importWithDom(() => import("../src/chat/transcript/header/headerState"));
 const { resetChangesStatuses } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/changesStatus"),
 );
@@ -54,7 +54,7 @@ const {
   sessionInfoFits,
   FLOAT_MARGIN,
   pushes,
-} = await importWithDom(() => import("../src/agent-session/acpmux/session-info/sessionInfoModel"));
+} = await importWithDom(() => import("../src/chat/transcript/session-info/sessionInfoModel"));
 const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
 const {
   SESSION_INFO_WIDTH,
@@ -63,10 +63,10 @@ const {
   setSessionInfoMore,
   setSessionInfoOpen,
   setSessionInfoSection,
-} = await importWithDom(() => import("../src/agent-session/acpmux/session-info/sessionInfoState"));
-const { sessionEntry } = await importWithDom(() => import("../src/agent-session/acpmux/sessionList"));
+} = await importWithDom(() => import("../src/chat/transcript/session-info/sessionInfoState"));
+const { sessionEntry } = await importWithDom(() => import("../src/chat/transcript/sessionList"));
 const { spawnedSessions, startedSessions } = await importWithDom(
-  () => import("../src/agent-session/acpmux/started/startedSessions"),
+  () => import("../src/chat/transcript/started/startedSessions"),
 );
 const { openSourceFile } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/sourcesSectionModel"),
@@ -74,8 +74,8 @@ const { openSourceFile } = await importWithDom(
 const { openSessionInfoUrl } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/sessionInfoLinks"),
 );
-const { NativeError } = await importWithDom(() => import("../src/agent-session/acpmux/nativeError"));
-const { sessionSummary } = await importWithDom(() => import("../src/agent-session/acpmux/summary/sessionSummary"));
+const { NativeError } = await importWithDom(() => import("../src/chat/transcript/nativeError"));
+const { sessionSummary } = await importWithDom(() => import("../src/chat/transcript/summary/sessionSummary"));
 const { activity, assistant, chat, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { withCloudMachineSummary } = await importWithDom(() => import("../src/agent-session/acpmux/cloudSummary"));
 const { SummaryCard } = await importWithDom(() => import("../src/agent-session/acpmux/summary/SummaryCard"));

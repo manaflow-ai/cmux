@@ -7,7 +7,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxSnapshot } from "../model";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 const claude = (snapshot: AcpmuxSnapshot): AcpmuxSnapshot => ({
   ...snapshot,

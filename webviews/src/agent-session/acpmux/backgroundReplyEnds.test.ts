@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -74,7 +74,7 @@ const footerOf = (rows: readonly AcpmuxRow[]) => {
 test("a background turn's reply gets its action row with the ended record, and keeps it", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { turnView } = await import("./conversation/turns");
+  const { turnView } = await import("../../chat/transcript/conversation/turns");
   const socket = new MockAcpmuxSocket(() => Promise.resolve());
   const daemon = socket as unknown as Daemon;
   const target = mockHost.sessionId!;

@@ -3,7 +3,7 @@
 // missing lifecycle metadata must not turn that work into the parent's messages or tools.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../src/chat/transcript/model";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000d5";
 const ROOT = "parent-thread";

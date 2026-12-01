@@ -3,7 +3,7 @@
 // the prompt's text (an adopted Claude session's history, `client: "adopt"`). incomingMessage.ts
 // reads them.
 import { expect, test } from "bun:test";
-import { cliHost, incomingPrompt, messagePreview, unsigned } from "./incomingMessage";
+import { cliHost, incomingPrompt, messagePreview, unsigned } from "../../../chat/transcript/conversation/incomingMessage";
 
 const adopted = { client: "adopt" };
 
@@ -1254,7 +1254,7 @@ test("a prompt tooling labeled with a kind of its own draws as a tooling line, n
 });
 
 test("a sender whose harness has no mark draws its model's maker's logo, never a guess from its name", async () => {
-  const { modelMark, senderMarkHarness } = await import("./incomingMessageCardModel");
+  const { modelMark, senderMarkHarness } = await import("../../../chat/transcript/conversation/incomingMessageCardModel");
   // Leo, 2026-11-30, on received lines with the generic sparkle: "we might want to just show the model logo icon instead".
   expect(modelMark("claude-opus-5-5")).toBe("claude");
   expect(modelMark("Opus 5.5")).toBe("claude");

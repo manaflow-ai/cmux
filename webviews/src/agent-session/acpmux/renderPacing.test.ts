@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AdaptiveRenderRate } from "./renderPacing";
+import { AdaptiveRenderRate } from "../../chat/transcript/renderPacing";
 
 const DISPLAY = 1000 / 120;
 /// `count` frame intervals at 120 Hz where a share `late` of them take two slots.

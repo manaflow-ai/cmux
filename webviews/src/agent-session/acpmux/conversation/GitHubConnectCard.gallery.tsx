@@ -8,7 +8,7 @@
 import type React from "react";
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import type { GitHubConnectNeed, GitHubConnectPhase } from "./githubConnect";
+import type { GitHubConnectNeed, GitHubConnectPhase } from "../../../chat/transcript/conversation/githubConnect";
 
 type Props = {
   need: GitHubConnectNeed;
@@ -81,10 +81,10 @@ export default componentEntry<Props>({
   keywords: ["github", "connect", "integration", "cloud", "not connected", "one tap", "install"],
   load: async () => {
     const [{ TurnFooter }, { TurnActionsContext }, { setCardPhase }, { NativeError }] = await Promise.all([
-      import("./TurnRows"),
-      import("./turnActions"),
-      import("./githubConnect"),
-      import("../nativeError"),
+      import("../../../chat/transcript/conversation/TurnRows"),
+      import("../../../chat/transcript/conversation/turnActions"),
+      import("../../../chat/transcript/conversation/githubConnect"),
+      import("../../../chat/transcript/nativeError"),
     ]);
     return function GalleryGitHubConnectCard({ need, phase, offer = true, walk, scheme, askArm }: Props) {
       if (askArm) globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, "settings-ask-card": askArm };
@@ -152,7 +152,7 @@ export default componentEntry<Props>({
       );
     };
   },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     // Leo, 2026-11-25: "what about just a simple styled consistently popover for that specific
     // setting? a la something similar to needs you or whatever". The agent's settings_ask card, one

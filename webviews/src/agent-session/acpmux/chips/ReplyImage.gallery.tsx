@@ -33,9 +33,9 @@ export default componentEntry<ReplyImageProps>({
     "agent-session/acpmux/chips/ReplyImage.tsx#ReplyImage",
     "agent-session/acpmux/chips/ReplyImage.tsx#OpenableImage",
   ],
-  load: () => import("./ReplyImage").then((module) => module.ReplyImage),
+  load: () => import("../../../chat/transcript/chips/ReplyImage").then((module) => module.ReplyImage),
   styles: () =>
-    Promise.all([import("../styles.css"), import("../conversation/conversation.css"), import("./chips.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../../../chat/transcript/chips/chips.css")]),
   checks: {
     layoutShiftMax: {
       value: 0.01,

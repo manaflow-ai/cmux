@@ -1,7 +1,7 @@
 // RFD 0080 "What survives what": the table the Computer panel shows, as data. Each cell is a value
 // (what happens) and an optional note key (the RFD's short reason, in the person's words, no vendor
 // or machine-type names). Only a "kept" cell is a promise; every other value says what is not.
-import type { StringKey } from "../i18n";
+import type { StringKey } from "../../../chat/transcript/i18n";
 
 export const SURVIVES_EVENTS = [
   "pause_wake",

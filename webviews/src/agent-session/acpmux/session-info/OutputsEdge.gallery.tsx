@@ -1,6 +1,6 @@
 // l10n-allow-file: synthetic gallery files and click receipts, never a real conversation.
 import { componentEntry } from "../../../gallery/format";
-import type { TurnFile } from "../diff";
+import type { TurnFile } from "../../../chat/transcript/diff";
 
 type Props = { treatment: "subtle" | "balanced" | "roomy"; count?: number };
 const files: TurnFile[] = Array.from({ length: 18 }, (_, index) => ({
@@ -22,7 +22,7 @@ export default componentEntry<Props>({
     const [{ useState }, { OutputsSection }, { SessionInfoSection }] = await Promise.all([
       import("react"),
       import("./OutputsSection"),
-      import("./SessionInfoSection"),
+      import("../../../chat/transcript/session-info/SessionInfoSection"),
     ]);
     return function OutputsEdge({ treatment, count = 18 }: Props) {
       const [open, setOpen] = useState(true);

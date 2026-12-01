@@ -1,4 +1,4 @@
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 /**
  * A deterministic synthetic transcript for scroll and layout measurements, the

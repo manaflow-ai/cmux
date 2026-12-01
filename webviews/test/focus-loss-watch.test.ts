@@ -2,7 +2,7 @@
 // the keyboard with no key or click is recorded with its cause and the focus route of the move.
 import { describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { lossCause, watchFocusLoss } from "../src/agent-session/acpmux/focusLossWatch";
+import { lossCause, watchFocusLoss } from "../src/chat/transcript/focusLossWatch";
 
 describe("lossCause", () => {
   test("a removed input, a script call, a page that lost the keys, a plain move", () => {

@@ -4,7 +4,7 @@
 // thinking arrives, or a short one done in under a second) draws no row, nor does a step that held
 // only such thoughts.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
 import {
   QUIET_THOUGHT_CHARS,
   isQuietThought,
@@ -12,7 +12,7 @@ import {
   shapeThoughts,
   withoutQuietThoughts,
   withoutThoughts,
-} from "./thoughts";
+} from "../../../chat/transcript/conversation/thoughts";
 
 const thought = (text: string, startedAt?: number, endedAt?: number): AcpmuxActivity => ({
   kind: "thought",

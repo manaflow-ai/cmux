@@ -14,9 +14,9 @@ import { useLayoutEffect, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { textRollLook } from "../../../ui/motion/textRoll.experiment";
-import type { AcpmuxRow } from "../model";
-import { Tick } from "../subagents/trayMotion";
-import { WorkingFor } from "./WorkingFor";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { Tick } from "../../../chat/transcript/subagents/trayMotion";
+import { WorkingFor } from "../../../chat/transcript/conversation/WorkingFor";
 
 const CALLS = [
   "Reading daemon log_load and startup",
@@ -89,7 +89,7 @@ export default componentEntry<{ variant: Variant }>({
   height: 170,
   widths: { narrow: 360, normal: 560 },
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("../subagents/subagents.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../subagents/subagents.css")]),
   covers: [
     "agent-session/acpmux/conversation/WorkingFor.tsx#WorkingFor",
     "agent-session/acpmux/subagents/trayMotion.tsx#Tick",

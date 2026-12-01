@@ -21,12 +21,12 @@ import {
   tool,
   user,
 } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity, AcpmuxSnapshot } from "../model";
-import { SUBAGENTS } from "../subagents/subagentFold";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { backgroundTurnLook } from "./backgroundTurnLook.experiment";
-import { incomingPrompt } from "./incomingMessage";
-import { inboxText } from "./inboxNotice";
+import type { AcpmuxActivity, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { backgroundTurnLook } from "../../../chat/transcript/conversation/backgroundTurnLook.experiment";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { inboxText } from "../../../chat/transcript/conversation/inboxNotice";
 
 const send = (to: string, message: string): AcpmuxActivity =>
   tool("SendMessage", "other", "completed", {

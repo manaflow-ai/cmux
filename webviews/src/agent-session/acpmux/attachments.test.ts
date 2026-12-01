@@ -16,7 +16,7 @@ import {
   linkAttachment,
   withoutInlineTokens,
   type ComposerAttachment,
-} from "./attachments";
+} from "../../chat/transcript/attachments";
 
 const image = (id: string): ComposerAttachment => ({
   id,

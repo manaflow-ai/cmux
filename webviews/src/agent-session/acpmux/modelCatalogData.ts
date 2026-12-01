@@ -1,14 +1,14 @@
-import { isDefaultChoice } from "./defaultChoice";
+import { isDefaultChoice } from "../../chat/transcript/defaultChoice";
 import { FEED_PROVIDERS } from "./feedHarnesses";
-import { isModelRouterKind } from "./routerKinds";
+import { isModelRouterKind } from "../../chat/transcript/routerKinds";
 import { CLAUDE_STDIO_KIND } from "./modelPickerModel";
 import bundledCatalog from "../../../../web/data/model-catalog/snapshot.json";
 import currentFamilies from "../../../../web/data/model-catalog/current-families.json";
-import { agentName } from "./agents";
-import type { AcpmuxSnapshot } from "./model";
-import { replacedFrom } from "./sessionIndex";
-import { agentKey } from "../shared/agentKey";
-import { agentBrand } from "../shared/agentBrands.generated";
+import { agentName } from "../../chat/transcript/agents";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { replacedFrom } from "../../chat/transcript/sessionIndex";
+import { agentKey } from "../../chat/shared/agentKey";
+import { agentBrand } from "../../chat/shared/agentBrands.generated";
 
 // The composer's model catalog as data (decision M2; contract .cmux-scratch/nx-model-catalog/
 // CONTRACT.md). Three layers meet here: the cmux catalog (the server's projection of the public

@@ -83,20 +83,20 @@ afterAll(async () => {
 type Sent = { method: "model" | "harness" | "effort"; value: string };
 
 async function mount(start: {
-  signIn?: import("../src/agent-session/acpmux/signIn").SignIn;
+  signIn?: import("../src/chat/transcript/signIn").SignIn;
   harness: string;
   extra?: { id: string; name: string; family?: string; unavailable?: string; probeFailed?: boolean }[];
   /// Completed turns of the shown chat: none (the default) is a chat with no message yet.
   turnCount?: number;
   /// acpmux's session list (the sidebar's Chats).
-  sessions?: import("../src/agent-session/acpmux/model").AcpmuxSnapshot["sessions"];
+  sessions?: import("../src/chat/transcript/model").AcpmuxSnapshot["sessions"];
 }) {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
   const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   // acpmux's harness list: what `_acpmux/models` reports for each catalog harness.
   const acpmux: Snapshot["catalog"] = BUNDLED_MODEL_CATALOG.harnesses
     .map((harness) => ({

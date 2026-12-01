@@ -7,8 +7,8 @@
 // Test: foldSummaryCounts.test.tsx.
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { FOLD_COUNTS_SWITCH } from "./turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { FOLD_COUNTS_SWITCH } from "../../../chat/transcript/conversation/turns";
 
 const run = (description: string, command: string, failed = false): AcpmuxActivity =>
   tool(command, "execute", failed ? "failed" : "completed", {

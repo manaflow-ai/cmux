@@ -3,10 +3,10 @@
 // way out. The refusal now has its own words, names the folder that is gone (the relay's `detail`, a
 // native reply's `details.path`, reason `path.missing`), and the failed start card offers Choose Folder.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { NativeError } from "../src/agent-session/acpmux/nativeError";
+import { translate } from "../src/chat/transcript/i18n";
+import { NativeError } from "../src/chat/transcript/nativeError";
 import { startRefusalAction } from "../src/agent-session/acpmux/startRefusal";
-import { errorMessage, missingFolder, startErrorMessage } from "../src/agent-session/acpmux/transportErrors";
+import { errorMessage, missingFolder, startErrorMessage } from "../src/chat/transcript/transportErrors";
 
 const relay = Object.assign(new Error("Refused by the cmux host"), {
   code: "transport.path_invalid",

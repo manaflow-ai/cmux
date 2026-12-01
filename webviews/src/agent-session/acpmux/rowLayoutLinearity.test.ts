@@ -1,6 +1,6 @@
 // l10n-allow-file: geometry fixtures, not shipped UI.
 import { expect, test } from "bun:test";
-import { layoutConversation, type AcpmuxRow, type RowHeights } from "./model";
+import { layoutConversation, type AcpmuxRow, type RowHeights } from "../../chat/transcript/model";
 
 const row = (id: string, kind: string): AcpmuxRow => ({ id, version: 1, at: 0, kind });
 

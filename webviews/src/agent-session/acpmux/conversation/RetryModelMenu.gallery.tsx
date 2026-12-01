@@ -62,8 +62,8 @@ export default componentEntry<Record<string, never>>({
   anchors: [{ selector: ".cv-turn-retry-menu" }],
   covers: ["agent-session/acpmux/conversation/RetryModelMenu.tsx"],
   load: async () => {
-    const { TurnFooter } = await import("./TurnRows");
-    const { TurnActionsContext } = await import("./turnActions");
+    const { TurnFooter } = await import("../../../chat/transcript/conversation/TurnRows");
+    const { TurnActionsContext } = await import("../../../chat/transcript/conversation/turnActions");
     const actions = {
       retry: () => {},
       retryWith: {
@@ -96,7 +96,7 @@ export default componentEntry<Record<string, never>>({
       );
     };
   },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css"), import("../modelPicker.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../modelPicker.css")]),
   variants: {
     closed: { props: {} },
     open: {

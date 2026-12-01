@@ -21,16 +21,16 @@
 // two calls of 2.2s and 2.5s whose thinking read 3ms, timed from its first thought chunk to its last;
 // now each model call reads from its request to its last token, as acpmux timed it (claude_stdio/model_calls.rs).
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { turnWork } from "./waterfallSpans";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { turnWork } from "../../../chat/transcript/conversation/waterfallSpans";
 import {
   TurnWaterfall,
   type WaterfallForm,
   type WaterfallLook,
   type WaterfallModelTime,
   type WaterfallSummary,
-} from "./TurnWaterfall";
-import { TurnActionsContext } from "./turnActions";
+} from "../../../chat/transcript/conversation/TurnWaterfall";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
 
 const START = Date.UTC(2026, 10, 5, 13, 10, 0);
 
@@ -182,7 +182,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/TurnWaterfall.css",
     "agent-session/acpmux/conversation/waterfallSpans.ts",
   ],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => Waterfall,
   variants: {
     bars: {

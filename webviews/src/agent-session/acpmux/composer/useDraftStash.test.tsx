@@ -6,7 +6,7 @@ import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { resetStashForTests, type StashTransport } from "./draftStash";
 import { useDraftStash } from "./useDraftStash";
 

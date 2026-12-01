@@ -16,7 +16,7 @@ import {
   QUICK_RETRY_WINDOW_MS,
   quickRetry,
   offersAcpmuxRestart,
-} from "./hostRetry";
+} from "../../chat/transcript/hostRetry";
 
 test("only a typed recovery or an unclassified lost transport is neutral", () => {
   expect(hostIsReconnecting({ code: "host_unavailable", details: { reconnecting: true }, retryable: false })).toBe(

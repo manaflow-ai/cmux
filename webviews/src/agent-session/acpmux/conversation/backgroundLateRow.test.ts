@@ -6,9 +6,9 @@
 // behaviour. current im still seeing a few weird folds/animations but we need to know if stuff
 // fixes".
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

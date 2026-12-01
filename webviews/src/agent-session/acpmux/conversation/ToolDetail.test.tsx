@@ -7,11 +7,11 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { exactPretty, inputFields, rawMembers } from "./toolInputFields";
-import { ToolRow } from "./ToolRow";
-import { ToolRows } from "./TurnRows";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { exactPretty, inputFields, rawMembers } from "../../../chat/transcript/conversation/toolInputFields";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { ToolRows } from "../../../chat/transcript/conversation/TurnRows";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -280,7 +280,7 @@ test("an argument holding a number a double would round reads as the agent spell
       ["b", '{"c": [1, 2]}'],
     ]),
   );
-  const { activityText } = await import("./chatFind");
+  const { activityText } = await import("../../../chat/transcript/conversation/chatFind");
   const generic: AcpmuxActivity = {
     kind: "tool",
     text: "Close issue",
@@ -317,7 +317,7 @@ test("an argument holding a number a double would round reads as the agent spell
 });
 
 test("Find reads what a message or dispatch card draws, never its call's hidden input", async () => {
-  const { activityText } = await import("./chatFind");
+  const { activityText } = await import("../../../chat/transcript/conversation/chatFind");
   const tell = (title: string, inputSummary: string): AcpmuxActivity => ({
     kind: "tool",
     text: title,
@@ -349,7 +349,7 @@ test("an exactly spelled argument still leaves out the context a host injected i
 });
 
 test("a list or single value with a 64-bit number keeps its digits in the request and Find", async () => {
-  const { activityText } = await import("./chatFind");
+  const { activityText } = await import("../../../chat/transcript/conversation/chatFind");
   for (const inputSummary of ["[9007199254740993, 2]", "9007199254740993"]) {
     const item: AcpmuxActivity = {
       kind: "tool",
@@ -369,7 +369,7 @@ test("a list or single value with a 64-bit number keeps its digits in the reques
 });
 
 test("Find reads a message card's Markdown as its words, not its marks", async () => {
-  const { activityText } = await import("./chatFind");
+  const { activityText } = await import("../../../chat/transcript/conversation/chatFind");
   const item: AcpmuxActivity = {
     kind: "tool",
     text: "tell",

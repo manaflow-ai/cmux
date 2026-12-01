@@ -11,8 +11,8 @@ import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { recentRun, minutesAgo } from "../../gallery/clock";
 import { activity, assistant, chat, CWD, row, summary, tool, user } from "../../gallery/fixtures/acpmux";
-import type { AcpmuxPermission } from "./model";
-import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
+import type { AcpmuxPermission } from "../../chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 import { cardFitProblems } from "./cardFitCheck";
 
 // --- Fixtures -----------------------------------------------------------------------------------

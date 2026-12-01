@@ -13,9 +13,9 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 import { factsCardText } from "./support/factsCard";
 
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { LedgerScreen } = await importWithDom(() => import("../src/agent-session/acpmux/ledger/LedgerScreen"));
-const { UNKNOWN } = await importWithDom(() => import("../src/agent-session/acpmux/usageStats"));
+const { UNKNOWN } = await importWithDom(() => import("../src/chat/transcript/usageStats"));
 const { LEDGER_EXPORT_LIMIT } = await importWithDom(() => import("../src/agent-session/acpmux/ledger/ledgerModel"));
 
 const NOW = 1_800_000_000_000;

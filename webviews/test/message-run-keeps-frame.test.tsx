@@ -11,7 +11,7 @@
 // commit; the line's id, its fold key, Find and the open state are as they were.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 // This file covers the `runs` arm of liveTurnWork.experiment.ts: a running turn keeps its finished
@@ -67,8 +67,8 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { defaultRegistry } = await import("../src/chat/transcript/rows/registry");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

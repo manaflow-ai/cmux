@@ -6,9 +6,9 @@
 // move the row derivations under it (find, marks, cards, minimap, header counts) and then let a
 // record that changes only the rows skip the pane's own render.
 import { createContext, useContext, useMemo, useState, useSyncExternalStore } from "react";
-import type { AcpmuxRow } from "../model";
-import { acpmuxPerf } from "../perf";
-import { settledRead, whenSettled } from "../paneSettle";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { acpmuxPerf } from "../../../chat/transcript/perf";
+import { settledRead, whenSettled } from "../../../chat/transcript/paneSettle";
 
 export type RowsStore = {
   /// The newest rows the client published; assigning publishes (a `RefObject` for existing callers).

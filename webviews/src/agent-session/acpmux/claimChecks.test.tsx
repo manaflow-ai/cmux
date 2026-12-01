@@ -5,11 +5,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { settleReact } from "../../../test/support/domTeardown";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./conversation/Markdown";
-import { splitClaims } from "./conversation/claimMarks";
-import { TurnActionsContext } from "./conversation/turnActions";
+import { Markdown } from "../../chat/transcript/conversation/Markdown";
+import { splitClaims } from "../../chat/transcript/conversation/claimMarks";
+import { TurnActionsContext } from "../../chat/transcript/conversation/turnActions";
 import { readClaims } from "./direct";
-import type { ClaimCheck } from "./model";
+import type { ClaimCheck } from "../../chat/transcript/model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;

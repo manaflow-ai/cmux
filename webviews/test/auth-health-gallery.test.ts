@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
-import strings from "../src/agent-session/acpmux/generated/strings.json";
+import strings from "../src/chat/transcript/generated/strings.json";
 import type { PlayContext } from "../src/gallery/play";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
@@ -118,7 +118,7 @@ test("signed-out gallery play reaches the translated Log In row in Japanese", as
   const oldStrings = scope.__cmuxPaneStrings;
   const oldLog = (dom.window as unknown as { cmuxGalleryLog?: unknown }).cmuxGalleryLog;
   scope.__cmuxPaneStrings = strings;
-  const { setPaneLanguage, translate } = await import("../src/agent-session/acpmux/i18n");
+  const { setPaneLanguage, translate } = await import("../src/chat/transcript/i18n");
   setPaneLanguage("ja");
   (dom.window as unknown as { cmuxGalleryLog?: unknown }).cmuxGalleryLog = [{ method: "acpmux health resolved" }];
   const japaneseLogin = translate("harness.logIn");
@@ -203,7 +203,7 @@ test("a feature-advertising daemon receives the exact prospective target", async
 test("a same-target recheck keeps known refusal, while A-B-A discards the old selection", async () => {
   const { createElement, act } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { useSessionAuth } = await import("../src/agent-session/acpmux/sessionAuth");
+  const { useSessionAuth } = await import("../src/chat/transcript/sessionAuth");
   const oldAct = scope.IS_REACT_ACT_ENVIRONMENT;
   scope.IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(dom.window.document.createElement("div"));
@@ -257,7 +257,7 @@ test("a same-target recheck keeps known refusal, while A-B-A discards the old se
 test("old-daemon and wrong-host target replies settle unknown without blocking", async () => {
   const { act, createElement } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { useSessionAuth, UNKNOWN_AUTH } = await import("../src/agent-session/acpmux/sessionAuth");
+  const { useSessionAuth, UNKNOWN_AUTH } = await import("../src/chat/transcript/sessionAuth");
   const oldAct = scope.IS_REACT_ACT_ENVIRONMENT;
   scope.IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot(dom.window.document.createElement("div"));

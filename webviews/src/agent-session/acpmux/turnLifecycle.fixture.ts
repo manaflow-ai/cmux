@@ -10,7 +10,7 @@
 // acpmux's table (acpmux-core `chat/prompt_lifecycle.rs`, conversation/promptLifecycle.test.tsx);
 // this one is the turn's.
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 /// The send slot's Stop with the prompt empty: Stop, Stop already sent (the turn has not ended on
 /// it yet), or none.

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { workflowPaneRequest } from "../summary/workflowTranscript";
-import { agentTone } from "./agentTones";
-import type { Subagent } from "./subagentFold";
+import { agentTone } from "../../../chat/transcript/subagents/agentTones";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 

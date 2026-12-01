@@ -5,9 +5,9 @@
 // so a missing entry never fails silently again. acpmux's own errors still reach the caller.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { AcpmuxRpcError } from "../src/agent-session/acpmux/handoff/protocol";
+import { AcpmuxRpcError } from "../src/chat/transcript/handoff/protocol";
 import { RequestBudget } from "../src/agent-session/acpmux/requestBudget";
-import { UNKNOWN_AUTH } from "../src/agent-session/acpmux/sessionAuth";
+import { UNKNOWN_AUTH } from "../src/chat/transcript/sessionAuth";
 import { directClientStub } from "./support/directClientStub";
 
 function clientRefusing(error: AcpmuxRpcError): AcpmuxDirectClient {

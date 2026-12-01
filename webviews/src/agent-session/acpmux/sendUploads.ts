@@ -5,9 +5,9 @@
 // `chat.upload.begin` carries that ticket, which the host holds while the upload runs instead of
 // spending a gesture (CmuxNextAgentPane AgentPaneModel+UploadHolds.swift). The prompt then goes
 // under the ticket.
-import { savedAttachment, type ComposerAttachment } from "./attachments";
-import { uploadToMachine } from "./cloudUploads";
-import { translate } from "./i18n";
+import { savedAttachment, type ComposerAttachment } from "../../chat/transcript/attachments";
+import { uploadToMachine } from "../../chat/transcript/cloudUploads";
+import { translate } from "../../chat/transcript/i18n";
 
 export type SendPrompt = { sessionId: string; promptId: string; ticket: string };
 export type SendUploadResult = { ticket: string; attachments: ComposerAttachment[] } | { error: string };

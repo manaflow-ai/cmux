@@ -4,11 +4,11 @@
 // its card's (`answerKey`), so putting it away from the hat puts its pinned copy away too, and one
 // dismissed from the pinned card leaves the hat; any other question's is its id. Only the hat forgets
 // it: the ask still waits where it was asked.
-import { askKey } from "../conversation/waitingAskStore";
-import type { AcpmuxRow } from "../model";
-import { askItemId } from "../needsYou/model";
+import { askKey } from "../../../chat/transcript/conversation/waitingAskStore";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { askItemId } from "../../../chat/transcript/needsYou/model";
 import type { ChildAsk } from "../subagents/childAsks";
-import type { HatQuestion } from "./hatModel";
+import type { HatQuestion } from "../../../chat/transcript/question/hatModel";
 
 export const hatSeenKey = (question: HatQuestion): string => question.answerKey ?? `hat\u0000${question.id}`;
 

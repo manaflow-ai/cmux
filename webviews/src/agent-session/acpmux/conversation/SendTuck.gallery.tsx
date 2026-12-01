@@ -132,7 +132,7 @@ export default componentEntry<{ variant: SendTuckStyle; rides?: boolean }>({
   anchors: [{ selector: "[data-send-tuck-gallery]" }],
   covers: ["agent-session/acpmux/conversation/sendTuck.ts", "agent-session/acpmux/bottomStack.css#SEND-TUCK"],
   styles: () =>
-    Promise.all([import("../styles.css"), import("../bottomStack.css"), import("../conversation/conversation.css")]),
+    Promise.all([import("../styles.css"), import("../bottomStack.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => SendTuckGallery,
   variants: {
     arc: {

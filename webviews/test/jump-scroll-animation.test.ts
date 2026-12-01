@@ -1,7 +1,7 @@
 // l10n-allow-file: deterministic scroll-motion fixtures.
 import { expect, test } from "bun:test";
-import { animateScroll, stopScroll } from "../src/agent-session/acpmux/threadMinimap/scrollMotion";
-import { JUMP_CURVE, jumpGlideStart } from "../src/agent-session/acpmux/threadMinimap/model";
+import { animateScroll, stopScroll } from "../src/chat/transcript/threadMinimap/scrollMotion";
+import { JUMP_CURVE, jumpGlideStart } from "../src/chat/transcript/threadMinimap/model";
 
 function frames() {
   const saved = [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] as const;

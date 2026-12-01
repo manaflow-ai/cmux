@@ -1,5 +1,5 @@
-import type { AcpmuxSnapshot } from "./model";
-import type { StringKey } from "./i18n";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import type { StringKey } from "../../chat/transcript/i18n";
 
 /// Harness families acpmux never lets a remote (Web) connection drive: neither Codex nor
 /// opencode has a mode that asks before every edit and every command (D10,

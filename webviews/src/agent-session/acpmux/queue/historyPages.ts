@@ -3,8 +3,8 @@
 // you's path (needsYou/useNeedsYou.ts `answerAnotherChat`), and a chat shown the way History's own
 // rows and the New Tab page's open one: in this tab, in place of the page (App.tsx `selectSession`,
 // `chat.select`). Needs you's `chat.asks.open` opens nothing from a New Tab page.
-import { copyTextResult } from "../conversation/clipboard";
-import type { WatchedAsk } from "../needsYou/model";
+import { copyTextResult } from "../../../chat/transcript/conversation/clipboard";
+import type { WatchedAsk } from "../../../chat/transcript/needsYou/model";
 import { answerAnotherChat } from "../needsYou/useNeedsYou";
 import type { LedgerSaveOutcome, LedgerScreen } from "../ledger/LedgerScreen";
 import type { LedgerExportKind } from "../ledger/ledgerModel";
@@ -12,7 +12,7 @@ import type { TeamAuditScreen } from "../teamAudit/TeamAuditScreen";
 import type { DirectoryMethod, TeamDirectoryScreen } from "../teamDirectory/TeamDirectoryScreen";
 import type { QueueScreen } from "./QueueScreen";
 import { auditEntries, needsYouItem, QUEUE_LIMIT, verdictParams, type QueueItem } from "./queueModel";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 import type { ComponentProps } from "react";
 
 type CallNative = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;

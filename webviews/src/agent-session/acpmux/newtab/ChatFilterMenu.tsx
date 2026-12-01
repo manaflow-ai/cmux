@@ -3,8 +3,8 @@
 // Picking one closes the menu; the chosen one is checked and highlighted when it opens.
 import { useId, useState } from "react";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
-import { ChevronDown } from "../changeIcons";
-import { useNt } from "./strings";
+import { ChevronDown } from "../../../chat/transcript/changeIcons";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 
 export type ChatStatusFilter = "all" | "working" | "input" | "done";
 const FILTERS = ["all", "working", "input", "done"] as const satisfies readonly ChatStatusFilter[];

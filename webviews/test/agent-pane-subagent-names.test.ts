@@ -15,13 +15,13 @@ import { importWithDom } from "./support/importWithDom";
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
 const { mockSessions, sessionHistory, SUBAGENT_NAMES_AGENT_ID, SUBAGENT_NAMES_SESSION, SUBAGENT_NAMES_TASK } =
   await importWithDom(() => import("../src/agent-session/acpmux/mockFixture"));
-const { agentMessage } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/agentMessages"));
+const { agentMessage } = await importWithDom(() => import("../src/chat/transcript/conversation/agentMessages"));
 const { AgentNamesContext, agentNames } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/agentNames"),
+  () => import("../src/chat/transcript/conversation/agentNames"),
 );
-const { MessageCard } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/MessageCard"));
+const { MessageCard } = await importWithDom(() => import("../src/chat/transcript/conversation/MessageCard"));
 const { SubagentDoneLine } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/SubagentDoneLine"),
+  () => import("../src/chat/transcript/subagents/SubagentDoneLine"),
 );
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f8";

@@ -130,14 +130,14 @@ async function mount({
   entries?: ModelPickerProps["catalog"];
   signedOut?: ModelPickerProps["signedOut"];
   onSetUpPick?: ModelPickerProps["onSetUpPick"];
-  addAccount?: import("../src/agent-session/acpmux/chatAccounts").ChatAccounts["add"];
+  addAccount?: import("../src/chat/transcript/chatAccounts").ChatAccounts["add"];
   fastMode?: ModelPickerProps["fastMode"];
 } = {}) {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const { CloudServedContext } = await import("../src/agent-session/acpmux/cloudServed");
-  const { callNative } = await import("../src/agent-session/acpmux/callNative");
-  const { ChatAccountsContext } = await import("../src/agent-session/acpmux/chatAccounts");
+  const { callNative } = await import("../src/chat/transcript/callNative");
+  const { ChatAccountsContext } = await import("../src/chat/transcript/chatAccounts");
   const pressed: (string | undefined)[] = [];
   const settingsCalls: Record<string, unknown>[] = [];
   (dom.window as unknown as Window).cmuxAcpmuxActions = {

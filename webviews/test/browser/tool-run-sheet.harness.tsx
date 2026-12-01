@@ -5,10 +5,10 @@ import "../../src/pages/shared/desktop.css";
 import "../../src/ui/glass/glass.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import { ToolRows } from "../../src/agent-session/acpmux/conversation/TurnRows";
+import "../../src/chat/transcript/conversation/conversation.css";
+import { ToolRows } from "../../src/chat/transcript/conversation/TurnRows";
 import { mixedToolRunFixture } from "../../src/agent-session/acpmux/conversation/mixedToolRunFixture";
-import strings from "../../src/agent-session/acpmux/generated/strings.json";
+import strings from "../../src/chat/transcript/generated/strings.json";
 
 globalThis.__cmuxPaneStrings = { en: strings.en };
 document.documentElement.dataset.cmuxMotion = "off";

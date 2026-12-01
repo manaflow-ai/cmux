@@ -18,20 +18,20 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { layoutConversation, type AcpmuxActivity, type AcpmuxRow } from "./model";
-import { TRANSCRIPT_LINE_ROW as LINE, TRANSCRIPT_LINE_WORDS } from "./transcriptGrid";
-import { TranscriptDisclosureProvider } from "./conversation/transcriptDisclosure";
+import { layoutConversation, type AcpmuxActivity, type AcpmuxRow } from "../../chat/transcript/model";
+import { TRANSCRIPT_LINE_ROW as LINE, TRANSCRIPT_LINE_WORDS } from "../../chat/transcript/transcriptGrid";
+import { TranscriptDisclosureProvider } from "../../chat/transcript/conversation/transcriptDisclosure";
 import {
   callDisclosureKey,
   resetTranscriptDisclosure,
   useTranscriptDisclosure,
   type DisclosureSetter,
-} from "./conversation/transcriptDisclosureModel";
-import { thoughtChoices } from "./conversation/thoughtChoices";
-import { setCardOpen } from "./turnChanges/openStore";
-import { setEditedFilesSettings } from "./turnChanges/settings";
-import { MessageRow } from "./rows/MessageRow";
-import { resetTranscriptViews, setTranscriptView } from "./conversation/transcriptView";
+} from "../../chat/transcript/conversation/transcriptDisclosureModel";
+import { thoughtChoices } from "../../chat/transcript/conversation/thoughtChoices";
+import { setCardOpen } from "../../chat/transcript/turnChanges/openStore";
+import { setEditedFilesSettings } from "../../chat/transcript/turnChanges/settings";
+import { MessageRow } from "../../chat/transcript/rows/MessageRow";
+import { resetTranscriptViews, setTranscriptView } from "../../chat/transcript/conversation/transcriptView";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const CHAT = "reader-state";

@@ -16,8 +16,8 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { SUPERSEDED, turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { SUPERSEDED, turnView, WORKED } from "../src/chat/transcript/conversation/turns";
 
 /// These cases read a steered turn as one fold (turnFoldSteered `nested-open`); its in-order default,
 /// each message that came in mid-turn ending a fold, is turn-fold-in-order.test.ts's.

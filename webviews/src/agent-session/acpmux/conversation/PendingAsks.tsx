@@ -1,12 +1,12 @@
-import type { AnswerBlock } from "../subagents/restart";
+import type { AnswerBlock } from "../../../chat/transcript/subagents/restart";
 import { memo, useLayoutEffect, useRef, useSyncExternalStore, useCallback, useState, type ReactNode } from "react";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import * as watch from "../layoutWatch";
-import type { AcpmuxRow } from "../model";
-import { useFold } from "./fold";
-import { NextStepCard } from "./NextStepCard";
-import { pinnedAsk } from "./nextStepAsk";
-import { answeredAsks, askKey, subscribeAnswers } from "./waitingAskStore";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { useFold } from "../../../chat/transcript/conversation/fold";
+import { NextStepCard } from "../../../chat/transcript/conversation/NextStepCard";
+import { pinnedAsk } from "../../../chat/transcript/conversation/nextStepAsk";
+import { answeredAsks, askKey, subscribeAnswers } from "../../../chat/transcript/conversation/waitingAskStore";
 import "./PendingAsks.css";
 
 /// Declares a move to the transcript motion model's watcher (layoutWatch.expect). It lands with the

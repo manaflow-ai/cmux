@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { CmuxCommandRefused, composerCommand } from "../src/agent-session/acpmux/cmuxCommands";
-import { runResume } from "../src/agent-session/acpmux/resumeCommand";
+import { CmuxCommandRefused, composerCommand } from "../src/chat/transcript/cmuxCommands";
+import { runResume } from "../src/chat/transcript/resumeCommand";
 
 const ID = "920ab030-d857-4a26-8afb-574eb70e8b2c";
 const t = (key: string, values?: Record<string, string | number>) => `${key}:${values?.ref ?? ""}`;

@@ -3,10 +3,10 @@
 // the tray open over the commands as acpmux's process registry lists them, so a line's owner (a
 // subagent's call started it) and its description are what the registry says.
 import type { CSSProperties } from "react";
-import type { BackgroundCommand } from "../../agent-session/acpmux/session-info/processes";
+import type { BackgroundCommand } from "../../chat/transcript/session-info/processes";
 import { trayItems } from "../../agent-session/acpmux/subagents/runningTray";
 import { SubagentTray } from "../../agent-session/acpmux/subagents/SubagentTray";
-import type { Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
+import type { Subagent } from "../../chat/transcript/subagents/subagentFold";
 import { minutesAgo } from "../clock";
 
 const NO_WAITING: ReadonlySet<string> = new Set();

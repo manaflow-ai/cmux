@@ -8,12 +8,12 @@
 // table names the step that does the work, else the row shows its programs and the files they ran
 // on. No label is a fragment of a word.
 import { expect, test } from "bun:test";
-import { translatorFor } from "../i18n";
-import type { AcpmuxActivity } from "../model";
-import { toolLabel } from "../toolPaths";
-import { shortCommand } from "./shortCommand";
-import { THINKING, turnView } from "./turns";
-import type { AcpmuxRow } from "../model";
+import { translatorFor } from "../../../chat/transcript/i18n";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { toolLabel } from "../../../chat/transcript/toolPaths";
+import { shortCommand } from "../../../chat/transcript/conversation/shortCommand";
+import { THINKING, turnView } from "../../../chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 const t = translatorFor("en");
 let next = 0;

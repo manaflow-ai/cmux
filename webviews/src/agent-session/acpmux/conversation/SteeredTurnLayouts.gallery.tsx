@@ -15,9 +15,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { turnView } from "./turns";
-import { turnFoldSteered } from "./turnFoldSteered.experiment";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
+import { turnFoldSteered } from "../../../chat/transcript/conversation/turnFoldSteered.experiment";
 
 type Phase = "live" | "ended" | "open" | "run";
 /// `silent`: the agent says nothing before the steers (Leo, 2026-11-29: "since you didnt say anthing and
@@ -233,7 +233,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
     ]),
   variants: {

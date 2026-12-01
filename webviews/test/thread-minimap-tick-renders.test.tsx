@@ -7,7 +7,7 @@
 // (perf.ts `renders`, perfRender.ts).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
@@ -66,8 +66,8 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { acpmuxPerf } = await import("../src/agent-session/acpmux/perf");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
+const { acpmuxPerf } = await import("../src/chat/transcript/perf");
 afterAll(async () => {
   acpmuxPerf.enabled = false;
   await teardownDom(saved, { window: dom.window, scope });

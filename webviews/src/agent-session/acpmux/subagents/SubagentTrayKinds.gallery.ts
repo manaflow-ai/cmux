@@ -19,9 +19,9 @@ import { pinKindsHead } from "../../../gallery/fixtures/kindsHead";
 import { activity, chat, row, SESSION_ID, session, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo, recentRun } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxSnapshot } from "../model";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
-import { trayHeadKindsLook } from "./trayHeadKinds.experiment";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { trayHeadKindsLook } from "../../../chat/transcript/subagents/trayHeadKinds.experiment";
 import { RUNNING_TRAY_LIST_LINE } from "./subagentSelectors";
 
 function agent(task: string, minutes: number, state: Subagent["state"], fields: Partial<Subagent> = {}): Subagent {

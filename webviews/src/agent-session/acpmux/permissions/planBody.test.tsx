@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { permissionFromMessage } from "../direct";
-import { PermissionCard } from "../PermissionCard";
+import { PermissionCard } from "../../../chat/transcript/PermissionCard";
 
 const PLAN = "# Add dark mode\n\n1. Read the theme tokens\n2. Add a `dark` palette\n3. Test the toggle";
 const PATH = "/Users/you/.gemini/tmp/app/plans/dark-mode.md";

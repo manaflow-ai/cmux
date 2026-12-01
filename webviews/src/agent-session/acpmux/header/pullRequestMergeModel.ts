@@ -1,4 +1,4 @@
-import type { HeaderPullRequest } from "./headerState";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 
 /// Whether the page offers Merge for `pullRequest`.
 export function readyToMerge(pullRequest: HeaderPullRequest) {

@@ -1,10 +1,10 @@
 import { composerHealthHarness } from "./composerPickerEntries";
-import { cloudStartGoes } from "./cloudStartJustGo.experiment";
-import { useFold } from "./conversation/fold";
-import { setSessionRefResolver } from "./conversation/sessionRefs";
-import { readUnread, subscribeUnread } from "./conversation/unreadState";
-import { useHeightsSettledFor } from "./conversation/unsettledHeights";
-import { PANE_PAINTED_MARK } from "./firstLoadWatch";
+import { cloudStartGoes } from "../../chat/transcript/cloudStartJustGo.experiment";
+import { useFold } from "../../chat/transcript/conversation/fold";
+import { setSessionRefResolver } from "../../chat/transcript/conversation/sessionRefs";
+import { readUnread, subscribeUnread } from "../../chat/transcript/conversation/unreadState";
+import { useHeightsSettledFor } from "../../chat/transcript/conversation/unsettledHeights";
+import { PANE_PAINTED_MARK } from "../../chat/transcript/firstLoadWatch";
 import { useStopThroughReconnect } from "./stopThroughReconnect";
 import { transcriptLoading } from "./transcript/transcriptLoading";
 import React, {
@@ -23,16 +23,16 @@ import { useShareNudge } from "./share/shareNudgeModel";
 import { paneTipHost } from "./featureTipsModel";
 import { type CaptureMode, composerPlusSearchExtensions, PLUS_SEARCH_ACTIONS } from "./composerPlusRegistry";
 import { takeCapture } from "./composer/screenCapture";
-import { chatOnThisMac, chatPlace, chatMachine as chatMachineOf } from "./chatMachine";
+import { chatOnThisMac, chatPlace, chatMachine as chatMachineOf } from "../../chat/transcript/chatMachine";
 import {
   CONNECT_ACTIONS,
   type ConnectKind,
   type OffloadKind,
   offloadReasonsOf,
   environmentReady,
-} from "./environments";
+} from "../../chat/transcript/environments";
 import { machineHarnessVerdict, useMachineHarnessCheck, withMachineHarnesses } from "./machineHarnesses";
-import { sayActionRefusal } from "./actionRefusal";
+import { sayActionRefusal } from "../../chat/transcript/actionRefusal";
 import { QueryClientProvider, useIsFetching, useQueryClient } from "@tanstack/react-query";
 import {
   paneHeader,
@@ -42,7 +42,7 @@ import {
   type AcpmuxSnapshot,
   linkUp,
   SINCE_DIVIDER,
-} from "./model";
+} from "../../chat/transcript/model";
 import {
   lacksImageBytes,
   ownQueue,
@@ -50,12 +50,12 @@ import {
   queuedMessageRows,
   useShownQueue,
 } from "./conversation/queuedMessages";
-import { pendingMessagesRow, searchablePendingRows, withWaitingRows } from "./conversation/pendingMessages";
-import { type QueuedMessageActionsValue } from "./conversation/QueuedMessageCard";
+import { pendingMessagesRow, searchablePendingRows, withWaitingRows } from "../../chat/transcript/conversation/pendingMessages";
+import { type QueuedMessageActionsValue } from "../../chat/transcript/conversation/QueuedMessageCard";
 import { AcpmuxDirectClient, type HarnessBlock, isTrustRefusal, type WarmedChat } from "./direct";
 import { restoredChatSession, watchRestoredTail } from "./restoredTail";
 import { useHeldFork } from "./forkHold";
-import { drawsCopy } from "./conversation/turnEndFold";
+import { drawsCopy } from "../../chat/transcript/conversation/turnEndFold";
 import {
   authBlocksSend,
   authText,
@@ -64,18 +64,18 @@ import {
   sessionLogin,
   useRouteAuthSwitch,
   useSessionAuth,
-} from "./sessionAuth";
-import { hasNativeHost, postNative } from "./native";
+} from "../../chat/transcript/sessionAuth";
+import { hasNativeHost, postNative } from "../../chat/transcript/native";
 import { reportToastAvoidance } from "./toastAvoidance";
 import { OpenAppCard } from "./OpenAppCard";
 import { afterLatestFooter } from "./afterLatestFooter";
 import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPorts";
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
 import { cloudStartEnvironment } from "./cloudEnvironmentChoice";
-import { NativeError } from "./nativeError";
-import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
+import { NativeError } from "../../chat/transcript/nativeError";
+import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "../../chat/transcript/transportErrors";
 import { pageHostClient } from "./pageHost";
-import { type NewTabChat, type NewTabHost, pickedNewTabApp } from "./newTabModel";
+import { type NewTabChat, type NewTabHost, pickedNewTabApp } from "../../chat/transcript/newTabModel";
 import type { NewTabScreenActions } from "./newtab/NewTabScreen";
 import type { NewTabStartFailure } from "./newtab/StartFailure";
 import { startFailureCause, startFailureCode } from "./startFailure";
@@ -104,7 +104,7 @@ import {
   withDraftFolder,
   withCloudStartFolder,
   withCloudStartPick,
-} from "./newtab/draftFolder";
+} from "../../chat/transcript/newtab/draftFolder";
 import { clearCloudModePick, useCloudModePick } from "./cloudModePick";
 import { forgetNewChatMode, newChatModeFor, useNewChatMode } from "./newChatMode";
 import { cachedStartMode } from "./startMode";
@@ -124,25 +124,25 @@ import {
   cloudPickChoices,
   rememberStartedProject,
   startedProjectChoices,
-} from "./newtab/startedProject";
-import { shownNewTabSessions, useWarmNewTabSessions } from "./newtab/warmSnapshot";
+} from "../../chat/transcript/newtab/startedProject";
+import { shownNewTabSessions, useWarmNewTabSessions } from "../../chat/transcript/newtab/warmSnapshot";
 import { TaskGoalStrip } from "./TaskGoalStrip";
 import { ApprovedPlanBand } from "./ApprovedPlanBand";
 import { approvedPlanPlace } from "./approvedPlan.experiment";
 import { CustomizeBar } from "./customizeBar/CustomizeBar";
 import { customizeBarShows } from "./customizeBar/customizeBarShows";
-import { customizeBarPlace } from "./customizeBar/customizeBar.experiment";
+import { customizeBarPlace } from "../../chat/transcript/customizeBar/customizeBar.experiment";
 import { useCustomizeBar } from "./customizeBar/useCustomizeBar";
-import { goalHatPlace } from "./goalHat.experiment";
-import { jumpLatestPlace } from "./jumpPlace.experiment";
+import { goalHatPlace } from "../../chat/transcript/goalHat.experiment";
+import { jumpLatestPlace } from "../../chat/transcript/jumpPlace.experiment";
 import { hatSide } from "./jumpPlace";
-import { hatPillPlace } from "./hatPillPlace.experiment";
-import { githubFolder, githubFolderRepo, isCloneFolder } from "./githubRepos";
+import { hatPillPlace } from "../../chat/transcript/hatPillPlace.experiment";
+import { githubFolder, githubFolderRepo, isCloneFolder } from "../../chat/transcript/githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
-import { composerPlace } from "./composerPlace.experiment";
+import { composerPlace } from "../../chat/transcript/composerPlace.experiment";
 import { useSessionCommands } from "./newtab/useSessionCommands";
-import { shownTemplate } from "./newtab/templates";
+import { shownTemplate } from "../../chat/transcript/newtab/templates";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { PendingPaneDraw } from "./paneSnapshotLane";
@@ -158,8 +158,8 @@ import {
   SessionsBy,
   sessionTitle,
   type AcpmuxSessionEntry,
-} from "./sessionList";
-import { findSession } from "./sessionIndex";
+} from "../../chat/transcript/sessionList";
+import { findSession } from "../../chat/transcript/sessionIndex";
 import { useHeldChats, useSettledToasts } from "./settledToasts";
 import {
   DRAFT_SETTLE_MS,
@@ -180,7 +180,7 @@ import {
 } from "./catalog";
 import { usePickerCatalog } from "./modelCatalogHost";
 import { workedProfiles } from "./modelCatalogData";
-import { isDefaultChoice } from "./defaultChoice";
+import { isDefaultChoice } from "../../chat/transcript/defaultChoice";
 import { applySwitch, browserSwitchClock, defaultModel, HarnessSwitch } from "./harnessSwitch";
 import { liveAsk } from "./liveAsk";
 import { NewChatPrewarm, type PrewarmTarget } from "./newChatPrewarm";
@@ -194,16 +194,16 @@ import {
 } from "./cloudTypingPrewarm";
 import { CloudWakeHint, cloudWakeHintTarget, cloudWakeShown } from "./cloudWakeHint";
 import { CloudComposeReservation, reservedCloudCall } from "./cloudComposeReservation";
-import { useComposerKeyboard } from "./composerFocus";
+import { useComposerKeyboard } from "../../chat/transcript/composerFocus";
 import { type AutomationCompose } from "./automation";
-import { acpmuxPerf } from "./perf";
-import { type PerfSend } from "./perfReporter";
+import { acpmuxPerf } from "../../chat/transcript/perf";
+import { type PerfSend } from "../../chat/transcript/perfReporter";
 import type { ReadInspectorHistory } from "./InspectorTiming";
 import { startFromContext } from "./newtab/startHint";
 import { sameValue, useSameValue } from "./session-info/sameValue";
-import { setStreamingRowBlocked } from "./streamingRow";
-import { liveToolOutput } from "./liveToolOutput";
-import { liveThought } from "./liveThought";
+import { setStreamingRowBlocked } from "../../chat/transcript/streamingRow";
+import { liveToolOutput } from "../../chat/transcript/liveToolOutput";
+import { liveThought } from "../../chat/transcript/liveThought";
 import { remoteComposer } from "./remoteEditing";
 import { type ComposerHandle, type ComposerRelay, type ComposerWake } from "./Composer";
 import { noteStartRefused, takeExternalInto } from "./composer/externalAttach";
@@ -225,14 +225,14 @@ import {
   recordingAttachment,
   recordingLeftOutNotice,
   remoteRecordingAttachment,
-} from "./attachments";
+} from "../../chat/transcript/attachments";
 import { keptChips } from "./composer/keptAttachments";
 import { chatAccessGrants } from "./header/grantsMenu";
 import { SIGN_IN_REQUIRED } from "./startRefusal";
 import { type EmptyStateProjects } from "./EmptyState";
 import { isNewChat, projectName } from "./emptyStateModel";
 import type { TourOfferActions } from "./repoTour/TourOffer";
-import { dismissTour, isTourDismissed, offersTour, TOUR_PROMPT, type TourTask } from "./repoTour/tourModel";
+import { dismissTour, isTourDismissed, offersTour, TOUR_PROMPT, type TourTask } from "../../chat/transcript/repoTour/tourModel";
 import { useCloudChatRecovery } from "./useCloudChatRecovery";
 import { cloudChatAsleep, cloudSleepingMachine, cloudWakeAsksAgain } from "./cloudSleep";
 import { useMachineLink } from "./machineLink";
@@ -240,16 +240,16 @@ import { cloudChatRecoveryActive, cloudChatUnavailable, type CloudChatIdentity }
 import { cloudSendWakes, cloudTypingWakes, cloudWakeStillPaused, type CloudWakeState } from "./cloudWake";
 import { type PastTurn } from "./pastChatModel";
 import type { Project } from "./ProjectChooser";
-import { byRecentUse, parseProjectRepos } from "./projectRepos";
-import { lastChange, turnFiles, turnPathsOnly, turnRows, type PathRef, type TurnFile } from "./diff";
-import { opensTurn } from "./turnStart";
+import { byRecentUse, parseProjectRepos } from "../../chat/transcript/projectRepos";
+import { lastChange, turnFiles, turnPathsOnly, turnRows, type PathRef, type TurnFile } from "../../chat/transcript/diff";
+import { opensTurn } from "../../chat/transcript/turnStart";
 import { TrustAsk } from "./TrustAsk";
 import { trustedLabel } from "./trustAskModel";
 import { ElevationCard } from "./ElevationCard";
 import { SecretCard } from "./SecretCard";
 import { ToolCards } from "./toolCards/ToolCards";
-import { type UploadCancelled, type UploadProgressReport, uploadToMachine } from "./cloudUploads";
-import { droppedPaths } from "./composer/intakeFiles";
+import { type UploadCancelled, type UploadProgressReport, uploadToMachine } from "../../chat/transcript/cloudUploads";
+import { droppedPaths } from "../../chat/transcript/composer/intakeFiles";
 import { pushedDropPaths, uploadDropped } from "./composer/dropPush";
 import { useToolCards } from "./toolCards/toolCardStore";
 import {
@@ -268,12 +268,12 @@ import {
   useComputerUseState,
   type ComputerUsePlace,
 } from "./computerUse/computerUseState";
-import { toolSlashCommands } from "./toolMentions";
+import { toolSlashCommands } from "../../chat/transcript/toolMentions";
 import { askOnSingleCard, cardTakesShortcuts, heldOnCard } from "./permissionKeys";
-import { agentName } from "./agents";
+import { agentName } from "../../chat/transcript/agents";
 import { startFailureClearsByItself } from "./startFailure";
-import { useAutoRetry } from "./autoRetry";
-import { translate, usePaneLanguage, useT } from "./i18n";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
+import { translate, usePaneLanguage, useT } from "../../chat/transcript/i18n";
 import { chatCloudMachine, createStopWaiter } from "./cloudMachineMenu";
 import { autoCloudOn } from "./autoCloud";
 import {
@@ -282,7 +282,7 @@ import {
   useCloudPlan,
   useCloudSignedIn,
   type CloudMachine,
-} from "./cloudMachines";
+} from "../../chat/transcript/cloudMachines";
 import {
   AUTO_LOOK,
   autoAddingMachineLine,
@@ -292,9 +292,9 @@ import {
   takeCloudLanding,
   whenSendRefused,
   type AutoLanding,
-} from "./autoWhereModel";
+} from "../../chat/transcript/autoWhereModel";
 import { usePeerCloudMachine } from "./peerCloudMachine";
-import { inThisVisit, useFolderTrustAsk, visitOf } from "./useFolderTrustAsk";
+import { inThisVisit, useFolderTrustAsk, visitOf } from "../../chat/transcript/useFolderTrustAsk";
 import {
   movedOn,
   sentIn as sentInHeld,
@@ -313,9 +313,9 @@ import {
   withWakingPrompts,
   startingIn,
 } from "./startingSends";
-import { FILE_SEARCH_LIMIT, type FileSearchSource } from "./fileSearchModel";
+import { FILE_SEARCH_LIMIT, type FileSearchSource } from "../../chat/transcript/fileSearchModel";
 import { SummaryCard } from "./summary/SummaryCard";
-import { transcriptBackground, type TranscriptBackground } from "./summary/sessionSummary";
+import { transcriptBackground, type TranscriptBackground } from "../../chat/transcript/summary/sessionSummary";
 import { openSourceFile } from "./session-info/sourcesSectionModel";
 import { openSessionInfoUrl } from "./session-info/sessionInfoLinks";
 import { useSessionInfo } from "./session-info/useSessionInfo";
@@ -329,15 +329,15 @@ import {
   type ProcessSource,
   useProcessRegistry,
   backgroundRowCount,
-} from "./session-info/processes";
+} from "../../chat/transcript/session-info/processes";
 import {
   type SessionInfoSectionId,
   setSessionInfoOpen as setSessionInfoPanelOpen,
   setSessionInfoSection,
   useSessionInfoOpen,
   sessionInfoPaneKey,
-} from "./session-info/sessionInfoState";
-import { chatProcessesHere, openCommand, opensProcessTerminal } from "./processTerminal";
+} from "../../chat/transcript/session-info/sessionInfoState";
+import { chatProcessesHere, openCommand, opensProcessTerminal } from "../../chat/transcript/processTerminal";
 import {
   descendants,
   subagentChangesFolder,
@@ -347,11 +347,11 @@ import {
   type SubagentScope,
   callIds,
 } from "./session-info/subagentScope";
-import { pendingToolCalls, waitingSubagents } from "./summary/subagentStatusListModel";
+import { pendingToolCalls, waitingSubagents } from "../../chat/transcript/summary/subagentStatusListModel";
 import { SubagentTray } from "./subagents/SubagentTray";
 import { tuckTray } from "./subagents/trayPullTabModel";
-import { agentProgressSource } from "./subagents/agentProgressSource";
-import { AgentProgressContext, AgentProgressStore } from "./subagents/agentProgressStore";
+import { agentProgressSource } from "../../chat/transcript/subagents/agentProgressSource";
+import { AgentProgressContext, AgentProgressStore } from "../../chat/transcript/subagents/agentProgressStore";
 import {
   BACKGROUND_PANE,
   type BackgroundPanel,
@@ -363,9 +363,9 @@ import { OpenBackgroundTasks, requestBackgroundFocus, useBackgroundFocus } from 
 import { backgroundGroups, type TaskCache } from "./backgroundTasks/backgroundTasks";
 import { splitSilentTurns, type SilentTurn } from "./conversation/silentTurns";
 import { useListedSubagents } from "./backgroundTasks/useListedSubagents";
-import { settleTrayExit } from "./subagents/trayMotionModel";
+import { settleTrayExit } from "../../chat/transcript/subagents/trayMotionModel";
 import { useStopPresence } from "./composer/turnPresence";
-import { configureWorkflowCardOpen, configureWorkflowCardSideTab } from "./summary/workflowCardModel";
+import { configureWorkflowCardOpen, configureWorkflowCardSideTab } from "../../chat/transcript/summary/workflowCardModel";
 import {
   chatHatShows,
   type DoneLineCache,
@@ -378,17 +378,17 @@ import {
 } from "./subagents/runningTray";
 import { lingeringTrayItems, trayItemEnd, useTrayLinger, TRAY_LINGER_MS } from "./subagents/trayLinger";
 import { useSubagentTrayPlacement } from "./subagents/subagentTrayPlacement";
-import { SelectionReplyChip } from "./conversation/SelectionReply";
-import { setQuoteReplySink } from "./conversation/selectionReplyModel";
-import { agentTone, agentTones } from "./subagents/agentTones";
+import { SelectionReplyChip } from "../../chat/transcript/conversation/SelectionReply";
+import { setQuoteReplySink } from "../../chat/transcript/conversation/selectionReplyModel";
+import { agentTone, agentTones } from "../../chat/transcript/subagents/agentTones";
 import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
 import { chatHasSummaryContent } from "./summary/summaryContent";
-import { createWorkflowAdapter, workflowDetailRequest, type WorkflowDetailRequest } from "./summary/foldWorkflows";
+import { createWorkflowAdapter, workflowDetailRequest, type WorkflowDetailRequest } from "../../chat/transcript/summary/foldWorkflows";
 import { workflowPaneId, workflowPaneRequest } from "./summary/workflowTranscript";
 import { useWorkflowTranscript } from "./summary/useWorkflowTranscript";
 import { SubagentViewCorner } from "./subagents/SubagentViewCorner";
-import { releaseReaderScroll, useHeldWhileScrolling } from "./summary/heldWhileScrolling";
-import type { WorkflowAgent, WorkflowSummary } from "./summary/workflow";
+import { releaseReaderScroll, useHeldWhileScrolling } from "../../chat/transcript/summary/heldWhileScrolling";
+import type { WorkflowAgent, WorkflowSummary } from "../../chat/transcript/summary/workflow";
 import {
   backToOpeningChat,
   showSubagent as showSubagentIn,
@@ -400,29 +400,29 @@ import {
   subagentRowMark,
 } from "./subagents/subagentPanes";
 import { shownSubagentFacts, useShownSubagent } from "./subagents/subagentShown";
-import { turnCounts } from "./changes/turnCheckpoint";
-import { TurnCountsContext, type TurnCountsFor } from "./changes/TurnCountsContext";
-import { shotTurnId, TurnShotCache, type TurnShotsReader } from "./turnChanges/turnShots";
-import { SessionEditsAndShots } from "./turnChanges/TurnShotsPair";
-import { setCustomizeRunner } from "./conversation/customizeRun";
+import { turnCounts } from "../../chat/transcript/changes/turnCheckpoint";
+import { TurnCountsContext, type TurnCountsFor } from "../../chat/transcript/changes/TurnCountsContext";
+import { shotTurnId, TurnShotCache, type TurnShotsReader } from "../../chat/transcript/turnChanges/turnShots";
+import { SessionEditsAndShots } from "../../chat/transcript/turnChanges/TurnShotsPair";
+import { setCustomizeRunner } from "../../chat/transcript/conversation/customizeRun";
 import { FramesDock } from "./liveFrames/FramesDock";
 import { framesPaneKey } from "./liveFrames/dockState";
-import { TurnFramesCache } from "./liveFrames/framesCache";
-import type { TurnFramesReader } from "./liveFrames/turnFrames";
+import { TurnFramesCache } from "../../chat/transcript/liveFrames/framesCache";
+import type { TurnFramesReader } from "../../chat/transcript/liveFrames/turnFrames";
 import { useTurnCheckpoints } from "./changes/useTurnCheckpoints";
-import { latestTurnCheckpointPair, readTurnFromRows } from "./changes/turnCheckpointSource";
-import { useComposerSettings } from "./composerSettings";
-import { restoredDecisions, type HunkDecision, type HunkReview } from "./changes/hunkReview";
+import { latestTurnCheckpointPair, readTurnFromRows } from "../../chat/transcript/changes/turnCheckpointSource";
+import { useComposerSettings } from "../../chat/transcript/composerSettings";
+import { restoredDecisions, type HunkDecision, type HunkReview } from "../../chat/transcript/changes/hunkReview";
 import { useDictation, type DictationField } from "./dictation";
 import { DictationMic } from "./DictationMic";
 import { useComposerView } from "./composer/composerView";
-import type { MarkdownFieldHandle } from "./MarkdownField";
-import { agentNames, agentViews } from "./conversation/agentNames";
-import { loadEditDiffHunks } from "./conversation/editDiffModel";
-import { loadHighlightedCode } from "./conversation/codeBlockModel";
-import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "./conversation/backgroundTaskOutput";
-import { SessionCwdContext, sessionEdits, type SessionEdits, setSessionBranch } from "./turnChanges/sessionRows";
-import { startedNames, SubsessionNamesProvider, type StartedNames } from "./conversation/startedNames";
+import type { MarkdownFieldHandle } from "../../chat/transcript/MarkdownField";
+import { agentNames, agentViews } from "../../chat/transcript/conversation/agentNames";
+import { loadEditDiffHunks } from "../../chat/transcript/conversation/editDiffModel";
+import { loadHighlightedCode } from "../../chat/transcript/conversation/codeBlockModel";
+import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "../../chat/transcript/conversation/backgroundTaskOutput";
+import { SessionCwdContext, sessionEdits, type SessionEdits, setSessionBranch } from "../../chat/transcript/turnChanges/sessionRows";
+import { startedNames, SubsessionNamesProvider, type StartedNames } from "../../chat/transcript/conversation/startedNames";
 import {
   headerChangesInPlace,
   repositoryRoot,
@@ -431,7 +431,7 @@ import {
   viewChangesPatch,
   viewChangesTurn,
 } from "./turnChanges/viewChanges";
-import { type SendPromptAgainState } from "./conversation/sendPromptAgain";
+import { type SendPromptAgainState } from "../../chat/transcript/conversation/sendPromptAgain";
 import { interruptedResumeTarget, type InterruptedResumeState } from "./conversation/resumeInterrupted";
 import {
   TurnActionsContext,
@@ -440,15 +440,15 @@ import {
   offersCompact,
   answerThrough,
   type TurnActions,
-} from "./conversation/turnActions";
+} from "../../chat/transcript/conversation/turnActions";
 import {
   RunInBackgroundContext,
   backgroundsWork,
   foregroundCalls,
   useBackgroundKey,
-} from "./conversation/runInBackground";
-import { SkillWordsContext, useSkillWords } from "./conversation/skillWords";
-import { TranscriptChief } from "./conversation/sentFrom";
+} from "../../chat/transcript/conversation/runInBackground";
+import { SkillWordsContext, useSkillWords } from "../../chat/transcript/conversation/skillWords";
+import { TranscriptChief } from "../../chat/transcript/conversation/sentFrom";
 import { trackEditableTurns, type EditableTurns, trackPromptTurns, type PromptTurns } from "./conversation/editPrompt";
 import {
   CloudTurnCheckpoints,
@@ -460,7 +460,7 @@ import {
   marksFor,
   type ChatMarks,
 } from "./conversation/cloudTurnCheckpoints";
-import { isFindRow, type ChatFind } from "./conversation/chatFind";
+import { isFindRow, type ChatFind } from "../../chat/transcript/conversation/chatFind";
 import { revealedSaid, saidRows, type SaidReveal } from "./conversation/saidReveal";
 import { ChatFindScope } from "./conversation/ChatFindScope";
 import {
@@ -474,9 +474,9 @@ import {
   waitingAsks,
   closeTurnRuns,
   turnInsideIds,
-} from "./conversation/turns";
+} from "../../chat/transcript/conversation/turns";
 import { PendingAsks, useLeavingAsks } from "./conversation/PendingAsks";
-import { forgetInsideTurn } from "./conversation/transcriptDisclosureModel";
+import { forgetInsideTurn } from "../../chat/transcript/conversation/transcriptDisclosureModel";
 import {
   answerState,
   bottomAsks,
@@ -489,33 +489,33 @@ import {
   givenAnswer,
   subscribeAnswers,
   withAnswered,
-} from "./conversation/waitingAskStore";
+} from "../../chat/transcript/conversation/waitingAskStore";
 import { turnPreviewUrl, turnServedUrl } from "./conversation/previewUrl";
-import { canFork, forksAnyTurn, forkRefusal, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
-import { callChipHost } from "./chips/host";
+import { canFork, forksAnyTurn, forkRefusal, latestForkSeq, canForkTurn } from "../../chat/transcript/conversation/messageMenu";
+import { callChipHost } from "../../chat/transcript/chips/host";
 import { type SaveDocument } from "./conversation/ArtifactPanel";
 import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
-import { pullRequestRef } from "./chips/pullRequestCardModel";
-import { branchesFromKey, branchesKey, messageBranches } from "./conversation/branches";
-import { ArtifactContext, type Artifact } from "./conversation/artifactPreview";
+import { pullRequestRef } from "../../chat/transcript/chips/pullRequestCardModel";
+import { branchesFromKey, branchesKey, messageBranches } from "../../chat/transcript/conversation/branches";
+import { ArtifactContext, type Artifact } from "../../chat/transcript/conversation/artifactPreview";
 import { artifactVersionsForSession, visibleArtifact, type OpenedArtifact } from "./conversation/artifactPin";
 import { uniqueArtifacts } from "./conversation/artifactDedupe";
-import { writtenArtifacts } from "./conversation/writtenArtifactsModel";
+import { writtenArtifacts } from "../../chat/transcript/conversation/writtenArtifactsModel";
 import { artifactVersions, finishedReplyDocuments } from "./conversation/artifactVersions";
 import { artifactLiveSource, mergeArtifactVersions } from "./conversation/artifactLive";
-import { RenderPages, renderPages, renderVersions } from "./conversation/renderCall";
-import { ShortcutsContext, type ShortcutLabels } from "./shortcuts";
+import { RenderPages, renderPages, renderVersions } from "../../chat/transcript/conversation/renderCall";
+import { ShortcutsContext, type ShortcutLabels } from "../../chat/transcript/shortcuts";
 import { revealedAsk, runRevealedAsk } from "./needsYou/askReveal";
-import { notifyRevealRowsChanged, revealedMessage, revealMessageWhenShown, revealTurnWhenShown } from "./links";
+import { notifyRevealRowsChanged, revealedMessage, revealMessageWhenShown, revealTurnWhenShown } from "../../chat/transcript/links";
 import { useNeedsYou } from "./needsYou/useNeedsYou";
 import type { ChatImage } from "./conversation/chatImages";
 import { viewerImages } from "./summary/chatGallery";
 import { ImageViewer } from "./conversation/ImageViewer";
-import { ImageViewerContext } from "./conversation/imageViewerContext";
-import { noteTranscriptFollowing, useStreamAppendDeclaration } from "./devMotionAudit";
+import { ImageViewerContext } from "../../chat/transcript/conversation/imageViewerContext";
+import { noteTranscriptFollowing, useStreamAppendDeclaration } from "../../chat/transcript/devMotionAudit";
 import { HEADER_ACTIONS, filesFolder, type ChatMenuItem } from "./header/chatHeaderToolsModel";
-import { headerBreadcrumb, setHeaderState, useHeaderState } from "./header/headerState";
-import { useTabRow, useTabRowRoot, useTabRowTools } from "./header/tabRow";
+import { headerBreadcrumb, setHeaderState, useHeaderState } from "../../chat/transcript/header/headerState";
+import { useTabRow, useTabRowRoot, useTabRowTools } from "../../chat/transcript/header/tabRow";
 import {
   draftMessage as subagentDraftMessage,
   keepSubagentDraft,
@@ -534,12 +534,12 @@ import {
 import { SubagentForkChips, type SubagentForkTarget } from "./subagents/SubagentForkChips";
 import { openInOwnTab } from "./conversation/openFork";
 import { subagentChipFacts } from "./subagents/subagentForkChipsModel";
-import { sessionModels } from "./modelCatalog";
-import { subagentForkChipsLook } from "./subagents/subagentForkChips.experiment";
+import { sessionModels } from "../../chat/transcript/modelCatalog";
+import { subagentForkChipsLook } from "../../chat/transcript/subagents/subagentForkChips.experiment";
 import { useExperimentArm } from "../../experiments/useExperimentArm";
 import { runsUnderTabRow, type UnderHeaderLines } from "./header/underHeader";
 import { AutoSessionBanner } from "./autoSession/AutoSessionBanner";
-import { autoUnderHeader } from "./autoSession/autoSession";
+import { autoUnderHeader } from "../../chat/transcript/autoSession/autoSession";
 import type { LocalCommand } from "./localCommands";
 import {
   composerAgentLocal,
@@ -556,7 +556,7 @@ import {
   pageOnOtherMachine,
   pickedChatCloudCall,
   pickOnlyNewChat,
-} from "./cloudRun";
+} from "../../chat/transcript/cloudRun";
 import { promptBeforeTyped, type CloudStartDraft } from "./cloudStartCarry";
 import {
   cloudChatNotShown,
@@ -572,13 +572,13 @@ import {
   placeOfRunMode,
   rememberNewChatPlace,
 } from "./lastNewChatPlace";
-import { cloudStartStalled, heldCloudSetup, watchCloudStartStall, type CloudStartProgress } from "./cloudStartProgress";
+import { cloudStartStalled, heldCloudSetup, watchCloudStartStall, type CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
-import { type CloudSignInWait } from "./cloudSignIn";
-import { connectHeldCloudSend, retryWithSetUpPick, type CloudSetupAction, type CloudSetupNeed } from "./cloudSetup";
-import { ClaudeConnectContext, openClaudeCloudSettings, setupConnect } from "./claudeConnect";
+import { type CloudSignInWait } from "../../chat/transcript/cloudSignIn";
+import { connectHeldCloudSend, retryWithSetUpPick, type CloudSetupAction, type CloudSetupNeed } from "../../chat/transcript/cloudSetup";
+import { ClaudeConnectContext, openClaudeCloudSettings, setupConnect } from "../../chat/transcript/claudeConnect";
 import { cloudPickerMachineForDraft, useCloudServed, CloudServedContext, selectFamilyOnReturn } from "./cloudServed";
-import { type QuickActionMode } from "./header/quickActions";
+import { type QuickActionMode } from "../../chat/transcript/header/quickActions";
 import {
   useAutoCloudKey,
   useChangesPillOn,
@@ -592,17 +592,17 @@ import {
   useTrayHandle,
   useTrayTucked,
   useUnreadBannerMode,
-} from "./chatDisplay";
+} from "../../chat/transcript/chatDisplay";
 import { ChangesPill, EnvironmentCard } from "./session-info/EnvironmentCard";
 import { environmentCardFits, useCardBranch, usePaneWidth } from "./session-info/environmentCardModel";
 import { useChangeCounts } from "./session-info/changeCounts";
 import { usePullRequestAction } from "../../diff-viewer/PullRequestAction";
-import { useChatDetail } from "./conversation/chatDetailChoice";
-import { presentationOfDetail, showsThoughts, transcriptViewOfDetail } from "./chatDetail";
-import { PresentationContext } from "./conversation/presentationContextModel";
-import { thinkingVerbsFor, ThinkingVerbsContext } from "./conversation/thinkingVerbs";
-import { useStatusVerbConfig } from "./statusVerbs";
-import { mergeInboxNotices } from "./conversation/inboxNotice";
+import { useChatDetail } from "../../chat/transcript/conversation/chatDetailChoice";
+import { presentationOfDetail, showsThoughts, transcriptViewOfDetail } from "../../chat/transcript/chatDetail";
+import { PresentationContext } from "../../chat/transcript/conversation/presentationContextModel";
+import { thinkingVerbsFor, ThinkingVerbsContext } from "../../chat/transcript/conversation/thinkingVerbs";
+import { useStatusVerbConfig } from "../../chat/transcript/statusVerbs";
+import { mergeInboxNotices } from "../../chat/transcript/conversation/inboxNotice";
 import {
   agentLoginSupported,
   cloudAgentLogin,
@@ -610,20 +610,20 @@ import {
   localAgentLogin,
   localApiKeyLogin,
   SIGN_IN_ON_MACHINE,
-} from "./cloudAgentLogin";
+} from "../../chat/transcript/cloudAgentLogin";
 import { cloudGitHubSignIn } from "./cloudGitHubSignIn";
 import { archiveRow, markUnreadRow } from "./header/archiveRow";
 import { archiveClosesTab, deleteClosesTab } from "./header/archiveClose";
 import { avatarRows } from "./header/avatarRow";
 import { useChatMini } from "./header/miniRow";
-import { removeAgentAvatar, setAgentAvatar, useAgentAvatar } from "./agentAvatar";
+import { removeAgentAvatar, setAgentAvatar, useAgentAvatar } from "../../chat/transcript/agentAvatar";
 import { instructionsRow, projectFilesRow } from "./header/instructionsRow";
 import { sideChatPlace, sideChatRefusal, sideChatRow } from "./header/sideChatRow";
 import { isCurrentMenuCommand, parseMenuCommand } from "./header/menuCommands";
-import { errorRecovery, lastFailedTurn } from "./conversation/errorRecovery";
-import { type WorkingCounts, WorkingCountsContext } from "./conversation/workingForModel";
-import { setAgentSignatureSource } from "./conversation/agentSignatureModel";
-import { type PreviewChips, PreviewChipsContext, previewsOf } from "./conversation/previewChipModel";
+import { errorRecovery, lastFailedTurn } from "../../chat/transcript/conversation/errorRecovery";
+import { type WorkingCounts, WorkingCountsContext } from "../../chat/transcript/conversation/workingForModel";
+import { setAgentSignatureSource } from "../../chat/transcript/conversation/agentSignatureModel";
+import { type PreviewChips, PreviewChipsContext, previewsOf } from "../../chat/transcript/conversation/previewChipModel";
 import {
   type RunElsewhere,
   RunElsewhereContext,
@@ -631,45 +631,45 @@ import {
   type RunPlan,
   RunElsewhereStore,
   useRunElsewhereOn,
-} from "./conversation/runElsewhereModel";
-import { NewestSteerContext, SteerChatContext } from "./conversation/pendingSteerModel";
-import { CapacityWaitContext } from "./capacityWait";
-import { chatWaitsOn, WaitingOnContext } from "./conversation/waitingOn";
-import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
-import type { TranscriptView } from "./conversation/transcriptView";
-import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
+} from "../../chat/transcript/conversation/runElsewhereModel";
+import { NewestSteerContext, SteerChatContext } from "../../chat/transcript/conversation/pendingSteerModel";
+import { CapacityWaitContext } from "../../chat/transcript/capacityWait";
+import { chatWaitsOn, WaitingOnContext } from "../../chat/transcript/conversation/waitingOn";
+import { CloudAgentStartContext } from "../../chat/transcript/conversation/CloudAgentStartLine";
+import type { TranscriptView } from "../../chat/transcript/conversation/transcriptView";
+import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "../../chat/transcript/conversation/viewFolds";
 import { type PaneFolds } from "./conversation/wakeFolds";
 import { type ClosedTurn, TurnEndWatch } from "./conversation/turnEndClose";
-import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
-import { HarnessUpdatesContext, useHarnessUpdateList } from "./harnessUpdateList";
+import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "../../chat/transcript/harnessHealthNoticeModel";
+import { HarnessUpdatesContext, useHarnessUpdateList } from "../../chat/transcript/harnessUpdateList";
 import { Notice, NoticeSlot } from "./NoticeSlot";
 import { createPaneToasts, paneNotices, postNativePaneToast } from "./paneToasts";
 import { turnPhase } from "./turnPhase";
 import { type ForumRule, forumRules } from "./rulesNoticeModel";
-import { type SignIn, SignInContext, signedOutHarnesses } from "./signIn";
-import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
-import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { type SignIn, SignInContext, signedOutHarnesses } from "../../chat/transcript/signIn";
+import { ACCESS_ACTIONS, type AccessOffer } from "../../chat/transcript/accessOffer";
+import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "../../chat/transcript/chatAccounts";
 import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
 import { HostError, HostLineSlot, HostRecoveringLine, HostUnavailableLine } from "./HostError";
 import { usePublishHostRecovery } from "./composerStatusStore";
-import { hostLineText, peerLinkFailure } from "./hostLine";
+import { hostLineText, peerLinkFailure } from "../../chat/transcript/hostLine";
 import {
   AcpmuxRestartGate,
   type HostRestoring,
   hostRefusedTooLarge,
   hostSelfRetrying,
   readHostRestoring,
-} from "./hostRetry";
+} from "../../chat/transcript/hostRetry";
 import { newTabPaintReady, pageShowsWhatItIs } from "./firstPaint";
-import { ShellRuns } from "./shell/shellRuns";
-import { answerBlock, restartOwner, restartReaches } from "./subagents/restart";
+import { ShellRuns } from "../../chat/transcript/shell/shellRuns";
+import { answerBlock, restartOwner, restartReaches } from "../../chat/transcript/subagents/restart";
 import { bridgedWatch } from "./watchBannerModel";
-import { type SubagentRows, runningGroups, subagentsIn } from "./subagents/subagentRows";
+import { type SubagentRows, runningGroups, subagentsIn } from "../../chat/transcript/subagents/subagentRows";
 import { foldOwnLog, subagentPaneView, useOwnLog, needsOwnLog, type OwnLogRecord } from "./subagents/subagentOwnLog";
-import { lastReply as lastSubagentReply, SubagentReplyContext } from "./subagents/wholeReport";
-import { knownMark } from "../shared/AgentMark";
-import { useSenderIconLook } from "./subagents/senderIconLook";
+import { lastReply as lastSubagentReply, SubagentReplyContext } from "../../chat/transcript/subagents/wholeReport";
+import { knownMark } from "../../chat/shared/AgentMark";
+import { useSenderIconLook } from "../../chat/transcript/subagents/senderIconLook";
 import {
   SubagentHarnessContext,
   SubagentNavContext,
@@ -678,20 +678,20 @@ import {
   SubagentStopContext,
   SubagentViewsContext,
   running,
-} from "./subagents/subagentGroupModel";
+} from "../../chat/transcript/subagents/subagentGroupModel";
 import { useEscapeClosesSubagent } from "./subagents/subagentEscape";
 import { endedEditRow, markRows, type RowMarks } from "./rowMarks";
-import { ShellActionsContext, type ShellActions } from "./shell/shellRowModel";
+import { ShellActionsContext, type ShellActions } from "../../chat/transcript/shell/shellRowModel";
 import { useBackgroundNotice } from "./conversation/backgroundNotice";
 import { type InstructionsFailure } from "./header/InstructionsNotice";
 import { showsFolderChoice } from "./folderChoiceModel";
 import { ownMachineFolders, type ExtraFolderDraft } from "./extraFolders";
-import { type FolderAsk, confirmFolder, newChatInWorktree, newWorktree, pickFolder } from "./startFolderModel";
+import { type FolderAsk, confirmFolder, newChatInWorktree, newWorktree, pickFolder } from "../../chat/transcript/startFolderModel";
 import { useSyncedRef } from "../../diff-viewer/useSyncedRef";
 import { useWorktreeSetupStart } from "./worktreeSetupModel";
 import { NewTabFolderAsk } from "./NewTabFolderAsk";
-import { chiefOf, isTakenOver, managedBy, managerDrivingUntil, takeOverManaged } from "./managedBy";
-import { handoffStrings } from "./handoff/strings";
+import { chiefOf, isTakenOver, managedBy, managerDrivingUntil, takeOverManaged } from "../../chat/transcript/managedBy";
+import { handoffStrings } from "../../chat/transcript/handoff/strings";
 import { useExtensionCommands, withExtensionCommands, withToolCommands } from "./composer/extensionCommands";
 import {
   CmuxCommandRefused,
@@ -699,43 +699,43 @@ import {
   mergedCommands,
   type CmuxCommand,
   type CmuxCommandResult,
-} from "./cmuxCommands";
+} from "../../chat/transcript/cmuxCommands";
 import { handleCmuxCommand as runCmuxCommand } from "./pane/cmuxCommands";
 import { chatMenuItems } from "./pane/chatMenu";
 import { newChatRunsElsewhere } from "./customizeCommand";
-import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
+import { dropHandedCloudStart, handCloudStart, handoffStore } from "../../chat/transcript/commandPlace";
 import { canContinueIn, reviewingHandoff } from "./handoff/continueIn";
 import { importedPrompt, parseImportedSession } from "./importSession";
 import { useCheckpoints } from "./checkpoints/controller";
 import { PermissionPanel } from "./permissions/Panel";
 import { groupAskedCalls, groupsHoldStack } from "./permissions/askRows";
 import { usePermissionUpkeep } from "./permissions/upkeep";
-import { shapeThoughts } from "./conversation/thoughts";
+import { shapeThoughts } from "../../chat/transcript/conversation/thoughts";
 import { checkpointStrings } from "./checkpoints/strings";
 import { QUICK_MESSAGES, useEscapeToDismiss, type PaneSurface } from "./paneSurface";
 import { QuickSurface } from "./QuickSurface";
-import { chiefDock } from "./chiefDock.experiment";
+import { chiefDock } from "../../chat/transcript/chiefDock.experiment";
 import { contextAttachment, floatingStatus, type QuickFloating } from "./floatingChatModel";
 import { setFloatingState, useFloatingState } from "./floatingState";
-import { FailedSendsContext, type FailedSends } from "./conversation/promptDeliveryModel";
-import { failedRuns, type FailedRun } from "./sendFailure";
+import { FailedSendsContext, type FailedSends } from "../../chat/transcript/conversation/promptDeliveryModel";
+import { failedRuns, type FailedRun } from "../../chat/transcript/sendFailure";
 import { clientWaiter, lostPrompt, resentAfterLoss } from "./lostPrompt";
-import { sessionReplay } from "./replay/replay.experiment";
+import { sessionReplay } from "../../chat/transcript/replay/replay.experiment";
 import { readSteerLog, type SteerAct } from "./steerQueue/log";
 import { SteerQueueReader } from "./sessionReaders";
 import { type SteerActions } from "./steerQueue/SteerQueue";
-import { steerQueueExperiment } from "./steerQueue/steerQueue.experiment";
-import { statusIslandExperiment } from "./statusIsland/statusIsland.experiment";
+import { steerQueueExperiment } from "../../chat/transcript/steerQueue/steerQueue.experiment";
+import { statusIslandExperiment } from "../../chat/transcript/statusIsland/statusIsland.experiment";
 import { useStatusIsland } from "./statusIsland/useStatusIsland";
-import { BtwNotes } from "./aside/btwNotes";
+import { BtwNotes } from "../../chat/transcript/aside/btwNotes";
 import { supportsBtwGuest } from "./btwCapability";
-import { OfferDefaultsContext, offerDefaults } from "./offer/offerChoice";
+import { OfferDefaultsContext, offerDefaults } from "../../chat/transcript/offer/offerChoice";
 import { queueingOn, setQueueing } from "./queueing";
-import { NO_MENTIONS, StartedMentionsContext, type StartedMentions } from "./started/startedSessionCardModel";
-import { type SessionHover, SessionHoverContext } from "./started/sessionHoverCardModel";
-import { SessionHoverStore, withSessionIds } from "./started/sessionHover";
-import { pageChatStore, setPageChats } from "./chips/cmuxLinkResolve";
-import { SubsessionStore, type Subsessions, subsessionRows } from "./subagents/subsessions";
+import { NO_MENTIONS, StartedMentionsContext, type StartedMentions } from "../../chat/transcript/started/startedSessionCardModel";
+import { type SessionHover, SessionHoverContext } from "../../chat/transcript/started/sessionHoverCardModel";
+import { SessionHoverStore, withSessionIds } from "../../chat/transcript/started/sessionHover";
+import { pageChatStore, setPageChats } from "../../chat/transcript/chips/cmuxLinkResolve";
+import { SubsessionStore, type Subsessions, subsessionRows } from "../../chat/transcript/subagents/subsessions";
 import {
   type StartedCache,
   type StartedSession,
@@ -744,9 +744,9 @@ import {
   sessionMentions,
   startedCardsShown,
   startedSessions,
-} from "./started/startedSessions";
+} from "../../chat/transcript/started/startedSessions";
 import { experimentArm } from "../../experiments/experiment";
-import { usePaneView } from "./paneViewStore";
+import { usePaneView } from "../../chat/transcript/paneViewStore";
 import { useExperimentSwitch } from "../../experiments/switches";
 import { holdWebSwap } from "../../pages/shared/webSwap";
 import { useWebSwapHold } from "../../pages/shared/useWebSwapHold";
@@ -761,7 +761,7 @@ import {
 } from "./sandboxRun";
 import { cloudChatHintDue, cloudChatHintShown, useCloudChatHint, useCloudChatHintClaim } from "./cloudChatHintModel";
 import { withCloudMachineSummary } from "./cloudSummary";
-import { callNative } from "./callNative";
+import { callNative } from "../../chat/transcript/callNative";
 import { nativeUnsentPrompts } from "./unsentPrompts";
 import { OfflineSends, lostToLink, untilLinked, withOfflineSends, type OfflineSend } from "./offlineSends";
 import { evacuateActions } from "./place/usePlace";
@@ -774,33 +774,33 @@ import {
   showsChatSnapshot,
   swapChatSnapshot,
   watchChatSnapshot,
-} from "./chatSnapshot/live";
-import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./chatSnapshot/shared";
+} from "../../chat/transcript/chatSnapshot/live";
+import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "../../chat/transcript/chatSnapshot/shared";
 import { snapshotDraft } from "./chatSnapshot/restoredDraft";
-import { watchLaunchSettle } from "./launchSettle";
+import { watchLaunchSettle } from "../../chat/transcript/launchSettle";
 import { watchLaunchInputEcho } from "./launchInputEcho";
-import { type NativeRegistry, type OpenDiff } from "./rows/rowProps";
-import { editQueued, openOfferChat, openSenderChat } from "./rows/rowActions";
-import { PermissionAsk } from "./rows/PermissionAsk";
+import { type NativeRegistry, type OpenDiff } from "../../chat/transcript/rows/rowProps";
+import { editQueued, openOfferChat, openSenderChat } from "../../chat/transcript/rows/rowActions";
+import { PermissionAsk } from "../../chat/transcript/rows/PermissionAsk";
 import { ChildAsk } from "./subagents/ChildAsk";
 import { childAsks } from "./subagents/childAsks";
-import { hatQuestions, sameHatQuestions, type HatQuestion } from "./question/hatModel";
+import { hatQuestions, sameHatQuestions, type HatQuestion } from "../../chat/transcript/question/hatModel";
 import { hatSeenKey, hatQuestionsShown, stackCardKeys } from "./question/hatSeen";
 
-import { defaultRegistry } from "./rows/registry";
+import { defaultRegistry } from "../../chat/transcript/rows/registry";
 import { chatRowsState } from "./rows/chatSource";
-import { ReadOnlyRecapRow } from "./rows/RecapRow";
+import { ReadOnlyRecapRow } from "../../chat/transcript/rows/RecapRow";
 import { oneRecap } from "./conversation/oneRecap";
-import { ReadOnlyMemoryOfferRow } from "./rows/MemoryOfferRow";
-import { ReadOnlyPresetApprovalRow } from "./rows/PresetApprovalRow";
-import { MEMORY_OFFER } from "./conversation/memoryInbox";
-import { ReadOnlyPromptCoachRow } from "./rows/PromptCoachRow";
-import { PROMPT_COACH } from "./conversation/promptCoach";
-import { PRESET_APPROVAL } from "./conversation/presetApproval";
-import { type ScrollAnchor, VirtualTranscript } from "./VirtualTranscript";
+import { ReadOnlyMemoryOfferRow } from "../../chat/transcript/rows/MemoryOfferRow";
+import { ReadOnlyPresetApprovalRow } from "../../chat/transcript/rows/PresetApprovalRow";
+import { MEMORY_OFFER } from "../../chat/transcript/conversation/memoryInbox";
+import { ReadOnlyPromptCoachRow } from "../../chat/transcript/rows/PromptCoachRow";
+import { PROMPT_COACH } from "../../chat/transcript/conversation/promptCoach";
+import { PRESET_APPROVAL } from "../../chat/transcript/conversation/presetApproval";
+import { type ScrollAnchor, VirtualTranscript } from "../../chat/transcript/VirtualTranscript";
 import { NativeTranscript } from "./nativeTranscript/NativeTranscript";
-import { layoutAhead } from "./transcriptKeptLayouts";
-import { NO_ROWS, rowKind } from "./virtualTranscriptModel";
+import { layoutAhead } from "../../chat/transcript/transcriptKeptLayouts";
+import { NO_ROWS, rowKind } from "../../chat/transcript/virtualTranscriptModel";
 import { turnEndedBetween, cachedSnapshot } from "./snapshotCache";
 import { shownChrome } from "./shownChrome";
 import { newestTurnSummary, useFinishMoments } from "./finish/useFinishMoments";
@@ -815,8 +815,8 @@ import {
   TranscriptRowsContext,
   useRowsValue,
 } from "./pane/rowsStore";
-export { VirtualTranscript } from "./VirtualTranscript";
-export type { ScrollAnchor } from "./VirtualTranscript";
+export { VirtualTranscript } from "../../chat/transcript/VirtualTranscript";
+export type { ScrollAnchor } from "../../chat/transcript/VirtualTranscript";
 import "./pane/bridgeGlobals";
 import {
   keptInChat,
@@ -847,10 +847,10 @@ import { knownHarnessHealth, knownGithubRepositories, trustSource } from "./pane
 import { readFolderStatus, checkpointDiff } from "./pane/hostBindings";
 import { letGoHeldWorked, shapeAhead, turnActionsFrom, turnRowsShownFrom } from "./pane/useTurnActions";
 import { replyElsewhere } from "./homeInboxModel";
-import { quoteInReply } from "./conversation/selectionReplyModel";
-import { answerPrompt, askQuote } from "./conversation/nextStepAsk";
+import { quoteInReply } from "../../chat/transcript/conversation/selectionReplyModel";
+import { answerPrompt, askQuote } from "../../chat/transcript/conversation/nextStepAsk";
 import { type HatQuestionActions } from "./question/HatQuestions";
-import { reply as questionReply, replyParams, selection } from "./question/model";
+import { reply as questionReply, replyParams, selection } from "../../chat/transcript/question/model";
 export { NewTabComposerChips, ChatComposerChips } from "./pane/ComposerChips";
 import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";

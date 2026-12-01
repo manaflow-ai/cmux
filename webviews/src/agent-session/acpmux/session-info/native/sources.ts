@@ -2,11 +2,11 @@
 // all N. A file opens in a tab (one outside the chat's folders as a path chip opens it,
 // sourcesSectionModel.ts `openSourceFile`); a link opens as one in the chat does (sessionInfoLinks.ts),
 // and a pull request's menu also opens its diff (View diff).
-import type { Translate } from "../../i18n";
-import type { SummarySource, SummarySourceKind } from "../../summary/sessionSummary";
+import type { Translate } from "../../../../chat/transcript/i18n";
+import type { SummarySource, SummarySourceKind } from "../../../../chat/transcript/summary/sessionSummary";
 import { SOURCES_SHOWN, sourceLabels, sourcePath } from "../sourcesSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
-import { nativeExternalUrl, safeExternalUrl } from "./links";
+import { nativeExternalUrl, safeExternalUrl } from "../../../../chat/transcript/session-info/native/links";
 import { extraFolderName } from "../../extraFolders";
 import { openPullRequestDiff, pullRequestDiffUrl } from "../pullRequestDiff";
 

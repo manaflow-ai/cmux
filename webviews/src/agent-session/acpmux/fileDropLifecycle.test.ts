@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { STALE_DRAG_CHECK_MS, installFileDropLifecycle } from "./attachments";
-import { landingDeadlineMs } from "./composer/dropOverlayState";
+import { STALE_DRAG_CHECK_MS, installFileDropLifecycle } from "../../chat/transcript/attachments";
+import { landingDeadlineMs } from "../../chat/transcript/composer/dropOverlayState";
 
 // A fake window whose interval the test runs by hand.
 function fakeView() {

@@ -5,8 +5,8 @@
 // command once, the answers at its end while it waits, the rest a click away in plain words.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { PermissionClientState, PermissionGroup } from "../src/agent-session/acpmux/permissions/protocol";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { PermissionClientState, PermissionGroup } from "../src/chat/transcript/permissions/protocol";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {

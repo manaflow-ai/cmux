@@ -5,7 +5,7 @@
 //
 //   bun scripts/agent-pane/tailwind-css.mjs src/agent-session/acpmux/tailwind.css > tailwind.out.css
 import path from "node:path";
-import { compileTailwind } from "./tailwindCompile.mjs";
+import { compileTailwind } from "../bundle/tailwindCompile.mjs";
 
 process.stdout.write(
   `${await compileTailwind(path.resolve(process.argv[2] ?? "src/agent-session/acpmux/tailwind.css"))}\n`,

@@ -60,7 +60,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/session-info/EnvironmentCard.tsx#ChangesPill",
   ],
   load: async () => EnvironmentCardGallery,
-  styles: () => Promise.all([import("../styles.css"), import("../changes/git.css"), import("./environmentCard.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/changes/git.css"), import("./environmentCard.css")]),
   widths: { narrow: 320, normal: 480, wide: 640 },
   variants: {
     changes: {

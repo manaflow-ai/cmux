@@ -1,5 +1,5 @@
 /* The changes view's per-file menu. Colors come from the pane's theme tokens only. */
-@import "./git.css";
+@import "../../../chat/transcript/changes/git.css";
 .acpmux-file-menu{position:relative;display:inline-flex}
 .acpmux-file-menu-list{position:absolute;z-index:var(--layer-dropdown);top:calc(100% + 4px);right:0;display:flex;flex-direction:column;min-width:180px;padding:var(--ui-popup-padding);box-sizing:border-box;border-radius:var(--ui-popup-radius);transform-origin:top right;color:var(--agent-text);font-size:13px;line-height:18px}
 .ui-positioner>.acpmux-file-menu-list{position:static;top:auto;right:auto}

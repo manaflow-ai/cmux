@@ -1,5 +1,5 @@
 // Fixtures for the AUTO computer gallery entries: one ComputerStatus per state the RFD draws.
-import type { ComputerStatus } from "./computerStatus";
+import type { ComputerStatus } from "../../../chat/transcript/auto/computerStatus";
 
 export const NOW = Date.UTC(2026, 10, 24, 14, 2, 30);
 const base: ComputerStatus = {

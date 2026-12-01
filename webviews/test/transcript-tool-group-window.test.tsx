@@ -12,7 +12,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -92,13 +92,13 @@ async function draw(node: ReactNode) {
 
 async function fresh() {
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   act(() => root?.unmount());
   root = undefined;
   resetTranscriptDisclosure();
 }
 
-const perf = async () => (await import("../src/agent-session/acpmux/perf")).acpmuxPerf;
+const perf = async () => (await import("../src/chat/transcript/perf")).acpmuxPerf;
 
 /// Row commits and mounts since the last reset, by call id.
 async function counted() {
@@ -173,10 +173,10 @@ let Run: (props: { items: AcpmuxActivity[] }) => ReactNode;
 let Mcp: (props: { items: AcpmuxActivity[] }) => ReactNode;
 
 beforeAll(async () => {
-  const { ToolGroupRow } = await import("../src/agent-session/acpmux/conversation/ToolGroupRow");
-  const { ToolRunSteps } = await import("../src/agent-session/acpmux/conversation/ToolRunSteps");
-  const { RunScroll } = await import("../src/agent-session/acpmux/conversation/RunScroll");
-  const { McpCallRows } = await import("../src/agent-session/acpmux/conversation/McpCallRows");
+  const { ToolGroupRow } = await import("../src/chat/transcript/conversation/ToolGroupRow");
+  const { ToolRunSteps } = await import("../src/chat/transcript/conversation/ToolRunSteps");
+  const { RunScroll } = await import("../src/chat/transcript/conversation/RunScroll");
+  const { McpCallRows } = await import("../src/chat/transcript/conversation/McpCallRows");
   Group = ({ items }) => <ToolGroupRow kind="commands" items={items} disclosureKey="window-group" />;
   Run = ({ items }) => (
     <RunScroll>

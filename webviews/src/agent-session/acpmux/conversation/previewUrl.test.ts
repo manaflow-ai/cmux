@@ -4,7 +4,7 @@
 // the agent's environment points at (ANTHROPIC_BASE_URL), not a page, and its Load preview showed
 // nothing useful. A setting's value and an API route are not pages; a dev server's address is.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { latestLocalUrl, turnPreviewUrl, turnServedUrl } from "./previewUrl";
 
 const shell = (command: string, output: string): AcpmuxRow =>

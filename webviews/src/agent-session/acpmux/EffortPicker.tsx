@@ -1,12 +1,12 @@
 import React, { useContext, useEffect, useId, useRef, useState } from "react";
 import type { Choice } from "./composerPickerModel";
-import { isDefaultChoice } from "./defaultChoice";
+import { isDefaultChoice } from "../../chat/transcript/defaultChoice";
 import { EffortTrack } from "./EffortTrack";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { registerPicker, ChatViewParked } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { Menu, MenuButton, MenuGroup, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../ui/Menu";
-import type { ReasoningSliderStyle } from "./composerSettings";
+import type { ReasoningSliderStyle } from "../../chat/transcript/composerSettings";
 
 /// A switch section in the reasoning menu: Claude Code's Fast Mode (On/Off) or Codex's Service
 /// Tier (Standard/Fast), and Claude Code's Ultracode. `on` is the choice the chip names.

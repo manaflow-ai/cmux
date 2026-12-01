@@ -1,7 +1,7 @@
 import React from "react";
-import { Icon as CmuxIcon } from "./icons/Icon";
+import { Icon as CmuxIcon } from "../../chat/transcript/icons/Icon";
 import type { ComposerPlusExtension } from "./composerPlusRegistry";
-import { type Translate } from "./i18n";
+import { type Translate } from "../../chat/transcript/i18n";
 
 export type PaletteChoice = {
   id: string;

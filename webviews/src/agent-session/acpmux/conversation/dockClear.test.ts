@@ -4,7 +4,7 @@
 // things behind it". Before: the mask hid the transcript under the stack's whole height.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { dockClearSpans, dockClearStops } from "./dockClear";
+import { dockClearSpans, dockClearStops } from "../../../chat/transcript/conversation/dockClear";
 
 function dock(rows: { clear?: boolean; top: number; height: number }[]) {
   const { document } = new JSDOM("<!doctype html><div id=dock></div>").window;

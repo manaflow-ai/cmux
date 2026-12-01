@@ -1,6 +1,6 @@
 // The checkpoint review's labels: keys of the pane's string table (checkpoint.*, acpmux/Localizable.xcstrings), in
 // every shipped language, so English is never a fallback the user sees.
-import { type StringKey, type Translate, translate } from "../i18n";
+import { type StringKey, type Translate, translate } from "../../../chat/transcript/i18n";
 
 const CHECKPOINT_KEYS = {
   title: "checkpoint.title",

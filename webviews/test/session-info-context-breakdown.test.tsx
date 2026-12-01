@@ -17,7 +17,7 @@ const { contextBreakdown } = await importWithDom(
 );
 const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
 const { COMPACT_PROMPT, compactThrough } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/turnActions"),
+  () => import("../src/chat/transcript/conversation/turnActions"),
 );
 
 const BREAKDOWN = {

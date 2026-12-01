@@ -7,7 +7,7 @@ import {
   connectBrowserDevice,
   prepareBrowserDevice,
 } from "./browserDevice";
-import { AcpWireLog } from "./wire";
+import { AcpWireLog } from "../../chat/transcript/wire";
 
 const dom = new JSDOM("<!doctype html>", { url: "https://device.example/app/", pretendToBeVisual: true });
 const scope = globalThis as Record<string, unknown>;

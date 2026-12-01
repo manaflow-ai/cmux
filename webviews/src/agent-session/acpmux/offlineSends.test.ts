@@ -2,7 +2,7 @@
 // FIRST PLACE STUPID STUPID FUCKING DESIGN". Prompts sent while the pane has no link are taken at
 // once, drawn as pending rows, kept on disk, and go once each, in order, when the link is back.
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { OFFLINE_NOT_CONNECTED, OfflineSends, lostToLink, offlineRecord, withOfflineSends } from "./offlineSends";
 import type { UnsentPromptRecord, UnsentPromptStore } from "./unsentPrompts";
 

@@ -10,15 +10,15 @@
 // kept (direct.ts `OrderedRows` → noteKeptPrefix). The update must read no past row, at N = 10 as at
 // N = 1,000, and give each list back unchanged.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { noteKeptPrefix } from "../conversation/prefixFlatMap";
-import { latestWrittenArtifacts } from "../conversation/writtenArtifactsModel";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { noteKeptPrefix } from "../../../chat/transcript/conversation/prefixFlatMap";
+import { latestWrittenArtifacts } from "../../../chat/transcript/conversation/writtenArtifactsModel";
 import { chatGallery } from "../summary/chatGallery";
-import { subagentsIn } from "../subagents/subagentRows";
+import { subagentsIn } from "../../../chat/transcript/subagents/subagentRows";
 import { chatOutputs } from "./chatOutputs";
 import { outputArtifacts, outputLinks } from "./outputsSectionModel";
 import { producedLinks } from "./producedLinks";
-import { toolCallIds } from "./sessionInfoModel";
+import { toolCallIds } from "../../../chat/transcript/session-info/sessionInfoModel";
 
 /// `row`, counting each read of its fields while `reads.on`.
 function counted(row: AcpmuxRow, reads: { on: boolean; count: number }): AcpmuxRow {

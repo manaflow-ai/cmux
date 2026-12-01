@@ -8,7 +8,7 @@ import { componentEntry } from "../../gallery/format";
 import { minutesAgo } from "../../gallery/clock";
 import { session } from "../../gallery/fixtures/acpmux";
 import { createNoticeQueue } from "../../ui/NoticeStack";
-import type { SettleReason } from "./sessionList";
+import type { SettleReason } from "../../chat/transcript/sessionList";
 import { settledToast } from "./settledToasts";
 import { ToastLayer } from "./ToastLayer";
 

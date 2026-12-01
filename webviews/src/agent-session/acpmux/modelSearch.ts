@@ -3,7 +3,7 @@
 // only what it must. A query that narrows an earlier one (typing on) filters that one's matches; a
 // query seen a moment ago (a deleted letter) is the same result again. Matches keep the catalog's
 // order, so the first row is the same whichever way the result was reached.
-import { acpmuxPerf } from "./perf";
+import { acpmuxPerf } from "../../chat/transcript/perf";
 import {
   fitsKeys,
   narrows,

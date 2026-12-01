@@ -1,5 +1,5 @@
-import type { ComposerAttachment } from "./attachments";
-import { translate } from "./i18n";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
+import { translate } from "../../chat/transcript/i18n";
 
 /// A selected transcript span becomes one named context chip. Each invocation keeps its own id so
 /// repeated selections remain available instead of replacing the previous chapter context.

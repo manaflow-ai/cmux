@@ -17,9 +17,9 @@ import { noChat, session } from "../../src/gallery/fixtures/acpmux";
 import { NewTabScreen } from "../../src/agent-session/acpmux/newtab/NewTabScreen";
 import { NewTabPage } from "../../src/agent-session/acpmux/NewTabPage";
 import { proseMirrorGlobals } from "../../src/agent-session/acpmux/promptFieldTesting";
-import type { MarkdownFieldElement } from "../../src/agent-session/acpmux/MarkdownField";
-import { noteReplaced } from "../../src/agent-session/acpmux/sessionIndex";
-import type { AcpmuxSessionEntry } from "../../src/agent-session/acpmux/sessionList";
+import type { MarkdownFieldElement } from "../../src/chat/transcript/MarkdownField";
+import { noteReplaced } from "../../src/chat/transcript/sessionIndex";
+import type { AcpmuxSessionEntry } from "../../src/chat/transcript/sessionList";
 import { settleReact } from "./domTeardown";
 
 const KEYS = [

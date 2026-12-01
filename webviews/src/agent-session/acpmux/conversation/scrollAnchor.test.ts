@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { layoutConversation, type AcpmuxRow } from "../model";
-import { preserveScrollAnchorTop, scrollAnchorBase, settleFollowBottom } from "./scrollAnchor";
+import { layoutConversation, type AcpmuxRow } from "../../../chat/transcript/model";
+import { preserveScrollAnchorTop, scrollAnchorBase, settleFollowBottom } from "../../../chat/transcript/conversation/scrollAnchor";
 
 test("keeps a pending wheel's movement without reusing a browser resize adjustment", () => {
   expect(scrollAnchorBase(240, 320, true)).toBe(240);

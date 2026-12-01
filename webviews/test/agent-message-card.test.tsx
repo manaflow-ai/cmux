@@ -44,10 +44,10 @@ const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
 const { createRoot } = await import("react-dom/client");
-const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
-const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
-const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
+const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
+const { setChipHost } = await import("../src/chat/transcript/chips/host");
+const { resetLinkStore } = await import("../src/chat/transcript/chips/linkStore");
 
 afterAll(async () => {
   act(() => root?.unmount());

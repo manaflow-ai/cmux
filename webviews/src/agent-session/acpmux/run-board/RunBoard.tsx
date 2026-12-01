@@ -1,8 +1,8 @@
 // l10n-allow-file: DEV gallery Run board design prototype, not shipped UI.
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { useAutoRetry } from "../autoRetry";
+import { useAutoRetry } from "../../../chat/transcript/autoRetry";
 import { KeyHint } from "../../../ui/KeyHint";
-import { sessionSummary } from "../summary/sessionSummary";
+import { sessionSummary } from "../../../chat/transcript/summary/sessionSummary";
 import {
   canApprove,
   evidenceReady,

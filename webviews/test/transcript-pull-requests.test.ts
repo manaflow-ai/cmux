@@ -6,14 +6,14 @@
 // any command, and as mentions (maybe issues) `owner/repo#N` in other commands and, for the
 // Session Info, the agent's replies.
 import { expect, test } from "bun:test";
-import { sessionPullRequests, sessionSummary } from "../src/agent-session/acpmux/summary/sessionSummary";
+import { sessionPullRequests, sessionSummary } from "../src/chat/transcript/summary/sessionSummary";
 import {
   transcriptPullRequestKey,
   transcriptPullRequests,
   transcriptSummaryVersion,
-} from "../src/agent-session/acpmux/summary/transcriptPullRequests";
+} from "../src/chat/transcript/summary/transcriptPullRequests";
 import { AcpmuxDirectClient, OrderedRows, type EventRecord } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { activity, assistant, tool } from "../src/gallery/fixtures/acpmux";
 
 const shell = (command: string, output = "", exitCode = 0) =>

@@ -1,9 +1,9 @@
 import { memo } from "react";
-import { OpenTab } from "../conversation/icons";
-import { useT } from "../i18n";
-import { PermissionAsk } from "../rows/PermissionAsk";
+import { OpenTab } from "../../../chat/transcript/conversation/icons";
+import { useT } from "../../../chat/transcript/i18n";
+import { PermissionAsk } from "../../../chat/transcript/rows/PermissionAsk";
 import type { ChildAsk as ChildAskModel } from "./childAsks";
-import "../conversation/cardFit.css";
+import "../../../chat/transcript/conversation/cardFit.css";
 import "../conversation/PendingAsks.css";
 
 /// A sub-session's ask, in the chat above it (childAsks.ts): the line the pinned asks use, naming the

@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import { PerfPanel } from "./PerfPanel";
-import { AcpmuxPerf } from "./perf";
-import { PerfReporter } from "./perfReporter";
-import { AcpWireLog } from "./wire";
+import { AcpmuxPerf } from "../../chat/transcript/perf";
+import { PerfReporter } from "../../chat/transcript/perfReporter";
+import { AcpWireLog } from "../../chat/transcript/wire";
 
 type State = "off" | "on" | "quiet";
 

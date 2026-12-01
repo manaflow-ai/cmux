@@ -10,7 +10,7 @@ import { JSDOM } from "jsdom";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { reactCompilerPlugin } from "../../../scripts/agent-pane/reactCompilerPlugin.mjs";
+import { reactCompilerPlugin } from "../../../scripts/bundle/reactCompilerPlugin.mjs";
 
 const webviews = path.resolve(import.meta.dir, "../../..");
 const src = path.join(webviews, "src");

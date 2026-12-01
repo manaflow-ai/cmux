@@ -6,7 +6,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { Subagent } from "./subagentFold";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 const REVIEW = `# Review of #11
 

@@ -10,8 +10,8 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
-import { noticeRowText } from "./agentNotice";
-import { incomingPrompt } from "./incomingMessage";
+import { noticeRowText } from "../../../chat/transcript/conversation/agentNotice";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
 
 const CONFLICT =
   "[stall-reconciler] #31356 conflicts with main at 42ed8159e6c1: .github/workflows/cloud-capture-provision.yml, webviews/src/agent-session/acpmux/direct.ts. Rebase or merge base; this notice won't repeat for head 3dc49e20c151.";

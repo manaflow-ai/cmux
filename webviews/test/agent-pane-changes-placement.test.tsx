@@ -5,15 +5,15 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { GitWrite } from "../src/agent-session/acpmux/changes/useGitWrite";
-import type { ChangesSource } from "../src/agent-session/acpmux/changes/model";
+import type { GitWrite } from "../src/chat/transcript/changes/useGitWrite";
+import type { ChangesSource } from "../src/chat/transcript/changes/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 import { actTurn, until } from "./support/until";
 
-const { isNoRepository } = await importWithDom(() => import("../src/agent-session/acpmux/changes/gitWrite"));
-const { useGitWrite } = await importWithDom(() => import("../src/agent-session/acpmux/changes/useGitWrite"));
-const { NativeError } = await importWithDom(() => import("../src/agent-session/acpmux/nativeError"));
+const { isNoRepository } = await importWithDom(() => import("../src/chat/transcript/changes/gitWrite"));
+const { useGitWrite } = await importWithDom(() => import("../src/chat/transcript/changes/useGitWrite"));
+const { NativeError } = await importWithDom(() => import("../src/chat/transcript/nativeError"));
 
 const notARepository = () =>
   new NativeError({

@@ -125,7 +125,7 @@ type Pane = {
 async function openChat(stream: (sessionId: string, seq: number) => EventRecord) {
   const { AcpmuxDirectClient, HELD_RECORDS } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   forgetTail(mockHost.sessionId!);
   const state = { target: "", total: 0 };
   const running = { status: "running", indicator: "working", turn: { turnId: TURN_ID, startedAt: STARTED_AT } };

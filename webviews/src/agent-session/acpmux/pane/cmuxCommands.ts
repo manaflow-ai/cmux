@@ -1,9 +1,9 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { agentKey } from "../../shared/agentKey";
-import type { ComposerAttachment } from "../attachments";
+import { agentKey } from "../../../chat/shared/agentKey";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { askBtwQuestion } from "../btwCapability";
-import type { BtwNotes } from "../aside/btwNotes";
-import { callNative } from "../callNative";
+import type { BtwNotes } from "../../../chat/transcript/aside/btwNotes";
+import { callNative } from "../../../chat/transcript/callNative";
 import {
   CMUX_PASS_THROUGH,
   CmuxCommandRefused,
@@ -14,25 +14,25 @@ import {
   type CmuxCommand,
   type CmuxCommandResult,
   type HarnessTarget,
-} from "../cmuxCommands";
-import { commandPlace } from "../commandPlace";
+} from "../../../chat/transcript/cmuxCommands";
+import { commandPlace } from "../../../chat/transcript/commandPlace";
 import { PICKER_LABELS } from "../composerPickerModel";
-import { forkToTarget, switchForks } from "../conversation/messageMenu";
-import { DATE, THINKING, WORKING } from "../conversation/turns";
+import { forkToTarget, switchForks } from "../../../chat/transcript/conversation/messageMenu";
+import { DATE, THINKING, WORKING } from "../../../chat/transcript/conversation/turns";
 import type { AcpmuxDirectClient } from "../direct";
 import { isFastModeOption } from "../heldOptions";
 import type { SendGesture } from "../heldPrompt";
-import { translate, type Translate } from "../i18n";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
-import { postNative } from "../native";
+import { translate, type Translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { postNative } from "../../../chat/transcript/native";
 import { openPicker, runModelCommand } from "../pickerOpeners";
-import { runResume } from "../resumeCommand";
+import { runResume } from "../../../chat/transcript/resumeCommand";
 import type { RunMode } from "../sandboxRun";
 import type { useSessionInfo } from "../session-info/useSessionInfo";
-import type { SessionInfoSectionId } from "../session-info/sessionInfoState";
-import { authText, slashLogin, type SessionAuth } from "../sessionAuth";
-import type { SignIn } from "../signIn";
-import { knownRefusalText } from "../transportErrors";
+import type { SessionInfoSectionId } from "../../../chat/transcript/session-info/sessionInfoState";
+import { authText, slashLogin, type SessionAuth } from "../../../chat/transcript/sessionAuth";
+import type { SignIn } from "../../../chat/transcript/signIn";
+import { knownRefusalText } from "../../../chat/transcript/transportErrors";
 
 /// What AcpmuxPane's `handleCmuxCommand` reads from the pane (App.tsx builds it on every call).
 export type CmuxCommandDeps = {

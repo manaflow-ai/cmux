@@ -6,11 +6,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { HarnessHealthNotice } from "./HarnessHealthNotice";
-import { type HarnessHealth } from "./harnessHealthNoticeModel";
+import { type HarnessHealth } from "../../chat/transcript/harnessHealthNoticeModel";
 import { Notice, NoticeSlot } from "./NoticeSlot";
-import { type NoticeTier, topNotice } from "./noticeSlotModel";
+import { type NoticeTier, topNotice } from "../../chat/transcript/noticeSlotModel";
 import { settleReact } from "../../../test/support/domTeardown";
-import { acpmuxPerf } from "./perf";
+import { acpmuxPerf } from "../../chat/transcript/perf";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

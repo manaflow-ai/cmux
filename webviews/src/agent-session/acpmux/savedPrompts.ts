@@ -7,7 +7,7 @@
 // after each save, so a prompt saved in another chat shows the next time the menu opens here.
 import { useSyncExternalStore } from "react";
 import { sameValue } from "./session-info/sameValue";
-import type { SlashCommand } from "./slashCommands";
+import type { SlashCommand } from "../../chat/transcript/slashCommands";
 
 export type SavedPrompt = {
   name: string;

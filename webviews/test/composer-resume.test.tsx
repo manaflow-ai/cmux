@@ -3,7 +3,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -247,8 +247,8 @@ test("the owner removing the stopped-turn offer removes Resume", async () => {
 
 test("stopped footer keeps a subdued duration label and no footer Continue control", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { WorkedFor, TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-  const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+  const { WorkedFor, TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+  const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
   root = createRoot(host);
   const row = summary(0.9, { status: "interrupted", durationMs: 5_000, resumable: true });
   await act(async () =>
@@ -260,8 +260,8 @@ test("stopped footer keeps a subdued duration label and no footer Continue contr
     ),
   );
   expect(host.querySelector(".cv-worked")?.textContent).toContain("You stopped after 5s");
-  const { workedLabel } = await import("../src/agent-session/acpmux/conversation/turns");
-  const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
+  const { workedLabel } = await import("../src/chat/transcript/conversation/turns");
+  const { translatorFor } = await import("../src/chat/transcript/i18n");
   expect(workedLabel(translatorFor("en"), row)).toContain("You stopped after 5s");
   expect(host.querySelector(".cv-turn-continue")).toBeNull();
 });

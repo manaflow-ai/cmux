@@ -1,13 +1,13 @@
 import "./harnessStatus.css";
 import { useLiveSummary } from "./liveSummary";
 import { useEffect, useRef, useState } from "react";
-import { copyTextResult } from "./conversation/clipboard";
-import { Icon } from "./icons/Icon";
-import { type Translate, usePaneLanguage, useT } from "./i18n";
-import type { AcpmuxSnapshot } from "./model";
+import { copyTextResult } from "../../chat/transcript/conversation/clipboard";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import { type Translate, usePaneLanguage, useT } from "../../chat/transcript/i18n";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { useEscapeToDismiss } from "./paneSurface";
-import { usageLimitsLabel } from "./usageLimits";
-import { compactingUsage } from "./usageStats";
+import { usageLimitsLabel } from "../../chat/transcript/usageLimits";
+import { compactingUsage } from "../../chat/transcript/usageStats";
 import {
   type Summary,
   text,

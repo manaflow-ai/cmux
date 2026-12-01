@@ -2,7 +2,7 @@
 // across a reload, the room's states folded in, what a reconnect resends and asks about, and what
 // is kept.
 import { expect, test } from "bun:test";
-import { GuestPrompts, PROMPT_MAX_BYTES, promptBytes } from "../src/agent-session/guest/guestPrompts";
+import { GuestPrompts, PROMPT_MAX_BYTES, promptBytes } from "../src/chat/guest/guestPrompts";
 import { memoryStorage } from "../src/agent-session/guest/fixtures/liveChat";
 
 let counter = 0;

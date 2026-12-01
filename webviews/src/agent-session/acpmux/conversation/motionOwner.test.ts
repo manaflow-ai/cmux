@@ -2,8 +2,8 @@
 // transition reads the anchor, declares the move to the watcher, keeps the anchor on its pixel, and
 // ends in one settle.
 import { describe, expect, test } from "bun:test";
-import { liveExpectations, resetLayoutWatch } from "./layoutWatch";
-import { type MotionList, runningTransition, transition } from "./motionOwner";
+import { liveExpectations, resetLayoutWatch } from "../../../chat/transcript/conversation/layoutWatch";
+import { type MotionList, runningTransition, transition } from "../../../chat/transcript/conversation/motionOwner";
 
 const fakeTimers = () => {
   const pending = new Map<number, () => void>();

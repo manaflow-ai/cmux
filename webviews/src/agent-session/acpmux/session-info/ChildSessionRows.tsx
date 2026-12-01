@@ -5,14 +5,14 @@
 // subagent lines instead (SubagentsSection.tsx, with `sessionStatus` and `sessionStateLabel`). A chat icon, its title and
 // its live state in words. Waiting on the person first, then running, failed and idle
 // (`orderedSessions`). A row opens that chat.
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { useConnectionQuietKeys } from "../../../ui/lasting";
-import { Spinner } from "../conversation/icons";
-import { SenderIcon } from "../subagents/SenderIcon";
-import { agentTone } from "../subagents/agentTones";
-import { rowIconSize } from "../icons/iconSize";
-import type { StartedSession } from "../started/startedSessions";
-import { sessionStatus, sessionStateText, orderedSessions } from "./childSessionRowsModel";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
+import { SenderIcon } from "../../../chat/transcript/subagents/SenderIcon";
+import { agentTone } from "../../../chat/transcript/subagents/agentTones";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
+import { sessionStatus, sessionStateText, orderedSessions } from "../../../chat/transcript/session-info/childSessionRowsModel";
 import { WindowedRows } from "./WindowedRows";
 
 const ROW_ICON = rowIconSize(12);

@@ -11,7 +11,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, type Browser } from "playwright";
 import { ChatCards } from "../src/agent-session/acpmux/newtab/ChatCards";
-import type { ChatCard } from "../src/agent-session/acpmux/newtab/screenModel";
+import type { ChatCard } from "../src/chat/transcript/newtab/screenModel";
 import { designTokenCss } from "./support/gridTokens";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

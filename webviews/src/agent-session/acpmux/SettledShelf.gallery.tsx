@@ -10,7 +10,7 @@ import { session } from "../../gallery/fixtures/acpmux";
 import type { Play } from "../../gallery/play";
 import { settledShelf } from "./settledChats";
 import { SettledShelf } from "./SettledShelf";
-import type { AcpmuxSessionEntry } from "./sessionList";
+import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 
 type Props = { sessions: AcpmuxSessionEntry[]; open?: boolean };
 

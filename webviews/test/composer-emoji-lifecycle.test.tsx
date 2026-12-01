@@ -9,11 +9,11 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { noChat, user } from "../src/gallery/fixtures/acpmux";
-import { loadEmojiShortcodes } from "../src/agent-session/acpmux/emojiShortcodes";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import { loadEmojiShortcodes } from "../src/chat/transcript/emojiShortcodes";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { MarkdownFieldElement, MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement, MarkdownFieldHandle } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;

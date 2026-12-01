@@ -1,8 +1,8 @@
-import type { AcpmuxSnapshot } from "./model";
-import { drawsAsIs, streamingRowBlocked, textOnlyRow } from "./streamingRow";
-import { inlineThoughtRows } from "./conversation/inlineThoughts";
-import { keptPrefix } from "./conversation/prefixFlatMap";
-import { sameButRows, toolRowOutputGrew } from "./liveToolOutput";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { drawsAsIs, streamingRowBlocked, textOnlyRow } from "../../chat/transcript/streamingRow";
+import { inlineThoughtRows } from "../../chat/transcript/conversation/inlineThoughts";
+import { keptPrefix } from "../../chat/transcript/conversation/prefixFlatMap";
+import { sameButRows, toolRowOutputGrew } from "../../chat/transcript/liveToolOutput";
 
 /// The index of the streaming reply's row when `next` differs from `drawn` only in that row's
 /// text (HOT PATH AUDIT area F, row W1), else -1. Every other field compares by identity: the client

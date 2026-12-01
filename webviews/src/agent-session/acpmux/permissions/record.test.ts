@@ -3,8 +3,8 @@
 // else as the card itself reads an option (PermissionCard.tsx `permissionOptionKind`), and never
 // "Allowed" for an option neither can place.
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxPermission } from "../model";
-import { permissionDecision } from "./record";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import { permissionDecision } from "../../../chat/transcript/permissions/record";
 
 const ask = (options: { id: string; name: string; kind?: string }[]): AcpmuxPermission => ({
   permissionId: "p1",

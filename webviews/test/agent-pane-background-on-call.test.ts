@@ -5,10 +5,10 @@
 // goes to the background and `completed`, `failed` or `stopped` when it ends, often turns later.
 // Before, every end added its own "Background task finished: <raw command>" row under the call's.
 import { expect, test } from "bun:test";
-import { sessionSummary } from "../src/agent-session/acpmux/summary/sessionSummary";
+import { sessionSummary } from "../src/chat/transcript/summary/sessionSummary";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnViewFrom, WORKED } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnViewFrom, WORKED } from "../src/chat/transcript/conversation/turns";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000b9";
 const START = Date.UTC(2026, 9, 20, 9, 0, 0);

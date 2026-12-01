@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { devicePushCount, subscribeDeviceChats } from "./deviceChats";
+import { devicePushCount, subscribeDeviceChats } from "../../../chat/transcript/newtab/deviceChats";
 import { chatsChangedSinceSettled, rememberChats, settledChats } from "./settledCache";
 import { recencyOnly } from "./chatQueryTerms";
-import { useT } from "../i18n";
-import { errorMessage } from "../transportErrors";
+import { useT } from "../../../chat/transcript/i18n";
+import { errorMessage } from "../../../chat/transcript/transportErrors";
 
 export type AllChatsRow = { key: string; harness: string; title?: string; cwd?: string; updatedAt: number };
 export type AllChatsDesign = "quiet" | "age" | "project";

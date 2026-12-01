@@ -17,10 +17,10 @@
 // Cost: each row's findings are kept per row object (a row is replaced, never changed, when it grows;
 // direct.ts bumps its version), so an update reads only its new and changed rows, and a streaming
 // reply is not read until it settles.
-import { PrefixFold } from "../conversation/prefixFlatMap";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { mcpCall } from "../conversation/mcpCalls";
-import { pullRequestSourceCommand } from "../summary/transcriptPullRequests";
+import { PrefixFold } from "../../../chat/transcript/conversation/prefixFlatMap";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { mcpCall } from "../../../chat/transcript/conversation/mcpCalls";
+import { pullRequestSourceCommand } from "../../../chat/transcript/summary/transcriptPullRequests";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

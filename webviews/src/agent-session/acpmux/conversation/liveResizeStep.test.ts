@@ -7,7 +7,7 @@ import {
   stepLiveResize,
   widthChanged,
   type LiveResizeClock,
-} from "./liveResizeStep";
+} from "../../../chat/transcript/conversation/liveResizeStep";
 
 /// A drag, step by step: each width arrives `gap` ms after the last one was served, and serving it
 /// costs `work` ms. Returns the step counts the transcript would have seen, one per width after the

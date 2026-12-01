@@ -10,7 +10,7 @@ import { MessageRow } from "../src/pages/home-channels/MessageRow";
 import { RunSteps } from "../src/pages/home-channels/RunSteps";
 import { TranscriptRowView } from "../src/pages/home-channels/transcript/TranscriptRows";
 import { SubagentTranscript } from "../src/agent-session/acpmux/backgroundTasks/SubagentTranscript";
-import { UserBubble } from "../src/agent-session/acpmux/conversation/UserBubble";
+import { UserBubble } from "../src/chat/transcript/conversation/UserBubble";
 import type { HomeMessage, HomeRun, HomeRunStep } from "../src/pages/home-channels/types";
 import type { Strings } from "../src/pages/shared/i18n";
 

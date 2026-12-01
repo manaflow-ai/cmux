@@ -77,10 +77,10 @@ const button = (label: string) =>
 
 test("the bubble, its Copy and its editor read `/name`; Edit sends `/$name`, Retry the prompt as sent", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
+  const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
   const { editableTurns } = await import("../src/agent-session/acpmux/conversation/editPrompt");
-  const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-  const { SkillWordsContext, skillWords } = await import("../src/agent-session/acpmux/conversation/skillWords");
+  const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+  const { SkillWordsContext, skillWords } = await import("../src/chat/transcript/conversation/skillWords");
   const sent: string[] = [];
   const retried: string[] = [];
   const actions = {
@@ -112,9 +112,9 @@ test("the bubble, its Copy and its editor read `/name`; Edit sends `/$name`, Ret
 
   // The completed reply menu resends the prompt as sent, preserving skill dollars.
   expect(button("Retry")).toBeUndefined();
-  const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { turnView } = await import("../src/chat/transcript/conversation/turns");
   const { sendPromptAgain, sendPromptAgainTarget } =
-    await import("../src/agent-session/acpmux/conversation/sendPromptAgain");
+    await import("../src/chat/transcript/conversation/sendPromptAgain");
   const projected = turnView([...rows] as never, new Set());
   const retryState = {
     sessionId: "chat-a",
@@ -152,7 +152,7 @@ test("the bubble, its Copy and its editor read `/name`; Edit sends `/$name`, Ret
 });
 
 test("the right-click menu copies the prompt as the bubble reads it", async () => {
-  const { messageMenuTarget } = await import("../src/agent-session/acpmux/conversation/messageMenu");
+  const { messageMenuTarget } = await import("../src/chat/transcript/conversation/messageMenu");
   const { noChat } = await import("../src/gallery/fixtures/acpmux");
   const snapshot = noChat([], { rows: [...rows] as never, commands: COMMANDS });
   expect(messageMenuTarget(snapshot, "user-4")?.text).toBe(SHOWN);
@@ -203,7 +203,7 @@ test("a queued prompt shows `/name`; edited and saved there, its skills go as `/
 
 test("prompt history brings a prompt back as typed, reading prompts only as they are recalled", async () => {
   const { usePromptHistory } = await import("../src/agent-session/acpmux/composer/promptHistory");
-  const { withoutSkillDollars } = await import("../src/agent-session/acpmux/slashCommands");
+  const { withoutSkillDollars } = await import("../src/chat/transcript/slashCommands");
   const { createRoot } = await import("react-dom/client");
   let reads = 0;
   const shown = (sent: string) => {

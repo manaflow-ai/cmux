@@ -2,8 +2,8 @@
 // is plain columns (promptHeads.ts), read through the PromptHeads functions, and the rail draws it. A promptId an
 // earlier prompt already has keys on its row, so every tick's key is its own.
 import { expect, test } from "bun:test";
-import { PromptHeads } from "../src/agent-session/acpmux/promptHeads";
-import { tickRows } from "../src/agent-session/acpmux/threadMinimap/railRows";
+import { PromptHeads } from "../src/chat/transcript/promptHeads";
+import { tickRows } from "../src/chat/transcript/threadMinimap/railRows";
 
 const CHAT = "0190a000-0000-7000-8000-0000000c0de8";
 

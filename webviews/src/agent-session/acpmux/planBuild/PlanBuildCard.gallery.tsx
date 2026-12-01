@@ -1,8 +1,8 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { PlanBuildCard } from "./PlanBuildCard";
-import type { PlanBuild, PlanBuildReply } from "./planBuild";
+import { PlanBuildCard } from "../../../chat/transcript/planBuild/PlanBuildCard";
+import type { PlanBuild, PlanBuildReply } from "../../../chat/transcript/planBuild/planBuild";
 
 type Props = { build: PlanBuild; diffs?: PlanBuildReply; live?: boolean };
 

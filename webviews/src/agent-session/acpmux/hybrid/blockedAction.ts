@@ -1,6 +1,6 @@
-import { callNative } from "../callNative";
-import type { PlaceKeep } from "../place/placeModel";
-import type { HybridBlockedWhy } from "./hybridModel";
+import { callNative } from "../../../chat/transcript/callNative";
+import type { PlaceKeep } from "../../../chat/transcript/place/placeModel";
+import type { HybridBlockedWhy } from "../../../chat/transcript/hybrid/hybridModel";
 
 /// A blocked control's click: Signed Out opens Sign In (the pane's `palette.auth.signIn`, a connect action). The other
 /// reasons have no action wired yet, so their click does nothing.

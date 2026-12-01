@@ -5,15 +5,15 @@
 // them. `window.__blockLines.draw(kind, lines)` draws one; the test scrolls its box and reads the
 // page back.
 import { createRoot } from "react-dom/client";
-import { ShellBlock } from "../../src/agent-session/acpmux/conversation/ShellBlock";
-import { ToolOutput } from "../../src/agent-session/acpmux/conversation/ToolOutputBody";
-import { FileResultCard } from "../../src/agent-session/acpmux/conversation/FileResultCard";
-import { paintFindHighlights } from "../../src/agent-session/acpmux/conversation/chatFind";
+import { ShellBlock } from "../../src/chat/transcript/conversation/ShellBlock";
+import { ToolOutput } from "../../src/chat/transcript/conversation/ToolOutputBody";
+import { FileResultCard } from "../../src/chat/transcript/conversation/FileResultCard";
+import { paintFindHighlights } from "../../src/chat/transcript/conversation/chatFind";
 // The pane's styles, as its dev entry loads them (acpmux/dev.tsx).
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 
 export type BlockKind = "shell" | "output" | "read";
 

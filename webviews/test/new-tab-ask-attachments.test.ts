@@ -2,7 +2,7 @@
 // ask (screenActions onAsk) starts the chat and sends the prompt with its attachments, or the
 // attachments alone; a plain prompt sends as before.
 import { expect, jest, test } from "bun:test";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import { newTabScreenActions } from "../src/agent-session/acpmux/newtab/screenActions";
 
 const noop = () => {};
@@ -84,7 +84,7 @@ test("keeps the New Tab visible until its folder is accepted, then becomes the c
 });
 
 test("a refused folder start settles instead of leaving the submit pending", async () => {
-  const { pickFolder } = await import("../src/agent-session/acpmux/startFolderModel");
+  const { pickFolder } = await import("../src/chat/transcript/startFolderModel");
   const native = async () => {
     throw Object.assign(new Error("not a folder"), { code: "transport.path_invalid" });
   };

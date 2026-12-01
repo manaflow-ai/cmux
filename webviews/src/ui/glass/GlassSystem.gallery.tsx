@@ -278,7 +278,7 @@ export default componentEntry<Props>({
       import("../../agent-session/acpmux/styles.css"),
       import("../../agent-session/acpmux/composerStates.css"),
       import("../../agent-session/acpmux/composerLocation.css"),
-      import("../../agent-session/acpmux/chips/linkCard.css"),
+      import("../../chat/transcript/chips/linkCard.css"),
       import("../../agent-session/acpmux/header/header.css"),
     ]);
     return GlassSystemGallery;

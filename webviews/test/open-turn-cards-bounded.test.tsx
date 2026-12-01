@@ -5,7 +5,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -248,7 +248,7 @@ async function streamedRows(count: number): Promise<AcpmuxRow[]> {
 
 /// What the transcript mounts for the turn's rows, followed at its end as the open chat is.
 async function mounted(rows: AcpmuxRow[]) {
-  const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { turnView } = await import("../src/chat/transcript/conversation/turns");
   const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
   // Since #50987 a running turn's calls draw under a closed "Working for", one live line; the reader who
   // opened it sees every card, the case this bounds.
@@ -310,9 +310,9 @@ test("a coordinator's open turn mounts as many elements at 20k records as at 10k
 // transcript windows; the rows draw exactly what the one row drew, in the same order, and Find still finds a call
 // in a later one.
 test("a long run cut into parts draws as the one row did", async () => {
-  const { runParts, RUN_PART_STRETCHES } = await import("../src/agent-session/acpmux/conversation/runParts");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-  const { findRowIndex, rowHolds } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { runParts, RUN_PART_STRETCHES } = await import("../src/chat/transcript/conversation/runParts");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
+  const { findRowIndex, rowHolds } = await import("../src/chat/transcript/conversation/chatFind");
   type Item = NonNullable<AcpmuxRow["items"]>[number];
   const at = 1_700_000_000_000;
   const items: Item[] = [];

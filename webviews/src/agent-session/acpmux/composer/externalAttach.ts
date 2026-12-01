@@ -5,7 +5,7 @@
 // composer as a drop's files, so a chat on this Mac links each where it is and its chip says which
 // app it came from (`external`, attachmentSources.ts). `chat.composer.get` reads the composer back
 // through `composerReadback`.
-import { withoutInlineTokens, type ComposerAttachment } from "../attachments";
+import { withoutInlineTokens, type ComposerAttachment } from "../../../chat/transcript/attachments";
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 

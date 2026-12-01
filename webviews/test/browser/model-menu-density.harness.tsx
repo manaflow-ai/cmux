@@ -14,7 +14,7 @@ import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/modelPicker.css";
 
 // The pane's strings, as its dev entry installs them (acpmux/dev.tsx).
-globalThis.__cmuxPaneStrings ??= (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
+globalThis.__cmuxPaneStrings ??= (await import("../../src/chat/transcript/generated/strings.json")).default;
 
 const density = (new URLSearchParams(location.search).get("density") ?? "native") as MenuDensity;
 const models = (names: string[]) => names.map((name) => ({ id: name.toLowerCase().replace(/ /g, "-"), name }));

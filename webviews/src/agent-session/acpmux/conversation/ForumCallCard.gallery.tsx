@@ -6,10 +6,10 @@
 // (forumShellCalls.ts) in the same look: a list, a read, an answer that left the thread open and an
 // ask refused as a duplicate (agent-pane.forum-shell-call shows them in a chat).
 import { componentEntry } from "../../../gallery/format";
-import { ForumCallCard, type ForumCardLook } from "./ForumCallCard";
-import { forumCall } from "./forumCalls";
-import { mcpCall } from "./mcpCalls";
-import { forumShellCall } from "./forumShellCalls";
+import { ForumCallCard, type ForumCardLook } from "../../../chat/transcript/conversation/ForumCallCard";
+import { forumCall } from "../../../chat/transcript/conversation/forumCalls";
+import { mcpCall } from "../../../chat/transcript/conversation/mcpCalls";
+import { forumShellCall } from "../../../chat/transcript/conversation/forumShellCalls";
 import { postCall, replyCall, searchCall, unconfiguredCall } from "./forumCalls.fixtures";
 import * as shell from "./forumShellCalls.fixtures";
 
@@ -43,7 +43,7 @@ export default componentEntry<{ look: ForumCardLook }>({
     "agent-session/acpmux/conversation/ForumCallCard.tsx",
     "agent-session/acpmux/conversation/forumShellCalls.ts",
   ],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => Stage,
   variants: {
     "a-line": {

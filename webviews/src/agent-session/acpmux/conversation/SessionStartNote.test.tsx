@@ -7,11 +7,11 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { translate } from "../i18n";
-import type { AcpmuxSessionStart } from "../model";
+import { translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxSessionStart } from "../../../chat/transcript/model";
 import { SessionStartNote } from "./SessionStartNote";
 import { routeOf } from "./sessionStart";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

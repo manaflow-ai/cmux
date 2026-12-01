@@ -6,7 +6,7 @@
 // list.bullet, so it has no HEADER_SYMBOLS entry and draws from the cmux pack in the app too.
 import { HeaderIcon } from "./HeaderIcon";
 import { HEADER_GLYPH } from "./chatHeaderToolsModel";
-import { tooltipProps } from "../shortcuts";
+import { tooltipProps } from "../../../chat/transcript/shortcuts";
 
 export function PanelToggle({
   label,

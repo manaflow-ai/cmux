@@ -9,7 +9,7 @@
 // The pane does not stay open View Only: acpmux opens a watch of a conversation it already ran as
 // that same chat (`hub/adoption.rs` `adopted_session`), never as a watch, so a pane left open would
 // start the harness again on its next prompt while the terminal runs it.
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 
 type Row = Exclude<ChatMenuItem, "separator">;

@@ -6,7 +6,7 @@
 // 180 ms run, in Claude's look (↵ and Stop as plain glyphs) and Codex's (↑ and Stop on the disc).
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { SendStopMorphArm } from "./sendStopMorph.experiment";
+import type { SendStopMorphArm } from "../../../chat/transcript/composer/sendStopMorph.experiment";
 import type { SlotGlyph } from "./sendSlotGlyphModel";
 import { MOTION_MS } from "../../../motion/scale.generated";
 

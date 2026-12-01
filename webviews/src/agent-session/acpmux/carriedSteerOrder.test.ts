@@ -25,7 +25,7 @@ type Row = { id: string; kind: string; text?: string; steer?: string; turnId?: s
 test("a steer the turn never read keeps its place over that turn's reply, and the carried turn draws under it", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   forgetTail(mockHost.sessionId!);
   const socket = new MockAcpmuxSocket(() => Promise.resolve());
   const daemon = socket as unknown as Daemon;
@@ -78,7 +78,7 @@ test("a steer the turn never read keeps its place over that turn's reply, and th
     const drawn = () => rows.filter((row) => row.kind === "user" || row.kind === "assistant");
     while (!drawn().some((row) => row.text?.includes("Here is what happened")))
       await new Promise<void>((resolve) => wakes.push(resolve));
-    const { turnView } = await import("./conversation/turns");
+    const { turnView } = await import("../../chat/transcript/conversation/turns");
     const order = drawn().map((row) => row.text ?? "");
     const person = order.findIndex((text) => text === "hm? what happened here");
     const noChange = order.findIndex((text) => text === "No change.");
@@ -113,8 +113,8 @@ test("a steer the turn never read keeps its place over that turn's reply, and th
 test("a steer sent while the reply streamed and carried to the next turn stays over that reply", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
-  const { turnView } = await import("./conversation/turns");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
+  const { turnView } = await import("../../chat/transcript/conversation/turns");
   forgetTail(mockHost.sessionId!);
   const socket = new MockAcpmuxSocket(() => Promise.resolve());
   const daemon = socket as unknown as Daemon;
@@ -185,7 +185,7 @@ test("a steer sent while the reply streamed and carried to the next turn stays o
 test("a steer the turn read stays where it was sent", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   forgetTail(mockHost.sessionId!);
   const socket = new MockAcpmuxSocket(() => Promise.resolve());
   const daemon = socket as unknown as Daemon;
@@ -232,8 +232,8 @@ test("a steer the turn read stays where it was sent", async () => {
 test("a steer read mid-turn keeps its place in the turn, before the reply after it, with the real event shape", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
-  const { turnView } = await import("./conversation/turns");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
+  const { turnView } = await import("../../chat/transcript/conversation/turns");
   forgetTail(mockHost.sessionId!);
   const socket = new MockAcpmuxSocket(() => Promise.resolve());
   const daemon = socket as unknown as Daemon;
@@ -329,8 +329,8 @@ test("a steer read mid-turn keeps its place in the turn, before the reply after 
 test("a steer the person sends from the pane and the agent reads mid-turn stays above the reply, live", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
-  const { turnView } = await import("./conversation/turns");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
+  const { turnView } = await import("../../chat/transcript/conversation/turns");
   forgetTail(mockHost.sessionId!);
   const id = mockHost.sessionId!;
   type Live = {
@@ -424,8 +424,8 @@ test("a steer the person sends from the pane and the agent reads mid-turn stays 
 async function liveSteer() {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
-  const { turnView } = await import("./conversation/turns");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
+  const { turnView } = await import("../../chat/transcript/conversation/turns");
   forgetTail(mockHost.sessionId!);
   const id = mockHost.sessionId!;
   type Live = {

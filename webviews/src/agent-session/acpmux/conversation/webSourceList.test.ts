@@ -2,8 +2,8 @@
 // A web search or fetch call's sources (webSourceList.ts) for its chip (WebSources.tsx). Before: the
 // call drew as a generic row, its links a line of JSON inside the opened result.
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../model";
-import { fetchedPage, pagePathLabel, sourcesLine, webSources, withoutLinks } from "./webSourceList";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { fetchedPage, pagePathLabel, sourcesLine, webSources, withoutLinks } from "../../../chat/transcript/conversation/webSourceList";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const tool = (extra: Partial<Tool>): Tool =>

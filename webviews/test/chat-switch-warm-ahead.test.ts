@@ -14,15 +14,15 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { AcpmuxDirectClient as DirectClient, WarmedChat } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import type { TurnView } from "../src/agent-session/acpmux/conversation/turns";
-import type { SubagentRows } from "../src/agent-session/acpmux/subagents/subagentRows";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import type { TurnView } from "../src/chat/transcript/conversation/turns";
+import type { SubagentRows } from "../src/chat/transcript/subagents/subagentRows";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
 const { NO_MESSAGE_BREAKS, turnViewFrom } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/turns"),
+  () => import("../src/chat/transcript/conversation/turns"),
 );
 const { shapeAhead } = await importWithDom(() => import("../src/agent-session/acpmux/pane/useTurnActions"));
 

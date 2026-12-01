@@ -4,10 +4,10 @@
 // arguably just be treated like a normal tool call"). Its quiet reply still draws nothing. Once it ends,
 // its calls fold under one "Worked for", as a prompt's turn's do (cmux#49592).
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { BACKGROUND_RUN } from "./backgroundRuns";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { BACKGROUND_RUN } from "../../../chat/transcript/conversation/backgroundRuns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 beforeEach(() => {
   globalThis.cmuxExperiments = { "background-turn-look": "inline" };

@@ -1,6 +1,6 @@
-import type { AutoLook } from "./autoWhereModel";
+import type { AutoLook } from "../../chat/transcript/autoWhereModel";
 import type { CloudEnvironmentPick } from "./cloudEnvironmentChoice";
-import type { StringKey } from "./i18n";
+import type { StringKey } from "../../chat/transcript/i18n";
 
 /// A Sandboxed send (hq#3367, preview): the composer's environment picker runs a new chat's first
 /// message as one task on a throwaway Cloud VM. The host runs it (`sandbox.run`,

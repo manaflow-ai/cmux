@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
-import { ROW_ICON } from "../conversation/messageActionsModel";
-import { FORK_ICON } from "./forkIcon";
-import { Icon } from "./Icon";
+import { ROW_ICON } from "../../../chat/transcript/conversation/messageActionsModel";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 
 /**
  * The fork glyph candidates in the message action row, between the neighbours it sits with (Copy,

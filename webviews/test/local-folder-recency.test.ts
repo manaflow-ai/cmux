@@ -3,15 +3,15 @@
 // composer still slow 😞 there must be a lot of open stuff?" (bench/session-scale-typing.bench.ts).
 // Whatever the changes, it lists what `recentLocalFolders` lists, and the same array while the order holds.
 import { expect, test } from "bun:test";
-import { omnibarFolder } from "../src/agent-session/acpmux/newtab/launchRows";
-import { noteReplaced } from "../src/agent-session/acpmux/sessionIndex";
+import { omnibarFolder } from "../src/chat/transcript/newtab/launchRows";
+import { noteReplaced } from "../src/chat/transcript/sessionIndex";
 import {
   type AcpmuxSessionEntry,
   FolderRecency,
   recentFolders,
   recentLocalFolders,
   sessionEntry,
-} from "../src/agent-session/acpmux/sessionList";
+} from "../src/chat/transcript/sessionList";
 
 /// A small seeded generator, so a failure replays.
 function random(seed: number) {

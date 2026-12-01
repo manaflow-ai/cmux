@@ -60,8 +60,8 @@ test("Copy offers the link with its keycap, the last response and the chat as Ma
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { copyRow } = await import("../src/agent-session/acpmux/header/copyRow");
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
-  const { copyText } = await import("../src/agent-session/acpmux/conversation/clipboard");
-  const { ShortcutsContext, SHORTCUT_ACTIONS } = await import("../src/agent-session/acpmux/shortcuts");
+  const { copyText } = await import("../src/chat/transcript/conversation/clipboard");
+  const { ShortcutsContext, SHORTCUT_ACTIONS } = await import("../src/chat/transcript/shortcuts");
   const transcript = [
     { id: "1", version: 1, at: 1, kind: "user", text: "List the files" },
     { id: "2", version: 1, at: 2, kind: "assistant", text: "Two files." },

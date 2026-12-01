@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { gridLength, TRANSCRIPT_FOOTER_CONTROL } from "../src/agent-session/acpmux/transcriptGrid";
+import { gridLength, TRANSCRIPT_FOOTER_CONTROL } from "../src/chat/transcript/transcriptGrid";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

@@ -1,7 +1,7 @@
 import type React from "react";
-import { AgentMark as BrandMark, SessionMark } from "../shared/AgentMark";
-import type { HarnessIconSpec } from "../shared/harnessIcons";
-import type { TabKind } from "./newTabModel";
+import { AgentMark as BrandMark, SessionMark } from "../../chat/shared/AgentMark";
+import type { HarnessIconSpec } from "../../chat/shared/harnessIcons";
+import type { TabKind } from "../../chat/transcript/newTabModel";
 
 // The marks chat lists and the New Tab page share. They live apart from NewTabPage.tsx so a list
 // (All chats, chat cards, the queue) does not pull the New Tab page into the chat's first script.

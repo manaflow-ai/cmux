@@ -9,7 +9,7 @@
 // docs/handbook/perf-regresses-on-degenerate-sessions.md, "Chat open cost at the god-chat shape").
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { PROCESS_LIST_RECENT, type SessionInfoProcess } from "../src/agent-session/acpmux/session-info/processes";
+import { PROCESS_LIST_RECENT, type SessionInfoProcess } from "../src/chat/transcript/session-info/processes";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000e6";
 const START = Date.UTC(2026, 10, 16, 1, 0, 0);

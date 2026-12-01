@@ -7,7 +7,7 @@ import type { ComponentProps } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { session } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxSessionEntry, SessionIndicator } from "../sessionList";
+import type { AcpmuxSessionEntry, SessionIndicator } from "../../../chat/transcript/sessionList";
 import { AgentDotGrid } from "./AgentDotGrid";
 
 type Props = ComponentProps<typeof AgentDotGrid>;

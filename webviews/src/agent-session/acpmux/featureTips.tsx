@@ -5,8 +5,8 @@ import { FeatureTipHost, type FeatureTipHostProps } from "../../ui/featureTips/F
 
 import type { TipHost } from "../../ui/featureTips/store";
 
-import { useFeatureTipsOn } from "./chatDisplay";
-import { useT } from "./i18n";
+import { useFeatureTipsOn } from "../../chat/transcript/chatDisplay";
+import { useT } from "../../chat/transcript/i18n";
 import { PANE_TIP_ANCHORS, PANE_TIPS, paneTipHost, composerHasDraft } from "./featureTipsModel";
 /** The chat's tips: mounted once per chat page (App.tsx), drawn in a portal. The gallery passes its
  *  own records and schedule; the app uses the defaults. */

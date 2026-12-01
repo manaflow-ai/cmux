@@ -6,15 +6,15 @@
 // Code's Bash description) and never as the bare tool name "Bash".
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { CommandRow } from "../src/agent-session/acpmux/conversation/CommandRow";
-import { ToolRow } from "../src/agent-session/acpmux/conversation/ToolRow";
-import { ToolRows } from "../src/agent-session/acpmux/conversation/TurnRows";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { CommandRow } from "../src/chat/transcript/conversation/CommandRow";
+import { ToolRow } from "../src/chat/transcript/conversation/ToolRow";
+import { ToolRows } from "../src/chat/transcript/conversation/TurnRows";
 import { callDescription } from "../src/agent-session/acpmux/direct";
 import {
   resetTranscriptDisclosure,
   ViewContext,
-} from "../src/agent-session/acpmux/conversation/transcriptDisclosureModel";
+} from "../src/chat/transcript/conversation/transcriptDisclosureModel";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const shell = (id: string, extra: Partial<Tool> = {}): AcpmuxActivity => ({
@@ -47,7 +47,7 @@ const words = (html: string) =>
 
 test("folded thoughts use the shared inline disclosure gap", async () => {
   const css = await Bun.file(
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
   ).text();
   expect(css).toMatch(/--cv-disclosure-gap: var\(--ds-space-1, 4px\)/);
   expect(css).toMatch(
@@ -154,7 +154,7 @@ test("a finished call draws no check and no time; a failure keeps its word for s
 
 test("the check and time show only on hover or focus; the failure mark always", async () => {
   const css = await Bun.file(
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
   ).text();
   expect(css).toMatch(/\.cv-tool :is\(\.cv-command__ok, \.cv-command__time\) \{\s*opacity: 0;/);
   expect(css).toMatch(
@@ -186,7 +186,7 @@ test("a failed tool call keeps its screen reader word at rest; a running one no 
 // quick step, not the message hover row's dwell (test/agent-pane-hover-follows-row.test.ts).
 test("the hover check and time show at once and leave on the quick step", async () => {
   const css = await Bun.file(
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
   ).text();
   expect(css).toMatch(
     /\.cv-tool :is\(\.cv-command__ok, \.cv-command__time\) \{\s*transition: var\(--cv-row-reveal-out\);/,

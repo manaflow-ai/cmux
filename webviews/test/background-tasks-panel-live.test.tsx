@@ -7,7 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import type { BackgroundGroup } from "../src/agent-session/acpmux/backgroundTasks/backgroundTasks";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
@@ -15,7 +15,7 @@ import { importWithDom } from "./support/importWithDom";
 const { backgroundGroups } = await importWithDom(
   () => import("../src/agent-session/acpmux/backgroundTasks/backgroundTasks"),
 );
-const { SUBAGENTS } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentFold"));
+const { SUBAGENTS } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentFold"));
 const { BackgroundTasksPanel } = await importWithDom(
   () => import("../src/agent-session/acpmux/backgroundTasks/BackgroundTasksPanel"),
 );

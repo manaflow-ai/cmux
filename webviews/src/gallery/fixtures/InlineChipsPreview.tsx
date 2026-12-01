@@ -1,5 +1,5 @@
 // l10n-allow-file: public gallery sample prose, not shipped UI.
-import { PathChip, ElsewhereChip, UrlChip } from "../../agent-session/acpmux/chips/LinkChips";
+import { PathChip, ElsewhereChip, UrlChip } from "../../chat/transcript/chips/LinkChips";
 
 type InlineChipVariant = "before" | "minimal" | "accent" | "hairline";
 

@@ -31,15 +31,15 @@
 import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { DismissButton } from "../../../ui/DismissButton";
-import { useAnswerHold } from "../answerHold";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { TAG_KEY } from "./askTag";
-import { NeedsYouMark } from "../needsYou/NeedsYouMark";
+import { useAnswerHold } from "../../../chat/transcript/answerHold";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { TAG_KEY } from "../../../chat/transcript/question/askTag";
+import { NeedsYouMark } from "../../../chat/transcript/needsYou/NeedsYouMark";
 import { hasCutText } from "./cutText";
-import { inlineText } from "./inlineText";
-import { keepShown, type HatAnswer, type HatQuestion } from "./hatModel";
-import { hatQuestionsLook } from "./hatQuestions.experiment";
+import { inlineText } from "../../../chat/transcript/question/inlineText";
+import { keepShown, type HatAnswer, type HatQuestion } from "../../../chat/transcript/question/hatModel";
+import { hatQuestionsLook } from "../../../chat/transcript/question/hatQuestions.experiment";
 import "./hatQuestions.css";
 import { focusRoute } from "../../../ui/focusRoute";
 

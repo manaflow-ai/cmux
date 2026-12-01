@@ -8,11 +8,11 @@ import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { NextStepCard } from "./NextStepCard";
-import { nextStepAsk } from "./nextStepAsk";
+import { NextStepCard } from "../../../chat/transcript/conversation/NextStepCard";
+import { nextStepAsk } from "../../../chat/transcript/conversation/nextStepAsk";
 import { hasCutText } from "../question/cutText";
 import { HatQuestions, type HatQuestionActions } from "../question/HatQuestions";
-import type { HatQuestion } from "../question/hatModel";
+import type { HatQuestion } from "../../../chat/transcript/question/hatModel";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

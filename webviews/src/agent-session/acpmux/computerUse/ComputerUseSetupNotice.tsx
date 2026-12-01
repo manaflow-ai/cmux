@@ -1,5 +1,5 @@
 import { Notice as UiNotice } from "../../../ui/Notice";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { computerUseHoldText, type ComputerUseHold } from "./computerUseState";
 
 /// What the chat says above the composer when a send names `@computer-use` and Computer Use cannot

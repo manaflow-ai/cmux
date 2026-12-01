@@ -2,8 +2,8 @@
 // counts and acpmux's own queued prompts, as plain text rows a wakeup's look takes, with no action
 // (Leo, 2026-11-24: "maybe not even interactable?"). The person reads them here when they look for
 // them; the composer's stack no longer carries them.
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
 import { AGENT_SIDE_ICONS, type AgentSideRow } from "./agentSide";
 
 const ROW_ICON = rowIconSize(12);

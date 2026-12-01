@@ -9,8 +9,8 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { GALLERY_NOW } from "../../../gallery/clock";
 import { activity, assistant, chat, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { liveTurnWork } from "./liveTurnWork.experiment";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { liveTurnWork } from "../../../chat/transcript/conversation/liveTurnWork.experiment";
 
 const run = (command: string, status = "completed"): AcpmuxActivity =>
   tool(command, "execute", status, { command, output: status === "completed" ? "ok\n" : undefined, exitCode: 0 });

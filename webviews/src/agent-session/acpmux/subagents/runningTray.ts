@@ -4,18 +4,18 @@
 // anchor"). The transcript keeps a compact start line for each recorded group, and a finished
 // line for each subagent where it ended. The tray owns live progress and Stop; lifecycle lines
 // stay readable when the turn's work folds.
-import type { AcpmuxRow } from "../model";
-import type { StartedSession } from "../started/startedSessions";
-import type { SubagentStatus } from "../summary/subagentStatusListModel";
-import { arrivalKey, type BackgroundCommand } from "../session-info/processes";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
+import type { SubagentStatus } from "../../../chat/transcript/summary/subagentStatusListModel";
+import { arrivalKey, type BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 import { nestAgents } from "./agentsPillModel";
-import { isRunGroup, isSubagentGroup, SUBAGENT_DONE, WORKFLOW_CARD, SUBAGENT_STARTED } from "./subagentRows";
-import { awaitsOwnWork, type Subagent } from "./subagentFold";
-import { subagentNamed } from "./subsessions";
-import { retrying, retryKey, sessionRetry, type RetryState } from "./retryState";
-import { resumedRun } from "./resumeState";
-import { BACKGROUND_TURN } from "../conversation/backgroundTurns";
-import { keptPrefix, noteKeptPrefix, PrefixFlatCache, keptWith } from "../conversation/prefixFlatMap";
+import { isRunGroup, isSubagentGroup, SUBAGENT_DONE, WORKFLOW_CARD, SUBAGENT_STARTED } from "../../../chat/transcript/subagents/subagentRows";
+import { awaitsOwnWork, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { subagentNamed } from "../../../chat/transcript/subagents/subsessions";
+import { retrying, retryKey, sessionRetry, type RetryState } from "../../../chat/transcript/subagents/retryState";
+import { resumedRun } from "../../../chat/transcript/subagents/resumeState";
+import { BACKGROUND_TURN } from "../../../chat/transcript/conversation/backgroundTurns";
+import { keptPrefix, noteKeptPrefix, PrefixFlatCache, keptWith } from "../../../chat/transcript/conversation/prefixFlatMap";
 import type { SilentTurn } from "../conversation/silentTurns";
 
 /// One running thing in the tray: a subagent (nested ones moved in under their parent), a

@@ -27,7 +27,7 @@
 // - `arrive-tool`: a tool call starts, then finishes;
 // - `arrive-group`: a second call joins a finished call's row, which becomes a group, then finishes;
 // - `arrive-subagent`: a subagent call (Claude Code's Agent tool) starts, then reports.
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { history, REPLY } from "./streamingTextFixture";
 
 export type ScriptedTurn =

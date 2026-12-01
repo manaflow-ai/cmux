@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { keyPresentation, settleThrough } from "./keyPresentation";
-import { typingSummary } from "./perf";
+import { keyPresentation, settleThrough } from "../../chat/transcript/keyPresentation";
+import { typingSummary } from "../../chat/transcript/perf";
 
 test("a rounded presentation time brackets the key between its 4 ms step and its paint", () => {
   // Chromium 157, not cross-origin isolated: paint 2595.3, presented 2596.0 rounded up to 2600. The step's

@@ -65,7 +65,7 @@ beforeAll(() => {
 afterAll(async () => {
   act(() => root?.unmount());
   // The settings store outlives this file under `bun test`: leave every control shown.
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   settings.setComposerSettings({ showDictation: true, showContextUsage: true });
   await teardownDom(saved, { scope });
 });
@@ -81,7 +81,7 @@ async function renderNewTab(persisted: { showDictation: boolean }) {
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   const { useDictation } = await import("../src/agent-session/acpmux/dictation");
   const { DictationMic } = await import("../src/agent-session/acpmux/DictationMic");
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   const call = async (method: string, params?: Record<string, unknown>) => {
     if (method.startsWith("pane.")) writes.push([method, params]);
     return null;
@@ -184,7 +184,7 @@ test("a right-click in a popup the row opened keeps its own menu", async () => {
 
 // Review (#19783): the New Tab page draws no context ring, so its row offers no Show Context Usage.
 test("the New Tab row offers Show only for what it draws", async () => {
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   await renderNewTab({ showDictation: false });
   await act(async () => settings.setComposerSettings({ showContextUsage: false }));
   await rightClick(row());

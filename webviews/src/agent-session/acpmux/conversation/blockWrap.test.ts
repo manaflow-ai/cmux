@@ -5,7 +5,7 @@
 // under itself: "why isn't this just prettified by default?"). Wrap lines (the card's one toggle,
 // blockWrap.ts) flips every output block. A diff of a code file keeps its lines; prose still wraps.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { blockWrapOf, outputWraps, setBlockWrap } from "./blockWrap";
+import { blockWrapOf, outputWraps, setBlockWrap } from "../../../chat/transcript/conversation/blockWrap";
 
 // A viewer who never touched Wrap lines: a storage of its own, so what another test in this
 // process chose (the module keeps the last choice) is not what these read.

@@ -5,7 +5,7 @@
 // (`?arm=transaction|separate`) and the frames' own clock (`?clock=frames`, frameClock.ts).
 import "./frameClock";
 import { createRoot } from "react-dom/client";
-import { loadHighlightedCode } from "../../src/agent-session/acpmux/conversation/codeBlockModel";
+import { loadHighlightedCode } from "../../src/chat/transcript/conversation/codeBlockModel";
 import {
   CompoundPane,
   type CompoundCase,
@@ -18,12 +18,12 @@ import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
 import "katex/dist/katex.min.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import "../../src/agent-session/acpmux/chips/chips.css";
+import "../../src/chat/transcript/conversation/conversation.css";
+import "../../src/chat/transcript/chips/chips.css";
 import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/bottomStack.css";
-import "../../src/agent-session/acpmux/markdownField.css";
+import "../../src/chat/transcript/markdownField.css";
 import { TOGGLE_CALL_ID } from "../../src/agent-session/acpmux/conversation/scriptedTurn";
 import { TRANSCRIPT_ROW } from "../../src/agent-session/acpmux/transcriptSelectors";
 

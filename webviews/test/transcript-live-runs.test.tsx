@@ -4,9 +4,9 @@
 // leaves the run for the turn's live line, which names it and replaces itself as calls go by.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { ToolRows } from "../src/agent-session/acpmux/conversation/TurnRows";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { ToolRows } from "../src/chat/transcript/conversation/TurnRows";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 
 // This file covers the `runs` arm of liveTurnWork.experiment.ts: a running turn keeps each finished
 // run in sight as its folded summary line. The `line` arm (one live line, as chatgpt.com draws a running

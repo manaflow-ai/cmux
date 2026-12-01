@@ -2,8 +2,8 @@
 // versions) instead of "Invalid checkpoint attestation."; the specific reason stays on the error.
 import { expect, test } from "bun:test";
 import { checkpointRecord } from "../src/agent-session/acpmux/checkpoints/protocol";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { InvalidReplyError } from "../src/agent-session/acpmux/invalidReply";
+import { translate } from "../src/chat/transcript/i18n";
+import { InvalidReplyError } from "../src/chat/transcript/invalidReply";
 
 test("an unreadable checkpoint reply reads as a version mismatch and keeps its reason", () => {
   let thrown: unknown;

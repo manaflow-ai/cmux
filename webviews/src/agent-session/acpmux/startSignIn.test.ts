@@ -8,8 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { HarnessSwitch, type SwitchPort } from "./harnessSwitch";
 import { startFailureView } from "./startFailure";
 import { SIGN_IN_REQUIRED, signInRoute, startRefusalAction } from "./startRefusal";
-import type { Translate } from "./i18n";
-import { refusedStartSignIn, type CloudSignIn } from "./cloudAgentLogin";
+import type { Translate } from "../../chat/transcript/i18n";
+import { refusedStartSignIn, type CloudSignIn } from "../../chat/transcript/cloudAgentLogin";
 
 const t: Translate = ((key: string, params?: Record<string, string>) =>
   `${key}${params ? JSON.stringify(params) : ""}`) as Translate;

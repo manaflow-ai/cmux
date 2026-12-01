@@ -54,20 +54,20 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 type Root = ReturnType<typeof createRoot>;
-const { translate: t } = await import("../src/agent-session/acpmux/i18n");
+const { translate: t } = await import("../src/chat/transcript/i18n");
 const { setExperimentSwitches } = await import("../src/experiments/switches");
 const { QUIET_CONNECT_SWITCH } = await import("../src/ui/lasting");
-const { Thinking } = await import("../src/agent-session/acpmux/conversation/Thinking");
-const { SubagentDoneLine } = await import("../src/agent-session/acpmux/subagents/SubagentDoneLine");
-const { SUBAGENT_DONE } = await import("../src/agent-session/acpmux/subagents/subagentRows");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+const { Thinking } = await import("../src/chat/transcript/conversation/Thinking");
+const { SubagentDoneLine } = await import("../src/chat/transcript/subagents/SubagentDoneLine");
+const { SUBAGENT_DONE } = await import("../src/chat/transcript/subagents/subagentRows");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
 const { ConnectorsSection } = await import("../src/agent-session/acpmux/session-info/ConnectorsSection");
 const { GuestPage, loadGuestTranscript } = await import("../src/agent-session/guest/GuestPage");
 await loadGuestTranscript();
 const { joinFrames, memoryStorage, workingRecords } = await import("../src/agent-session/guest/fixtures/liveChat");
-import type { AcpmuxRow, AcpmuxTurnRetry } from "../src/agent-session/acpmux/model";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import type { ShareSocketLike } from "../src/agent-session/guest/shareSocket";
+import type { AcpmuxRow, AcpmuxTurnRetry } from "../src/chat/transcript/model";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import type { ShareSocketLike } from "../src/chat/guest/shareSocket";
 import type { ReactNode } from "react";
 
 let root: Root | undefined;

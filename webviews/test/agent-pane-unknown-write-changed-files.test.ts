@@ -8,7 +8,7 @@
 // change one file of two.
 import { expect, test } from "bun:test";
 import type { AutomationHost } from "../src/agent-session/acpmux/automation";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { CARGO, NOTES, PLAN, activity, editWithDiff, toolCall, translatorWrite } from "./support/unknownWrite";
 
 async function changedFiles(rows: AcpmuxRow[]) {

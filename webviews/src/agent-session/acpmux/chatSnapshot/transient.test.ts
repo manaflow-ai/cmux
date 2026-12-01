@@ -5,10 +5,10 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { importWithDom } from "../../../../test/support/importWithDom";
-const { captureSnapshot } = await importWithDom(() => import("./capture"));
-const { SNAPSHOT_TRANSIENT_ATTRIBUTE } = await importWithDom(() => import("./shared"));
-import type { FolderTrustAsk } from "../useFolderTrustAsk";
-const { askDrawnAtLaunch } = await importWithDom(() => import("../useFolderTrustAsk"));
+const { captureSnapshot } = await importWithDom(() => import("../../../chat/transcript/chatSnapshot/capture"));
+const { SNAPSHOT_TRANSIENT_ATTRIBUTE } = await importWithDom(() => import("../../../chat/transcript/chatSnapshot/shared"));
+import type { FolderTrustAsk } from "../../../chat/transcript/useFolderTrustAsk";
+const { askDrawnAtLaunch } = await importWithDom(() => import("../../../chat/transcript/useFolderTrustAsk"));
 
 const CWD = "/Users/someone/project";
 

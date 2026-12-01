@@ -11,7 +11,7 @@ import {
   parseAutoDecision,
   takeCloudLanding,
   whenSendRefused,
-} from "./autoWhereModel";
+} from "../../chat/transcript/autoWhereModel";
 
 // The daemon's replies as server/place.rs answers them (place_chat_tests.rs).
 const OVER_BUDGET_TO_CLOUD = {

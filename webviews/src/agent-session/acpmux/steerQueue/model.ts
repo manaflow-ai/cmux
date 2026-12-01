@@ -7,7 +7,7 @@
 // Nothing here is a store: every item comes from the session list acpmux already reports, so a
 // chat moves or leaves as soon as acpmux says its state changed. The one thing kept is the
 // person's own record of where they stepped in (log.ts), which the rows show beside each chat.
-import { activityTime, listed, sessionTitle, withoutChildren, type AcpmuxSessionEntry } from "../sessionList";
+import { activityTime, listed, sessionTitle, withoutChildren, type AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 import type { SteerAct } from "./log";
 
 /// Why a chat is in the queue, in the order the queue ranks them: it waits on the person

@@ -7,22 +7,22 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { importWithDom } from "./support/importWithDom";
 import { settleReact } from "./support/domTeardown";
 
 // src/ loads with a document in place (import-order-lint.test.ts): this file installs its own jsdom per test.
 const { SESSION_INFO_PLACEMENT_KEY, chatDisplay, sessionInfoPlacementOf, setChatDisplay } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chatDisplay"),
+  () => import("../src/chat/transcript/chatDisplay"),
 );
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
+const { setHeaderState } = await importWithDom(() => import("../src/chat/transcript/header/headerState"));
 const { CHAT_CUT } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/chatCut"));
 const { SESSION_INFO } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/sessionInfoSelectors"),
 );
-const { inlines } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/sessionInfoModel"));
+const { inlines } = await importWithDom(() => import("../src/chat/transcript/session-info/sessionInfoModel"));
 const { resetSessionInfoState, setSessionInfoMore, setSessionInfoOpen } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
 const { activity, chat, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));

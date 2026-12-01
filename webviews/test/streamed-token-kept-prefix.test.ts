@@ -5,7 +5,7 @@
 // (bench/transcript-replay.bench.ts PAIRED=1 PROFILE=1: streamedOnly cost the god chat 1.72 ms per
 // token against the small chat's 0.03). Counts, not ms.
 import { expect, test } from "bun:test";
-import { keptPrefix, noteKeptPrefix, prefixWalks } from "../src/agent-session/acpmux/conversation/prefixFlatMap";
+import { keptPrefix, noteKeptPrefix, prefixWalks } from "../src/chat/transcript/conversation/prefixFlatMap";
 
 const ROWS = 35_000;
 

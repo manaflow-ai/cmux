@@ -11,9 +11,9 @@ import { useEffect } from "react";
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import { CommandRow } from "./CommandRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 type Look = "hairline" | "split" | "gutter";
 type Case = "short" | "long" | "failed" | "streaming";
@@ -30,7 +30,7 @@ const steps: Record<Case, () => ReturnType<typeof tool>> = {
     tool(GREP, "execute", "completed", {
       command: GREP,
       output:
-        "src/conversation/ToolRow.tsx:32:import { useMoreBelow } from './moreBelow';\nsrc/conversation/moreBelow.ts:9:export const MORE_BELOW = 'data-more-below';\n",
+        "src/conversation/ToolRow.tsx:32:import { useMoreBelow } from '../../../chat/transcript/conversation/moreBelow';\nsrc/conversation/moreBelow.ts:9:export const MORE_BELOW = 'data-more-below';\n",
       exitCode: 0,
     }),
   long: () =>

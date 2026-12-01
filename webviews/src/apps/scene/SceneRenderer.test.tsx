@@ -10,7 +10,7 @@ import type { NativePopupModel, NativePopupEvent } from "../../ui/nativePopup";
 import type { ReactNode } from "react";
 import { SceneFailure, sceneFailureCopy } from "./SceneFailure";
 import { SceneRenderer, sliderSnap, type SceneAssetResolver, type SceneDispatch } from "./SceneRenderer";
-import { translate } from "../../agent-session/acpmux/i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { appSceneIcon, SCENE_FALLBACK_ICON } from "./SceneSymbol";
 import { SceneStore, type SceneOp } from "./store";
 import { formatSceneDate, sceneClockRunning } from "./sceneDate";

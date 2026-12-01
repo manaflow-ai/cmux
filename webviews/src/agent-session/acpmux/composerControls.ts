@@ -4,8 +4,8 @@
 // Settings and cmux.json); the host sends the page `composer.<control>` and the page opens the
 // control through its registered opener (pickerOpeners.ts), the path a click and automation take.
 import { openPicker } from "./pickerOpeners";
-import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import type { StringKey } from "./i18n";
+import { SHORTCUT_ACTIONS, useShortcut } from "../../chat/transcript/shortcuts";
+import type { StringKey } from "../../chat/transcript/i18n";
 
 /// The controls a shortcut opens, by the name the host's command carries.
 export type ComposerControl =

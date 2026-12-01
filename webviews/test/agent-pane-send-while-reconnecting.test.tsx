@@ -265,7 +265,7 @@ afterEach(async () => {
   for (const key of ["cmuxAcpmuxActions", "webkit"]) delete globals[key];
   dom.window.sessionStorage.clear();
   dom.window.localStorage.clear();
-  (await import("../src/agent-session/acpmux/tailCache")).resetKeptTailsForTests();
+  (await import("../src/chat/transcript/tailCache")).resetKeptTailsForTests();
 });
 
 afterAll(async () => {

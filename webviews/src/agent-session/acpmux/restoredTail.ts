@@ -1,8 +1,8 @@
 // The native document resource names the restored tab before the daemon handshake answers.
 // This context only selects retained history to paint; connection identity still comes from ready.
 import { AcpmuxDirectClient } from "./direct";
-import type { AcpmuxSnapshot } from "./model";
-import { observeHostTail } from "./tailCache";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { observeHostTail } from "../../chat/transcript/tailCache";
 
 const RESTORED_CHAT = "__cmuxRestoredChat";
 const RESTORED_EVENT = "cmux-restored-chat";

@@ -8,7 +8,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
 
 const ISSUES =
   "cd /tmp; for i in 1 2 3; do gh issue create --repo manaflow-ai/cmux --title \"$( [ $i = 1 ] && echo 'Cloud start-session: no machine' )\"; done";

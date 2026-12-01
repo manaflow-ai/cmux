@@ -8,8 +8,8 @@ import { settleReact } from "./support/domTeardown";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));

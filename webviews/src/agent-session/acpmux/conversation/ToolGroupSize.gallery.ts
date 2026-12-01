@@ -7,7 +7,7 @@
 // test/tool-group-expand-cost.test.ts measures click to fully opened frame on these.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, activity, chat, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
 import type { Play } from "../../../gallery/play";
 import { pinnedVariants } from "./pinnedToolRowsScenes";
 

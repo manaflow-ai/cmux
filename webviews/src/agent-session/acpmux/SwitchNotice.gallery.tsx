@@ -2,10 +2,10 @@
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import { type CloudSignIn, type LoginAgent, LoginStepError } from "./cloudAgentLogin";
-import { ErrorDetails } from "./conversation/ErrorDetails";
-import { useT } from "./i18n";
-import { NativeError } from "./nativeError";
+import { type CloudSignIn, type LoginAgent, LoginStepError } from "../../chat/transcript/cloudAgentLogin";
+import { ErrorDetails } from "../../chat/transcript/conversation/ErrorDetails";
+import { useT } from "../../chat/transcript/i18n";
+import { NativeError } from "../../chat/transcript/nativeError";
 import { startFailureClearsByItself, startFailureView } from "./startFailure";
 import { SwitchNotice } from "./SwitchNotice";
 
@@ -200,7 +200,7 @@ export default componentEntry<Props>({
   widths: { narrow: 360, normal: 520, wide: 720 },
   anchors: [{ selector: "[data-switch-notice-fixture]" }],
   covers: ["agent-session/acpmux/SwitchNotice.tsx#SwitchNotice"],
-  styles: () => Promise.all([import("./styles.css"), import("./conversation/conversation.css")]).then(() => undefined),
+  styles: () => Promise.all([import("./styles.css"), import("../../chat/transcript/conversation/conversation.css")]).then(() => undefined),
   load: async () => GallerySwitchNotice,
   variants: {
     "teammate-machine": {

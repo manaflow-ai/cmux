@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { ComposerAttachment } from "../attachments";
-import { appendAttachments } from "./attachmentIntakeModel";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
+import { appendAttachments } from "../../../chat/transcript/composer/attachmentIntakeModel";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
 import { holdSwapReveal } from "../../../pages/shared/swapHandoff";
 

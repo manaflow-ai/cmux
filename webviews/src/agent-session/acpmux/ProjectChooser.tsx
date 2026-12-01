@@ -6,14 +6,14 @@ import { ChevronIcon } from "./ComposerPickers";
 import type { BrowseRequest, BrowseResult } from "./browseProject";
 import { BrowseFailure } from "./BrowseFailure";
 import { browseFailureMessage } from "./browseFailureModel";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { Popover } from "../../ui/Popover";
 import { COMBOBOX_VIRTUAL_AFTER, Combobox } from "../../ui/Combobox";
 import { ProjectBadge } from "./ProjectBadge";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
-import { chooserRows, type ProjectRepo } from "./projectRepos";
-import { machineColor } from "./machineColor";
-import { emptyFolderLabel } from "./composerContextModel";
+import { chooserRows, type ProjectRepo } from "../../chat/transcript/projectRepos";
+import { machineColor } from "../../chat/transcript/machineColor";
+import { emptyFolderLabel } from "../../chat/transcript/composerContextModel";
 import { byMachine, machineHeadings, rowKey } from "./projectMachines";
 
 /// A folder to start a chat in. `peer` (with its display name `host`) is another machine's folder:

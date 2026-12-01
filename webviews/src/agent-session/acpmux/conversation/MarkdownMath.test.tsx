@@ -2,11 +2,11 @@
 import { expect, test } from "bun:test";
 import { isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
-import { renderInline } from "./inlineMarkdown";
-import { parseMarkdown } from "./markdownModel";
-import { MathInline } from "./Math";
-import { safeTail } from "./safeTail";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { renderInline } from "../../../chat/transcript/conversation/inlineMarkdown";
+import { parseMarkdown } from "../../../chat/transcript/conversation/markdownModel";
+import { MathInline } from "../../../chat/transcript/conversation/Math";
+import { safeTail } from "../../../chat/transcript/conversation/safeTail";
 
 // Long tokens get <wbr> break points after their separators (softBreaks.tsx, #27277); these tests
 // read the text the reader sees, so the break points are dropped before comparing.

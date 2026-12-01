@@ -4,7 +4,7 @@
 // (heldBySeqBySort) is the oracle on random logs, in order or not, with ties, NaN and a `through` anywhere. Speed: the
 // two steps of a rebuild, old against new on one 100k log, interleaved in one process, and new at 10x.
 import { describe, expect, test } from "bun:test";
-import { type EventRecord, heldBySeq, heldBySeqBySort } from "../src/agent-session/acpmux/direct/records";
+import { type EventRecord, heldBySeq, heldBySeqBySort } from "../src/chat/transcript/direct/records";
 import { expectGrowth, expectSpeedup, forSeeds } from "./support/dsaBench";
 
 const record = (seq: number, tag = ""): EventRecord => ({ seq, at: seq, dir: "in", kind: "x", msg: { tag } });

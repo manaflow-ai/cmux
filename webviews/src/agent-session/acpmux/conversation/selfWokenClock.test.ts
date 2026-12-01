@@ -3,8 +3,8 @@
 // that woke it) times that turn, never the prompt's turn that ended hours of such turns ago (Leo,
 // 2026-10-29: "why the fuck are you still depicted as thinking for 11 hours?").
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const HOUR = 3_600_000;
 const row = (id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

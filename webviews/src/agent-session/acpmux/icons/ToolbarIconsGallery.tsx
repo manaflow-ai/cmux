@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { useState, type CSSProperties } from "react";
-import { Icon } from "./Icon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 
 /**
  * The window's top-right tools and its sidebar toggle, as drawn on 2026-11-09 (Leo: "just draw that basketball

@@ -13,8 +13,8 @@
 // me the agent pane could not be drawn after i opedn up background tasks"; handbook
 // failure-drops-its-reason).
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { AUTO_RETRY_FIRST_MS, AUTO_RETRY_MAX_MS, type AutoRetryOptions, useAutoRetry } from "./autoRetry";
-import { useT } from "./i18n";
+import { AUTO_RETRY_FIRST_MS, AUTO_RETRY_MAX_MS, type AutoRetryOptions, useAutoRetry } from "../../chat/transcript/autoRetry";
+import { useT } from "../../chat/transcript/i18n";
 import { paneFailureLine } from "./paneFailureLine";
 import { LASTING_MS } from "../../ui/lasting";
 import { clearSnapshot } from "./snapshotCache";

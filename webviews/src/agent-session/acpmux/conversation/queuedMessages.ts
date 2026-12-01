@@ -16,10 +16,10 @@
 // draws here as a message from that person, held with Approve and Decline while it waits for the
 // owner (acpmux `awaitingOwner`), then with the queue's label once approved.
 import { TRANSIENT_SHOW_MS, useSettledItems } from "../afterDelay";
-import type { ComposerAttachment } from "../attachments";
-import { isGuest } from "../multiplayer/participants";
-import { inboxText } from "./inboxNotice";
-import { QUEUED_MESSAGE, type AcpmuxRow, type AcpmuxSnapshot, type QueuedPromptImage } from "../model";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
+import { isGuest } from "../../../chat/transcript/multiplayer/participants";
+import { inboxText } from "../../../chat/transcript/conversation/inboxNotice";
+import { QUEUED_MESSAGE, type AcpmuxRow, type AcpmuxSnapshot, type QueuedPromptImage } from "../../../chat/transcript/model";
 
 type QueuedEntry = AcpmuxSnapshot["queue"][number];
 

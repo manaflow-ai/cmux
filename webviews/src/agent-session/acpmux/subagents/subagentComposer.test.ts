@@ -2,7 +2,7 @@
 // A subagent's composer never loses a prompt (review of #33280): a failed send comes back whole and
 // apart from what was typed since, and a draft outlives leaving the subagent's pane.
 import { describe, expect, test } from "bun:test";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { afterFailedSend } from "./subagentComposerModel";
 
 const chip = (id: string, text: string) => ({ id, kind: "pasted", text }) as unknown as ComposerAttachment;

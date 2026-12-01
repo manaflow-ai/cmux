@@ -10,8 +10,8 @@ import { type WidgetInfo, type WidgetSize, widgetLocaleContext } from "../../../
 import type { PageClient } from "../../../pages/shared/pageClient";
 import { DialogTitle } from "../../../ui/Dialog";
 import { Sheet } from "../../../ui/Sheet";
-import { Icon } from "../icons/Icon";
-import { useNt } from "./strings";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 import { useSizeName } from "./useSizeName";
 
 /// The gallery's arrangement: every size of each widget in a row (rows, macOS's gallery), one size

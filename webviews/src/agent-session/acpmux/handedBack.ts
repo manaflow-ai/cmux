@@ -5,7 +5,7 @@
 // three times, once joined to later messages). When the record comes, the copy handed back is taken
 // out of the composer again, if it is still there: acpmux has the prompt, the composer must not.
 
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 
 export type HandedBack = { text: string; attachments: ComposerAttachment[] };
 

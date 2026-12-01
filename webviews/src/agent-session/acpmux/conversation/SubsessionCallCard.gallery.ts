@@ -7,7 +7,7 @@
 import { avatarsChanged, UPLOADED_AVATAR } from "../../../gallery/fixtures/agentAvatar";
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, session, summary, tool, user, SESSION_ID } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 import { openEndedStretch } from "./endedStretchPlay";
 
 /// Claude Code's shape for a call to the server: `mcp__cmux-subsessions__<tool>`, the arguments as

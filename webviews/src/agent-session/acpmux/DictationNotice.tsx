@@ -1,7 +1,7 @@
 // Why dictation did not run, with a way to fix it.
 import React from "react";
 import type { Dictation } from "./dictation";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 
 export function DictationNotice({ dictation }: { dictation: Dictation }) {
   const t = useT();

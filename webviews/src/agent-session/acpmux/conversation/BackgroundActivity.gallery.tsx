@@ -429,7 +429,7 @@ export default componentEntry<Props>({
     Promise.all([
       import("./BackgroundActivity.gallery.css"),
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../summary/summary.css"),
       import("../session-info/sessionInfo.css"),
       import("../subagents/subagents.css"),

@@ -19,7 +19,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 import { BACKGROUND_NOTICE_TEXT } from "../src/agent-session/acpmux/conversation/backgroundNotice";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { translate } from "../src/chat/transcript/i18n";
 
 await requireBrowserLane("agent-pane-ctrl-b-background.test.ts", async () => {
   setDefaultTimeout(120_000);

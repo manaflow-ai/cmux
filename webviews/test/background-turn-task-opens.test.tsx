@@ -6,7 +6,7 @@
 import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BackgroundTurnLine } from "../src/agent-session/acpmux/conversation/BackgroundTurnLine";
+import { BackgroundTurnLine } from "../src/chat/transcript/conversation/BackgroundTurnLine";
 import {
   BACKGROUND_TURN_TAIL_LINES,
   backgroundTurnOpensTask,
@@ -14,9 +14,9 @@ import {
   backgroundTurnTaskId,
   readBackgroundTurnTask,
   taskFromBgOutput,
-} from "../src/agent-session/acpmux/conversation/backgroundTurnTask";
-import { BACKGROUND_TURN } from "../src/agent-session/acpmux/conversation/backgroundTurns";
-import type { AcpmuxBackgroundTurn, AcpmuxRow } from "../src/agent-session/acpmux/model";
+} from "../src/chat/transcript/conversation/backgroundTurnTask";
+import { BACKGROUND_TURN } from "../src/chat/transcript/conversation/backgroundTurns";
+import type { AcpmuxBackgroundTurn, AcpmuxRow } from "../src/chat/transcript/model";
 
 const finished: AcpmuxBackgroundTurn = {
   id: "turn-1",

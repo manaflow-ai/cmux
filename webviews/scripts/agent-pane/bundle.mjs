@@ -1,4 +1,4 @@
-import { artifactRuntimePlugin } from "./artifactRuntimePlugin.mjs";
+import { artifactRuntimePlugin } from "../bundle/artifactRuntimePlugin.mjs";
 // Bundles the React agent pane (src/agent-session/acpmux) for the app with the React
 // Compiler on, the same compiler the Vite dev server runs (vite.config.ts).
 //
@@ -24,11 +24,11 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { reactCompilerMode } from "../../reactCompiler.mjs";
-import { reactCompilerPlugin } from "./reactCompilerPlugin.mjs";
-import { tailwindPlugin } from "./tailwindCompile.mjs";
-import { jsonParsePlugin } from "./jsonParsePlugin.mjs";
-import { katexStylePlugin } from "./katexStylePlugin.mjs";
-import { packedShikiPlugin } from "./packedShikiPlugin.mjs";
+import { reactCompilerPlugin } from "../bundle/reactCompilerPlugin.mjs";
+import { tailwindPlugin } from "../bundle/tailwindCompile.mjs";
+import { jsonParsePlugin } from "../bundle/jsonParsePlugin.mjs";
+import { katexStylePlugin } from "../bundle/katexStylePlugin.mjs";
+import { packedShikiPlugin } from "../bundle/packedShikiPlugin.mjs";
 import { writeFrameSites } from "./frameSites.mjs";
 import { classicScript } from "./classicScript.mjs";
 

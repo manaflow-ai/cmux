@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { transcriptColumn, transcriptRowWidth, transcriptLead } from "../model";
+import { transcriptColumn, transcriptRowWidth, transcriptLead } from "../../../chat/transcript/model";
 import {
   closeComputerUsePreview,
   COMPUTER_USE_PREVIEW_RESERVE,

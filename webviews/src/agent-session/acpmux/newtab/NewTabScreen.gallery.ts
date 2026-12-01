@@ -3,14 +3,14 @@
 // the `ready` answer carries `newTab`, as the app's new tab does.
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import type { MarkdownFieldElement } from "../MarkdownField";
+import type { MarkdownFieldElement } from "../../../chat/transcript/MarkdownField";
 import { CATALOG, CWD, fleetPeers, manySessions, noChat, session } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
 import { composerStatePlays } from "../composerStatePlays";
-import { newTabComposerTrailingGap } from "./composerGap.experiment";
+import { newTabComposerTrailingGap } from "../../../chat/transcript/newtab/composerGap.experiment";
 import { MODEL_PICKER } from "../composerSelectors";
-import { translateNewTab } from "./strings";
-import type { SlashCommand } from "../slashCommands";
+import { translateNewTab } from "../../../chat/transcript/newtab/strings";
+import type { SlashCommand } from "../../../chat/transcript/slashCommands";
 
 /// An agent's whole `/` list as Claude Code reports it: its own commands, one with an argument hint,
 /// and skills, which the list labels as such beside cmux's own rows.

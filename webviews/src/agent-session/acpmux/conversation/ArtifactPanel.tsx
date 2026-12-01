@@ -10,32 +10,32 @@
 // leaves its document anyway shows the source. Other dev pages show their source only.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SplitEdge, useSplitOpenResize } from "../../../ui/SplitEdge";
-import { useT } from "../i18n";
-import { artifactFileName, documentName, previewHtml, type Artifact, type ArtifactKind } from "./artifactPreview";
+import { useT } from "../../../chat/transcript/i18n";
+import { artifactFileName, documentName, previewHtml, type Artifact, type ArtifactKind } from "../../../chat/transcript/conversation/artifactPreview";
 import {
   artifactCanRender,
   artifactFrameURL,
   artifactGallery,
   artifactNeedsRun,
   galleryArtifactDocument,
-} from "./artifactSandbox";
-import { renderFrameCSS } from "./renderBase";
-import { copyText } from "./clipboard";
-import { CodeBlock } from "./CodeBlock";
-import { languageLabel } from "./codeBlockModel";
-import { Check, ChevronLeft, ChevronRight, Close, Copy, Pin, SaveTray } from "./icons";
-import { Markdown } from "./Markdown";
-import { ranRenders, useRenderFrame } from "./renderCardModel";
-import { canRender, RENDER_FRAME_URL } from "./renderCardModel";
+} from "../../../chat/transcript/conversation/artifactSandbox";
+import { renderFrameCSS } from "../../../chat/transcript/conversation/renderBase";
+import { copyText } from "../../../chat/transcript/conversation/clipboard";
+import { CodeBlock } from "../../../chat/transcript/conversation/CodeBlock";
+import { languageLabel } from "../../../chat/transcript/conversation/codeBlockModel";
+import { Check, ChevronLeft, ChevronRight, Close, Copy, Pin, SaveTray } from "../../../chat/transcript/conversation/icons";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { ranRenders, useRenderFrame } from "../../../chat/transcript/conversation/renderCardModel";
+import { canRender, RENDER_FRAME_URL } from "../../../chat/transcript/conversation/renderCardModel";
 import {
   INLINE_PREVIEW_SANDBOX,
   nativePassiveHtml,
   passiveDocument,
   previewFrameDocument,
   previewNonce,
-} from "./previewDocument";
+} from "../../../chat/transcript/conversation/previewDocument";
 
-export { OpenPreview } from "./OpenPreview";
+export { OpenPreview } from "../../../chat/transcript/conversation/OpenPreview";
 
 /// Saves a document through the host's save panel (`pane.saveFile`): "saved", "cancelled" when the user
 /// dismissed the panel (or one is already up), "unavailable" when no host could write it; the panel

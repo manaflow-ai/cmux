@@ -8,14 +8,14 @@ import { readFileSync } from "node:fs";
 import { act, StrictMode, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { McpCallDetails } from "./McpCallRows";
-import { paintFindHighlights } from "./chatFind";
-import { splitToolLabel } from "./toolVerbModel";
-import { ToolRows } from "./TurnRows";
-import { ToolRow } from "./ToolRow";
-import { ToolVerbColumn } from "./ToolVerb";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { McpCallDetails } from "../../../chat/transcript/conversation/McpCallRows";
+import { paintFindHighlights } from "../../../chat/transcript/conversation/chatFind";
+import { splitToolLabel } from "../../../chat/transcript/conversation/toolVerbModel";
+import { ToolRows } from "../../../chat/transcript/conversation/TurnRows";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { ToolVerbColumn } from "../../../chat/transcript/conversation/ToolVerb";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { visibleLabelText } from "../../../../test/support/factsCard";
 import { settleReact } from "../../../../test/support/domTeardown";
 
@@ -281,7 +281,7 @@ test("a label is split only at one plain space, so its words stay as they were",
 });
 
 test("the verb column and the bottom fade are in the transcript's styles", () => {
-  const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
   expect(css).toMatch(/\.cv-tool__verb::after\s*\{[^}]*content:\s*var\(--cv-tool-verbs/);
   expect(css).toMatch(/\.cv-tool__verb::after\s*\{[^}]*height:\s*0/);
   expect(css).toMatch(

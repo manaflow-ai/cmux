@@ -3,8 +3,8 @@
 // still sorts into the ended turn before it (`sentAfterTurn`): the same row, by id, the turn it opens
 // draws once acpmux accepts it, so nothing comes in a frame later and moves the prompt down.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const HOUR = 36e5;
 const START = Date.UTC(2026, 9, 19, 9, 0, 0);

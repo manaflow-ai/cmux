@@ -10,14 +10,14 @@ import { JSDOM } from "jsdom";
 import { act, createRef, useState } from "react";
 import type { Root } from "react-dom/client";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import type { KeptAttachments } from "../src/agent-session/acpmux/composer/keptAttachments";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { inlineTokenIds, withoutInlineTokens } = await importWithDom(
-  () => import("../src/agent-session/acpmux/attachments"),
+  () => import("../src/chat/transcript/attachments"),
 );
 const { useWebSwapHold } = await importWithDom(() => import("../src/pages/shared/useWebSwapHold"));
 const { KEPT_ATTACHMENTS_SETTLE_MS } = await importWithDom(

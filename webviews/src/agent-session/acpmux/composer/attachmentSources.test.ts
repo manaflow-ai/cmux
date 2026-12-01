@@ -6,11 +6,11 @@ import {
   sourceOfFile,
   withSource,
   type ComposerAttachment,
-} from "../attachments";
-import { inlinePrompt, normalizePromptContentPart, restoreInline, stripFileDisplay } from "../inlinePrompt";
+} from "../../../chat/transcript/attachments";
+import { inlinePrompt, normalizePromptContentPart, restoreInline, stripFileDisplay } from "../../../chat/transcript/inlinePrompt";
 import { queuedAttachments } from "../conversation/queuedMessages";
 import { mergeQueue } from "../direct";
-import { attachSources, SOURCES_DEADLINE_MS } from "./attachmentSources";
+import { attachSources, SOURCES_DEADLINE_MS } from "../../../chat/transcript/composer/attachmentSources";
 
 const chrome = { name: "Google Chrome", bundleId: "com.google.Chrome", site: "github.com" };
 

@@ -105,7 +105,7 @@ test("exact agent and artifacts page origins have native rendering; other origin
 
 for (const url of trusted) {
   test(`${url} keeps passive markup scriptless and requires Run for every new document`, async () => {
-    const { ranRenders } = await import("../src/agent-session/acpmux/conversation/renderCardModel");
+    const { ranRenders } = await import("../src/chat/transcript/conversation/renderCardModel");
     ranRenders.clear();
     locate(url);
     await draw("<p>passive</p>");
@@ -146,7 +146,7 @@ for (const url of trusted) {
 test("the shared preview independently enforces host capability and resets Run on replacement", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ArtifactPreview } = await import("../src/agent-session/acpmux/conversation/SharedArtifactPreview");
-  const { ranRenders } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { ranRenders } = await import("../src/chat/transcript/conversation/renderFrame");
   act(() => root?.unmount());
   root = createRoot(host);
   ranRenders.clear();
@@ -193,7 +193,7 @@ test("the shared preview independently enforces host capability and resets Run o
 test("trusted native origins use the native endpoint even with a gallery-looking URL", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ArtifactPreview } = await import("../src/agent-session/acpmux/conversation/SharedArtifactPreview");
-  const { ranRenders } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { ranRenders } = await import("../src/chat/transcript/conversation/renderFrame");
   for (const origin of trusted) {
     locate(`${origin}frame.html?entry=agent-pane.artifact-panel`);
     ranRenders.clear();

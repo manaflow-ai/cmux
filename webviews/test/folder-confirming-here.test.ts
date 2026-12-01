@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { inThisVisit, visitOf } from "../src/agent-session/acpmux/useFolderTrustAsk";
+import { inThisVisit, visitOf } from "../src/chat/transcript/useFolderTrustAsk";
 
 // Review at b02507d7 (P2): a fresh chat has no session id, so one fresh chat's folder answer
 // saving held every other fresh chat shown meanwhile. The visit tells them apart.

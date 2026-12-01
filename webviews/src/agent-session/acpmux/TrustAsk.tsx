@@ -1,10 +1,10 @@
 import { useRef, useState } from "react";
-import { Undo } from "./conversation/icons";
-import { useT } from "./i18n";
-import { isAgentHome } from "./sessionList";
-import type { FolderTrustAsk } from "./useFolderTrustAsk";
+import { Undo } from "../../chat/transcript/conversation/icons";
+import { useT } from "../../chat/transcript/i18n";
+import { isAgentHome } from "../../chat/transcript/sessionList";
+import type { FolderTrustAsk } from "../../chat/transcript/useFolderTrustAsk";
 import { trustSubject, trustedLabel } from "./trustAskModel";
-import "./conversation/cardFit.css";
+import "../../chat/transcript/conversation/cardFit.css";
 /// The folder trust question among the chat's permission asks, above the composer. It says what
 /// is trusted (the repository and every worktree of it, or the folder), what trusting allows, and
 /// offers Trust repo (the common case, first), Only this folder, and Not now; then the answer with

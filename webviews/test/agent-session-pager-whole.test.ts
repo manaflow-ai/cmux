@@ -5,7 +5,7 @@
 // reply with no cursor, as before.
 import { expect, test } from "bun:test";
 import { SessionPageError, SessionPager } from "../src/agent-session/acpmux/sessionPages";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { translate } from "../src/chat/transcript/i18n";
 
 type Row = { sessionId: string };
 const rows = (from: number, to: number): Row[] =>

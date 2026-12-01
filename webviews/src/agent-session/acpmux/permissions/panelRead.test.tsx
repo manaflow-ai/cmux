@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
-import type { PermissionClientState } from "./protocol";
+import type { PermissionClientState } from "../../../chat/transcript/permissions/protocol";
 import { importWithDom } from "../../../../test/support/importWithDom";
 // The panel's imports reach computerUseState.ts, which installs a window hook on load; this file
 // removes it when it is done (test/support/leakDetector.ts).

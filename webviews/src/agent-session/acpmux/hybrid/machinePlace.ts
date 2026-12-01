@@ -1,6 +1,6 @@
 // The machine row's place choices (SessionInfoCloud.tsx `MachinePlace` draws them; the native
 // Session Info builds its menu from the same keys).
-import type { HybridPin } from "./hybridModel";
+import type { HybridPin } from "../../../chat/transcript/hybrid/hybridModel";
 
 /// How the machine row offers its place (SessionInfoCloud.gallery.tsx compares them). `menu` (shipped):
 /// the row's end word is the choice and opens a menu with a hint under each; `segmented`: Local,

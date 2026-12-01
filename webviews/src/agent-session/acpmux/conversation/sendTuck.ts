@@ -18,9 +18,9 @@
 import { MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
-import { entranceAllowed } from "../../shared/pageReveal";
-import { cssTimeMs } from "./fold";
-import { INLINE_TOKEN } from "../attachments";
+import { entranceAllowed } from "../../../chat/shared/pageReveal";
+import { cssTimeMs } from "../../../chat/transcript/conversation/fold";
+import { INLINE_TOKEN } from "../../../chat/transcript/attachments";
 
 /// How the copy goes (the gallery compares them through `data-send-tuck` on an ancestor,
 /// SendTuck.gallery.tsx): `arc` (the product's) rises on a short arc drifting toward the sent

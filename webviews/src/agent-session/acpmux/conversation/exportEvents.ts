@@ -1,4 +1,4 @@
-import type { EventRecord } from "../eventRecord";
+import type { EventRecord } from "../../../chat/transcript/eventRecord";
 
 export type ConversationExportSource = {
   detail(): Promise<{ lastSeq: number }>;

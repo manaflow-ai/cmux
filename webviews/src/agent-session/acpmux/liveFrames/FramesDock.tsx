@@ -13,7 +13,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   memo,
 } from "react";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import {
   dockReducer,
   initialDock,
@@ -24,8 +24,8 @@ import {
   type DockMode,
   type DockState,
 } from "./dockState";
-import type { TurnFrame } from "./turnFrames";
-import "./liveFrames.css";
+import type { TurnFrame } from "../../../chat/transcript/liveFrames/turnFrames";
+import "../../../chat/transcript/liveFrames/liveFrames.css";
 
 export type LatestFrame = (sinceSeq: number) => Promise<{ frame?: TurnFrame; seq: number }>;
 const POLL_MS = 1500;

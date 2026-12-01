@@ -1,8 +1,8 @@
 // The mock daemon's git: what `git.diff` and `git.status` answer for the seeded sessions, in
 // the shapes of cmux-tui's resource catalog. The worked session's branch holds the worked turn's edits, half staged, on top of
 // one earlier commit; the dotfiles sessions sit outside a repository and fail to load.
-import { diffHunks, diffLines, editPatch, type TurnFile } from "./diff";
-import type { ChangedFile, ChangeScope } from "./changes/model";
+import { diffHunks, diffLines, editPatch, type TurnFile } from "../../chat/transcript/diff";
+import type { ChangedFile, ChangeScope } from "../../chat/transcript/changes/model";
 import { mockSessions, WORKED_SESSION, workedSources } from "./mockFixture";
 
 const manifestBefore = `export type Manifest = { name: string; files: string[] };

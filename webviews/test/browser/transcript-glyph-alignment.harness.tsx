@@ -5,24 +5,24 @@ import "../../src/ui/glass/glass.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 import "../../src/agent-session/acpmux/session-info/sessionInfo.css";
-import { ToolRow } from "../../src/agent-session/acpmux/conversation/ToolRow";
-import { CommandRow } from "../../src/agent-session/acpmux/conversation/CommandRow";
-import { TurnFooter, WorkedFor } from "../../src/agent-session/acpmux/conversation/TurnRows";
-import { ThoughtRow } from "../../src/agent-session/acpmux/conversation/ThoughtRow";
-import { UserBubble } from "../../src/agent-session/acpmux/conversation/UserBubble";
-import { PendingSteer } from "../../src/agent-session/acpmux/conversation/PendingSteer";
-import { ReadReceipt, ReceivedActions } from "../../src/agent-session/acpmux/conversation/MessageActions";
+import { ToolRow } from "../../src/chat/transcript/conversation/ToolRow";
+import { CommandRow } from "../../src/chat/transcript/conversation/CommandRow";
+import { TurnFooter, WorkedFor } from "../../src/chat/transcript/conversation/TurnRows";
+import { ThoughtRow } from "../../src/chat/transcript/conversation/ThoughtRow";
+import { UserBubble } from "../../src/chat/transcript/conversation/UserBubble";
+import { PendingSteer } from "../../src/chat/transcript/conversation/PendingSteer";
+import { ReadReceipt, ReceivedActions } from "../../src/chat/transcript/conversation/MessageActions";
 import {
   TurnActionsContext,
   type QueuedActions,
   type TurnActions,
-} from "../../src/agent-session/acpmux/conversation/turnActions";
-import { SessionInfoSection } from "../../src/agent-session/acpmux/session-info/SessionInfoSection";
+} from "../../src/chat/transcript/conversation/turnActions";
+import { SessionInfoSection } from "../../src/chat/transcript/session-info/SessionInfoSection";
 import { EnvironmentSection } from "../../src/agent-session/acpmux/session-info/EnvironmentSection";
-import strings from "../../src/agent-session/acpmux/generated/strings.json";
-import type { AcpmuxActivity, AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import strings from "../../src/chat/transcript/generated/strings.json";
+import type { AcpmuxActivity, AcpmuxRow } from "../../src/chat/transcript/model";
 
 globalThis.__cmuxPaneStrings = { en: strings.en };
 document.documentElement.dataset.cmuxMotion = "off";

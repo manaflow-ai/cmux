@@ -1,9 +1,9 @@
 // The chat menu's Copy submenu, as in ChatGPT: the chat's link, the last answer, the whole chat as
 // Markdown (each prompt a quote, each answer as written, turns split by a rule), and its session id;
 // Save as Markdown writes that same Markdown to a file the person picks.
-import { type Translate, translate } from "../i18n";
-import type { AcpmuxRow } from "../model";
-import { SHORTCUT_ACTIONS } from "../shortcuts";
+import { type Translate, translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { SHORTCUT_ACTIONS } from "../../../chat/transcript/shortcuts";
 import type { ChatMenuChild, ChatMenuItem } from "./chatHeaderToolsModel";
 import { sliceWhole } from "../../../ui/wholeChars";
 

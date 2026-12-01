@@ -8,8 +8,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import { PromptHeads } from "../promptHeads";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { PromptHeads } from "../../../chat/transcript/promptHeads";
 
 const TOTAL = 60;
 const prompt = (n: number) => `Prompt ${n}: inspect the next part of the rollout`;

@@ -13,7 +13,7 @@ import {
   notePickedElsewhere,
   pickedDisplayValue,
   subscribeChatDisplay,
-} from "./chatDisplay";
+} from "../../chat/transcript/chatDisplay";
 
 const STORAGE_KEY = "cmux.acpmux.modelPickerOrder";
 const EMPTY: readonly string[] = [];

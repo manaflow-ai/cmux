@@ -25,13 +25,13 @@
 // loaded"). The square stays only for a video the host could not read, or never asked.
 import { type ReactNode, useRef } from "react";
 
-import { formatDuration } from "../chips/replyMediaModel";
-import { PlayTriangle } from "../conversation/icons";
-import { useT } from "../i18n";
+import { formatDuration } from "../../../chat/transcript/chips/replyMediaModel";
+import { PlayTriangle } from "../../../chat/transcript/conversation/icons";
+import { useT } from "../../../chat/transcript/i18n";
 import { PASTE_LOADING_CLASS, usePasteLoadingLook } from "./pasteLoadingLook";
-import { useVideoPosterLoading, type VideoInfo } from "./videoAttachments";
-import { useVideoLengthFit } from "./videoLengthFit";
-import { videoShapeStyle } from "./videoShape";
+import { useVideoPosterLoading, type VideoInfo } from "../../../chat/transcript/composer/videoAttachments";
+import { useVideoLengthFit } from "../../../chat/transcript/composer/videoLengthFit";
+import { videoShapeStyle } from "../../../chat/transcript/composer/videoShape";
 
 export function VideoAttachmentTile({
   id,

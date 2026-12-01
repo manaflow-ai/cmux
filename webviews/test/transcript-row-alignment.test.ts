@@ -27,7 +27,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { MARK_MESSAGE, MARK_STEP, transcriptGap } from "../src/agent-session/acpmux/transcriptGrid";
+import { MARK_MESSAGE, MARK_STEP, transcriptGap } from "../src/chat/transcript/transcriptGrid";
 
 await requireBrowserLane("transcript-row-alignment.test.ts", async () => {
   setDefaultTimeout(240_000);

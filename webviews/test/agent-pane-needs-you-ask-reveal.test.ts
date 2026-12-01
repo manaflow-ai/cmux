@@ -2,7 +2,7 @@
 // chat as an `ask:` reveal (AgentPaneAskOpen.swift `askReveal`), and that pane starts the side chat.
 import { expect, test } from "bun:test";
 import { ASK_REVEAL, revealedAsk, runRevealedAsk } from "../src/agent-session/acpmux/needsYou/askReveal";
-import { revealedMessage } from "../src/agent-session/acpmux/links";
+import { revealedMessage } from "../src/chat/transcript/links";
 
 test("an ask reveal names its chat, turn and question; anything else is no ask", () => {
   const value = `${ASK_REVEAL}${JSON.stringify({ sessionId: "other", turnId: "t1", question: "What is going on here?" })}`;

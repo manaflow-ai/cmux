@@ -1,8 +1,8 @@
 // l10n-allow-file: gallery fixtures (a sample repository's tour), not shipped UI.
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { StartTourTask } from "./TourCard";
-import type { Tour } from "./tourModel";
+import type { StartTourTask } from "../../../chat/transcript/repoTour/TourCard";
+import type { Tour } from "../../../chat/transcript/repoTour/tourModel";
 
 type Props = { tour?: Tour; onStart?: StartTourTask };
 
@@ -53,7 +53,7 @@ export default componentEntry<Props>({
   title: "Repo tour card",
   area: "Agent pane",
   covers: ["agent-session/acpmux/repoTour/TourCard.tsx#TourCard"],
-  load: () => import("./TourCard").then((module) => module.TourCard),
+  load: () => import("../../../chat/transcript/repoTour/TourCard").then((module) => module.TourCard),
   styles: () => import("../styles.css"),
   widths: { narrow: 360, normal: 640, wide: 900 },
   height: 560,

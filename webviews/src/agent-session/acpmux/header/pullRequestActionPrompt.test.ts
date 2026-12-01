@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { pullRequestActionPrompt } from "./pullRequestActionPrompt";
-import type { HeaderPullRequest } from "./headerState";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 const pr: HeaderPullRequest = {
   number: 1,
   url: "https://github.com/example/repo/pull/1",

@@ -18,7 +18,7 @@ import {
   type HybridStartState,
   type HybridView,
   type SlotHolder,
-} from "./hybridModel";
+} from "../../../chat/transcript/hybrid/hybridModel";
 
 type Props = {
   /// A chat (composer at the pane's bottom) or the New Tab page (composer under the hero).

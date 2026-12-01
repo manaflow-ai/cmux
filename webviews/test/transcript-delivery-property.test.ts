@@ -9,7 +9,7 @@ import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { prng } from "../bench/godFixture";
 import { connectClient, FakeDaemon, logFor, rekey, retainedEntries, VirtualClock } from "../bench/stateGrowth";
 import { parseRecords } from "../src/agent-session/acpmux/sim/sanitize";

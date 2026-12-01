@@ -8,9 +8,9 @@
 // - inline: the card only where it was asked, above the turns that came after.
 // - resurfaced: the card again at the transcript's end, under the newest turn.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxRow } from "../model";
-import { nextStepAsk } from "./nextStepAsk";
-import { NextStepCard } from "./NextStepCard";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { nextStepAsk } from "../../../chat/transcript/conversation/nextStepAsk";
+import { NextStepCard } from "../../../chat/transcript/conversation/NextStepCard";
 import { PendingAsks } from "./PendingAsks";
 
 type Look = "pinned" | "side" | "inline" | "resurfaced";

@@ -7,9 +7,9 @@
 import type { ReactNode } from "react";
 import { componentEntry } from "../../../gallery/format";
 
-import type { LiveWait } from "./liveWait";
-import { Thinking } from "./Thinking";
-import { type WaitingOn, WaitingOnContext } from "./waitingOn";
+import type { LiveWait } from "../../../chat/transcript/conversation/liveWait";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { type WaitingOn, WaitingOnContext } from "../../../chat/transcript/conversation/waitingOn";
 
 type Props = { surface?: "plain" | "glass" };
 
@@ -119,7 +119,7 @@ export default componentEntry<Props>({
   height: 1040,
   widths: { narrow: 420, normal: 640 },
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("../../../ui/glass/glass.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../../../ui/glass/glass.css")]),
   covers: ["agent-session/acpmux/conversation/Thinking.tsx", "agent-session/acpmux/conversation/LiveShimmer.tsx"],
   keywords: ["thinking", "shimmer", "glimmer", "waiting", "sending", "status", "live", "ST-03", "ST-04"],
   options: [

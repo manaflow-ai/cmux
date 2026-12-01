@@ -4,7 +4,7 @@
 // shows those as files: none of the screenshots disappears from it.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { ComposerAttachment, PromptBlock } from "./attachments";
+import type { ComposerAttachment, PromptBlock } from "../../chat/transcript/attachments";
 import { PROMPT_INLINE_BUDGET, inlineBytes } from "./promptBudget";
 import { settleReact } from "../../../test/support/domTeardown";
 

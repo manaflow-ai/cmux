@@ -4,9 +4,9 @@
 // raw 529 or 503 only under Details, and never the failure red.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { translate } from "./i18n";
-import { aboutTime, capacityEta, capacityProgress, readCapacityWait, waitsFor } from "./capacityWait";
-import { CapacityWaitCard } from "./conversation/CapacityWaitCard";
+import { translate } from "../../chat/transcript/i18n";
+import { aboutTime, capacityEta, capacityProgress, readCapacityWait, waitsFor } from "../../chat/transcript/capacityWait";
+import { CapacityWaitCard } from "../../chat/transcript/conversation/CapacityWaitCard";
 
 const OVERLOAD = "API Error: Repeated 529 Overloaded errors";
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) =>

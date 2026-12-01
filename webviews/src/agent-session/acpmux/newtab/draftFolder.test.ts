@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "../model";
-import { shownCloudStartPick, withCloudStartPick } from "./draftFolder";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { shownCloudStartPick, withCloudStartPick } from "../../../chat/transcript/newtab/draftFolder";
 
 const page = { sessionId: undefined, summary: undefined } as unknown as AcpmuxSnapshot;
 

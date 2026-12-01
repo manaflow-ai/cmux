@@ -6,11 +6,11 @@
 // pulsing dots. `finished` is the real line for a finished task whose turn is still running: the
 // clock, never a spinner.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxRow } from "../model";
-import { BackgroundTurnLine } from "./BackgroundTurnLine";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { Clock, Spinner, TerminalSquare, type SpinnerLook } from "./icons";
-import { TranscriptActivityRow } from "./TranscriptActivityRow";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BackgroundTurnLine } from "../../../chat/transcript/conversation/BackgroundTurnLine";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { Clock, Spinner, TerminalSquare, type SpinnerLook } from "../../../chat/transcript/conversation/icons";
+import { TranscriptActivityRow } from "../../../chat/transcript/conversation/TranscriptActivityRow";
 
 type Props = { look: SpinnerLook | "finished" | "app-wide"; zoom?: number };
 

@@ -3,7 +3,7 @@
 // version of the same row must not replay that entrance, and the existing rows stay mounted.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -46,7 +46,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { SEND_POP_KEY, setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
+const { SEND_POP_KEY, setChatDisplay } = await import("../src/chat/transcript/chatDisplay");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

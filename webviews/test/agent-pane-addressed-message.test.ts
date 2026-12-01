@@ -6,7 +6,7 @@
 // chat as its receiver, or a listed chat as its sender. The person's own "foo -> bar:" stays theirs.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const CHAT = "01a15779-206b-72b0-96af-bdbe4868e19c";
 const PANEL = "01a15bd2-60bc-7ec1-96a0-06192135a35e";

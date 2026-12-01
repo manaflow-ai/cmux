@@ -6,7 +6,7 @@
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import type { HatBurstScene } from "../../../gallery/fixtures/HatBurstStage";
-import { hatStepLook, type HatStepArm } from "./hatStep.experiment";
+import { hatStepLook, type HatStepArm } from "../../../chat/transcript/subagents/hatStep.experiment";
 
 const clockPast = (ms: number) => async (ctx: PlayContext) => {
   await ctx.waitFor(() => {

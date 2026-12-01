@@ -14,11 +14,11 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { AcpmuxDirectClient, forkedSubagentName } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import { translate } from "../src/chat/transcript/i18n";
 import { subagentChipFacts } from "../src/agent-session/acpmux/subagents/subagentForkChipsModel";
 import { experimentArm } from "../src/experiments/experiment";
-import { subagentForkChipsLook } from "../src/agent-session/acpmux/subagents/subagentForkChips.experiment";
+import { subagentForkChipsLook } from "../src/chat/transcript/subagents/subagentForkChips.experiment";
 import { settleReact } from "./support/domTeardown";
 
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) => translate(key, values);

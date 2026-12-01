@@ -7,7 +7,7 @@
 // and the native panel lights only rows with an action); and the plain row base drew.
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
-import type { SummaryWakeup } from "../summary/sessionSummary";
+import type { SummaryWakeup } from "../../../chat/transcript/summary/sessionSummary";
 import { SessionInfoPanel } from "./SessionInfo";
 import { TasksSection } from "./TasksSection";
 

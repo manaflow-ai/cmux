@@ -6,8 +6,8 @@
 // approved, under "<name> (guest)". The rows replace the transcript; the
 // presence goes to the live faces (LivePresence.tsx) for the chat on screen, until the chat's own
 // acpmux says otherwise (a presence notification, a switch).
-import type { AcpmuxRow } from "../model";
-import type { ChatPresence, Participant } from "./participants";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { ChatPresence, Participant } from "../../../chat/transcript/multiplayer/participants";
 
 const ANA: Participant = { id: "tailnet:ana@example.com", name: "Ana Ruiz" };
 const SAM: Participant = { id: "tailnet:sam@example.com", name: "Sam Okafor" };

@@ -19,7 +19,7 @@ import {
   type ReactNode,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../chat/transcript/stableHandlers";
 import type { Strings } from "../shared/i18n";
 import { ConnectionChip } from "../../ui/ConnectionChip";
 import { useConnectionQuiet } from "../../ui/lasting";

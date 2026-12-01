@@ -3,7 +3,7 @@
 // the diff. The host asks before a file loses its changes (a native sheet); a hunk reverts at once
 // and the bar offers Undo, which the host can always do (it keeps the hunk's patch).
 import { useImperativeHandle, useRef, useState, type Ref } from "react";
-import type { ChangesSource } from "../agent-session/acpmux/changes/model";
+import type { ChangesSource } from "../chat/transcript/changes/model";
 import type { DiffSource } from "../diff/generated/protocol";
 import { fileName, type DiffItem } from "../diff-stream";
 import { Icon } from "../icons";

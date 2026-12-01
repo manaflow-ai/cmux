@@ -2,11 +2,11 @@
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { ContextRing } from "./ComposerPickers";
 import { openPicker } from "./pickerOpeners";
-import { compactingUsage } from "./usageStats";
-import { contextRingLook } from "./contextRingLook.experiment";
+import { compactingUsage } from "../../chat/transcript/usageStats";
+import { contextRingLook } from "../../chat/transcript/contextRingLook.experiment";
 
 type Props = {
   used?: number;

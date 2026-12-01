@@ -3,7 +3,7 @@
 // order, and the store's snapshot is always the snapshot's rows the pane is handed beside it.
 import { expect, test } from "bun:test";
 import { renderToString } from "react-dom/server";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { createRowsStore, TranscriptRowsContext, useTranscriptRows } from "../src/agent-session/acpmux/pane/rowsStore";
 
 const row = (id: string) => ({ id }) as unknown as AcpmuxRow;

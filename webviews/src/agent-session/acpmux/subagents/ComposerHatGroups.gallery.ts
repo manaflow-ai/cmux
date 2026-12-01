@@ -18,9 +18,9 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { activity, chat, row, user, tool } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo, recentRun } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 import { PLUS_PICKER } from "../composerSelectors";
-import { trayFoldHeadLook } from "./trayFoldHead.experiment";
+import { trayFoldHeadLook } from "../../../chat/transcript/subagents/trayFoldHead.experiment";
 
 function agent(task: string, minutes: number, state: Subagent["state"], fields: Partial<Subagent> = {}): Subagent {
   return {

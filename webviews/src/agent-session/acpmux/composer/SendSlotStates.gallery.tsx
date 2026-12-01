@@ -14,7 +14,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { MOTION_MS } from "../../../motion/scale.generated";
-import { reducedMotion } from "../threadMinimap/scrollMotion";
+import { reducedMotion } from "../../../chat/transcript/threadMinimap/scrollMotion";
 import { GAP_MS, newSlotMemory, SETTLE_MS, type SlotMemory } from "./sendSlotGlyphModel";
 import {
   animates,
@@ -335,7 +335,7 @@ export default componentEntry<Props>({
       import("../composerStates.css"),
       import("../composerLocation.css"),
       import("../composerLook.css"),
-      import("../conversation/spinner.css"),
+      import("../../../chat/transcript/conversation/spinner.css"),
     ]).then(() => undefined),
   load: () => import("./SendSlotGlyph").then(galleryOf),
   variants: Object.fromEntries(

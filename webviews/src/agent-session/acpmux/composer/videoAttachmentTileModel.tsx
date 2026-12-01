@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import { tryChipHost } from "../chips/host";
-import { VideoViewer } from "../chips/ReplyMedia";
-import { loadPlayableMedia } from "../chips/replyMediaModel";
+import { tryChipHost } from "../../../chat/transcript/chips/host";
+import { VideoViewer } from "../../../chat/transcript/chips/ReplyMedia";
+import { loadPlayableMedia } from "../../../chat/transcript/chips/replyMediaModel";
 
 /// Plays the attached video at `path` in the pane: `play` asks the host for its streamed URL
 /// (`media.load`) and opens `viewer`, the large player, playing. In a chat on another machine the

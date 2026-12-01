@@ -2,7 +2,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import { noChat } from "../../gallery/fixtures/acpmux";
 import type { Play } from "../../gallery/play";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 
 const EVIDENCE_AT = 1_793_184_000_000; // Fixed, plausible epoch-ms gallery evidence.
 

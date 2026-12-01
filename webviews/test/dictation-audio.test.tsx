@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import React, { act, useRef } from "react";
 import type { Root } from "react-dom/client";
 import type { DictationAudio, DictationField } from "../src/agent-session/acpmux/dictation";
-import type { DictationRecording } from "../src/agent-session/acpmux/dictationText";
+import type { DictationRecording } from "../src/chat/transcript/dictationText";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -19,7 +19,7 @@ const {
   recordingLeftOutNotice,
   remoteRecordingAttachment,
   takesAudio,
-} = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+} = await importWithDom(() => import("../src/chat/transcript/attachments"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT", "Node"] as const;
@@ -203,8 +203,8 @@ test("a recording past the byte cap is no attachment", () => {
 });
 
 test("a recording kept out by the byte cap gets a notice that does not claim two minutes", async () => {
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
-  const { recordingLeftOutNotice } = await import("../src/agent-session/acpmux/attachments");
+  const { translate } = await import("../src/chat/transcript/i18n");
+  const { recordingLeftOutNotice } = await import("../src/chat/transcript/attachments");
   // The byte cap's path, as App.tsx's `attach` takes it: no attachment, then the notice.
   const over = "A".repeat(Math.ceil(((MAX_AUDIO_BYTES + 1) * 4) / 3) + 4);
   expect(audioAttachment({ mimeType: "audio/wav", data: over }, "Voice recording")).toBeUndefined();
@@ -219,8 +219,8 @@ test("a recording kept out by the byte cap gets a notice that does not claim two
 // writable) came back as no audio and no reason, so auto-send sent the transcript alone without a
 // word. The host now says `writeFailed`, and the notice says the recording was lost.
 test("a recording the host could not save gets a notice that says the audio was lost", async () => {
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
-  const { recordingLeftOutNotice } = await import("../src/agent-session/acpmux/attachments");
+  const { translate } = await import("../src/chat/transcript/i18n");
+  const { recordingLeftOutNotice } = await import("../src/chat/transcript/attachments");
   const lost = translate(recordingLeftOutNotice("writeFailed"), {}, "en");
   expect(lost).toBe("The voice recording couldn't be saved on this Mac, so the prompt gets the transcript only.");
   expect(lost).not.toBe(translate(recordingLeftOutNotice("tooLong"), {}, "en"));

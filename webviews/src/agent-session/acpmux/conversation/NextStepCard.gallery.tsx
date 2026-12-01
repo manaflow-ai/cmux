@@ -11,11 +11,11 @@
 import React, { useLayoutEffect, useRef } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import { nextStepCardHeight } from "../permissions/cardHeight";
-import type { AnswerBlock } from "../subagents/restart";
-import { setCustomizeRunner } from "./customizeRun";
-import { nextStepAsk, chosenAnswer, type NextStepAsk } from "./nextStepAsk";
-import { NextStepCard } from "./NextStepCard";
+import { nextStepCardHeight } from "../../../chat/transcript/permissions/cardHeight";
+import type { AnswerBlock } from "../../../chat/transcript/subagents/restart";
+import { setCustomizeRunner } from "../../../chat/transcript/conversation/customizeRun";
+import { nextStepAsk, chosenAnswer, type NextStepAsk } from "../../../chat/transcript/conversation/nextStepAsk";
+import { NextStepCard } from "../../../chat/transcript/conversation/NextStepCard";
 
 type Look = "box" | "recap" | "inline" | "consent" | "list";
 type Palette = "glass-dark" | "light-accent";

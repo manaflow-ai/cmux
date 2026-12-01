@@ -12,8 +12,8 @@
 // time from the page's own start (performance.now()), so a field that comes long after its root shows, also
 // when the watch starts late. A frame here is a frame of the page's script, not a frame on the screen.
 
-import { chatSnapshotReport } from "./chatSnapshot/live";
-import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
+import { chatSnapshotReport } from "../../chat/transcript/chatSnapshot/live";
+import { SNAPSHOT_HOST_TAG } from "../../chat/transcript/chatSnapshot/shared";
 
 export type LayoutWatchOptions = { ms?: number; tolerance?: number };
 

@@ -9,9 +9,9 @@
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import type { TurnActions } from "../conversation/turnActions";
-import type { Subagent } from "./subagentFold";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { TurnActions } from "../../../chat/transcript/conversation/turnActions";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 type Design = "pick" | "before" | "hard-cut" | "over-time";
 type Props = { lines: Subagent[]; design?: Design };
@@ -63,9 +63,9 @@ export default componentEntry<Props>({
     "ui/motion/motion.css",
   ],
   load: async () => {
-    const { SubagentDoneLine } = await import("./SubagentDoneLine");
-    const { TurnActionsContext } = await import("../conversation/turnActions");
-    const { SUBAGENT_DONE } = await import("./subagentRows");
+    const { SubagentDoneLine } = await import("../../../chat/transcript/subagents/SubagentDoneLine");
+    const { TurnActionsContext } = await import("../../../chat/transcript/conversation/turnActions");
+    const { SUBAGENT_DONE } = await import("../../../chat/transcript/subagents/subagentRows");
     // No capabilities named: Resume is offered wherever the row allows it (resumeState.ts `canResume`).
     const actions: TurnActions = { retryAgent: async () => undefined, resumeAgent: async () => undefined };
     return function GallerySubagentRowReveal({ lines, design = "pick" }: Props) {
@@ -96,8 +96,8 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
-      import("../conversation/TranscriptActivityRow.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/TranscriptActivityRow.css"),
       import("./subagents.css"),
       import("../../../ui/motion/motion.css"),
       import("./SubagentRowReveal.gallery.css"),

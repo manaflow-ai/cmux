@@ -13,9 +13,9 @@ import { agentPaneEntry } from "../../gallery/format";
 import type { Play, PlayContext } from "../../gallery/play";
 import wallpaper from "../../gallery/fixtures/assets/liquid-glass-wallpaper.jpg?inline";
 import { assistant, chat, row, summary, user } from "../../gallery/fixtures/acpmux";
-import { SINCE_DIVIDER } from "./model";
-import { jumpPairLook, type JumpPairLook } from "./jumpPair.experiment";
-import { jumpUpButton } from "./jumpUp.experiment";
+import { SINCE_DIVIDER } from "../../chat/transcript/model";
+import { jumpPairLook, type JumpPairLook } from "../../chat/transcript/jumpPair.experiment";
+import { jumpUpButton } from "../../chat/transcript/jumpUp.experiment";
 import { JUMP_LATEST } from "./transcriptSelectors";
 
 const MARK = "gallery-jump-pair:41";

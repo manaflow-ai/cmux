@@ -12,10 +12,10 @@
 // named by its harness's mark after the counts, as its own line already draws it.
 //
 // It is computed when the tray's lists change (an event), never per clock tick.
-import type { Translate } from "../i18n";
-import { subagentStatus } from "../summary/subagentStatusListModel";
-import { sessionRetry } from "./retryState";
-import { harnessFamily } from "./agentRuns";
+import type { Translate } from "../../../chat/transcript/i18n";
+import { subagentStatus } from "../../../chat/transcript/summary/subagentStatusListModel";
+import { sessionRetry } from "../../../chat/transcript/subagents/retryState";
+import { harnessFamily } from "../../../chat/transcript/subagents/agentRuns";
 import { commandStatus, type TrayItem } from "./runningTray";
 import {
   COMMAND_KINDS,

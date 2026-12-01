@@ -3,12 +3,12 @@
 // counted says nothing, so it is no fold: its rows draw as they ran, as Claude's and Codex's apps
 // draw a lone subagent. A count, when there is one, still reads as before.
 import { expect, test, afterAll, beforeAll } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { translate, type Translate } from "../i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { translate, type Translate } from "../../../chat/transcript/i18n";
 import { withSubagentLines } from "../subagents/runningTray";
-import { SUBAGENT_DONE } from "../subagents/subagentRows";
-import { BACKGROUND_TURN } from "./backgroundTurns";
-import { BACKGROUND_END, footerLabel, turnSpan, turnView, WORKED, workedLabel } from "./turns";
+import { SUBAGENT_DONE } from "../../../chat/transcript/subagents/subagentRows";
+import { BACKGROUND_TURN } from "../../../chat/transcript/conversation/backgroundTurns";
+import { BACKGROUND_END, footerLabel, turnSpan, turnView, WORKED, workedLabel } from "../../../chat/transcript/conversation/turns";
 
 // A background subagent's end draws in the transcript, not only in the hat's line look, which
 // takes such ends out (backgroundRuns.ts `withoutHatEnds`).

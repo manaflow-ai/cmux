@@ -2,10 +2,10 @@
 // chat with no first message and Bring Back Local on a chat no move put on Cloud were refused with a
 // reason ("Send a first message, then move this chat."), and the person saw nothing happen.
 import { afterEach, expect, test } from "bun:test";
-import { actionRefusal, sayActionRefusal } from "./actionRefusal";
-import { offloadReasonsOf } from "./environments";
-import { headerState, resetHeaderStateForTests, setHeaderState } from "./header/headerState";
-import { NativeError } from "./nativeError";
+import { actionRefusal, sayActionRefusal } from "../../chat/transcript/actionRefusal";
+import { offloadReasonsOf } from "../../chat/transcript/environments";
+import { headerState, resetHeaderStateForTests, setHeaderState } from "../../chat/transcript/header/headerState";
+import { NativeError } from "../../chat/transcript/nativeError";
 
 // The header pushes below reach version 4; a later file starts the header from version 0 again.
 afterEach(() => resetHeaderStateForTests());

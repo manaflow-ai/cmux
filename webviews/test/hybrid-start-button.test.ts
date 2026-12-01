@@ -2,8 +2,8 @@
 // control, and the line after its name says nothing the start's own name already says.
 import { expect, test } from "bun:test";
 import { placementLine } from "../src/agent-session/acpmux/hybrid/placementLine";
-import { HYBRID_START_STATES, hybridStartOf, startRunsHere } from "../src/agent-session/acpmux/hybrid/hybridModel";
-import { placeOf } from "../src/agent-session/acpmux/place/placeModel";
+import { HYBRID_START_STATES, hybridStartOf, startRunsHere } from "../src/chat/transcript/hybrid/hybridModel";
+import { placeOf } from "../src/chat/transcript/place/placeModel";
 
 const t = ((key: string) => key) as never;
 

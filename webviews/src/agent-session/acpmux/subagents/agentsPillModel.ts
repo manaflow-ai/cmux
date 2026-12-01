@@ -1,4 +1,4 @@
-import type { Subagent } from "./subagentFold";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 /// A section's agents in its order, each nested agent moved right under the agent that spawned it
 /// when that one is in the section too, with how deep it then sits. An agent whose parent is in

@@ -3,12 +3,12 @@
 // snapshot the pane bridge would deliver. src/gallery/format.ts describes the format.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
-import { SUBAGENTS } from "../subagents/subagentFold";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { drawsBackgroundTurnLines } from "./backgroundTurnLook.experiment";
-import { childRows } from "../subagents/childRows";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { drawsBackgroundTurnLines } from "../../../chat/transcript/conversation/backgroundTurnLook.experiment";
+import { childRows } from "../../../chat/transcript/subagents/childRows";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
 import { workedTurnRows } from "../workedTurn";
 import { openEndedStretch } from "./endedStretchPlay";
 import { checkRunningLineLoops, hasCompleteRunningLineShimmer } from "./runningLineMotion";
@@ -375,7 +375,7 @@ const openEditedDiff = async (ctx: PlayContext) => {
 
 const EDIT_LONG_CODE =
   [
-    'import { backoff } from "./backoff";',
+    'import { backoff } from "../../../chat/transcript/conversation/backoff";',
     "",
     'export const retryPolicy = { tries: 5, baseDelayMs: 250, maxDelayMs: 30_000, jitter: "full", retryOn: [408, 425, 429, 500, 502, 503, 504] } as const;',
     "export async function withRetry<T>(run: () => Promise<T>, policy = retryPolicy, onRetry?: (attempt: number, error: unknown) => void): Promise<T> {",

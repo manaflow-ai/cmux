@@ -7,8 +7,8 @@ import {
   signsInRemotely,
   terminalSignIn,
   harnessLoginAgent,
-} from "./cloudAgentLogin";
-import { peerAgentLoginFromStatus } from "./environments";
+} from "../../chat/transcript/cloudAgentLogin";
+import { peerAgentLoginFromStatus } from "../../chat/transcript/environments";
 
 type Call = [string, ...unknown[]];
 

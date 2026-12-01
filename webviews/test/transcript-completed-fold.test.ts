@@ -2,7 +2,7 @@
 // received reports, under one stable Worked-for disclosure. A running turn keeps the existing
 // step-by-step rows so the reader can follow work as it arrives.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import {
   openViewTurnFold,
   toggleTurnFold,
@@ -11,7 +11,7 @@ import {
   SUPERSEDED,
   turnView,
   WORKED,
-} from "../src/agent-session/acpmux/conversation/turns";
+} from "../src/chat/transcript/conversation/turns";
 
 /// These cases read a steered turn as one fold (turnFoldSteered `nested-open`); its in-order default,
 /// each message that came in mid-turn ending a fold, is turn-fold-in-order.test.ts's.

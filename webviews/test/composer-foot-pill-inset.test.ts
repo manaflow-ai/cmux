@@ -11,7 +11,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { gridLength } from "../src/agent-session/acpmux/transcriptGrid";
+import { gridLength } from "../src/chat/transcript/transcriptGrid";
 import { withFixedSpacing } from "./support/gridTokens";
 
 const css = withFixedSpacing(

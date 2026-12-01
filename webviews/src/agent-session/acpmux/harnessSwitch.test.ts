@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { applySwitch, HarnessSwitch, type SwitchPort } from "./harnessSwitch";
-import type { AcpmuxSnapshot } from "./model";
-import { inlineToken, type ComposerAttachment } from "./attachments";
-import { pastedTextAttachment } from "./pastedText";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { inlineToken, type ComposerAttachment } from "../../chat/transcript/attachments";
+import { pastedTextAttachment } from "../../chat/transcript/pastedText";
 
 const trustRefusal = Object.assign(new Error("trust.pending"), {
   reason: "trust.pending",

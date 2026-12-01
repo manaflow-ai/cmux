@@ -3,7 +3,7 @@
 // `isTakeaway` reads the same cases the daemon's test does, so the two cannot drift again.
 import { expect, test } from "bun:test";
 import cases from "../../../../../cmux-tui/crates/acpmux-book/src/translate/fixtures/takeaway-cases.json";
-import { isTakeaway } from "./turns";
+import { isTakeaway } from "../../../chat/transcript/conversation/turns";
 
 test("the page's takeaway rule agrees with the daemon's on every shared case", () => {
   expect(cases.length).toBeGreaterThan(20);

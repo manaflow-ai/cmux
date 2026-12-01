@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { SubsessionLimits } from "../model";
+import type { SubsessionLimits } from "../../../chat/transcript/model";
 import { clampRunning, MAX_RUNNING } from "../subsessionLimits";
 import { nextSubagentLimitAsk, type SubagentLimitAsk } from "./native/limit";
 

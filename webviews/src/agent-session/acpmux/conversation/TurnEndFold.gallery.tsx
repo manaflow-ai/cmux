@@ -32,10 +32,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { turnView } from "./turns";
-import type { ExitLeadLook } from "./exitLead";
-import type { TurnEndCross, TurnEndLook } from "./turnEndFold";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
+import type { ExitLeadLook } from "../../../chat/transcript/conversation/exitLead";
+import type { TurnEndCross, TurnEndLook } from "../../../chat/transcript/conversation/turnEndFold";
 
 type Variant = TurnEndLook | "live";
 
@@ -310,7 +310,7 @@ export default componentEntry<{
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
     ]),
   variants: {

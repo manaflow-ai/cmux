@@ -1,5 +1,5 @@
-import { setTrayTucked } from "../chatDisplay";
-import { subagentStatus } from "../summary/subagentStatusListModel";
+import { setTrayTucked } from "../../../chat/transcript/chatDisplay";
+import { subagentStatus } from "../../../chat/transcript/summary/subagentStatusListModel";
 import type { TrayItem } from "./runningTray";
 import { asksPerson } from "./trayAttention";
 

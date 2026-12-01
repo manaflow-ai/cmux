@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import { resetKeptTailsForTests } from "./tailCache";
+import { resetKeptTailsForTests } from "../../chat/transcript/tailCache";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -62,7 +62,7 @@ async function paneWith(refuse: (attempt: number) => Error | undefined) {
 }
 
 const gestureRefusal = async () => {
-  const { translate } = await import("./i18n");
+  const { translate } = await import("../../chat/transcript/i18n");
   return Object.assign(new Error(translate("transport.gestureRequired")), { code: "transport.gesture_required" });
 };
 
@@ -355,7 +355,7 @@ test("a refusal that would come back the same is not sent again by itself", asyn
   const pane = await paneWith(() => refusal);
   try {
     await pane.client.send("refused for good").catch(() => undefined);
-    const { SELF_RESEND_FIRST_MS } = await import("./sendWhenReady");
+    const { SELF_RESEND_FIRST_MS } = await import("../../chat/transcript/sendWhenReady");
     // fixed-wait: proves a send does not happen, so it waits past the first self-resend's delay.
     await new Promise((resolve) => setTimeout(resolve, SELF_RESEND_FIRST_MS + 300));
     expect(pane.prompts).toEqual(["refused for good"]);

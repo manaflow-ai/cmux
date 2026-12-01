@@ -11,11 +11,11 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../model";
-import type { Subagent } from "../subagents/subagentFold";
-import { backgroundRunRowId } from "./backgroundRuns";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { backgroundTurnLook, drawsBackgroundTurnLines } from "./backgroundTurnLook.experiment";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { backgroundRunRowId } from "../../../chat/transcript/conversation/backgroundRuns";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { backgroundTurnLook, drawsBackgroundTurnLines } from "../../../chat/transcript/conversation/backgroundTurnLook.experiment";
 
 /// The turn every variant starts with: a prompt, the reply and its footer row.
 const opening = [

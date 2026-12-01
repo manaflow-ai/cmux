@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AcpmuxApp } from "../acpmux/App";
-import { applyAgentTheme } from "../shared/theme";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../acpmux/model";
+import { applyAgentTheme } from "../../chat/shared/theme";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 import { previewFixtures, type PreviewFixture } from "./fixtures";
 import { rangeDrag } from "../../ui/rangeRelease";
 

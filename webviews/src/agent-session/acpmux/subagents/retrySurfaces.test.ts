@@ -2,10 +2,10 @@
 // The subagent surfaces of acpmux's retry (Leo 2026-10-26: "this needs to retry :("): the running
 // tray and the end line's words, read from retryState.ts's one owner.
 import { describe, expect, test } from "bun:test";
-import { translate } from "../i18n";
-import { retryKey } from "./retryState";
+import { translate } from "../../../chat/transcript/i18n";
+import { retryKey } from "../../../chat/transcript/subagents/retryState";
 import { finishedTrayItems, trayItems } from "./runningTray";
-import { SubagentFold } from "./subagentFold";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
 
 const RETRY = { attempt: 2, of: 4, reason: "capacity", nextAt: 1_792_000_060_000 };
 

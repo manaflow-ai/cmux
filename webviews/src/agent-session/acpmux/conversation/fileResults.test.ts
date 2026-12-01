@@ -3,10 +3,10 @@
 // where they start, a search's files and matching lines in every shape the harnesses print them, and
 // no card for text it cannot read whole.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
 import { HARNESS_CALLS } from "../toolNamesFixture";
-import { fileCard, fileCardText, readPeek, searchResult } from "./fileResults";
-import { fileLanguage } from "../shikiLanguages";
+import { fileCard, fileCardText, readPeek, searchResult } from "../../../chat/transcript/conversation/fileResults";
+import { fileLanguage } from "../../../chat/transcript/shikiLanguages";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

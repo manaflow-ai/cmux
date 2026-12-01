@@ -115,10 +115,10 @@ async function tickRun({
     });
   // The pane server's root is src/agent-session/acpmux (vite.config.acpmux-pane.mjs).
   const perfUrl = "/perf.ts";
-  type PerfModule = typeof import("../src/agent-session/acpmux/perf");
+  type PerfModule = typeof import("../src/chat/transcript/perf");
   const { acpmuxPerf } = (await import(/* @vite-ignore */ perfUrl)) as PerfModule;
   const intentUrl = "/conversation/userScroll.ts";
-  type IntentModule = typeof import("../src/agent-session/acpmux/conversation/userScroll");
+  type IntentModule = typeof import("../src/chat/transcript/conversation/userScroll");
   const { userScrollIntent } = (await import(/* @vite-ignore */ intentUrl)) as IntentModule;
 
   // Into the history as a reader goes there: up to the top of what is loaded, again and again, so older
@@ -171,7 +171,7 @@ async function tickRun({
   // Precise input: the scroller's offset writes while the reader scrolls (a wheel event in the last
   // 200 ms), and the wheel events the glide would have taken.
   const glideUrl = "/wheelGlide.ts";
-  type GlideModule = typeof import("../src/agent-session/acpmux/wheelGlide");
+  type GlideModule = typeof import("../src/chat/transcript/wheelGlide");
   const { isWheelNotch } = (await import(/* @vite-ignore */ glideUrl)) as GlideModule;
   let lastWheel = Number.NEGATIVE_INFINITY;
   let notchEvents = 0;

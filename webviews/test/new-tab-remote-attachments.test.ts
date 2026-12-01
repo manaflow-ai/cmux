@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import { holdNewTabAttachments } from "../src/agent-session/acpmux/newtab/remoteAttachmentDraft";
 
 const image: ComposerAttachment = {

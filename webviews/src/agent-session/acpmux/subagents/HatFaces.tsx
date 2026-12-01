@@ -1,5 +1,5 @@
 import type { CSSProperties, MouseEvent } from "react";
-import { AgentIdentity } from "./AgentIdentity";
+import { AgentIdentity } from "../../../chat/transcript/subagents/AgentIdentity";
 import { faceLayout } from "./hatFacesModel";
 import { PHASE_DWELL_MS } from "./hatStep";
 import { useDwell } from "./useDwell";

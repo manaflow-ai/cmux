@@ -1,8 +1,8 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { postNative } from "./native";
-import { NativeError } from "./nativeError";
-import type { AcpmuxSnapshot } from "./model";
+import { postNative } from "../../chat/transcript/native";
+import { NativeError } from "../../chat/transcript/nativeError";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import {
   BUNDLED_MODEL_CATALOG,
   buildPickerCatalog,

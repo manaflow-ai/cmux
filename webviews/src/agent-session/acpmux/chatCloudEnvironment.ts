@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useDefaultCloudImage } from "./chatDisplay";
+import { useDefaultCloudImage } from "../../chat/transcript/chatDisplay";
 import { AUTO_ENVIRONMENT, cloudStartEnvironment, type CloudEnvironmentPick } from "./cloudEnvironmentChoice";
 
 /// The environment a new chat starts from: its own pick when it made one, else Settings > Cloud >

@@ -1,12 +1,12 @@
 // Native chrome sends intents; the page keeps the same width, folds and section order as the web panel.
-import { DEFAULT_ORDER, moveTo, setSectionOrder } from "../sectionOrder";
+import { DEFAULT_ORDER, moveTo, setSectionOrder } from "../../../../chat/transcript/session-info/sectionOrder";
 import {
   SESSION_INFO_WIDTH,
   setSessionInfoOpen,
   setSessionInfoSection,
   setSessionInfoWidth,
   type SessionInfoSectionId,
-} from "../sessionInfoState";
+} from "../../../../chat/transcript/session-info/sessionInfoState";
 import type { NativeInfoSection } from "./model";
 
 const known = (id: string): id is SessionInfoSectionId => DEFAULT_ORDER.includes(id as SessionInfoSectionId);

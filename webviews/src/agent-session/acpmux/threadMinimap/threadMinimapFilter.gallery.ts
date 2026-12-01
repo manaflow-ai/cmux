@@ -8,7 +8,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 const TOTAL = 60;
 /// Sixty turns, every third prompt a message another agent sent in (its tick draws apart).

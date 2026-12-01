@@ -8,7 +8,7 @@ import {
   refreshCloudMachines,
   retryCloudMachines,
   setCloudMachinesForTest,
-} from "./cloudMachines";
+} from "../../chat/transcript/cloudMachines";
 
 const AT = Date.UTC(2026, 9, 6, 9, 37, 0);
 const machine = { id: "m-build", name: "build box", stage: "paused" };

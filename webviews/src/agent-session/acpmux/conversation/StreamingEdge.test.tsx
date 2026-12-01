@@ -3,7 +3,7 @@
 // writes or while it waits for more (Leo 2026-10-20: the blinking caret goes).
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
 
 const fresh = [{ id: 1, count: 5, born: 0 }];
 

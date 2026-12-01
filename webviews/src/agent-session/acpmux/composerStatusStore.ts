@@ -3,7 +3,7 @@
 // above the composer; once the dot is mounted, the dot says it instead and that line yields
 // (HostError.tsx). The same external-store shape as sendWhenReady.ts `sendsHeldForHost`.
 import { useEffect, useSyncExternalStore } from "react";
-import type { HostRecovery } from "./composerStatusModel";
+import type { HostRecovery } from "../../chat/transcript/composerStatusModel";
 
 const listeners = new Set<() => void>();
 let recovery: HostRecovery | undefined;

@@ -6,9 +6,9 @@
 // read them (a chat's hover card, the sub-session cards, the Steer queue while open, the picker's
 // "last worked" order) read the newest list from the client's live hand-off instead
 // (`AcpmuxDirectClient.onOtherChatsLive`), and the next snapshot carries it to everything else.
-import { findSession } from "./sessionIndex";
+import { findSession } from "../../chat/transcript/sessionIndex";
 import { sameValue } from "./session-info/sameValue";
-import type { AcpmuxSessionEntry } from "./sessionList";
+import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 
 /// The fields another chat changes on each of its events while it runs: its times and its latest
 /// words. Its status, dot, unread mark, asks and pull request change at a turn's edges and still draw.

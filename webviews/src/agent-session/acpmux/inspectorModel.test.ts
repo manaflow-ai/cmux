@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import type { EventRecord } from "./direct";
 import { NATIVE_PICK_HEADER, pointedElements, sessionRow, visibleRows, wireRow } from "./inspectorModel";
-import { UI_PICK_HEADER } from "./composer/uiPickModel";
-import type { WireEntry } from "./wire";
+import { UI_PICK_HEADER } from "../../chat/transcript/composer/uiPickModel";
+import type { WireEntry } from "../../chat/transcript/wire";
 
 // A webview pick's report as the inspector sends it (UIInspectorController pageReport).
 const WEB_REPORT = [

@@ -10,10 +10,10 @@ import {
   SINCE_DIVIDER,
   layoutConversation,
   type AcpmuxRow,
-} from "./model";
-import { sessionEntry } from "./sessionList";
-import { SINCE_NEWS_REACH, isNews, sinceNews } from "./conversation/sinceNews";
-import { SUBAGENT_STARTED } from "./subagents/subagentRows";
+} from "../../chat/transcript/model";
+import { sessionEntry } from "../../chat/transcript/sessionList";
+import { SINCE_NEWS_REACH, isNews, sinceNews } from "../../chat/transcript/conversation/sinceNews";
+import { SUBAGENT_STARTED } from "../../chat/transcript/subagents/subagentRows";
 
 const reply = (seq: number): AcpmuxRow => ({
   id: `row-${seq}`,

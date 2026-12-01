@@ -4,13 +4,13 @@
 // every kind. Its chevron lists every kind, and the row under the pointer previews where it opens:
 // a drawing of the pane with the new tab beside the chat, its name and its key.
 import { useState } from "react";
-import { useT, type StringKey } from "../i18n";
-import { Icon } from "../icons/Icon";
+import { useT, type StringKey } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { HeaderIcon } from "./HeaderIcon";
-import { HEADER_ACTIONS } from "./headerActions";
+import { HEADER_ACTIONS } from "../../../chat/transcript/header/headerActions";
 import { menuKeycap } from "./chatHeaderToolsModel";
-import { readLastKind, repeatKind, writeLastKind, type NewKind } from "./headerTrio";
-import { tooltipProps, useShortcut } from "../shortcuts";
+import { readLastKind, repeatKind, writeLastKind, type NewKind } from "../../../chat/transcript/header/headerTrio";
+import { tooltipProps, useShortcut } from "../../../chat/transcript/shortcuts";
 import { ShortcutKeycaps } from "../ButtonKeycaps";
 import { useShortcutKeycapsOn } from "../useShortcutKeycapsOn";
 import { ariaKeyshortcuts } from "../shortcutKeycaps";

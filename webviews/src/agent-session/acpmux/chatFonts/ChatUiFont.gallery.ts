@@ -8,7 +8,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import { BUNDLED_FAMILY, CHAT_UI_FONT_KEY, CHAT_UI_FONTS, type ChatUiFont, DEFAULT_CHAT_UI_FONT } from "../chatUiFont";
+import { BUNDLED_FAMILY, CHAT_UI_FONT_KEY, CHAT_UI_FONTS, type ChatUiFont, DEFAULT_CHAT_UI_FONT } from "../../../chat/transcript/chatUiFont";
 
 const snapshot = chat([
   user("Why does the retry test fail on CI but pass locally?", 3),

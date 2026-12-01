@@ -6,12 +6,12 @@
 // row, so a closed row has lines it must not show.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { AcpmuxActivity } from "../../src/agent-session/acpmux/model";
-import { StepThought, ThoughtRow } from "../../src/agent-session/acpmux/conversation/ThoughtRow";
+import type { AcpmuxActivity } from "../../src/chat/transcript/model";
+import { StepThought, ThoughtRow } from "../../src/chat/transcript/conversation/ThoughtRow";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 
 const LINE =
   "So the FFI pin is different from what I expected. I'll read the section in the CI docs on pull requests that change the FFI, then check whether the build pulls the pinned artifact or builds it from source, and which Rust code the app links.";

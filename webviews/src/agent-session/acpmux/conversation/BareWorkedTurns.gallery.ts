@@ -8,8 +8,8 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { bareWorkedTurns } from "./bareWorkedTurns.experiment";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { bareWorkedTurns } from "../../../chat/transcript/conversation/bareWorkedTurns.experiment";
 
 const run = (description: string, command: string): AcpmuxActivity =>
   tool(command, "execute", "completed", { description, command, output: "ok\n", exitCode: 0 });

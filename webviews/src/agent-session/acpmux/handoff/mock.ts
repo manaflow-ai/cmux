@@ -1,4 +1,4 @@
-import { HANDOFF_OPS, type Handoff, type StartReceipt } from "./protocol";
+import { HANDOFF_OPS, type Handoff, type StartReceipt } from "../../../chat/transcript/handoff/protocol";
 
 /** Deterministic owner stand-in for pane interaction tests. Never used by a live daemon. */
 export class MockHandoffs {

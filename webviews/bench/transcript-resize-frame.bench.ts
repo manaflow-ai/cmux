@@ -112,7 +112,7 @@ try {
         page.evaluate(
           async ({ wide, narrow, steps, view }) => {
             const perfUrl = "/src/agent-session/acpmux/perf.ts";
-            type PerfModule = typeof import("../src/agent-session/acpmux/perf");
+            type PerfModule = typeof import("../src/chat/transcript/perf");
             // The page hands over the pane's own measuring module (__acpmuxPerf); perfUrl is the dev
             // server's route for it, which a build does not serve (the module is inside a chunk).
             const { acpmuxPerf } =

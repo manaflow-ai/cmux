@@ -5,11 +5,11 @@
 // a notice's line that opens to its whole text, never the person's bubble and never hidden; the
 // person's own prompt in the pane is never read for them.
 import { expect, test } from "bun:test";
-import { AUTOMATED_NOTICE_HEADS, automatedNotice, noticeRowText } from "./agentNotice";
-import { incomingPrompt } from "./incomingMessage";
-import { projectInboxRows } from "./laneNoticeBatches";
-import { laneNotice } from "./laneReport";
-import type { AcpmuxRow } from "../model";
+import { AUTOMATED_NOTICE_HEADS, automatedNotice, noticeRowText } from "../../../chat/transcript/conversation/agentNotice";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { projectInboxRows } from "../../../chat/transcript/conversation/laneNoticeBatches";
+import { laneNotice } from "../../../chat/transcript/conversation/laneReport";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 const CONFLICT =
   "[stall-reconciler] #31356 conflicts with main at 42ed8159e6c1: .github/workflows/cloud-capture-provision.yml, webviews/src/agent-session/acpmux/direct.ts. Rebase or merge base; this notice won't repeat for head 3dc49e20c151.";

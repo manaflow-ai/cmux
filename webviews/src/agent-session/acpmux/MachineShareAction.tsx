@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
-import { copyTextResult } from "./conversation/clipboard";
-import { useT } from "./i18n";
+import { copyTextResult } from "../../chat/transcript/conversation/clipboard";
+import { useT } from "../../chat/transcript/i18n";
 import { askOwnerRequest, type MachineShareOutcome, offersMachineShare, shareMachineWithMe } from "./machineShare";
 
 /// What the start refusal card needs to share a teammate's machine: its name (for Ask the Owner's

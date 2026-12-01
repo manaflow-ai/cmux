@@ -5,9 +5,9 @@ import {
   isWheelNotch,
   WHEEL_GLIDE_END_EVENT,
   WHEEL_GLIDE_START_EVENT,
-} from "../src/agent-session/acpmux/wheelGlide";
-import { animateScroll, stopScroll } from "../src/agent-session/acpmux/threadMinimap/scrollMotion";
-import { JUMP_CURVE } from "../src/agent-session/acpmux/threadMinimap/model";
+} from "../src/chat/transcript/wheelGlide";
+import { animateScroll, stopScroll } from "../src/chat/transcript/threadMinimap/scrollMotion";
+import { JUMP_CURVE } from "../src/chat/transcript/threadMinimap/model";
 
 function fixture() {
   const saved = [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] as const;

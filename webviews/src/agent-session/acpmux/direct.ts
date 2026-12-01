@@ -1,5 +1,5 @@
 import type { InspectorHistory } from "./InspectorTiming";
-import type { BrowserWorkspaces } from "./browser/workspaces";
+import type { BrowserWorkspaces } from "../../chat/transcript/browser/workspaces";
 import { noteWireFrame } from "./hiddenRebuild";
 import {
   browserDeviceError,
@@ -9,28 +9,28 @@ import {
   prepareBrowserDevice,
   type BrowserDeviceIdentity,
 } from "./browserDevice";
-import { pageAttention } from "./attention";
-import { pageScrollQuiet } from "./scrollQuiet";
+import { pageAttention } from "../../chat/transcript/attention";
+import { pageScrollQuiet } from "../../chat/transcript/scrollQuiet";
 import { replyRowKey } from "./replyRowKey";
-import { sentFrom, type SentFrom } from "./conversation/sentFromHarness";
+import { sentFrom, type SentFrom } from "../../chat/transcript/conversation/sentFromHarness";
 import { stuckAttention } from "./loopEpisode";
-import { markAgentProgressSource } from "./subagents/agentProgressSource";
+import { markAgentProgressSource } from "../../chat/transcript/subagents/agentProgressSource";
 import type { RaceRecord, RaceStart } from "./races/model";
-import { approvedPlanOf } from "./approvedPlan";
-import { UNKNOWN_AUTH, type SessionAuthQuery } from "./sessionAuth";
-import { sameJson } from "./sameJson";
+import { approvedPlanOf } from "../../chat/transcript/approvedPlan";
+import { UNKNOWN_AUTH, type SessionAuthQuery } from "../../chat/transcript/sessionAuth";
+import { sameJson } from "../../chat/transcript/sameJson";
 import { ChatDeltas, isDeltaGap, type DeltaGap } from "./chatDeltas";
-import { autoResumeAttempt, autoResumeStatus } from "./autoResumeStatus";
-import { autoSessionOf, type AutoSession } from "./autoSession/autoSession";
+import { autoResumeAttempt, autoResumeStatus } from "../../chat/transcript/autoResumeStatus";
+import { autoSessionOf, type AutoSession } from "../../chat/transcript/autoSession/autoSession";
 import { leftoverShown, type LeftoverAction, type LeftoverShown } from "./autoSession/leftover";
-import { readCapacityWait } from "./capacityWait";
+import { readCapacityWait } from "../../chat/transcript/capacityWait";
 import { extraFoldersParam, summaryExtraFolders, type ExtraFolderDraft } from "./extraFolders";
 import { parseJsonObjectFrame } from "../../protocol/jsonFrame";
-import { isRetryContinuation, subagentRetryNotice } from "./subagents/retryState";
-import { CACHE_EXPIRY_REASON, isCacheCompaction } from "./conversation/cacheCompaction";
+import { isRetryContinuation, subagentRetryNotice } from "../../chat/transcript/subagents/retryState";
+import { CACHE_EXPIRY_REASON, isCacheCompaction } from "../../chat/transcript/conversation/cacheCompaction";
 import type { SwitchPort } from "./harnessSwitch";
 import { OlderPageDelay } from "./conversation/olderPageDelay";
-import { answeredBy, promptAuthor, queuedAuthor, type Participant } from "./multiplayer/participants";
+import { answeredBy, promptAuthor, queuedAuthor, type Participant } from "../../chat/transcript/multiplayer/participants";
 import type {
   AcpmuxActivity,
   AcpmuxModelCall,
@@ -52,7 +52,7 @@ import type {
   PromptDelivery,
   TurnTokenSplit,
   AcpmuxRecap,
-} from "./model";
+} from "../../chat/transcript/model";
 import {
   PROMPT_PENDING_AFTER_MS,
   QUEUED_MESSAGE,
@@ -61,22 +61,22 @@ import {
   TURN_RETRY,
   type AcpmuxSince,
   type AcpmuxTurnRetry,
-} from "./model";
-import { addSplit, callTokenSplit, NO_TOKENS, resultTokenSplit } from "./tokenSplit";
-import { continuesTurn } from "./turnStart";
-import { hostIsReconnecting, jitteredDelay, lostRetryDelay } from "./hostRetry";
-import { SELF_RESEND_FIRST_MS, SELF_RESEND_MAX_MS, sendsHeldForHost, untilHostAnswers } from "./sendWhenReady";
-import { mergeModelCatalog } from "./modelCatalog";
-import { commandsFromUpdate, type SlashCommand } from "./slashCommands";
-import { hasInlineMarks, promptBlocks, takesAudio, type ComposerAttachment } from "./attachments";
-import { carryInline, recordedPromptParts, restoreInline } from "./inlinePrompt";
+} from "../../chat/transcript/model";
+import { addSplit, callTokenSplit, NO_TOKENS, resultTokenSplit } from "../../chat/transcript/tokenSplit";
+import { continuesTurn } from "../../chat/transcript/turnStart";
+import { hostIsReconnecting, jitteredDelay, lostRetryDelay } from "../../chat/transcript/hostRetry";
+import { SELF_RESEND_FIRST_MS, SELF_RESEND_MAX_MS, sendsHeldForHost, untilHostAnswers } from "../../chat/transcript/sendWhenReady";
+import { mergeModelCatalog } from "../../chat/transcript/modelCatalog";
+import { commandsFromUpdate, type SlashCommand } from "../../chat/transcript/slashCommands";
+import { hasInlineMarks, promptBlocks, takesAudio, type ComposerAttachment } from "../../chat/transcript/attachments";
+import { carryInline, recordedPromptParts, restoreInline } from "../../chat/transcript/inlinePrompt";
 import { fitPromptBudget, promptBudgetFor, uploadsToFit } from "./promptBudget";
 import type { SendPrompt, SendUploadResult } from "./sendUploads";
-import { liftInlineImages } from "./inlineImages";
-import { primeSentImages, withSentShapes } from "./conversation/imageEntries";
-import { resentAttachments } from "./pastedText";
-import { withoutFrames } from "./composer/videoPrompt";
-import { isBehindSend, sendBehind, settleAllBehindSend } from "./composer/sendBehind";
+import { liftInlineImages } from "../../chat/transcript/inlineImages";
+import { primeSentImages, withSentShapes } from "../../chat/transcript/conversation/imageEntries";
+import { resentAttachments } from "../../chat/transcript/pastedText";
+import { withoutFrames } from "../../chat/transcript/composer/videoPrompt";
+import { isBehindSend, sendBehind, settleAllBehindSend } from "../../chat/transcript/composer/sendBehind";
 import { PeerStateEvents } from "./peerStateEvents";
 import {
   peerCloudRegistriesFromStatus,
@@ -86,10 +86,10 @@ import {
   peerGroupsFromStatus,
   peerLinksFromStatus,
   peerStatesFromStatus,
-} from "./environments";
-import type { PeerLinkDetail } from "./linkState";
-import { readComposerStatus } from "./composerStatusModel";
-import { peerResourcesFromStatus } from "./machineResources";
+} from "../../chat/transcript/environments";
+import type { PeerLinkDetail } from "../../chat/transcript/linkState";
+import { readComposerStatus } from "../../chat/transcript/composerStatusModel";
+import { peerResourcesFromStatus } from "../../chat/transcript/machineResources";
 import {
   type ChatOpenRefusal,
   chatOpenRefusal,
@@ -97,10 +97,10 @@ import {
   chatUnavailable,
   type PeerStatus,
   peerStatusFromStatus,
-} from "./chatUnavailable";
-import { resolvedTarget, whenIdle } from "./conversation/sessionRefs";
-import { isNews, isOthersNews } from "./conversation/sinceNews";
-import { noteReplaced } from "./sessionIndex";
+} from "../../chat/transcript/chatUnavailable";
+import { resolvedTarget, whenIdle } from "../../chat/transcript/conversation/sessionRefs";
+import { isNews, isOthersNews } from "../../chat/transcript/conversation/sinceNews";
+import { noteReplaced } from "../../chat/transcript/sessionIndex";
 import { onlyOtherChatsTicked } from "./otherChatsLive";
 import {
   formerNamesOf,
@@ -110,13 +110,13 @@ import {
   summaryActivityAt,
   text,
   type AcpmuxSessionEntry,
-} from "./sessionList";
-import { sameUsageStats, type SessionUsageStats } from "./usageStats";
-import { usageLimitsOf } from "./usageLimits";
+} from "../../chat/transcript/sessionList";
+import { sameUsageStats, type SessionUsageStats } from "../../chat/transcript/usageStats";
+import { usageLimitsOf } from "../../chat/transcript/usageLimits";
 import { clampRunning, subsessionLimits } from "./subsessionLimits";
 import { forkHistoryTail, sameForkHistory } from "./forkTail";
-import { FORK_OP, servesOperation } from "./operations";
-import { postNative } from "./native";
+import { FORK_OP, servesOperation } from "../../chat/transcript/operations";
+import { postNative } from "../../chat/transcript/native";
 import {
   COMMANDS_KIND,
   CONFIG_KIND,
@@ -129,9 +129,9 @@ import {
   forwardAttachRefused,
   plainAttach,
   settledAttachFailed,
-} from "./attachParams";
-import { initializeParams } from "./initializeParams";
-export { SETTLED_ATTACH_CAPABILITY, attachedDetail, settledAttachFailed } from "./attachParams";
+} from "../../chat/transcript/attachParams";
+import { initializeParams } from "../../chat/transcript/initializeParams";
+export { SETTLED_ATTACH_CAPABILITY, attachedDetail, settledAttachFailed } from "../../chat/transcript/attachParams";
 import { ChatSource, HOLD_ATTACH_CAPABILITY } from "./rows/chatSource";
 import { holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
 import {
@@ -148,51 +148,51 @@ import {
   shareReadAhead,
   hostTailOf,
   type TailHandOver,
-} from "./tailCache";
+} from "../../chat/transcript/tailCache";
 import { HOVER_RECENT, HoverPrefetch, type HoverOptions } from "./hoverPrefetch";
-import { type PeerCopy, PEER_COPY_READ_MS, peerBack, peerCopyTail, peerDown, sameGeneration } from "./peerCopy";
-import { readSummaryCheckpoint } from "./changes/turnCheckpointSource";
-import { HandoffClient } from "./handoff/client";
+import { type PeerCopy, PEER_COPY_READ_MS, peerBack, peerCopyTail, peerDown, sameGeneration } from "../../chat/transcript/peerCopy";
+import { readSummaryCheckpoint } from "../../chat/transcript/changes/turnCheckpointSource";
+import { HandoffClient } from "../../chat/transcript/handoff/client";
 import { PermissionGroupClient } from "./permissions/client";
-import { cancelledKey, questionFromPermission, summaryLines, type AgentQuestion } from "./question/model";
-import { cancelledArgs, decidedQuestion, QUESTION_RECORD } from "./question/record";
-import { deliverQuestionKeyRequest, isQuestionKeyRequest } from "./question/keyReply";
-import { DECISION_TEXT, PERMISSION_RECORD, permissionDecision } from "./permissions/record";
+import { cancelledKey, questionFromPermission, summaryLines, type AgentQuestion } from "../../chat/transcript/question/model";
+import { cancelledArgs, decidedQuestion, QUESTION_RECORD } from "../../chat/transcript/question/record";
+import { deliverQuestionKeyRequest, isQuestionKeyRequest } from "../../chat/transcript/question/keyReply";
+import { DECISION_TEXT, PERMISSION_RECORD, permissionDecision } from "../../chat/transcript/permissions/record";
 import { isNotification, typedRequest } from "./protocol/client";
-import type { AcpmuxRequestName, AcpmuxRequests } from "./protocol/generated/methods";
-import type { SessionChanged, SessionSummary } from "./protocol/generated/types";
-import { supportsPermissionGroups, type PermissionDecision } from "./permissions/protocol";
-import { AcpmuxRpcError, supportsHandoff } from "./handoff/protocol";
-import { sessionEnforcement } from "./handoff/review";
-import type { HandoffReviewInput } from "./handoff/review";
-import { acpWire, redactEndpoint, type AcpWireLog } from "./wire";
-import { noteTranscriptReplace } from "./flickerLog";
+import type { AcpmuxRequestName, AcpmuxRequests } from "../../chat/transcript/protocol/generated/methods";
+import type { SessionChanged, SessionSummary } from "../../chat/transcript/protocol/generated/types";
+import { supportsPermissionGroups, type PermissionDecision } from "../../chat/transcript/permissions/protocol";
+import { AcpmuxRpcError, supportsHandoff } from "../../chat/transcript/handoff/protocol";
+import { sessionEnforcement } from "../../chat/transcript/handoff/review";
+import type { HandoffReviewInput } from "../../chat/transcript/handoff/review";
+import { acpWire, redactEndpoint, type AcpWireLog } from "../../chat/transcript/wire";
+import { noteTranscriptReplace } from "../../chat/transcript/flickerLog";
 import { chatPerfCapture } from "./chatPerfCapture";
-import { acpmuxPerf, type PerfTransport } from "./perf";
+import { acpmuxPerf, type PerfTransport } from "../../chat/transcript/perf";
 import { actionTrace, FRAME_FLOOR_US, LOCAL_ROUND_TRIP_FLOOR_US, traceparentOf } from "./actionTrace";
 import { BUSY_TRIES, busyDelay, RequestBudget, waitsForSlot } from "./requestBudget";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { bgDoneNotice, bgDoneStarted } from "./conversation/bgDoneNotice";
 import { approvePlan, clearPlanScope, editPaths, rememberPlanEdit } from "./planScopeDriftStore";
-import { OFFER_RESULT, offersShown } from "./offer/offersShown";
+import { OFFER_RESULT, offersShown } from "../../chat/transcript/offer/offersShown";
 import {
   cliHost,
   incomingPrompt,
   recordedAgentText,
   type IncomingContext,
   type IncomingMessage,
-} from "./conversation/incomingMessage";
-import { automatedNotice, noticeRowText, shownNoticeBody } from "./conversation/agentNotice";
-import { inboxMessages, inboxText, type InboxMessage, type InboxNotice } from "./conversation/inboxNotice";
-import { newerSurge, surgeCounts, surgeOfEvent, type SurgeHold } from "./conversation/surgeHold";
+} from "../../chat/transcript/conversation/incomingMessage";
+import { automatedNotice, noticeRowText, shownNoticeBody } from "../../chat/transcript/conversation/agentNotice";
+import { inboxMessages, inboxText, type InboxMessage, type InboxNotice } from "../../chat/transcript/conversation/inboxNotice";
+import { newerSurge, surgeCounts, surgeOfEvent, type SurgeHold } from "../../chat/transcript/conversation/surgeHold";
 import { recapDismissed, rememberRecapDismissed } from "./conversation/recapDismissed";
-import { startedCardsShown } from "./started/startedSessions";
-import { PLAN_BUILD_KIND } from "./planBuild/planBuild";
+import { startedCardsShown } from "../../chat/transcript/started/startedSessions";
+import { PLAN_BUILD_KIND } from "../../chat/transcript/planBuild/planBuild";
 import { PlanBuildRows } from "./planBuild/planBuildRows";
 import { OfferChildren } from "./offer/offerChildren";
-import type { OfferPicks } from "./offer/offerChoice";
-import { errorMessage, startCancelled, knownRefusalText, switchFailedText } from "./transportErrors";
-import { failedSendText, heldSendNotice, retryHelps, sendCause, sendRetriesItself } from "./sendFailure";
+import type { OfferPicks } from "../../chat/transcript/offer/offerChoice";
+import { errorMessage, startCancelled, knownRefusalText, switchFailedText } from "../../chat/transcript/transportErrors";
+import { failedSendText, heldSendNotice, retryHelps, sendCause, sendRetriesItself } from "../../chat/transcript/sendFailure";
 import {
   isLostConnection,
   lostPrompt,
@@ -224,43 +224,43 @@ import {
   isPlumbingCall,
   showsNothing,
   withAwaitingCall,
-} from "./hiddenTools";
-import { SubagentFold, subagentsLeft, subagentStops, type SubagentStopReason } from "./subagents/subagentFold";
+} from "../../chat/transcript/hiddenTools";
+import { SubagentFold, subagentsLeft, subagentStops, type SubagentStopReason } from "../../chat/transcript/subagents/subagentFold";
 import { WORKSPACE_CONTEXT } from "./workspaceContext";
-import { toolMentionContext, toolMentionsIn } from "./toolMentions";
+import { toolMentionContext, toolMentionsIn } from "../../chat/transcript/toolMentions";
 import { sentWords } from "./computerUse/computerUseState";
-import { promptContext } from "./composer/videoTranscript";
+import { promptContext } from "../../chat/transcript/composer/videoTranscript";
 import { promptSurfaceMeta } from "./surfaces/promptSurface";
-import { BOOKMARKS_KIND, bookmarksHeard } from "./threadMinimap/bookmarks";
+import { BOOKMARKS_KIND, bookmarksHeard } from "../../chat/transcript/threadMinimap/bookmarks";
 import { type StartMode, fullAccessTicket, rememberFullAccess, startModeChanged } from "./startMode";
 import { harnessModeName, highestMode } from "./harnessModes";
 import { insertRunChange, type RunChange, sessionStartOf } from "./conversation/sessionStart";
 import { reduceAgentPair } from "./conversation/agentPairs";
-import { pasteRanges } from "./conversation/promptCollapse";
+import { pasteRanges } from "../../chat/transcript/conversation/promptCollapse";
 import {
   BACKGROUND_TURN,
   backgroundTurnRecord,
   backgroundTurnRowId,
   isQuietReply,
   saysNothing,
-} from "./conversation/backgroundTurns";
-import { backgroundReactionLook, reactsOnCall } from "./conversation/backgroundReaction.experiment";
+} from "../../chat/transcript/conversation/backgroundTurns";
+import { backgroundReactionLook, reactsOnCall } from "../../chat/transcript/conversation/backgroundReaction.experiment";
 import { experimentArm } from "../../experiments/experiment";
 import { AskTracker, pendingReader, SIDE_SESSION_METHOD } from "./needsYou/asks";
 import { BTW_INLINE_HERE } from "./btwCapability";
-import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
-import { taskGoal } from "./goal";
+import { chatTools, toolApplied, type ToolApplied } from "../../chat/transcript/summary/chatTools";
+import { taskGoal } from "../../chat/transcript/goal";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
-import { parseSessionIcon } from "../shared/harnessIcons";
-import { liveModes, permissionModes } from "./permissionModes";
+import { parseSessionIcon } from "../../chat/shared/harnessIcons";
+import { liveModes, permissionModes } from "../../chat/transcript/permissionModes";
 import { handoffPromptId, namesHandoffTurn, TURN_WAIT_MS } from "./cloudHandoffTurn";
-import { sendDrawsBeforeAsks } from "./sendDrawsFirst.experiment";
+import { sendDrawsBeforeAsks } from "../../chat/transcript/sendDrawsFirst.experiment";
 import { STALL_CHECK_MS, type StallCause, quietDelay, stallLine, stallTiming } from "./stallLog";
 import { hostTurn, hostTurnState } from "./hostTurnState";
 import { bridgedWatch, terminalWatch } from "./watchBannerModel";
-import type { PlanBuildReply, PlanBuildTarget, PlanCompareReply } from "./permissions/planBuild";
+import type { PlanBuildReply, PlanBuildTarget, PlanCompareReply } from "../../chat/transcript/permissions/planBuild";
 import {
   MEMORY_OFFER,
   memoryOfferFromRecord,
@@ -268,10 +268,10 @@ import {
   memoryRequestStarted,
   memoryRowId,
   settleMemoryOffer,
-} from "./conversation/memoryInbox";
+} from "../../chat/transcript/conversation/memoryInbox";
 import { withAttachmentRetries } from "../../pages/shared/attachmentRetry";
-import { readTurnShots, type TurnShotPair } from "./turnChanges/turnShots";
-import type { CustomizeRun, RunResult, ShareRun } from "./conversation/customizeRun";
+import { readTurnShots, type TurnShotPair } from "../../chat/transcript/turnChanges/turnShots";
+import type { CustomizeRun, RunResult, ShareRun } from "../../chat/transcript/conversation/customizeRun";
 import {
   frameFullParams,
   latestFrameParams,
@@ -282,20 +282,20 @@ import {
   TURN_FRAMES_METHOD,
   turnFramesParams,
   type TurnFrame,
-} from "./liveFrames/turnFrames";
+} from "../../chat/transcript/liveFrames/turnFrames";
 import {
   coachIdOf,
   coachOfferFromRecord,
   coachRowId,
   PROMPT_COACH,
   promptCoachFromRecord,
-} from "./conversation/promptCoach";
+} from "../../chat/transcript/conversation/promptCoach";
 import { promptCoachDismissed, rememberPromptCoachDismissed } from "./conversation/promptCoachDismissed";
-import { promptCoachEnabled } from "./chatDisplay";
+import { promptCoachEnabled } from "../../chat/transcript/chatDisplay";
 import { keyFrame } from "./schedule/keyFrame";
-import { afterNextPaint } from "./afterNextPaint";
-import { PromptHeads, REPLY_HEAD_CHARS, type PromptHead } from "./promptHeads";
-import { ADMISSION_WAITING_METHOD, PLACE_CHAT_METHOD } from "./autoWhereModel";
+import { afterNextPaint } from "../../chat/transcript/afterNextPaint";
+import { PromptHeads, REPLY_HEAD_CHARS, type PromptHead } from "../../chat/transcript/promptHeads";
+import { ADMISSION_WAITING_METHOD, PLACE_CHAT_METHOD } from "../../chat/transcript/autoWhereModel";
 import { noteDeviceKinds } from "../../ui/deviceKinds";
 import {
   PRESET_APPROVAL,
@@ -308,7 +308,7 @@ import {
   type PresetApproval,
   type PresetApprovalChange,
   type PresetApprovalOutcome,
-} from "./conversation/presetApproval";
+} from "../../chat/transcript/conversation/presetApproval";
 import {
   type AcpmuxHostConfig,
   type AcpmuxAdopt,
@@ -333,7 +333,7 @@ import {
   heldMapBySeq,
   heldBySeq,
   journalEndOf,
-} from "./direct/records";
+} from "../../chat/transcript/direct/records";
 import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
@@ -370,7 +370,7 @@ import {
   textFromContent,
   appendThought,
   withRecipient,
-} from "./direct/toolItems";
+} from "../../chat/transcript/direct/toolItems";
 import { permissionFromMessage } from "./direct/permissions";
 import {
   queuedEntry,
@@ -393,8 +393,8 @@ import {
 } from "./direct/queue";
 import { OrderedRows } from "./direct/orderedRows";
 import { type SubagentListing, subagentListing } from "./backgroundTasks/listedSubagents";
-import { isTrustRefusal, type TrustRefusal, type TrustRoute, trustRefusal } from "./direct/refusals";
-import { normalizeFolderProfiles } from "./direct/catalog";
+import { isTrustRefusal, type TrustRefusal, type TrustRoute, trustRefusal } from "../../chat/transcript/direct/refusals";
+import { normalizeFolderProfiles } from "../../chat/transcript/direct/catalog";
 import {
   COMPACTION_REPEAT_WINDOW,
   stillRunning,
@@ -404,7 +404,7 @@ import {
   type BackgroundUpdate,
   backgroundNoticeLabel,
   backgroundTask,
-} from "./direct/sessionUpdates";
+} from "../../chat/transcript/direct/sessionUpdates";
 export {
   newSessionHost,
   newSessionParams,
@@ -421,13 +421,13 @@ export {
   prependOlderEventRecords,
   journalEndOf,
   heldBySeq,
-} from "./direct/records";
+} from "../../chat/transcript/direct/records";
 /// Grace before a prompt with no turn_started (`promptAwaitsStart`) lets the chat go idle;
 /// turn_started follows a wake within ms.
 /// A prompt that is the harness's /compact, with or without instructions (conversation/turns.ts `compactPrompt`).
 const COMPACT_PROMPT = /^\/compact(?:\s|$)/;
 const PROMPT_START_GRACE_MS = 3_000;
-export type { EventRecord } from "./direct/records";
+export type { EventRecord } from "../../chat/transcript/direct/records";
 export {
   REBUILD_WINDOW,
   HELD_KEPT,
@@ -453,7 +453,7 @@ export {
   readClaims,
   textFromContent,
   appendThought,
-} from "./direct/toolItems";
+} from "../../chat/transcript/direct/toolItems";
 import { unknownParamRefused, withoutParam } from "./relaySkew";
 export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
@@ -468,12 +468,12 @@ export {
   settleOptimisticPrompt,
 } from "./direct/queue";
 export { OrderedRows } from "./direct/orderedRows";
-export { isTrustRefusal, trustRefusal, harnessRefusal, harnessBlock } from "./direct/refusals";
-export type { TrustRefusal, TrustRoute, HarnessBlock } from "./direct/refusals";
-export { normalizeFolderProfiles, catalogModel, normalizeCatalog } from "./direct/catalog";
-export { backgroundTask } from "./direct/sessionUpdates";
+export { isTrustRefusal, trustRefusal, harnessRefusal, harnessBlock } from "../../chat/transcript/direct/refusals";
+export type { TrustRefusal, TrustRoute, HarnessBlock } from "../../chat/transcript/direct/refusals";
+export { normalizeFolderProfiles, catalogModel, normalizeCatalog } from "../../chat/transcript/direct/catalog";
+export { backgroundTask } from "../../chat/transcript/direct/sessionUpdates";
 
-export { initializeParams, FRAME_CODEC } from "./initializeParams";
+export { initializeParams, FRAME_CODEC } from "../../chat/transcript/initializeParams";
 
 /// Cap above acpmux's largest message (31 MiB).
 const MAX_INFLATED_BYTES = 64 << 20;

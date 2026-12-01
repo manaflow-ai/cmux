@@ -18,12 +18,12 @@
 //
 // A chat the agent started with cmux-subsessions (`start_session`) is an acpmux session of its own:
 // opened, it is its own chat, and Session Info is already its own.
-import type { Translate } from "../i18n";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
-import { isRawId } from "../sessionList";
-import type { Subagent } from "../subagents/subagentFold";
-import type { SummaryBackgroundTask } from "../summary/sessionSummary";
-import type { SessionInfoProcess } from "./processes";
+import type { Translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { isRawId } from "../../../chat/transcript/sessionList";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import type { SummaryBackgroundTask } from "../../../chat/transcript/summary/sessionSummary";
+import type { SessionInfoProcess } from "../../../chat/transcript/session-info/processes";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 

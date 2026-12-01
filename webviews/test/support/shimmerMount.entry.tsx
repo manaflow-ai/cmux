@@ -1,6 +1,6 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { RowShimmer, ShimmerText } from "../../src/agent-session/acpmux/conversation/ShimmerText";
+import { RowShimmer, ShimmerText } from "../../src/chat/transcript/conversation/ShimmerText";
 import { installSpinnerClock } from "../../src/ui/spinnerClock";
 
 installSpinnerClock();

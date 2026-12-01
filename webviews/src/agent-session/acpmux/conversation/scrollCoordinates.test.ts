@@ -8,7 +8,7 @@ import {
   scrollOrigin,
   writeAnchorScrollTop,
   type ScrollCoordinateNode,
-} from "./scrollCoordinates";
+} from "../../../chat/transcript/conversation/scrollCoordinates";
 
 function quantizedNode(initial = 100, limit = 1_000) {
   let physical = initial;

@@ -7,9 +7,9 @@
 // ShimmerPacing.gallery.css (band width, lit and resting tones) under `data-pace`. Nothing here changes
 // the shipped default: the app never provides another cadence.
 import { componentEntry } from "../../../gallery/format";
-import { ShimmerText } from "./ShimmerText";
-import { ShimmerCadenceContext } from "./shimmerEnabledContext";
-import { DEFAULT_SHIMMER_CADENCE, type ShimmerCadence } from "./shimmerCadence";
+import { ShimmerText } from "../../../chat/transcript/conversation/ShimmerText";
+import { ShimmerCadenceContext } from "../../../chat/transcript/conversation/shimmerEnabledContext";
+import { DEFAULT_SHIMMER_CADENCE, type ShimmerCadence } from "../../../chat/transcript/conversation/shimmerCadence";
 
 type Pace = "current" | "word-band" | "mid-band" | "letter-band";
 
@@ -54,7 +54,7 @@ export default componentEntry<{ pace: Pace }>({
   ],
   keywords: ["shimmer", "glimmer", "thinking", "pacing", "cadence", "band"],
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./ShimmerPacing.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./ShimmerPacing.gallery.css")]),
   load: async () => ShimmerPacing,
   variants: {
     current: {

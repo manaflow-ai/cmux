@@ -15,11 +15,11 @@ const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-sessi
 const { chatAccessGrants, revokeAccessRows } = await importWithDom(
   () => import("../src/agent-session/acpmux/header/grantsMenu"),
 );
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
-const { configureQuickActions } = await importWithDom(() => import("../src/agent-session/acpmux/header/quickActions"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { setHeaderState } = await importWithDom(() => import("../src/chat/transcript/header/headerState"));
+const { configureQuickActions } = await importWithDom(() => import("../src/chat/transcript/header/quickActions"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { resetSessionInfoState } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { SESSION_INFO } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/sessionInfoSelectors"),

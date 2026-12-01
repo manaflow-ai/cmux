@@ -3,9 +3,9 @@ import { expect, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AttachmentStrip } from "../src/agent-session/acpmux/composer/attachmentIntake";
-import { UserBubble } from "../src/agent-session/acpmux/conversation/UserBubble";
-import { attachmentPath } from "../src/agent-session/acpmux/fileAttachmentModel";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import { UserBubble } from "../src/chat/transcript/conversation/UserBubble";
+import { attachmentPath } from "../src/chat/transcript/fileAttachmentModel";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 
 const file: ComposerAttachment = {
   id: "pem",

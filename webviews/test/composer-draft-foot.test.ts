@@ -16,7 +16,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
 import { COMPOSER_MD_FIELD } from "../src/agent-session/acpmux/composerSelectors";
-import { draftFoot } from "../src/agent-session/acpmux/draftFoot.experiment";
+import { draftFoot } from "../src/chat/transcript/draftFoot.experiment";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

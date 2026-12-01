@@ -14,9 +14,9 @@ import {
   statusWordsKey,
   worstLevel,
   type StatusItem,
-} from "./composerStatusModel";
+} from "../../chat/transcript/composerStatusModel";
 import { CONNECTION_QUIET_MS } from "../../ui/lasting";
-import { readPeerLinkDetail } from "./linkState";
+import { readPeerLinkDetail } from "../../chat/transcript/linkState";
 import { PEEK_PIN_TABLE, peekPin, peekPinOpen } from "./peekPin";
 
 const item = (over: Partial<StatusItem>): StatusItem => ({
@@ -191,7 +191,7 @@ describe("items", () => {
 
 describe("withPauseReason", () => {
   test("names the failed turn's error on the paused queue's item only", async () => {
-    const { withPauseReason } = await import("./composerStatusModel");
+    const { withPauseReason } = await import("../../chat/transcript/composerStatusModel");
     const paused = item({ kind: "queuePaused", level: "attention", words: "status.queuePaused.paused" });
     const other = item({});
     expect(withPauseReason([paused, other], "overloaded")).toEqual([

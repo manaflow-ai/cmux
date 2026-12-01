@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setAttentionTabs } from "../src/agent-session/acpmux/needsYou/attentionTabs";
+import { setAttentionTabs } from "../src/chat/transcript/needsYou/attentionTabs";
 import { useStatusIsland } from "../src/agent-session/acpmux/statusIsland/useStatusIsland";
 import type { IslandState } from "../src/agent-session/acpmux/statusIsland/model";
 import { settleReact } from "./support/domTeardown";

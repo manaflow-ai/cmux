@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { experimentArm } from "../../experiments/experiment";
 import { ShortcutKeycaps } from "./ButtonKeycaps";
 import { ariaKeyshortcuts, ShortcutKeycapLookContext, splitShortcutKeycaps } from "./shortcutKeycaps";
-import { shortcutKeycaps, type ShortcutKeycapLook } from "./shortcutKeycaps.experiment";
+import { shortcutKeycaps, type ShortcutKeycapLook } from "../../chat/transcript/shortcutKeycaps.experiment";
 
 const overridesAtStart = Object.getOwnPropertyDescriptor(globalThis, "cmuxExperiments");
 afterEach(() => {

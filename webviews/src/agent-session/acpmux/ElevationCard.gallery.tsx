@@ -2,7 +2,7 @@
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { ElevationCard } from "./ElevationCard";
-import type { AcpmuxSecretAsk } from "./model";
+import type { AcpmuxSecretAsk } from "../../chat/transcript/model";
 
 type Props = { ask: AcpmuxSecretAsk; fails?: boolean };
 

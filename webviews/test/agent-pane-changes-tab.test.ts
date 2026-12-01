@@ -8,7 +8,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { parsePatchFiles } from "@pierre/diffs";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { patchName, viewChangesFiles, viewChangesPatch } from "../src/agent-session/acpmux/turnChanges/viewChanges";
 
 let at = 0;

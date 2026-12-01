@@ -29,7 +29,7 @@ await requireBrowserLane("agent-question-keyboard.test.ts", async () => {
             return `
             import React from "react";
             import { createRoot } from "react-dom/client";
-            import { QuestionCard } from "../src/agent-session/acpmux/question/QuestionCard";
+            import { QuestionCard } from "../src/chat/transcript/question/QuestionCard";
             import question from "../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/pending-single.json";
             window.questionReplies = [];
             const host = document.createElement("main");

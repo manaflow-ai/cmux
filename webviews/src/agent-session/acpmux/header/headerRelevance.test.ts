@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { HeaderQuickTool } from "./headerQuickTools";
-import { headerRelevance, readHeaderIconsStyle, type HeaderRelevanceInput } from "./headerRelevance";
+import type { HeaderQuickTool } from "../../../chat/transcript/header/headerQuickTools";
+import { headerRelevance, readHeaderIconsStyle, type HeaderRelevanceInput } from "../../../chat/transcript/header/headerRelevance";
 
 const tool = (id: HeaderQuickTool["id"]): HeaderQuickTool => ({ id, icon: id, label: id });
 const row = [tool("changes"), tool("terminal"), tool("browser")];

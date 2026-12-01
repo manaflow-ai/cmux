@@ -1,7 +1,7 @@
 // One install or update command run in place on the app host (`shell.run`, then `shell.read` until
 // it ends): the Harnesses page's Install… and Update, and the model picker's pick of a model whose
 // harness this Mac does not have yet (harnessSetup.ts). Nothing opens a terminal.
-import { cleanShellOutput } from "../shell/shellRuns";
+import { cleanShellOutput } from "../../../chat/transcript/shell/shellRuns";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 type HostRead = { output?: string; next?: number; exit?: { code?: number; signal?: number } };

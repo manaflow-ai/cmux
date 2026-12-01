@@ -5,10 +5,10 @@
 // this keeps shifting all the time when things grow + the fact that things grow instead of just
 // showing me a big preview of the stuff from teh start".
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { PromptHeads } from "../src/agent-session/acpmux/promptHeads";
-import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
-import { tickRows, turnRows } from "../src/agent-session/acpmux/threadMinimap/railRows";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { PromptHeads } from "../src/chat/transcript/promptHeads";
+import { minimapTurns } from "../src/chat/transcript/threadMinimap/model";
+import { tickRows, turnRows } from "../src/chat/transcript/threadMinimap/railRows";
 import { fakeClient, records } from "./support/fakeAcpmuxClient";
 
 const CHAT = "0190a000-0000-7000-8000-0000000c0de2";

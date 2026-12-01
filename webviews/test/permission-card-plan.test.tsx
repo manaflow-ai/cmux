@@ -7,7 +7,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { permissionFromMessage, permissionPlan } from "../src/agent-session/acpmux/direct";
-import { PermissionCard } from "../src/agent-session/acpmux/PermissionCard";
+import { PermissionCard } from "../src/chat/transcript/PermissionCard";
 
 const PLAN = "## Retry uploads\n\n1. Add `withRetry`\n2. Wrap `uploadChunk`";
 

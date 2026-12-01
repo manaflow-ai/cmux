@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { resetSettledChatsForTests } from "./settledCache";
 import { AllChatsList, type ActiveChat } from "./AllChatsList";
-import { CHAT_LIST_STATUS_PILLS_KEY, setChatDisplay } from "../chatDisplay";
+import { CHAT_LIST_STATUS_PILLS_KEY, setChatDisplay } from "../../../chat/transcript/chatDisplay";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

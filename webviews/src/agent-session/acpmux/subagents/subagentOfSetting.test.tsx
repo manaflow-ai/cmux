@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToString } from "react-dom/server";
-import { setChatDisplay, SUBAGENT_OF_KEY, useSubagentOf } from "../chatDisplay";
+import { setChatDisplay, SUBAGENT_OF_KEY, useSubagentOf } from "../../../chat/transcript/chatDisplay";
 
 // Subagent Of in Header (agentPane.display.subagentOf): opt-in, so a subagent's own pane names only
 // the subagent unless the person turns it on.

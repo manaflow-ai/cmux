@@ -5,7 +5,7 @@
 // right-click sends, plus the button's box to open the menu under (`popUp`).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -37,10 +37,10 @@ afterAll(async () => {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { translatorFor } = await import("../src/chat/transcript/i18n");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
 const {
   installMessageMenuReporter,
   messageMenuSessionMatches,
@@ -49,7 +49,7 @@ const {
   openMessageMenu,
   setMessageMenuSource,
   withSendPromptAgain,
-} = await import("../src/agent-session/acpmux/conversation/messageMenu");
+} = await import("../src/chat/transcript/conversation/messageMenu");
 
 const prompt: AcpmuxRow = { id: "prompt", version: 1, at: 1, kind: "user", text: "Make the chart" };
 const answer: AcpmuxRow = { id: "answer", version: 1, at: 2, kind: "assistant", text: "Here is **the chart**." };

@@ -9,7 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { teamAudit } = await importWithDom(() => import("../src/agent-session/acpmux/teamAudit/teamAudit.experiment"));
+const { teamAudit } = await importWithDom(() => import("../src/chat/transcript/teamAudit/teamAudit.experiment"));
 const {
   auditHasMachineTime,
   auditHasRows,

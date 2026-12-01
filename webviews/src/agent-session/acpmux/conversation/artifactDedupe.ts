@@ -1,4 +1,4 @@
-import type { Artifact } from "./artifactPreview";
+import type { Artifact } from "../../../chat/transcript/conversation/artifactPreview";
 
 /// Keep one revision for each recorded document body, in the same oldest-first order as the chat.
 export function uniqueArtifacts(artifacts: readonly Artifact[]): Artifact[] {

@@ -59,6 +59,6 @@ export default componentEntry<Record<string, never>>({
     "agent-session/acpmux/conversation/ToolRun.tsx",
   ],
   load: async () => ToolGroupOverlapGallery,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: { mixed: { props: {} } },
 });

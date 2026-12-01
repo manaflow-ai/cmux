@@ -26,7 +26,7 @@ type Shown = { rows: Row[]; forkPending?: { since: number } };
 async function forkingClient() {
   const { AcpmuxDirectClient } = await import("../direct");
   const { MockAcpmuxSocket, mockHost } = await import("../mock");
-  const { FORK_OP } = await import("../operations");
+  const { FORK_OP } = await import("../../../chat/transcript/operations");
   const shown: Shown = { rows: [] };
   const relay = new MockAcpmuxSocket(() => Promise.resolve());
   const client = await AcpmuxDirectClient.connect(
@@ -190,7 +190,7 @@ test("a failed fork says so in a toast, not a transcript row", async () => {
     expect(await forked).toBeUndefined();
     expect(shown.rows.some((row) => row.kind === "notice")).toBe(false);
     // Plain words, drawn as an error; acpmux's own text goes to the log (audit 2026-11-12).
-    const { translate } = await import("../i18n");
+    const { translate } = await import("../../../chat/transcript/i18n");
     expect(toasts).toEqual([[translate("notice.forkFailed"), "error"]]);
   } finally {
     console.warn = warn;
@@ -258,7 +258,7 @@ test("Cancel on a pending model-switch fork rejects and takes the fork back", as
 
 test("forkTo hands the fork's history tail to this page before selecting it", async () => {
   const { client, answers } = await forkingClient();
-  const { keptTail } = await import("../tailCache");
+  const { keptTail } = await import("../../../chat/transcript/tailCache");
   const internals = client as unknown as {
     events: { seq: number; at: number; dir: string; kind: string; msg: Record<string, unknown> }[];
     historyExhausted: boolean;

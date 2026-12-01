@@ -3,8 +3,8 @@
 // keeps its snapshot and the line hears the call (liveCallLine.ts). Anything the line cannot tell
 // from that one call, or a pass that draws the pane's older rows, redraws the pane.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { LIVE_THINKING, WORKED, turnView } from "./conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
+import { LIVE_THINKING, WORKED, turnView } from "../../chat/transcript/conversation/turns";
 import {
   callOnly,
   drewLiveLine,
@@ -13,9 +13,9 @@ import {
   liveCallLineHeard,
   setLiveLine,
   setOpenRows,
-} from "./liveCallLine";
-import { drewThoughts } from "./liveThought";
-import { markOneRowChange } from "./rowChanges";
+} from "../../chat/transcript/liveCallLine";
+import { drewThoughts } from "../../chat/transcript/liveThought";
+import { markOneRowChange } from "../../chat/transcript/rowChanges";
 
 const snapshot = (rows: AcpmuxRow[]): AcpmuxSnapshot => ({ rows, connection: "tool_call" }) as AcpmuxSnapshot;
 

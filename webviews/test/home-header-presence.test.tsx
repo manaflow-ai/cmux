@@ -145,7 +145,7 @@ test("someone who is not in the conversation never shows in its header", async (
 // `multiplayer.viewing` instead of the names.
 test("Home's own pane table has every string the shared chat faces draw", async () => {
   const { readFileSync } = await import("node:fs");
-  const faces = readFileSync(new URL("../src/agent-session/acpmux/multiplayer/Faces.tsx", import.meta.url), "utf8");
+  const faces = readFileSync(new URL("../src/chat/transcript/multiplayer/Faces.tsx", import.meta.url), "utf8");
   const used = [...new Set([...faces.matchAll(/t\("(multiplayer\.[\w.]+)"/g)].map((m) => m[1]!))];
   expect(used.length).toBeGreaterThan(0);
   const table = JSON.parse(

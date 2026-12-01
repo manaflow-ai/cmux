@@ -9,8 +9,8 @@ import { useMemo, useState, type CSSProperties } from "react";
 import { GALLERY_NOW, minutesAgo } from "../../../gallery/clock";
 import { componentEntry } from "../../../gallery/format";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
-import { THINKING } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { THINKING } from "../../../chat/transcript/conversation/turns";
 
 // The scale's send step is 0 (Leo 2026-11-11: "that slow settle animation is just so bad. Like, just
 // do it."), so the product's send is instant. This gallery compares the send's styles on their old
@@ -95,7 +95,7 @@ export default componentEntry<{ variant: Variant; sent?: boolean }>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./MessageEntrance.gallery.css"),
     ]),
   load: async () => SendEntranceGallery,

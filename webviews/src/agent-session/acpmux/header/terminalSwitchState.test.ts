@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { headerState, resetHeaderStateForTests, setHeaderState } from "./headerState";
+import { headerState, resetHeaderStateForTests, setHeaderState } from "../../../chat/transcript/header/headerState";
 
 afterEach(() => resetHeaderStateForTests());
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sessionEntry } from "../src/agent-session/acpmux/sessionList";
+import { sessionEntry } from "../src/chat/transcript/sessionList";
 
 const base = { sessionId: "session-1", name: "agent", status: "ready" };
 

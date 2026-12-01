@@ -1,4 +1,4 @@
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 /// The statuses acpmux reports for a chat whose turn can still be waiting on an answer
 /// (store.rs `SessionStatus`: `running`, and `waiting`, "waiting for a permission answer").

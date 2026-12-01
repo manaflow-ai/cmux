@@ -1,9 +1,9 @@
-import { documentName, type Artifact } from "../conversation/artifactPreview";
-import { latestWrittenArtifacts } from "../conversation/writtenArtifactsModel";
+import { documentName, type Artifact } from "../../../chat/transcript/conversation/artifactPreview";
+import { latestWrittenArtifacts } from "../../../chat/transcript/conversation/writtenArtifactsModel";
 import { chatDocuments } from "../conversation/artifactVersions";
-import { renderPages } from "../conversation/renderCall";
-import { PrefixFold } from "../conversation/prefixFlatMap";
-import type { AcpmuxRow } from "../model";
+import { renderPages } from "../../../chat/transcript/conversation/renderCall";
+import { PrefixFold } from "../../../chat/transcript/conversation/prefixFlatMap";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 /// Rows shown before Show more. A fold that would hold back one row shows it instead: "Show 1 more"
 /// costs the row it saves (Lucas, 2026-11-05, Session Info lab: "output should be fold at 5").

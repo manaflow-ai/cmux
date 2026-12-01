@@ -8,9 +8,9 @@
 // acpmux without it draws nothing. A refused change says so for a few seconds. Without `onSet` (a
 // chat on another machine, or a connection acpmux does not take it from) the limit only reads.
 
-import { useT } from "../i18n";
-import type { SubsessionLimits } from "../model";
-import type { StartedSession } from "../started/startedSessions";
+import { useT } from "../../../chat/transcript/i18n";
+import type { SubsessionLimits } from "../../../chat/transcript/model";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
 import { clampRunning, MAX_RUNNING, slotCounts } from "../subsessionLimits";
 import "./SubagentLimitStepper.css";
 import { useSubagentLimitController } from "./subagentLimitStepperModel";

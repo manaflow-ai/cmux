@@ -5,7 +5,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, chat, CWD, row, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxPermission } from "../model";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
 
 const permission: AcpmuxPermission = {
   permissionId: "waiting-permission",

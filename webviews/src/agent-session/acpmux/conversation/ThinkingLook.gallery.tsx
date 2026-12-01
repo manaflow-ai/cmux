@@ -8,17 +8,17 @@
 // and `slow` compare two other paces; `reduced-motion` is the still frame of the Claude look.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { JumpToLatest } from "../VirtualTranscript";
-import { LiveShimmer } from "./LiveShimmer";
-import { RowShimmer } from "./ShimmerText";
-import { Thinking } from "./Thinking";
+import { JumpToLatest } from "../../../chat/transcript/VirtualTranscript";
+import { LiveShimmer } from "../../../chat/transcript/conversation/LiveShimmer";
+import { RowShimmer } from "../../../chat/transcript/conversation/ShimmerText";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
 import {
   configureThinkingLook,
   THINKING_JUMP_BUTTON_KEY,
   THINKING_SHIMMER_BAND_KEY,
   THINKING_SHIMMER_KEY,
   THINKING_SHIMMER_PERIOD_KEY,
-} from "./thinkingLook";
+} from "../../../chat/transcript/conversation/thinkingLook";
 
 type Props = {
   /** The four settings as the host pushes them; absent is cmux's defaults. */
@@ -100,9 +100,9 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../../../ui/glass/glass.css"),
-      import("../jumpPair.css"),
+      import("../../../chat/transcript/jumpPair.css"),
     ]),
   covers: [
     "agent-session/acpmux/conversation/thinkingLook.ts",

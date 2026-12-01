@@ -16,10 +16,10 @@ import { watchPress } from "../../../ui/pressRelease";
 import { KeyHint } from "../../../ui/KeyHint";
 import { contextDescription } from "../../../ui/popupDescriptors";
 import { experimentArm } from "../../../experiments/experiment";
-import { Icon } from "../icons/Icon";
-import { useT } from "../i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { useT } from "../../../chat/transcript/i18n";
 import { SEND_ICONS, SEND_KEYS, SEND_LABELS, type SendChoice } from "./sendMenuModel";
-import { sendMenuLook } from "./sendMenuLook.experiment";
+import { sendMenuLook } from "../../../chat/transcript/composer/sendMenuLook.experiment";
 import "./sendMenu.css";
 
 /** How long a press on Send is held before the menu opens instead of a send. */

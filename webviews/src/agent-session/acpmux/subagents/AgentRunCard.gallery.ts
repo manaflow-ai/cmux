@@ -4,7 +4,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { chat, session, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
-import { SubagentFold } from "./subagentFold";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
 
 function tracked(completed: boolean, failed = false) {
   const fold = new SubagentFold();

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
-import type { MentionTrigger } from "./emojiTokens";
+import type { MentionTrigger } from "../../../chat/transcript/composer/emojiTokens";
 
 /// The composer's prompt text and caret, outside React state (Leo: "we need typing in the gui to be
 /// fast too and smootha nd stuff"). Before, `ComposerFrame` held the text as state, so every key

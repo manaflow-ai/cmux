@@ -5,8 +5,8 @@
 // in which every state renders, so a refactor that moves a card shows up here instead of as a quiet zero.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { failureKind } from "../failureCopy";
-import { classifyError, controlsIn, controlWay, etaIn, outOfAppWords, waitReason, clockIn } from "./classify";
+import { failureKind } from "../../../chat/transcript/failureCopy";
+import { classifyError, controlsIn, controlWay, etaIn, outOfAppWords, waitReason, clockIn } from "../../../chat/transcript/cloudErgonomics/classify";
 import { measureCloudErgonomics } from "./measure";
 import { cloudErgonomicsStates } from "./states";
 import { KINDS, NOT_ON_CLOUD, TURN_FAILURE_FIXTURES, turnFailureRoute } from "./turnFailureFixtures";

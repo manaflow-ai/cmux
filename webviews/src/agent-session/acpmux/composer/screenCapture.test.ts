@@ -1,7 +1,7 @@
 // Leo, 2026-11-07 (ask-b640c4d6fa): "could we also have a more native screenshot/screensharer
 // (ergonomic one)/video recording of the app type thing/route?"
 import { expect, test } from "bun:test";
-import { sourceOfFile } from "../attachments";
+import { sourceOfFile } from "../../../chat/transcript/attachments";
 import { takeCapture } from "./screenCapture";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";

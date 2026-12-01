@@ -14,11 +14,11 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxCompaction } from "../model";
-import { CompactionNote } from "./CompactionNote";
-import { compactingLine } from "./compactingLine.experiment";
-import { Thinking } from "./Thinking";
-import { WorkingCountsContext, type WorkingCounts } from "./workingForModel";
+import type { AcpmuxCompaction } from "../../../chat/transcript/model";
+import { CompactionNote } from "../../../chat/transcript/conversation/CompactionNote";
+import { compactingLine } from "../../../chat/transcript/conversation/compactingLine.experiment";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { WorkingCountsContext, type WorkingCounts } from "../../../chat/transcript/conversation/workingForModel";
 
 type Phase = "before" | "thinking" | "compacting" | "compacted";
 type Props = {
@@ -131,7 +131,7 @@ export default componentEntry<Props>({
   pane: true,
   height: 170,
   widths: { narrow: 360, normal: 560 },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   covers: [
     "agent-session/acpmux/conversation/Thinking.tsx#Thinking",
     "agent-session/acpmux/conversation/CompactionNote.tsx#CompactionNote",

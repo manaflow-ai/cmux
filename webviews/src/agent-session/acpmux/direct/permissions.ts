@@ -1,8 +1,8 @@
 import { externalAccessFromRequest } from "../permissions/externalAccess";
-import type { AcpmuxFileDiff, AcpmuxPermission, AcpmuxPermissionScope } from "../model";
-import { questionFromPermission } from "../question/model";
-import { translate } from "../i18n";
-import { objectValue, stringValue, toolDiffs, inputDiffs, shellCommand } from "./toolItems";
+import type { AcpmuxFileDiff, AcpmuxPermission, AcpmuxPermissionScope } from "../../../chat/transcript/model";
+import { questionFromPermission } from "../../../chat/transcript/question/model";
+import { translate } from "../../../chat/transcript/i18n";
+import { objectValue, stringValue, toolDiffs, inputDiffs, shellCommand } from "../../../chat/transcript/direct/toolItems";
 
 /** Keep only the stable ACP subject fields that make an approval's target legible. */
 function permissionScopeFromMessage(raw: any, toolCall: any): AcpmuxPermissionScope | undefined {

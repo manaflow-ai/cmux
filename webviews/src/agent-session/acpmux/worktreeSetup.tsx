@@ -13,8 +13,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePageNow } from "../../ui/pageClock";
 import { isFinalSetupState, type ResolvedWorktreeRecipe } from "../../worktreeRecipe";
-import { AlertCircle, Check, ChevronDown, ChevronRight, Spinner } from "./conversation/icons";
-import { useT } from "./i18n";
+import { AlertCircle, Check, ChevronDown, ChevronRight, Spinner } from "../../chat/transcript/conversation/icons";
+import { useT } from "../../chat/transcript/i18n";
 import {
   setupAction,
   setupDuration,
@@ -27,8 +27,8 @@ import {
   type SetupView,
   type Status,
 } from "./worktreeSetupModel";
-import { forgetWorktreeSetup } from "./worktreeSetupStore";
-import "./cloudStart.css";
+import { forgetWorktreeSetup } from "../../chat/transcript/worktreeSetupStore";
+import "../../chat/transcript/cloudStart.css";
 import "./worktreeSetup.css";
 
 /** The Cloud start checklist's mark: a spinner, a check, or the failure glyph, with its words for

@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { LINK_DOWN_SAID_MS, RESUME_NOTE_DELAY_MS, useAfterDelay } from "../afterDelay";
-import { Spinner } from "../conversation/icons";
-import { useT } from "../i18n";
-import { autoLine, type AutoLine, type AutoSession } from "./autoSession";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
+import { useT } from "../../../chat/transcript/i18n";
+import { autoLine, type AutoLine, type AutoSession } from "../../../chat/transcript/autoSession/autoSession";
 import type { LeftoverAction, LeftoverShown } from "./leftover";
 
 /// How many of the kept files Show lists before "+N more": the notice sits above the transcript and

@@ -1,11 +1,11 @@
-import { type AcpmuxRow } from "../model";
-import { type HeldAnswer } from "../conversation/QueuedMessageCard";
+import { type AcpmuxRow } from "../../../chat/transcript/model";
+import { type HeldAnswer } from "../../../chat/transcript/conversation/QueuedMessageCard";
 import { isTrustRefusal } from "../direct";
 import { failedRowOf } from "../failedRowTrustRetry";
-import { postNative } from "../native";
-import { type ComposerAttachment } from "../attachments";
+import { postNative } from "../../../chat/transcript/native";
+import { type ComposerAttachment } from "../../../chat/transcript/attachments";
 import { type SendGesture } from "../heldPrompt";
-import { callNative } from "../callNative";
+import { callNative } from "../../../chat/transcript/callNative";
 import { untilLinked } from "../offlineSends";
 import { keptUnsent } from "../lostPrompt";
 

@@ -5,13 +5,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { readCatalog } from "../../../../scripts/pages/catalog.mjs";
-import type { Translate } from "../i18n";
-import type { AcpmuxActivity } from "../model";
-import { workedCountParts, workedOutcome, workedOutcomeParts, workedSentence } from "./workedOutcome";
-import { mcpCall, mcpLabel } from "./mcpCalls";
+import type { Translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { workedCountParts, workedOutcome, workedOutcomeParts, workedSentence } from "../../../chat/transcript/conversation/workedOutcome";
+import { mcpCall, mcpLabel } from "../../../chat/transcript/conversation/mcpCalls";
 
 type Unit = { stringUnit: { value: string } };
-const catalog = readCatalog(fileURLToPath(new URL("../Localizable.xcstrings.d", import.meta.url))) as {
+const catalog = readCatalog(fileURLToPath(new URL("../../../chat/transcript/Localizable.xcstrings.d", import.meta.url))) as {
   strings: Record<string, { localizations: { en: Unit | { variations: { plural: Record<string, Unit> } } } }>;
 };
 const english = new Intl.PluralRules("en");

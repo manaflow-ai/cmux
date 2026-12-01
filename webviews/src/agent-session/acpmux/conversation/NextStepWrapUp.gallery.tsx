@@ -7,9 +7,9 @@
 // split (the recap as plain muted prose above a box that holds only the question). Each with two
 // answers, a yes-or-no question, a recap alone and answered.
 import { componentEntry } from "../../../gallery/format";
-import { chosenAnswer } from "./nextStepAsk";
-import { NextStepCard } from "./NextStepCard";
-import { wrapUpAsk } from "./wrapUp";
+import { chosenAnswer } from "../../../chat/transcript/conversation/nextStepAsk";
+import { NextStepCard } from "../../../chat/transcript/conversation/NextStepCard";
+import { wrapUpAsk } from "../../../chat/transcript/conversation/wrapUp";
 
 type Look = "box" | "divider" | "split";
 type Props = { look: Look; input: Record<string, unknown>; reply?: string };

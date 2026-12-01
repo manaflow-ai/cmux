@@ -8,7 +8,7 @@
 // Before: Claude Code names a Write as its block starts, before any input, and the row read the
 // bare "Write" until the call finished; then it read "Edited x.ts" with no counts.
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
 import { importWithDom } from "./support/importWithDom";
 
 const { FOLDER, setupText, toolCall, useDom } = await importWithDom(() => import("./support/unknownWrite"));
@@ -34,9 +34,9 @@ const whole = {
 };
 
 async function row(item: AcpmuxActivity) {
-  const { toolGroups } = await import("../src/agent-session/acpmux/conversation/toolGroups");
-  const { ToolGroupRow } = await import("../src/agent-session/acpmux/conversation/ToolGroupRow");
-  const { ToolRow } = await import("../src/agent-session/acpmux/conversation/ToolRow");
+  const { toolGroups } = await import("../src/chat/transcript/conversation/toolGroups");
+  const { ToolGroupRow } = await import("../src/chat/transcript/conversation/ToolGroupRow");
+  const { ToolRow } = await import("../src/chat/transcript/conversation/ToolRow");
   // Drawn where the transcript draws it (TurnRows.tsx groupNode): a lone edit with a diff on the
   // edits line, anything else on its own row.
   const [group] = toolGroups([item]);
@@ -53,7 +53,7 @@ async function row(item: AcpmuxActivity) {
 }
 
 afterEach(async () => {
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   setChipHost(undefined);
 });
 
@@ -81,7 +81,7 @@ test("a Write that created its file reads Wrote x.ts +N, N the lines it wrote, i
 test("the file name is plain text, not a link: a click on it opens no file", async () => {
   // Codex parity (Lucas, 2026-11-06): a Write's file name reads as words, with no link of its own.
   const calls: [string, Record<string, unknown>][] = [];
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   setChipHost(async (method, params) => void calls.push([method, params]));
   await row(await toolCall("w4", [announced, whole, created]));
   expect(dom.host().querySelector('.cv-tool__text [role="link"]')).toBeNull();
@@ -134,8 +134,8 @@ test("opencode's write reads the same, a relative path resolved inside the sessi
       rawInput: { filePath: "docs/notes.md", content: "# Notes\n" },
     },
   ]);
-  const { SessionCwdContext } = await import("../src/agent-session/acpmux/turnChanges/sessionRows");
-  const { ToolRow } = await import("../src/agent-session/acpmux/conversation/ToolRow");
+  const { SessionCwdContext } = await import("../src/chat/transcript/turnChanges/sessionRows");
+  const { ToolRow } = await import("../src/chat/transcript/conversation/ToolRow");
   await dom.render(
     <SessionCwdContext.Provider value={FOLDER}>
       <ToolRow item={item} />

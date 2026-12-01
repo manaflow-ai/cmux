@@ -6,7 +6,7 @@
 // (test/transcript-live-line-holds-browser.test.ts).
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity, AcpmuxSnapshot } from "../model";
+import type { AcpmuxActivity, AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 const run = (command: string): AcpmuxActivity =>
   tool(command, "execute", "completed", { command, exitCode: 0, output: "ok\n" });

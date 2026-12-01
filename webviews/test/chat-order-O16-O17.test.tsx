@@ -9,8 +9,8 @@
 //   soon after their arrival (the control) they still enter
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { ENTRANCE_MOUNT_MS } from "../src/agent-session/acpmux/conversation/pendingEntrances";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { ENTRANCE_MOUNT_MS } from "../src/chat/transcript/conversation/pendingEntrances";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
 
@@ -59,7 +59,7 @@ performance.now = () => realNow() + skew;
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { releaseReaderScroll } = await import("../src/agent-session/acpmux/summary/heldWhileScrolling");
+const { releaseReaderScroll } = await import("../src/chat/transcript/summary/heldWhileScrolling");
 
 afterAll(async () => {
   performance.now = realNow;

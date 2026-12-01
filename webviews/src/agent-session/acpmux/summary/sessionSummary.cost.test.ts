@@ -8,8 +8,8 @@
 // link, then one update: a new call finished. The update must read no past call, at N = 10 as at
 // N = 1,000, and list the same Sources a fresh read of the same rows lists.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { sessionSummary } from "./sessionSummary";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { sessionSummary } from "../../../chat/transcript/summary/sessionSummary";
 
 const filler = (seed: string) => Array.from({ length: 200 }, (_, index) => `${seed} line ${index}`).join("\n");
 

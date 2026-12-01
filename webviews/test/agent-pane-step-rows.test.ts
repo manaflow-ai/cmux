@@ -19,7 +19,7 @@
 //
 // This file tests the `runs` arm of live-turn-work, not the shipped `line` arm: its steps are finished
 // calls and thoughts of a turn that still runs, which only `runs` draws (support/liveTurnRuns.ts).
-import { ROW_METRIC } from "../src/agent-session/acpmux/rowMetric";
+import { ROW_METRIC } from "../src/chat/transcript/rowMetric";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";

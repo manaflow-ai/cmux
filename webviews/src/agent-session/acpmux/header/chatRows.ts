@@ -1,5 +1,5 @@
 import type { ChatMenuChild, ChatMenuItem } from "./chatHeaderToolsModel";
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 
 type Row = Exclude<ChatMenuItem, "separator">;
 

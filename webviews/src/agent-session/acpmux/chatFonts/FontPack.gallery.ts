@@ -10,7 +10,7 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, CWD, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import { CHAT_FONT_FACES_KEY, PROSE_FAMILY_KEY, UI_FAMILY_KEY } from "../chatDisplay";
+import { CHAT_FONT_FACES_KEY, PROSE_FAMILY_KEY, UI_FAMILY_KEY } from "../../../chat/transcript/chatDisplay";
 import folioSans from "../../../gallery/fontStudy/fonts/hanken-grotesk.woff2?inline";
 import folioMono from "../../../gallery/fontStudy/fonts/jetbrains-mono.woff2?inline";
 import folioSerif from "../../../gallery/fontStudy/fonts/newsreader.woff2?inline";

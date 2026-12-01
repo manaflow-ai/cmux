@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import { RevealedMarkdown } from "./RevealedMarkdown";
+import { RevealedMarkdown } from "../../../chat/transcript/conversation/RevealedMarkdown";
 
 type Variant = "historical-refresh" | "truncated-reconnect" | "live-arrival";
 const HISTORY = "The earlier answer stays readable while the recent page refreshes.";
@@ -85,7 +85,7 @@ export default componentEntry<{ variant: Variant }>({
     "agent-session/acpmux/conversation/RevealedMarkdown.tsx",
     "agent-session/acpmux/conversation/revealedMarkdownModel.ts",
   ],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => RefreshFixture,
   variants: {
     "historical-refresh": {

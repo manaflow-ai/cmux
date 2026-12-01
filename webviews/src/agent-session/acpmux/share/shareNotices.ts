@@ -1,6 +1,6 @@
 import { createNoticeQueue } from "../../../ui/NoticeStack";
-import { translate } from "../i18n";
-import { NativeError } from "../nativeError";
+import { translate } from "../../../chat/transcript/i18n";
+import { NativeError } from "../../../chat/transcript/nativeError";
 
 /** The pane's share toasts (one queue per page; the header owns one Share control at a time). */
 export const shareToasts = createNoticeQueue(1);

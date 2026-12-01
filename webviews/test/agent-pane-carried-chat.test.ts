@@ -7,7 +7,7 @@
 // reply acpmux split in two segments (a cut between them) keeps two rows under one messageId.
 import { beforeEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient, type CarriedChat } from "../src/agent-session/acpmux/direct";
-import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
+import { resetKeptTailsForTests } from "../src/chat/transcript/tailCache";
 
 // Every case opens the same chat id: a lost connection now keeps its tail in the page map
 // (direct.ts connectionEnded), so one case's rows would draw first in the next.

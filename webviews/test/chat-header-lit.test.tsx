@@ -34,7 +34,7 @@ afterAll(async () => {
 test("a toggle lights while the App reports its split open, and not in open mode", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   const { applyHostEvent } = await import("../src/agent-session/acpmux/pageHost");
   // Other header cases change these shared stores; this case starts from its own toggle state.
   configureQuickActions({});

@@ -17,7 +17,7 @@ const dom = new JSDOM("<!doctype html><div id=root></div>", {
 });
 const sheet = dom.window.document.createElement("style");
 sheet.textContent = readFileSync(
-  new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+  new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
   "utf8",
 );
 dom.window.document.head.append(sheet);
@@ -53,17 +53,17 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { FindReveal } = await import("../src/agent-session/acpmux/conversation/chatFind");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { clearImageEntries } = await import("../src/agent-session/acpmux/conversation/imageEntries");
-const { ImageViewerContext } = await import("../src/agent-session/acpmux/conversation/imageViewerContext");
-const { resetSourceIcons } = await import("../src/agent-session/acpmux/composer/sourceBadgeModel");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { FindReveal } = await import("../src/chat/transcript/conversation/chatFind");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { clearImageEntries } = await import("../src/chat/transcript/conversation/imageEntries");
+const { ImageViewerContext } = await import("../src/chat/transcript/conversation/imageViewerContext");
+const { resetSourceIcons } = await import("../src/chat/transcript/composer/sourceBadgeModel");
 
-const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
 const { resetTranscriptDisclosure } =
-  await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+  await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+const { translate } = await import("../src/chat/transcript/i18n");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
@@ -177,7 +177,7 @@ try {
     expect(order).toEqual(["look at ", "image", "this and ", "video", "that please"]);
     // The placeholder's box is the thumbnail's own (SENT_IMAGE_HEIGHT tall, 4:3), so nothing moves
     // when it lands.
-    const { SENT_IMAGE_HEIGHT } = await import("../src/agent-session/acpmux/conversation/userBubbleModel");
+    const { SENT_IMAGE_HEIGHT } = await import("../src/chat/transcript/conversation/userBubbleModel");
     const width = Math.round((SENT_IMAGE_HEIGHT * 4) / 3);
     const placeholder = content.querySelector<HTMLElement>(".cv-user__inline-image > .cv-user__image-placeholder")!;
     expect(placeholder).not.toBeNull();
@@ -595,7 +595,7 @@ try {
         { kind: "file", name: "a.csv", uri: "file:///tmp/a.csv", size: 12, placed: true },
       ]),
     );
-    const { INLINE_ATTACHMENT_MARGIN, INLINE_FILE_CHIP } = await import("../src/agent-session/acpmux/model");
+    const { INLINE_ATTACHMENT_MARGIN, INLINE_FILE_CHIP } = await import("../src/chat/transcript/model");
     const style = (selector: string) => dom.window.getComputedStyle(host.querySelector(selector)!);
     expect(style("[data-inline-content]").whiteSpace).toBe("pre-wrap");
     for (const selector of [
@@ -624,7 +624,7 @@ try {
     );
     // The image's box: its own shape at most SENT_IMAGE_MAX_WIDTH wide and SENT_IMAGE_HEIGHT tall
     // (userBubbleModel.ts sentImageSize): the 1600 x 400 image is width-bound.
-    const { sentImageSize } = await import("../src/agent-session/acpmux/conversation/userBubbleModel");
+    const { sentImageSize } = await import("../src/chat/transcript/conversation/userBubbleModel");
     const drawn = sentImageSize({ width: 1600, height: 400 });
     expect(drawn.width / drawn.height).toBe(4);
     const img = host.querySelector<HTMLImageElement>("[data-inline-content] img")!;

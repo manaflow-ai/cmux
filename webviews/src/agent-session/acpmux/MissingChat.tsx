@@ -1,4 +1,4 @@
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 
 /// The session this tab recorded is not in the acpmux it attached to (`missingSession`): it was
 /// deleted, or it runs on a machine that is not connected. The line names the machine and the

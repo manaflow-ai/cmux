@@ -1,6 +1,6 @@
 import { composerPickerEntries } from "./composerPickerEntries";
 import { useLiveSummary, useLiveSummaryValue } from "./liveSummary";
-import { acpmuxPerf } from "./perf";
+import { acpmuxPerf } from "../../chat/transcript/perf";
 import { KeyHint } from "../../ui/KeyHint";
 import React, {
   useCallback,
@@ -13,15 +13,15 @@ import React, {
   memo,
   useLayoutEffect,
 } from "react";
-import type { SignIn } from "./signIn";
-import { useChatAccounts } from "./chatAccounts";
-import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
+import type { SignIn } from "../../chat/transcript/signIn";
+import { useChatAccounts } from "../../chat/transcript/chatAccounts";
+import { useModelMenuAccountRow, useModelMenuSearchField } from "../../chat/transcript/chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
-import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
+import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "../../chat/transcript/claudeConnect";
 import { CloudServedContext } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
-import { sessionModels } from "./modelCatalog";
-import { modelChipFallback } from "./agents";
+import { sessionModels } from "../../chat/transcript/modelCatalog";
+import { modelChipFallback } from "../../chat/transcript/agents";
 import { chipFace as faceFor } from "./chipFace";
 import {
   isDefaultChoice,
@@ -31,7 +31,7 @@ import {
   rememberResolvedAlias,
   rememberResolvedDefault,
   resolvedModel,
-} from "./defaultChoice";
+} from "../../chat/transcript/defaultChoice";
 import {
   type ChipPlace,
   lastChipsKey,
@@ -40,14 +40,14 @@ import {
   levelPicked,
   noteLevelPicked,
 } from "./chipMemory";
-import type { AcpmuxSnapshot, AcpmuxUsageLimits } from "./model";
+import type { AcpmuxSnapshot, AcpmuxUsageLimits } from "../../chat/transcript/model";
 import { useComposerContribution } from "./composer/extensionCommands";
 import { modelPickerLayoutFrom } from "./composer/modelPickerLayoutFrom";
 import { EffortPicker, type SpeedSection } from "./EffortPicker";
 import { useComposerLook } from "./composerLook";
 import { pendingSpeed } from "./pendingSpeed";
 import { fastModeIsOn, nextFastModeValue } from "./fastModeState";
-import { type StringKey, useT } from "./i18n";
+import { type StringKey, useT } from "../../chat/transcript/i18n";
 import { ModelPicker } from "./ModelPicker";
 import { pickerFaceHarness } from "./modelPickerModel";
 import { AgentOptionsMenu } from "./AgentOptionsMenu";
@@ -66,8 +66,8 @@ import {
 } from "./harnessSetup";
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
-import { postNative } from "./native";
-import { rememberPick } from "./lastPick";
+import { postNative } from "../../chat/transcript/native";
+import { rememberPick } from "../../chat/transcript/lastPick";
 import {
   cloudPickerEntries,
   cloudServedEntries,
@@ -76,7 +76,7 @@ import {
   pickerOnCloud,
   useCloudFamilies,
 } from "./cloudPickerEntries";
-import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
+import { dropHandedCloudStart, handCloudStart, handoffStore } from "../../chat/transcript/commandPlace";
 import { defaultModel } from "./harnessSwitch";
 import { catalogRow } from "./catalogRow";
 import { harnessProfiles } from "./harnessProfiles";
@@ -99,19 +99,19 @@ import { chipProbe } from "./chipProbe";
 import { useNewChatMode } from "./newChatMode";
 import type { PickerCatalog } from "./modelCatalogData";
 import { catalogProfiles } from "./pickerProfiles";
-import { switchTargets } from "./cmuxCommands";
+import { switchTargets } from "../../chat/transcript/cmuxCommands";
 import { clearHeldFork, holdFork, useHeldFork } from "./forkHold";
 import { useModelCatalogState } from "./modelCatalogHost";
 import { AnchoredCard } from "../../ui/Tooltip";
 import { HOVER_INTENT } from "../../ui/hoverIntent";
-import { useHoverCard } from "./chips/useHoverCard";
+import { useHoverCard } from "../../chat/transcript/chips/useHoverCard";
 import { ContextCardBody } from "./ContextCard";
-import { PlanUsageCardBody } from "./PlanUsageCard";
-import { planUsedFraction } from "./usageLimits";
+import { PlanUsageCardBody } from "../../chat/transcript/PlanUsageCard";
+import { planUsedFraction } from "../../chat/transcript/usageLimits";
 import { contextBreakdown } from "./session-info/contextSectionModel";
 import { ContextMenu } from "../../ui/ContextMenu";
-import { useComposerSettings } from "./composerSettings";
-import { compactingUsage } from "./usageStats";
+import { useComposerSettings } from "../../chat/transcript/composerSettings";
+import { compactingUsage } from "../../chat/transcript/usageStats";
 import {
   Menu,
   MenuButton,
@@ -127,10 +127,10 @@ import { registerPicker, ChatViewParked } from "./pickerOpeners";
 import { MENU_WINDOW_AT, sectionStarts, useMenuWindow } from "../../ui/menuWindow";
 import { MenuWindowRows } from "../../ui/MenuWindowRows";
 import { PLAN_TOGGLE_OPENER } from "./composerControls";
-import { SHORTCUT_ACTIONS, tooltipProps, useShortcut } from "./shortcuts";
+import { SHORTCUT_ACTIONS, tooltipProps, useShortcut } from "../../chat/transcript/shortcuts";
 import { experimentArm } from "../../experiments/experiment";
-import { contextRingLook } from "./contextRingLook.experiment";
-import { contextRingMotion } from "./contextRingMotion.experiment";
+import { contextRingLook } from "../../chat/transcript/contextRingLook.experiment";
+import { contextRingMotion } from "../../chat/transcript/contextRingMotion.experiment";
 import "./contextRingMotion.css";
 import {
   type ModeIconName,
@@ -2707,7 +2707,7 @@ export const MenuFolderIcon = () => (
     <path d="M1.9 4.6c0-.8.6-1.4 1.4-1.4h2.6l1.5 1.6h5.3c.8 0 1.4.6 1.4 1.4v5.6c0 .8-.6 1.4-1.4 1.4H3.3c-.8 0-1.4-.6-1.4-1.4Z" />
   </Icon>
 );
-export { ArrowUpIcon } from "./icons/arrowUpIcon";
+export { ArrowUpIcon } from "../../chat/transcript/icons/arrowUpIcon";
 export const ReturnIcon = () => (
   <Icon>
     <path d={RETURN_GLYPH_PATH} />

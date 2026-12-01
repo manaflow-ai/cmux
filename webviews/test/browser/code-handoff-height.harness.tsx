@@ -5,15 +5,15 @@
 // then reports each card's height and its parts' (code-handoff-height.test.ts reads it).
 import type { CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
-import { CodeBlock } from "../../src/agent-session/acpmux/conversation/CodeBlock";
-import { loadHighlightedCode } from "../../src/agent-session/acpmux/conversation/codeBlockModel";
-import { PlainCode } from "../../src/agent-session/acpmux/conversation/StreamingCode";
+import { CodeBlock } from "../../src/chat/transcript/conversation/CodeBlock";
+import { loadHighlightedCode } from "../../src/chat/transcript/conversation/codeBlockModel";
+import { PlainCode } from "../../src/chat/transcript/conversation/StreamingCode";
 import { REPLY } from "../../src/agent-session/acpmux/conversation/streamingTextFixture";
 // The pane's styles, as its dev entry loads them (acpmux/dev.tsx).
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 
 /// The reply's fence as the transcript hands it to the card, a short one and one that scrolls sideways.
 const [, replyLang = "text", replyCode = ""] = /```(\w*)\n([\s\S]*?)\n```/.exec(REPLY) ?? [];

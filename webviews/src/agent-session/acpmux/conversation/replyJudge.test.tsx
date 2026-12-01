@@ -5,9 +5,9 @@ import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "../../../../test/support/domTeardown";
-import type { AcpmuxRow } from "../model";
-import { REPLY_SETTLE_MS } from "./replyPainted";
-import { useEndedReplyCheck } from "./replyJudge";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { REPLY_SETTLE_MS } from "../../../chat/transcript/conversation/replyPainted";
+import { useEndedReplyCheck } from "../../../chat/transcript/conversation/replyJudge";
 
 let root: Root | undefined;
 let dom: JSDOM | undefined;

@@ -56,9 +56,9 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { takeBackSteer } = await import("../src/agent-session/acpmux/conversation/pendingSteerModel");
+const { translate } = await import("../src/chat/transcript/i18n");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { takeBackSteer } = await import("../src/chat/transcript/conversation/pendingSteerModel");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

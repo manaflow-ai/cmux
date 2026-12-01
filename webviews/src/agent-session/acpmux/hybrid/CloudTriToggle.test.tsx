@@ -8,9 +8,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { UiProvider } from "../../../ui/UiProvider";
 import { settleReact } from "../../../../test/support/domTeardown";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import { CloudTriToggle } from "./CloudTriToggle";
-import type { HybridBlockedWhy, HybridPin } from "./hybridModel";
+import type { HybridBlockedWhy, HybridPin } from "../../../chat/transcript/hybrid/hybridModel";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

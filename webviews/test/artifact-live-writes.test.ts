@@ -1,9 +1,9 @@
 // l10n-allow-file: recorded tool fixtures, not shipped UI.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { artifactLiveSource, WrittenArtifactLive } from "../src/agent-session/acpmux/conversation/artifactLive";
-import { toolArtifacts } from "../src/agent-session/acpmux/conversation/artifactWrites";
-import { latestWrittenArtifacts } from "../src/agent-session/acpmux/conversation/writtenArtifactsModel";
+import { toolArtifacts } from "../src/chat/transcript/conversation/artifactWrites";
+import { latestWrittenArtifacts } from "../src/chat/transcript/conversation/writtenArtifactsModel";
 import { outputArtifacts } from "../src/agent-session/acpmux/session-info/outputsSectionModel";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;

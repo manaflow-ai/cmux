@@ -8,7 +8,7 @@ import {
   DEFAULT_COMPOSER,
   readComposerSettings,
   setComposerSettings,
-} from "../src/agent-session/acpmux/composerSettings";
+} from "../src/chat/transcript/composerSettings";
 
 function Look() {
   return <span>{useComposerLook()}</span>;

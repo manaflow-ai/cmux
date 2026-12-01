@@ -4,8 +4,8 @@
 // "It's too biased towards the past here."). Every time-only form follows the same rule.
 import { beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
-import { timestampHoverLabel } from "./timeHoverModel";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { timestampHoverLabel } from "../../../chat/transcript/conversation/timeHoverModel";
 import { resetIntlCacheForTests } from "../../../ui/intl";
 
 // Local-zone rows read in the person's zone; this one is on standard time on 2026-11-07.

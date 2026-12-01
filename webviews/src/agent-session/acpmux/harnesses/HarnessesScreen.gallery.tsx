@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxSnapshot } from "../model";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { buildPickerCatalog, BUNDLED_MODEL_CATALOG } from "../modelCatalogData";
 import { HarnessesScreen } from "./HarnessesScreen";
 

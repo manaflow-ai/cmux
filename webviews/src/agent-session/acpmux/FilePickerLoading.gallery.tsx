@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { componentEntry } from "../../gallery/format";
 import { FileSearch } from "./FileSearch";
-import type { FileSearchSource } from "./fileSearchModel";
+import type { FileSearchSource } from "../../chat/transcript/fileSearchModel";
 import { MentionMenu } from "./MentionMenu";
 import type { MentionState } from "./mentionMenuModel";
 import { mentionItems } from "./mentionItems";

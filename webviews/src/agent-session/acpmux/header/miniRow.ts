@@ -5,8 +5,8 @@
 // { sessionId }` points it at a chat, or back at the Chief with null. The page asks when a chat opens,
 // when its menu opens and after a pick; an app that does not answer (an older one) gets no row.
 import { useEffect, useSyncExternalStore } from "react";
-import { type Translate, translate } from "../i18n";
-import { postNative } from "../native";
+import { type Translate, translate } from "../../../chat/transcript/i18n";
+import { postNative } from "../../../chat/transcript/native";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;

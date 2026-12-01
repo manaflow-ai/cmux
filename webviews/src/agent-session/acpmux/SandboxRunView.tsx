@@ -1,7 +1,7 @@
 import React from "react";
-import { useAutoRetry } from "./autoRetry";
-import { WaitSpinner } from "./conversation/WaitSpinner";
-import { useT, type Translate } from "./i18n";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
+import { WaitSpinner } from "../../chat/transcript/conversation/WaitSpinner";
+import { useT, type Translate } from "../../chat/transcript/i18n";
 import { sandboxFailureKey, sandboxRetryable, type SandboxReceipt, type SandboxRun } from "./sandboxRun";
 import "./sandboxRun.css";
 

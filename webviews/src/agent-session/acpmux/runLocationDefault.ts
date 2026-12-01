@@ -11,7 +11,7 @@
 /// (CmuxNextCloud CloudMoveFolder `remoteName` and `remote(under:)`, under CloudMoveSetup
 /// `workRoots`). The page can't see which folder holds `.git`, so every folder from the chat's up to
 /// the disk's root is a candidate; only one is the copy's name.
-import { listed, type AcpmuxSessionEntry } from "./sessionList";
+import { listed, type AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 
 export type RunLocation = "local" | "cloud";
 

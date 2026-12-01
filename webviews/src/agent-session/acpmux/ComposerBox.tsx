@@ -7,32 +7,32 @@ import React, {
   useInsertionEffect,
   useLayoutEffect,
 } from "react";
-import { type ComposerAttachment, type DroppedKind, inlineCopyId } from "./attachments";
-import { composerCopy, forgetCopy, pastePlan, pastesPlaced, writeComposerCopy } from "./composer/composerCopy";
-import { stagesComposerCopy } from "./composer/composerCopyStage";
+import { type ComposerAttachment, type DroppedKind, inlineCopyId } from "../../chat/transcript/attachments";
+import { composerCopy, forgetCopy, pastePlan, pastesPlaced, writeComposerCopy } from "../../chat/transcript/composer/composerCopy";
+import { stagesComposerCopy } from "../../chat/transcript/composer/composerCopyStage";
 import { useInlineAttachments } from "./composer/inlineAttachments";
 import { AttachmentStrip } from "./composer/attachmentIntake";
-import { attachStripSize } from "./composer/attachStrip.experiment";
+import { attachStripSize } from "../../chat/transcript/composer/attachStrip.experiment";
 import { experimentArm } from "../../experiments/experiment";
-import { backspacedAttachment, type MadeFile, type PendingAttachment } from "./composer/attachmentIntakeModel";
-import { isPasteAsPlainTextKey, usePastedChips } from "./composer/pastedChips";
+import { backspacedAttachment, type MadeFile, type PendingAttachment } from "../../chat/transcript/composer/attachmentIntakeModel";
+import { isPasteAsPlainTextKey, usePastedChips } from "../../chat/transcript/composer/pastedChips";
 import { ComposerFoot } from "./ComposerFoot";
-import { useComposerSettings } from "./composerSettings";
+import { useComposerSettings } from "../../chat/transcript/composerSettings";
 import { lookRowInBox } from "./composerLook";
 import { useComposerLookWithV2, useComposerV2 } from "./composerV2";
 import { useRowFit } from "./composerRowFit";
-import { MarkdownField, type MarkdownFieldHandle, type MarkdownFieldProps } from "./MarkdownField";
+import { MarkdownField, type MarkdownFieldHandle, type MarkdownFieldProps } from "../../chat/transcript/MarkdownField";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { ChromeArea, type HideableChromeItem } from "../../ui/HideableChrome";
 import { ComposerListAnchor } from "./backdropLayer";
-import { remember } from "./composer/pasteMarks";
-import { acpmuxPerf } from "./perf";
+import { remember } from "../../chat/transcript/composer/pasteMarks";
+import { acpmuxPerf } from "../../chat/transcript/perf";
 import { composerChanged } from "./launchInputEcho";
-import { holdFlag, setRef } from "./heldFlag";
+import { holdFlag, setRef } from "../../chat/transcript/heldFlag";
 import { Slot } from "../../slots/Slot";
 import { composerCaretSlot } from "../../slots/composerCaret";
 import { watchFocusVisible } from "./focusVisibleMark";
-import { composerControlsAnchor } from "./composerControlsAnchor.experiment";
+import { composerControlsAnchor } from "../../chat/transcript/composerControlsAnchor.experiment";
 import { ComposerCopyStatusLine } from "./composer/ComposerCopyStatus";
 import { useComposerCopyStatus } from "./composer/useComposerCopyStatus";
 

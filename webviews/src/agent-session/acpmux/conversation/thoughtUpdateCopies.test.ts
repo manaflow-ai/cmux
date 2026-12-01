@@ -3,9 +3,9 @@
 // differently, and at most once where it does (bench/transcript-replay.bench.ts god, ALLOC=1: each
 // thought update copied the kept rows with `slice` and then again as `push` grew the copy).
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { projectInboxRows } from "./laneNoticeBatches";
-import { noteKeptPrefix, prefixFlatMap } from "./prefixFlatMap";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { projectInboxRows } from "../../../chat/transcript/conversation/laneNoticeBatches";
+import { noteKeptPrefix, prefixFlatMap } from "../../../chat/transcript/conversation/prefixFlatMap";
 
 const row = (id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

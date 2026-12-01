@@ -16,7 +16,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, activity, chat, session, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity, AcpmuxSnapshot } from "../model";
+import type { AcpmuxActivity, AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 const PEER = "studio-mac";
 const COORD = "coordinator";

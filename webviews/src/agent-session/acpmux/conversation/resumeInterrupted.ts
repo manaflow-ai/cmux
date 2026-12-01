@@ -1,6 +1,6 @@
-import type { AcpmuxRow } from "../model";
-import { agentKey } from "../../shared/agentKey";
-import { isStopped } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { agentKey } from "../../../chat/shared/agentKey";
+import { isStopped } from "../../../chat/transcript/conversation/turns";
 
 export type InterruptedResumeState = {
   sessionId?: string;

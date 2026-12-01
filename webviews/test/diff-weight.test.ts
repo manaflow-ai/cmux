@@ -33,7 +33,7 @@ afterAll(async () => {
 
 async function surfaces(): Promise<Record<string, string>> {
   const { codeViewUnsafeCSS } = await import("../src/pierre-options");
-  const { diffUnsafeCSS } = await import("../src/agent-session/acpmux/diffTheme");
+  const { diffUnsafeCSS } = await import("../src/chat/transcript/diffTheme");
   return { "diff viewer page": codeViewUnsafeCSS(), "agent pane diff cards": diffUnsafeCSS };
 }
 
@@ -153,7 +153,7 @@ describe("Muted is clearly quieter than Theme", () => {
 
   test("on the agent pane's diff cards", async () => {
     const { applyHostEvent } = await import("../src/agent-session/acpmux/pageHost");
-    const { diffUnsafeCSS } = await import("../src/agent-session/acpmux/diffTheme");
+    const { diffUnsafeCSS } = await import("../src/chat/transcript/diffTheme");
     applyHostEvent({ kind: "diffColors", value: "theme" });
     const theme = {
       row: drawnTintPercent(diffUnsafeCSS, ROW),

@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import React, { act, useRef } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -104,7 +104,7 @@ async function renderNewTab(
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   const { useDictation, isWaitingForWords } = await import("../src/agent-session/acpmux/dictation");
   const { DictationMic } = await import("../src/agent-session/acpmux/DictationMic");
-  const { registerComposerHost } = await import("../src/agent-session/acpmux/composerSettings");
+  const { registerComposerHost } = await import("../src/chat/transcript/composerSettings");
   const call = async (method: string, params?: Record<string, unknown>) => {
     calls.push([method, params]);
     return null;
@@ -191,7 +191,7 @@ test("right-click Hide Dictation Button hides the mic in every composer until Se
   expect(mic()).toBeNull();
   expect(calls).toContainEqual(["pane.showDictation", { show: false }]);
   // Settings turns it back on: the host pushes the setting to every page.
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   await act(async () => setComposerSettings({ showContextUsage: true, showDictation: true }));
   expect(mic()).not.toBeNull();
 });
@@ -288,7 +288,7 @@ const wave = () => host.querySelector(".nt-pickers .acpmux-dictation-wave");
 test("while listening the field says Listening… until words come, then they stream in live", async () => {
   await renderNewTab([]);
   const { deliverDictation } = await import("../src/agent-session/acpmux/dictation");
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
+  const { translate } = await import("../src/chat/transcript/i18n");
   const listening = translate("dictation.listening" as Parameters<typeof translate>[0]);
   const idlePlaceholder = placeholderText();
   expect(idlePlaceholder).not.toBe(listening);

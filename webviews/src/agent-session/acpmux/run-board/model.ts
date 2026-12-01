@@ -1,4 +1,4 @@
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 export type RunArtifact = {
   id: string;

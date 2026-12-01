@@ -14,17 +14,17 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
-const { setPaneLanguage, translatorFor } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { setPaneLanguage, translatorFor } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { SubsessionCallCard } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/SubsessionCallCard"),
+  () => import("../src/chat/transcript/conversation/SubsessionCallCard"),
 );
-const { TaskLines } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/TaskLine"));
+const { TaskLines } = await importWithDom(() => import("../src/chat/transcript/conversation/TaskLine"));
 const { SubsessionContext, SubsessionStore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subsessions"),
+  () => import("../src/chat/transcript/subagents/subsessions"),
 );
-const { AgentCard } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/AgentCard"));
+const { AgentCard } = await importWithDom(() => import("../src/chat/transcript/subagents/AgentCard"));
 const { resetTranscriptDisclosure } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel"),
+  () => import("../src/chat/transcript/conversation/transcriptDisclosureModel"),
 );
 
 const t = translatorFor("en");
@@ -135,14 +135,14 @@ test("a sub-session's card opens its chat from its name chip alone, with no Open
 });
 
 test("the row family is regular weight on the tool rows' line, with no outer margin of its own", () => {
-  const css = readFileSync(new URL("../src/agent-session/acpmux/subagents/DisclosureRow.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/chat/transcript/subagents/DisclosureRow.css", import.meta.url), "utf8");
   const rule = (selector: string) =>
     new RegExp(`(^|\\n)${selector.replace(/[.\\-]/g, (c) => `\\${c}`)} \\{([^}]*)\\}`).exec(css)?.[2] ?? "";
   // A child never adds outer margin; the transcript row's frame and its container's gap give the room.
   expect(rule(".cv-disclosure")).toMatch(/margin:\s*0;/);
   expect(rule(".cv-disclosure__line")).toMatch(/min-height:\s*var\(--cv-disclosure-line-height\);/);
   const conversation = readFileSync(
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
     "utf8",
   );
   // The line is a tool row's height, whatever the density sets it to (#31497).

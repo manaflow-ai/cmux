@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { setSessionBranch, useSessionBranch } from "./sessionRows";
+import { setSessionBranch, useSessionBranch } from "../../../chat/transcript/turnChanges/sessionRows";
 
 afterEach(() => setSessionBranch(undefined));
 

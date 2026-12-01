@@ -6,7 +6,7 @@
 // All Chats pages itself (`chats.page`); a missing chat is asked by `_acpmux/resolve`.
 // A daemon that ignores `limit` answers the whole list with no cursor, or (past its largest reply) its first rows and a cursor.
 
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 
 /** Sessions per reply, first page and later ones. */
 export const SESSION_PAGE = 200;

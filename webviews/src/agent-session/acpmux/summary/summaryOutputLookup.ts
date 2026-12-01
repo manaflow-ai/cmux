@@ -1,4 +1,4 @@
-import type { TurnFile } from "../diff";
+import type { TurnFile } from "../../../chat/transcript/diff";
 
 type Output = Pick<TurnFile, "path" | "canonical">;
 type Checkpoint = Pick<TurnFile, "path" | "displayPath" | "canonical">;

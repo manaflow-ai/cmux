@@ -17,12 +17,12 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { Spinner } from "./icons";
-import { Thinking } from "./Thinking";
-import { ToolGroupRow } from "./ToolGroupRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { WorkingCountsContext, type WorkingCounts } from "./workingForModel";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { WorkingCountsContext, type WorkingCounts } from "../../../chat/transcript/conversation/workingForModel";
 
 type Look = "inline" | "edge-spinner" | "edge-dot" | "before";
 type Props = { look: Look };
@@ -89,7 +89,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./BackgroundCommandInline.gallery.css"),
     ]),
   load: async () => BackgroundCommandInline,

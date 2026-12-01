@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { motionMode } from "../../ui/motion/motionMode";
 import { EnvironmentIcon } from "./EnvironmentPicker";
-import { useT } from "./i18n";
-import "./conversation/cardFit.css";
+import { useT } from "../../chat/transcript/i18n";
+import "../../chat/transcript/conversation/cardFit.css";
 import "./cloudChatHint.css";
 
 /// How the hint draws (CloudChatHint.gallery.tsx compares them): `line`, one quiet row over the

@@ -11,7 +11,7 @@
 // and order in every frame the pane draws; and the running turn's clock is the newest turn's.
 import { beforeEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient, type CarriedChat } from "../src/agent-session/acpmux/direct";
-import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
+import { resetKeptTailsForTests } from "../src/chat/transcript/tailCache";
 
 beforeEach(() => resetKeptTailsForTests());
 

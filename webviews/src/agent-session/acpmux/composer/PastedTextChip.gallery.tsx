@@ -11,8 +11,8 @@
 import React from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import type { ComposerAttachment } from "../attachments";
-import type { PasteChipDesign } from "./pastedTextChipModel";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
+import type { PasteChipDesign } from "../../../chat/transcript/composer/pastedTextChipModel";
 
 type State = "closed" | "open" | "opening";
 type Props = { design: PasteChipDesign; state: State };
@@ -114,7 +114,7 @@ export default componentEntry<Props>({
   covers: ["agent-session/acpmux/composer/PastedTextChip.tsx"],
   styles: () => import("../styles.css"),
   load: () =>
-    Promise.all([import("./attachmentIntake"), import("./PastedTextChip"), import("./pastedTextChipModel")]).then(
+    Promise.all([import("./attachmentIntake"), import("./PastedTextChip"), import("../../../chat/transcript/composer/pastedTextChipModel")]).then(
       ([{ AttachmentStrip }, { PastedTextChip }, { PasteChipDesignContext }]) =>
         function PasteChips({ design }: Props) {
           return (

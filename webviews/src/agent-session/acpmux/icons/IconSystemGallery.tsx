@@ -1,9 +1,9 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { useId, type CSSProperties } from "react";
-import { Copy, Magnifier, TerminalSquare } from "../conversation/icons";
-import { Icon } from "./Icon";
-import { iconLayers } from "./iconLayers";
-import { bundledIconPack } from "./iconPack";
+import { Copy, Magnifier, TerminalSquare } from "../../../chat/transcript/conversation/icons";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { iconLayers } from "../../../chat/transcript/icons/iconLayers";
+import { bundledIconPack } from "../../../chat/transcript/icons/iconPack";
 
 export interface IconSystemGalleryProps {
   look: "mixed-before" | "unified-after" | "heavier-comparison";

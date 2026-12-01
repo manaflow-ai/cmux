@@ -6,10 +6,10 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { noChat } from "../src/gallery/fixtures/acpmux";
-import { EMPTY_OMNIBAR } from "../src/agent-session/acpmux/omnibar";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import { EMPTY_OMNIBAR } from "../src/chat/transcript/omnibar";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
-import { loadEmojiShortcodes } from "../src/agent-session/acpmux/emojiShortcodes";
+import { loadEmojiShortcodes } from "../src/chat/transcript/emojiShortcodes";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -72,7 +72,7 @@ const noop = () => {};
 async function render(calls: unknown[][]) {
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
-  const { omnibarContext } = await import("../src/agent-session/acpmux/omnibar");
+  const { omnibarContext } = await import("../src/chat/transcript/omnibar");
   act(() => root?.unmount());
   root = createRoot(host);
   const omnibar = omnibarContext({

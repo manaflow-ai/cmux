@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { HIGH_CONTRAST_CHAT_VARIABLES, highContrastLook, highContrastLookValues } from "./highContrastLook.experiment";
+import { HIGH_CONTRAST_CHAT_VARIABLES, highContrastLook, highContrastLookValues } from "../../chat/transcript/highContrastLook.experiment";
 
 describe("high contrast chat experiment", () => {
   test("is default off and leaves saved values untouched", () => {

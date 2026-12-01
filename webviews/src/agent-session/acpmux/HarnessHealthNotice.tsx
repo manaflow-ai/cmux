@@ -1,11 +1,11 @@
 import { memo, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CloudSignIn } from "./conversation/CloudSignIn";
-import { ErrorDetails } from "./conversation/ErrorDetails";
-import type { CloudSignIn as CloudSignInActions } from "./cloudAgentLogin";
-import { WaitSpinner } from "./conversation/WaitSpinner";
-import { useT } from "./i18n";
-import { useNoticeTurn } from "./noticeSlotModel";
-import { type HarnessHealth, needsLogin, skip, type UpdateOffer, skipped } from "./harnessHealthNoticeModel";
+import { CloudSignIn } from "../../chat/transcript/conversation/CloudSignIn";
+import { ErrorDetails } from "../../chat/transcript/conversation/ErrorDetails";
+import type { CloudSignIn as CloudSignInActions } from "../../chat/transcript/cloudAgentLogin";
+import { WaitSpinner } from "../../chat/transcript/conversation/WaitSpinner";
+import { useT } from "../../chat/transcript/i18n";
+import { useNoticeTurn } from "../../chat/transcript/noticeSlotModel";
+import { type HarnessHealth, needsLogin, skip, type UpdateOffer, skipped } from "../../chat/transcript/harnessHealthNoticeModel";
 
 type Open = (params: { kind: "terminal"; text: string; cwd?: string; run: true }) => void;
 /// The host's calls (`callNative`): `harness.update {id}` -> `{ok, version?, error?}` (it waits for

@@ -2,8 +2,8 @@
 import { describe, expect, test } from "bun:test";
 import { crownGroups, formatCrownBadge } from "./crownModel";
 import type { TrayCard } from "./trayAttention";
-import type { Subagent } from "./subagentFold";
-import type { BackgroundCommand } from "../session-info/processes";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 
 const now = Date.now();
 const agentCard = (id: string, finished = false, overrides: Partial<Subagent> = {}): TrayCard => ({

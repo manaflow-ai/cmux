@@ -4,7 +4,7 @@
 // whose start it never saw, with no title: a row of nothing but the id. And the Agent call that
 // spawned it is the parent's, not a step of its own.
 import { expect, test } from "bun:test";
-import { SubagentFold } from "../src/agent-session/acpmux/subagents/subagentFold";
+import { SubagentFold } from "../src/chat/transcript/subagents/subagentFold";
 
 const update = (update: Record<string, unknown>, acpmux: Record<string, unknown>) => ({
   method: "session/update",

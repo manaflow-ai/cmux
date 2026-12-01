@@ -6,11 +6,11 @@
 // session list acpmux already sends; the list is sorted only while the section is open, and only
 // when the list or the sort changes.
 import { memo, useMemo, useState } from "react";
-import { useT, type Translate } from "../i18n";
-import { agentTone } from "../subagents/agentTones";
-import { SenderIcon } from "../subagents/SenderIcon";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
+import { useT, type Translate } from "../../../chat/transcript/i18n";
+import { agentTone } from "../../../chat/transcript/subagents/agentTones";
+import { SenderIcon } from "../../../chat/transcript/subagents/SenderIcon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
 import type { UsageEntry } from "./usageEntries";
 import {
   byUsage,
@@ -20,14 +20,14 @@ import {
   type UsageSort,
   usageCost,
   usageTokens,
-} from "../usageStats";
-import type { AcpmuxUsageLimits } from "../model";
-import type { AcpmuxTimeBreakdown } from "../model";
+} from "../../../chat/transcript/usageStats";
+import type { AcpmuxUsageLimits } from "../../../chat/transcript/model";
+import type { AcpmuxTimeBreakdown } from "../../../chat/transcript/model";
 import { TimeBreakdown } from "./TimeBreakdown";
-import { planLimitRows } from "../usageLimits";
+import { planLimitRows } from "../../../chat/transcript/usageLimits";
 import "./UsageSection.css";
 import { USAGE_SHOWN } from "./usageSectionModel";
-import { cacheUsageRows } from "../usageStats";
+import { cacheUsageRows } from "../../../chat/transcript/usageStats";
 import { WindowedRows } from "./WindowedRows";
 
 const ROW_ICON = rowIconSize(12);

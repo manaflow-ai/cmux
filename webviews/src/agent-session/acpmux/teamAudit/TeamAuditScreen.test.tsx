@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { importWithDom } from "../../../../test/support/importWithDom";
-const { translate } = await importWithDom(() => import("../i18n"));
+const { translate } = await importWithDom(() => import("../../../chat/transcript/i18n"));
 const { TeamAuditScreen } = await importWithDom(() => import("./TeamAuditScreen"));
 
 let dom: JSDOM | undefined;

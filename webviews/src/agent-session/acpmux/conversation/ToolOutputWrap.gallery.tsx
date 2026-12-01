@@ -13,8 +13,8 @@
 // The Wrap lines button still flips every output block, in every look.
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { ShellBlock } from "./ShellBlock";
-import { ToolOutput } from "./ToolOutputBody";
+import { ShellBlock } from "../../../chat/transcript/conversation/ShellBlock";
+import { ToolOutput } from "../../../chat/transcript/conversation/ToolOutputBody";
 
 type Look = "by-shape" | "always" | "flush";
 type Props = { look: Look };
@@ -86,7 +86,7 @@ export default componentEntry<Props>({
   ],
   load: async () => ToolOutputWrapGallery,
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./ToolOutputWrap.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./ToolOutputWrap.gallery.css")]),
   keywords: ["wrap", "output", "shell", "horizontal", "scroll", "table", "overflow"],
   variants,
 });

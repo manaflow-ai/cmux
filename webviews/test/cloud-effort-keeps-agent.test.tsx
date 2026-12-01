@@ -95,7 +95,7 @@ afterAll(async () => {
   }
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 type Summary = NonNullable<Snapshot["summary"]>;
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -248,7 +248,7 @@ async function elsewhereThenLevel(level: string) {
 test("with Cloud picked, a level picked after Opus 5.5 keeps the chip on Opus 5.5 and starts nothing here", async () => {
   calls.length = 0;
   const { cloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
-  const { cloudPickExtras } = await import("../src/agent-session/acpmux/cloudRun");
+  const { cloudPickExtras } = await import("../src/chat/transcript/cloudRun");
   await render(await newTab(true, "codex"));
   await pickOpusMedium();
   // This Mac starts no chat, sets no model or level, for a chat the Cloud machine runs.
@@ -306,7 +306,7 @@ test("with Cloud picked, a level picked alone keeps the shown agent and model", 
 });
 
 test("with Cloud picked, another agent's level is never sent for the picked agent", async () => {
-  const { cloudPickExtras } = await import("../src/agent-session/acpmux/cloudRun");
+  const { cloudPickExtras } = await import("../src/chat/transcript/cloudRun");
   const { holdCloudAgentEffort, holdCloudAgentPick, cloudAgentPick } =
     await import("../src/agent-session/acpmux/cloudAgentPick");
   holdCloudAgentPick({ harness: "claude", model: "claude-opus-5-5" });

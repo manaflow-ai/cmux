@@ -4,7 +4,7 @@
 // loses a hover. The outline and the label move together; the first show of either is instant (no
 // fly-in from the corner), later moves follow the motion settings through the stylesheet.
 import { keyHintElement } from "../../../ui/keyHintModel";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import { hintEdge, labelFacts, placeLabel, type Box, type LabelDensity, type LabelPlacement } from "./labelModel";
 
 export type UiPointerOverlay = {

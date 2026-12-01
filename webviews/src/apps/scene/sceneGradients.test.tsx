@@ -8,7 +8,7 @@ import { SceneRenderer } from "./SceneRenderer";
 import { sceneGradient, sceneStyle } from "./sceneStyle";
 import { scenePalette, sceneSymbolRendering, symbolLayerPaint } from "./sceneSymbolRendering";
 import { SCENE_FALLBACK_ICON, appSceneIcon, resolveSceneSymbol } from "./SceneSymbol";
-import { bundledIconPack } from "../../agent-session/acpmux/icons/iconPack";
+import { bundledIconPack } from "../../chat/transcript/icons/iconPack";
 import { SceneStore, type SceneOp } from "./store";
 import { settleReact } from "../../../test/support/domTeardown";
 

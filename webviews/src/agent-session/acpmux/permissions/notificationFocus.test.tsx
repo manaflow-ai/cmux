@@ -6,8 +6,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { permissionFromMessage } from "../direct";
-import { askPermissionFocus, FOCUS_REQUEST_MS, takePermissionFocus } from "./focusRequest";
-import { PermissionCard } from "../PermissionCard";
+import { askPermissionFocus, FOCUS_REQUEST_MS, takePermissionFocus } from "../../../chat/transcript/permissions/focusRequest";
+import { PermissionCard } from "../../../chat/transcript/PermissionCard";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

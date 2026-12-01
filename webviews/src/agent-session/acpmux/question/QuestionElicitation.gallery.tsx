@@ -5,8 +5,8 @@
 // one) and fields (only the fields, the message left to the tool title). A one-field form asks the
 // message itself, under the server's name.
 import { componentEntry } from "../../../gallery/format";
-import type { AgentQuestion, Item } from "./model";
-import { QuestionCard } from "./QuestionCard";
+import type { AgentQuestion, Item } from "../../../chat/transcript/question/model";
+import { QuestionCard } from "../../../chat/transcript/question/QuestionCard";
 
 type Look = "lead" | "every" | "fields";
 const message = "Where should this deploy go?";

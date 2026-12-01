@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -92,7 +92,7 @@ type Variant = {
 async function drive(v: Variant) {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { turnView, turnViewFrom } = await import("./conversation/turns");
+  const { turnView, turnViewFrom } = await import("../../chat/transcript/conversation/turns");
   const folds = new Set<string>();
   let live: ReturnType<typeof turnViewFrom> | undefined;
   const rpc: { params?: any; resolve?: (value: unknown) => void } = {};

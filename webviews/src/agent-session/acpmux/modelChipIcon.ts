@@ -14,7 +14,7 @@ import {
   MODEL_CHIP_ICON_KEY,
   pickedDisplayValue,
   subscribeChatDisplay,
-} from "./chatDisplay";
+} from "../../chat/transcript/chatDisplay";
 
 const STORAGE_KEY = "cmux.acpmux.modelChipIcon";
 

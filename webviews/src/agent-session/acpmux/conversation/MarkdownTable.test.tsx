@@ -3,10 +3,10 @@
 // table written on the line right under a bold line drew as raw pipe lines.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
-import { IncrementalMarkdown } from "./incrementalMarkdown";
-import { type MdBlock, parseMarkdown } from "./markdownModel";
-import { markdownBlocks } from "../model";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { IncrementalMarkdown } from "../../../chat/transcript/conversation/incrementalMarkdown";
+import { type MdBlock, parseMarkdown } from "../../../chat/transcript/conversation/markdownModel";
+import { markdownBlocks } from "../../../chat/transcript/model";
 import { TABLE_AFTER_BOLD, TABLE_AFTER_BOLD_TABLE } from "./tableAfterParagraph.fixture";
 
 const kinds = (blocks: MdBlock[]) => blocks.map((block) => block.type);

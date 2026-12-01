@@ -3,7 +3,7 @@
 // A code span, a code block, a link's label and a URL keep theirs as written.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
 
 const hrefs = (markdown: string) =>
   [...renderToStaticMarkup(<Markdown>{markdown}</Markdown>).matchAll(/<a\b[^>]*href="([^"]+)"/g)].map(

@@ -4,12 +4,12 @@
 // row: it registers the list with the host up to sixty-four links to a `link.inspect` (one batched GraphQL
 // read on the host), at most once a minute per link, then asks `pr.inspect` for each answer.
 import { afterEach, expect, jest, setSystemTime, test } from "bun:test";
-import type { LinkedPullRequest } from "../src/agent-session/acpmux/chips/pullRequestStore";
+import type { LinkedPullRequest } from "../src/chat/transcript/chips/pullRequestStore";
 import { importWithDom } from "./support/importWithDom";
 
-const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
+const { setChipHost } = await importWithDom(() => import("../src/chat/transcript/chips/host"));
 const { resetPullRequestStore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/pullRequestStore"),
+  () => import("../src/chat/transcript/chips/pullRequestStore"),
 );
 const {
   REGISTER_BATCH,

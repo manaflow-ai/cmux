@@ -11,7 +11,7 @@ import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { useSendWhenAttached } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composer/attachmentIntakeModel"),
+  () => import("../src/chat/transcript/composer/attachmentIntakeModel"),
 );
 
 const scope = globalThis as Record<string, unknown>;

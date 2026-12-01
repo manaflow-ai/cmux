@@ -5,7 +5,7 @@
 // only from another (handover) plays that one first, through the pane's bridge.
 import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { TURN_LIFECYCLE, type TurnLifecycleRow } from "./turnLifecycle.fixture";
 
 const yes = (value: boolean) => (value ? "yes" : "no");

@@ -1,7 +1,7 @@
 // The queue's split (queuedMessages.ts): the person's own prompts stay the composer's queue rows;
 // another agent's messages become transcript rows, their received cards, in the queue's order.
 import { expect, test } from "bun:test";
-import { QUEUED_MESSAGE, type AcpmuxSnapshot } from "../model";
+import { QUEUED_MESSAGE, type AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { ownQueue, queuedMessageRowId, queuedMessageRows } from "./queuedMessages";
 
 const agent = (id: string, text: string, extra: Partial<AcpmuxSnapshot["queue"][number]> = {}) => ({

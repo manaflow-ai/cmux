@@ -61,9 +61,9 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
-const { BACKGROUND_TURN, backgroundTurnRowId } = await import("../src/agent-session/acpmux/conversation/backgroundTurns");
-type AcpmuxRow = import("../src/agent-session/acpmux/model").AcpmuxRow;
+const { turnView, WORKED } = await import("../src/chat/transcript/conversation/turns");
+const { BACKGROUND_TURN, backgroundTurnRowId } = await import("../src/chat/transcript/conversation/backgroundTurns");
+type AcpmuxRow = import("../src/chat/transcript/model").AcpmuxRow;
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

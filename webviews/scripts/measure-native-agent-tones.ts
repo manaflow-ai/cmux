@@ -1,8 +1,8 @@
 // Same harness on base and head: shared identities reaching native Session Info and pane tabs.
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { translate } from "../src/chat/transcript/i18n";
 import { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
 import { subagentsSection } from "../src/agent-session/acpmux/session-info/native/subagents";
-import { agentTone } from "../src/agent-session/acpmux/subagents/agentTones";
+import { agentTone } from "../src/chat/transcript/subagents/agentTones";
 import { openSubagentPane } from "../src/agent-session/acpmux/subagents/subagentPanes";
 
 const ids = Array.from({ length: 32 }, (_, index) => `agent-${index}`);

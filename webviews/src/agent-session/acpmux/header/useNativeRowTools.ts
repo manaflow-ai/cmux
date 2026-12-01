@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { NativeMenuBinding } from "./nativeMenuBindings";
-import type { HeaderQuickTool } from "./headerQuickTools";
+import type { HeaderQuickTool } from "../../../chat/transcript/header/headerQuickTools";
 import {
   dispatchNativeRowTool,
   createNativeMenuKeys,
@@ -11,7 +11,7 @@ import {
   type NativeRowPanel,
   type RowToolBinding,
 } from "./nativeRowTools";
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 
 export interface NativeRowToolsHost {
   enabled: boolean;

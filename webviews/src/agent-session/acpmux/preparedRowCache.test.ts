@@ -11,7 +11,7 @@ import {
   type AcpmuxRow,
   type PreparedRow,
   type RowHeights,
-} from "./model";
+} from "../../chat/transcript/model";
 
 /// Far above the bound, far below the chat's rows: a cache that grows with the chat fails it.
 const CACHE_CEILING = 1_024;

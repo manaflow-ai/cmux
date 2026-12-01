@@ -6,9 +6,9 @@
 // separated out from the user visible steer ui area. maybe not even interactable?" So neither draws
 // in the composer's stack: both are plain rows at the foot of Session Info's Background tasks, with
 // no action, the web panel's (SessionInfo.tsx) and the App's (native/tasks.ts) from this one list.
-import type { AcpmuxSnapshot } from "../model";
-import type { Translate } from "../i18n";
-import { surgeShows, type SurgeHold } from "../conversation/surgeHold";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import type { Translate } from "../../../chat/transcript/i18n";
+import { surgeShows, type SurgeHold } from "../../../chat/transcript/conversation/surgeHold";
 import { systemQueue } from "../conversation/queuedMessages";
 import { shownText } from "../composerQueueModel";
 

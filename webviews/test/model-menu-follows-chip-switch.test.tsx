@@ -87,7 +87,7 @@ afterAll(async () => {
   }
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 const doc = () => dom.window.document;
 const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
 const menu = () => doc().querySelector<HTMLElement>(".acpmux-cols");

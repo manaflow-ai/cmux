@@ -3,14 +3,14 @@
 // action that fits. Pure presentation: the state arrives typed (computerStatus.ts), `nowMs` is the
 // caller's clock so the elapsed seconds tick when the parent re-renders, and every action is a callback.
 import "./computerAuto.css";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import {
   statusChipText,
   statusLine,
   type ComputerStatus,
   type StatusActionId,
   type StatusLineText,
-} from "./computerStatus";
+} from "../../../chat/transcript/auto/computerStatus";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
 

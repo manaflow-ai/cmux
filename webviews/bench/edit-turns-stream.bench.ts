@@ -10,7 +10,7 @@ import {
   type EditableTurns,
 } from "../src/agent-session/acpmux/conversation/editPrompt";
 import { perfRow, TARGET_MS } from "./perfRow";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const ROUNDS = Number(process.argv[2] ?? 9);
 const SNAPSHOTS = Number(process.argv[3] ?? 300);

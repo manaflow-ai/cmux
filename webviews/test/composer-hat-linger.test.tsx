@@ -81,13 +81,13 @@ const motion = (on: boolean) => {
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
 const { rememberTrayOpen, resetTrayOpenMemory } = await import("../src/agent-session/acpmux/subagents/trayFoldMemory");
 const { useTrayLinger } = await import("../src/agent-session/acpmux/subagents/trayLinger");
 const { ComposerHatLingerStage } = await import("../src/gallery/fixtures/ComposerHatLingerStage");
 type TrayItem = import("../src/agent-session/acpmux/subagents/runningTray").TrayItem;
-type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
+type Subagent = import("../src/chat/transcript/subagents/subagentFold").Subagent;
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

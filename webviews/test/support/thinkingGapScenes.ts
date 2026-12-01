@@ -2,7 +2,7 @@
 // Running turns of a long Claude Code coordinator chat (many tool calls, MCP calls, discovery calls,
 // background tasks, other agents' messages and the person's own steers), as raw rows step by step,
 // for the Thinking line gap checks (thinking-gap-browser.test.ts, thinking-gap.test.ts).
-import type { AcpmuxActivity, AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../src/chat/transcript/model";
 import { received } from "../../src/agent-session/acpmux/incomingFixture";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;

@@ -41,7 +41,7 @@ afterAll(async () => {
 test("a first page that fails is asked again on its own, with no Try again button", async () => {
   const { createRoot } = await import("react-dom/client");
   const { AllChatsList } = await import("../src/agent-session/acpmux/newtab/AllChatsList");
-  const { AUTO_RETRY_FIRST_MS } = await import("../src/agent-session/acpmux/autoRetry");
+  const { AUTO_RETRY_FIRST_MS } = await import("../src/chat/transcript/autoRetry");
   const { LASTING_MS, setLastingGrace } = await import("../src/ui/lasting");
   let answer = false;
   let calls = 0;
@@ -160,7 +160,7 @@ test("a first page that is still indexing keeps skeleton rows until the index is
 test("the index scan completes to an empty state after a host push", async () => {
   const { createRoot } = await import("react-dom/client");
   const { AllChatsList } = await import("../src/agent-session/acpmux/newtab/AllChatsList");
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   let ready = false;
   const load = async () => ({ chats: [], ready });
   act(() => root?.unmount());
@@ -177,7 +177,7 @@ test("a first page that never answers is asked again on its own past the ceiling
   const { createRoot } = await import("react-dom/client");
   const { AllChatsList } = await import("../src/agent-session/acpmux/newtab/AllChatsList");
   const { CHATS_READ_CEILING_MS } = await import("../src/agent-session/acpmux/newtab/allChatsListModel");
-  const { AUTO_RETRY_FIRST_MS } = await import("../src/agent-session/acpmux/autoRetry");
+  const { AUTO_RETRY_FIRST_MS } = await import("../src/chat/transcript/autoRetry");
   let calls = 0;
   const load = () => {
     calls += 1;

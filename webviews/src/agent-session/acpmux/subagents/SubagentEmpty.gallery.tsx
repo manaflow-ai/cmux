@@ -1,9 +1,9 @@
 // l10n-allow-file: gallery fixture names and recorded messages, not shipped UI.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxRow } from "../model";
-import { SUBAGENTS } from "./subagentFold";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
 import { foldOwnLog, subagentPaneView } from "./subagentOwnLog";
-import { childView } from "./subagentRows";
+import { childView } from "../../../chat/transcript/subagents/subagentRows";
 
 /// `pending`: a pane opened on a subagent the chat's rows no longer hold, while its own records are
 /// read (`loading`) or after they came back empty (`missing`), drawn by `subagentPaneView`.

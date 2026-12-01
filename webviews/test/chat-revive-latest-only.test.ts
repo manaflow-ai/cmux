@@ -13,7 +13,7 @@
 //       does not render and its drawn height still places it.
 import { beforeEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient, type CarriedChat } from "../src/agent-session/acpmux/direct";
-import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
+import { resetKeptTailsForTests } from "../src/chat/transcript/tailCache";
 
 beforeEach(() => resetKeptTailsForTests());
 

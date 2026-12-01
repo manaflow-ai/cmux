@@ -4,7 +4,7 @@
 // as the one drawn (an unchanged emit, a status read listing the same peers) and each redrew the whole
 // pane. Members that hold the same data keep the drawn objects, so a redraw rebuilds only what changed.
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { keepDrawnMembers } from "../src/agent-session/acpmux/paneSnapshotLane";
 
 const drawn = {

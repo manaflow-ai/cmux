@@ -4,7 +4,7 @@
 // continue. · its last turn failed: Internal error: This API key has expired." and its model chip
 // said "Sign in again", which never renews a provider's API key.
 import { expect, test } from "bun:test";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import {
   authChipText,
   authLoginText,
@@ -13,7 +13,7 @@ import {
   readSessionAuth,
   sessionLogin,
   type SessionAuth,
-} from "./sessionAuth";
+} from "../../chat/transcript/sessionAuth";
 
 const OPENCODE_DETAIL =
   "its last turn failed: Internal error: This API key has expired. Create a new API key in OpenCode Console and replace it in your client or secret store.";

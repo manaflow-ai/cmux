@@ -7,7 +7,7 @@
 // daemon round trip, instead of four read one after another (test/agent-pane-blank-top-browser.test.ts).
 import { agentPaneEntry } from "../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 /// The open page: the build turn and the turn after it, newest last.
 const openPage = (): AcpmuxRow[] => [

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { classifyNewTabInput } from "../newTabIntent";
-import { EMPTY_OMNIBAR } from "../omnibar";
-import { slashNames, usesCommand } from "../slashCommands";
-import { commandRows, isAddress, screenRows } from "./screenModel";
+import { classifyNewTabInput } from "../../../chat/transcript/newTabIntent";
+import { EMPTY_OMNIBAR } from "../../../chat/transcript/omnibar";
+import { slashNames, usesCommand } from "../../../chat/transcript/slashCommands";
+import { commandRows, isAddress, screenRows } from "../../../chat/transcript/newtab/screenModel";
 
 // A picked skill (`/emil-ask-emil`) offered `file:///emil-ask-emil` on top, and Return opened that
 // file tab (Lucas 2026-11-26). A draft that uses a skill or command offers only its Ask rows.

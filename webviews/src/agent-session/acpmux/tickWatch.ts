@@ -10,8 +10,8 @@
 //   - the page's own writes to the transcript's offset during the input (an anchor or follow
 //     correction while the reader scrolls, which can jolt a native scroll) and the largest move.
 // The watch ends itself after MAX_MS, so a bench that never stops it leaves nothing running.
-import { acpmuxPerf, frameStats, median, round2, summary } from "./perf";
-import { isWheelNotch } from "./wheelGlide";
+import { acpmuxPerf, frameStats, median, round2, summary } from "../../chat/transcript/perf";
+import { isWheelNotch } from "../../chat/transcript/wheelGlide";
 
 const MAX_MS = 120_000;
 /// A write counts as the page's during input when a wheel event came this recently.

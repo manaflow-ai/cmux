@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PlacedHeightIndex, placedIndexStats, type GapBetween } from "./placedHeightIndex";
+import { PlacedHeightIndex, placedIndexStats, type GapBetween } from "../../chat/transcript/placedHeightIndex";
 
 /// placeRows' left-to-right walk: a drawn row's gap comes from the nearest drawn row above it.
 function sequential(heights: readonly number[], marks: readonly number[], between: GapBetween) {

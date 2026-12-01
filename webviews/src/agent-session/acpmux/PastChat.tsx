@@ -1,6 +1,6 @@
 import { useId } from "react";
-import { Markdown } from "./conversation/Markdown";
-import { useT } from "./i18n";
+import { Markdown } from "../../chat/transcript/conversation/Markdown";
+import { useT } from "../../chat/transcript/i18n";
 import { type PastTurn } from "./pastChatModel";
 export function PastChat({ turns, githubRepository }: { turns: PastTurn[]; githubRepository?: string }) {
   const t = useT();

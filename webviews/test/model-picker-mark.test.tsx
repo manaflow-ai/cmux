@@ -4,7 +4,7 @@
 // as the rail does), and a mark nobody knows draws nothing.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AgentMark } from "../src/agent-session/shared/AgentMark";
+import { AgentMark } from "../src/chat/shared/AgentMark";
 import { ModelPicker } from "../src/agent-session/acpmux/ModelPicker";
 
 type Props = Parameters<typeof ModelPicker>[0];

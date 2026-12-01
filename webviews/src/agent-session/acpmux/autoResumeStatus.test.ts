@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "./model";
-import { autoResumeAttempt } from "./autoResumeStatus";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { autoResumeAttempt } from "../../chat/transcript/autoResumeStatus";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -35,7 +35,7 @@ const settle = async (check: () => boolean) => {
 async function connect(seedAttempt?: number) {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   forgetTail(mockHost.sessionId!);
   const socket = new MockAcpmuxSocket(() => Promise.resolve());
   const feed = socket as unknown as Feed;

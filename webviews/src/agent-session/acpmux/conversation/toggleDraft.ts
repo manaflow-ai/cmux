@@ -1,4 +1,4 @@
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { composerReadback } from "../composer/externalAttach";
 
 /// Toggle Terminal and Chat's draft on the page: the unsent draft goes with a swap, both ways

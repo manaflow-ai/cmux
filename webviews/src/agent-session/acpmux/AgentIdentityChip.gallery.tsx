@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery-only fixture names and comparison labels; not shipped UI.
 import { componentEntry } from "../../gallery/format";
-import type { HarnessIconSpec } from "../shared/harnessIcons";
+import type { HarnessIconSpec } from "../../chat/shared/harnessIcons";
 import { AgentIdentityChip, type FkaTreatment } from "./AgentIdentityChip";
 
 // A small SVG face, as `acpmux icon @ ./mango.svg` sends it (base64, no file or network access).

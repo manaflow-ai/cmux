@@ -2,11 +2,11 @@
 // Chat > Interface Font sets `--font-ui`), so its first estimate measures that face, not the type
 // scale's system stack.
 import { expect, test } from "bun:test";
-import { setChatDisplay } from "../chatDisplay";
-import { CHAT_UI_FONT_KEY } from "../chatUiFont";
-import { cardFont, cardLetterSpacing, permissionCardHeight } from "./cardHeight";
-import type { AcpmuxPermission } from "../model";
-import type { AgentQuestion } from "../question/model";
+import { setChatDisplay } from "../../../chat/transcript/chatDisplay";
+import { CHAT_UI_FONT_KEY } from "../../../chat/transcript/chatUiFont";
+import { cardFont, cardLetterSpacing, permissionCardHeight } from "../../../chat/transcript/permissions/cardHeight";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
 import answered from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/answered-collapsed.json";
 import pending from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/pending-single.json";
 

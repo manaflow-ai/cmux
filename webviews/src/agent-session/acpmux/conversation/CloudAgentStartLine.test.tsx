@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AGENT_START_SLOW_MS, agentStartStage } from "../cloudStartViewModel";
-import { CloudAgentStartLine } from "./CloudAgentStartLine";
+import { AGENT_START_SLOW_MS, agentStartStage } from "../../../chat/transcript/cloudStartViewModel";
+import { CloudAgentStartLine } from "../../../chat/transcript/conversation/CloudAgentStartLine";
 
 describe("agentStartStage", () => {
   test("names the agent and the usual wait", () => {

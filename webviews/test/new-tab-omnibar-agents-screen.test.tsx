@@ -6,15 +6,15 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
-const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/agent-session/acpmux/omnibar"));
+const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/chat/transcript/omnibar"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -246,7 +246,7 @@ test("with a staged file a start row is not offered; the file stays for the prom
     size: 3,
     data: "AQID",
   };
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings({ attachmentView: "strip" });
   await render(calls, undefined, () => ({ text: "", attachments: [file] }));
   await type("codex cmux");

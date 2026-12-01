@@ -8,9 +8,9 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { activity, assistant, chat, session, SESSION_ID, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxPermission, AcpmuxSnapshot } from "../model";
-import type { AgentQuestion } from "../question/model";
-import type { WatchedAsk } from "./model";
+import type { AcpmuxPermission, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
+import type { WatchedAsk } from "../../../chat/transcript/needsYou/model";
 
 const ago = (minutes: number) => Date.now() - minutes * 60_000;
 const yesNo: AcpmuxPermission["options"] = [

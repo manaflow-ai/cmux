@@ -2,9 +2,9 @@
 // 2026-10-29: "i like these kinds of settings from claude code desktop..."), is the chat's detail
 // ladder now (chatDetailRow.ts): Messages, Normal, Thinking, Verbose. This file keeps the submenu's
 // Wrap lines and the view names.
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 import { chatDetailRow } from "./chatDetailRow";
-import { blockWrapOf, setBlockWrap } from "../conversation/blockWrap";
+import { blockWrapOf, setBlockWrap } from "../../../chat/transcript/conversation/blockWrap";
 import type { ChatMenuChild } from "./chatHeaderToolsModel";
 
 /// The submenu's Wrap lines: whether every command's output wraps (blockWrap.ts "output", one

@@ -5,13 +5,13 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { InboxNoticeCard } from "./InboxNoticeCard";
-import { inboxThreadKey, type InboxMessage, type InboxNotice } from "./inboxNotice";
-import { PendingMessagesCard } from "./PendingMessagesCard";
-import { IncomingMessageLine } from "./IncomingMessageCard";
-import { pendingMessagesRow } from "./pendingMessages";
-import type { AcpmuxRow } from "../model";
-import { setDigestOpened, setMessageOpened } from "./incomingOpened";
+import { InboxNoticeCard } from "../../../chat/transcript/conversation/InboxNoticeCard";
+import { inboxThreadKey, type InboxMessage, type InboxNotice } from "../../../chat/transcript/conversation/inboxNotice";
+import { PendingMessagesCard } from "../../../chat/transcript/conversation/PendingMessagesCard";
+import { IncomingMessageLine } from "../../../chat/transcript/conversation/IncomingMessageCard";
+import { pendingMessagesRow } from "../../../chat/transcript/conversation/pendingMessages";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { setDigestOpened, setMessageOpened } from "../../../chat/transcript/conversation/incomingOpened";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -311,7 +311,7 @@ test("a click on the digest's own line opens a preview-only inbox thread and rea
 });
 
 test("the row estimator gives a preview-only thread its newest message's height, shut or opened", async () => {
-  const { layoutConversation } = await import("../model");
+  const { layoutConversation } = await import("../../../chat/transcript/model");
   // A preview long enough to wrap, so the card under the line is several lines taller than a short one's.
   const long = Array.from({ length: 12 }, (_, index) => `Step ${index + 1} of the landing report is done.`).join(" ");
   const thread = (threadId: string, from: string, promptId: string, preview: string) => ({

@@ -9,7 +9,7 @@
 // `_acpmux/lagged` (server/outbound.rs); the pane reads the missed records again from its cursor.
 import { expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 

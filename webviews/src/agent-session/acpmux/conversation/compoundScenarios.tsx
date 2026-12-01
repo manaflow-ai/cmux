@@ -10,9 +10,9 @@
 // as a socket's events land, and names the step its event starts in (EVENT_STEP).
 import { useState } from "react";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { CARD_EMPTY, scriptedHistory } from "./scriptedTurn";
-import { turnView } from "./turns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 import { LINE } from "./compoundPlay";
 
 export type { CompoundCase } from "./compoundCases";

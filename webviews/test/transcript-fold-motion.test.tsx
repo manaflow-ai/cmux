@@ -10,25 +10,25 @@ import path from "node:path";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
-import { EXIT_EASING, exitLeadMs } from "../src/agent-session/acpmux/conversation/exitLead";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
+import { EXIT_EASING, exitLeadMs } from "../src/chat/transcript/conversation/exitLead";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { MOTION_EASE_OUT, MOTION_MS } = await importWithDom(() => import("../src/motion/scale.generated"));
 const { cssTimeMs, FOLD_DURATION_VAR, foldMotion } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/fold"),
+  () => import("../src/chat/transcript/conversation/fold"),
 );
-const { CommandRow } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/CommandRow"));
-const { McpCallRows } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/McpCallRows"));
-const { ToolGroupRow } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolGroupRow"));
-const { ToolRow } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolRow"));
-const { ToolRun } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolRun"));
+const { CommandRow } = await importWithDom(() => import("../src/chat/transcript/conversation/CommandRow"));
+const { McpCallRows } = await importWithDom(() => import("../src/chat/transcript/conversation/McpCallRows"));
+const { ToolGroupRow } = await importWithDom(() => import("../src/chat/transcript/conversation/ToolGroupRow"));
+const { ToolRow } = await importWithDom(() => import("../src/chat/transcript/conversation/ToolRow"));
+const { ToolRun } = await importWithDom(() => import("../src/chat/transcript/conversation/ToolRun"));
 const { resetTranscriptDisclosure } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel"),
+  () => import("../src/chat/transcript/conversation/transcriptDisclosureModel"),
 );
 const { useAnchoredCollapse } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/useAnchoredCollapse"),
+  () => import("../src/chat/transcript/conversation/useAnchoredCollapse"),
 );
 
 let dom: JSDOM | undefined;

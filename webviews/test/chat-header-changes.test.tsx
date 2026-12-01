@@ -35,9 +35,9 @@ test("Changes shows with the chat's changes or its open diff, and lights while t
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { HEADER_ACTIONS } = await import("../src/agent-session/acpmux/header/chatHeaderToolsModel");
-  const { ShortcutsContext } = await import("../src/agent-session/acpmux/shortcuts");
+  const { ShortcutsContext } = await import("../src/chat/transcript/shortcuts");
   const { applyHostEvent } = await import("../src/agent-session/acpmux/pageHost");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   // Changes shown as a button (it is in the chat menu by default), and nothing open yet (other files in
   // this run share the page's modules).
   configureQuickActions({ quickActions: ["terminal", "splitDown", "browser", "changes", "preview", "newTab"] });

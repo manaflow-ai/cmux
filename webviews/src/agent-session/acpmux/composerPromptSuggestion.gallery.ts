@@ -8,9 +8,9 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { PROMPT_SUGGESTIONS_OPTION } from "./mockFixture";
-import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
+import { promptSuggestionLook } from "../../chat/transcript/promptSuggestionLook.experiment";
 import { COMPOSER_EDITOR } from "./composerSelectors";
 
 const SUGGESTION = "Add a test for the retry backoff";

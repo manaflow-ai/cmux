@@ -3,9 +3,9 @@
 // (messageMenu.ts). The page sends the host that image as a `data:` URL with its name; the host
 // keeps a named copy and acts on it (AgentPaneImageCopies.swift), so the pasteboard, the saved file
 // and Finder all get a real file. The user, 2026-10-21: "right click any image/video etc 'copy'".
-import { postNative } from "../native";
+import { postNative } from "../../../chat/transcript/native";
 import { dataUrl } from "./imageViewerModel";
-import { takeReportedPicture } from "./messageMenu";
+import { takeReportedPicture } from "../../../chat/transcript/conversation/messageMenu";
 
 export type ReportedImageMethod = "image.copy" | "image.save" | "image.quickLook" | "image.reveal";
 

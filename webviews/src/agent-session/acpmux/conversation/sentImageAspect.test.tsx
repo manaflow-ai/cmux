@@ -7,14 +7,14 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../model";
-import { promptText, withoutAttachedFileNotes, type ComposerAttachment } from "../attachments";
-import { setChipHost } from "../chips/host";
-import { WHOLE_THUMB_DENSITY, wholeThumbScale } from "../composer/imageWork";
-import { ImageViewerContext } from "./imageViewerContext";
-import { TurnActionsContext } from "./turnActions";
-import { UserBubble } from "./UserBubble";
-import { sentImageSize } from "./userBubbleModel";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { promptText, withoutAttachedFileNotes, type ComposerAttachment } from "../../../chat/transcript/attachments";
+import { setChipHost } from "../../../chat/transcript/chips/host";
+import { WHOLE_THUMB_DENSITY, wholeThumbScale } from "../../../chat/transcript/composer/imageWork";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
+import { sentImageSize } from "../../../chat/transcript/conversation/userBubbleModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 /// A 4 x 7 picture: tall, as the report's screenshot, so the shape checks are not of a square.

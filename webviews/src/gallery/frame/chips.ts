@@ -1,9 +1,9 @@
 // Gallery-only host answers for the real reply chips, images and preview-card menu.
 import type { ChipHostFixture } from "../format";
-import { resetLinkStore, seedLinkStore } from "../../agent-session/acpmux/chips/linkStore";
-import { resetPullRequestStore } from "../../agent-session/acpmux/chips/pullRequestStore";
-import { resetReferenceExistence } from "../../agent-session/acpmux/chips/referenceExistence";
-import { setChipHost } from "../../agent-session/acpmux/chips/host";
+import { resetLinkStore, seedLinkStore } from "../../chat/transcript/chips/linkStore";
+import { resetPullRequestStore } from "../../chat/transcript/chips/pullRequestStore";
+import { resetReferenceExistence } from "../../chat/transcript/chips/referenceExistence";
+import { setChipHost } from "../../chat/transcript/chips/host";
 import { setProjectIconHost } from "../../agent-session/acpmux/projectIcon";
 
 /** Install one public-safe fixture for the agent pane's host-backed reply affordances. */

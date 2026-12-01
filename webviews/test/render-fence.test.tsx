@@ -63,8 +63,8 @@ const button = (label: string) =>
 
 async function draw(markdown: string, streaming = false, open?: (artifact: unknown) => void) {
   const { createRoot } = await import("react-dom/client");
-  const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
-  const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
+  const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
+  const { ArtifactContext } = await import("../src/chat/transcript/conversation/artifactPreview");
   act(() => root?.unmount());
   root = createRoot(host);
   act(() =>

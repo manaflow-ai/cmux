@@ -14,7 +14,7 @@ import { GALLERY_NOW, minutesAgo } from "../../gallery/clock";
 import { activity, assistant, chat, tool, user } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
 import { startHeldTracker } from "../../gallery/shift";
-import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 import { JUMP_LATEST_SHOWN, TRANSCRIPT_ROW } from "./transcriptSelectors";
 
 const SUBMIT = "cmux-ci submit --kind cmux --label macos-26 --request-key kit-macos-build-43360-31";

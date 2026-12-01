@@ -7,11 +7,11 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxBackgroundTask } from "../model";
-import { BackgroundTaskNote } from "./BackgroundTaskNote";
-import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "./backgroundTaskOutput";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import type { AcpmuxBackgroundTask } from "../../../chat/transcript/model";
+import { BackgroundTaskNote } from "../../../chat/transcript/conversation/BackgroundTaskNote";
+import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "../../../chat/transcript/conversation/backgroundTaskOutput";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 type Props = {
   task: AcpmuxBackgroundTask;

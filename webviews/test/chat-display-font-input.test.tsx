@@ -38,7 +38,7 @@ afterAll(async () => {
 test("a custom code font keeps the typed space until it is committed", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ChatDisplayRows } = await import("../src/agent-session/acpmux/ChatDisplaySettings");
-  const { CHAT_DISPLAY, chatDisplayValues, setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
+  const { CHAT_DISPLAY, chatDisplayValues, setChatDisplay } = await import("../src/chat/transcript/chatDisplay");
   setChatDisplay({});
   root = createRoot(host);
   await act(async () => root!.render(<ChatDisplayRows />));

@@ -9,8 +9,8 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { AttachmentSource, ComposerAttachment } from "../attachments";
-import type { PromptImage } from "../model";
+import type { AttachmentSource, ComposerAttachment } from "../../../chat/transcript/attachments";
+import type { PromptImage } from "../../../chat/transcript/model";
 
 type Design = "before" | "corner" | "small" | "labelled" | "outside";
 type Props = { design: Design };
@@ -248,15 +248,15 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerAttachments.css"),
     ]).then(() => undefined),
   load: () =>
     Promise.all([
       import("./attachmentIntake"),
-      import("../conversation/UserBubble"),
-      import("../conversation/turnActions"),
-      import("../conversation/imageViewerContext"),
+      import("../../../chat/transcript/conversation/UserBubble"),
+      import("../../../chat/transcript/conversation/turnActions"),
+      import("../../../chat/transcript/conversation/imageViewerContext"),
     ]).then(
       ([{ AttachmentStrip }, { SentImages, UserBubble }, { TurnActionsContext }, { ImageViewerContext }]) =>
         function Gallery({ design }: Props) {

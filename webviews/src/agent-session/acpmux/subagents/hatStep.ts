@@ -3,7 +3,7 @@
 // 2026-11-22: "we dont show the exact calls, ever, at the top. then we therefore understand what will
 // pop up as they come"). The kind comes from acpmux (`actionKind`, its `tool_kind`, or the ACP kind of
 // the subagent's own call); the hat only words it.
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 
 /// Every word the phase slot can say, in the order the slot stacks them: the slot is as wide as the
 /// widest of them in the pane's language, so no change of word moves anything after it.

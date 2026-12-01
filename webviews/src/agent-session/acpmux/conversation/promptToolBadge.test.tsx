@@ -3,7 +3,7 @@
 // text around them stays as typed; a file named after a tool stays text.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PromptTyped } from "./PromptText";
+import { PromptTyped } from "../../../chat/transcript/conversation/PromptText";
 
 const draw = (text: string) => renderToStaticMarkup(<PromptTyped text={text} show={(shown) => shown} />);
 

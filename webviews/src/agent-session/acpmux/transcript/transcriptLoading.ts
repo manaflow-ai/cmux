@@ -12,7 +12,7 @@
 //
 // A subagent's view (`child`) loads while the pane reads its own records with none of its rows on
 // screen (subagents/subagentOwnLog.ts): the same mark in the view's middle, not a blank pane.
-import type { AcpmuxSnapshot } from "../model";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 export function transcriptLoading(
   snapshot: Pick<AcpmuxSnapshot, "sessionId" | "chatRead" | "chatAttached" | "peerCopy">,

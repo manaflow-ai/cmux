@@ -9,14 +9,14 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/agent-session/acpmux/omnibar"));
+const { EMPTY_OMNIBAR } = await importWithDom(() => import("../src/chat/transcript/omnibar"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
-const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
+const { setComposerSettings } = await importWithDom(() => import("../src/chat/transcript/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -100,7 +100,7 @@ async function until(ready: () => boolean) {
 async function render(calls: unknown[][]) {
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
-  const { omnibarContext } = await import("../src/agent-session/acpmux/omnibar");
+  const { omnibarContext } = await import("../src/chat/transcript/omnibar");
   root = createRoot(host);
   await act(async () =>
     root!.render(

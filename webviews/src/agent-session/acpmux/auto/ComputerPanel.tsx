@@ -3,8 +3,8 @@
 // change happened, and the "What survives what" table. Pure presentation of ComputerPanelProps; the
 // daemon decides every value. Words come from the catalog (computerPanel.*), no vendor names.
 import "./computerPanel.css";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import {
   awakeRow,
   type ComputerPanelProps,

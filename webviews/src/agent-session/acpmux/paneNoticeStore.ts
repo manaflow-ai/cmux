@@ -1,4 +1,4 @@
-import { viewStore } from "./paneViewStore";
+import { viewStore } from "../../chat/transcript/paneViewStore";
 
 /// A notice the app raises about the chat's agent service (`paneNotices`, AgentPaneNotice.swift):
 /// another cmux install's daemon, remote approvals off there, a peer that did not count this Mac's

@@ -9,7 +9,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { CWD, noChat } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
-import { cloudLastSeenLook } from "../cloudLastSeen.experiment";
+import { cloudLastSeenLook } from "../../../chat/transcript/cloudLastSeen.experiment";
 
 const newTab = (fields: Record<string, unknown> = {}) => ({
   newTab: {

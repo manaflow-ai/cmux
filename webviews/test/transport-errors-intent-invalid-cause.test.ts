@@ -3,9 +3,9 @@
 // start Codex: Something went wrong, so that didn't go through." and nothing said that the app had
 // refused the chat's open (#42460). Still plain words: no request, pane, intent or Try again.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { translate } from "../src/chat/transcript/i18n";
 import { startFailureView } from "../src/agent-session/acpmux/startFailure";
-import { errorMessage } from "../src/agent-session/acpmux/transportErrors";
+import { errorMessage } from "../src/chat/transcript/transportErrors";
 
 /// The error direct.ts builds from the host's refusal frame.
 function refusal(method?: string): Error {

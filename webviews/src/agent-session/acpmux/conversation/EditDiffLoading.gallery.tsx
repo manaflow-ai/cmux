@@ -1,7 +1,7 @@
 // l10n-allow-file: deterministic inline edit fixtures, never chat content.
 import { componentEntry } from "../../../gallery/format";
-import type { DiffHunk, TurnFile } from "../diff";
-import { EditDiff, EditDiffFrame } from "./EditDiff";
+import type { DiffHunk, TurnFile } from "../../../chat/transcript/diff";
+import { EditDiff, EditDiffFrame } from "../../../chat/transcript/conversation/EditDiff";
 
 const deferred = new Promise<never>(() => {});
 function PendingHunks(): never {
@@ -59,7 +59,7 @@ export default componentEntry<Props>({
   height: 260,
   widths: { narrow: 320, normal: 640 },
   covers: ["agent-session/acpmux/conversation/EditDiff.tsx", "agent-session/acpmux/conversation/EditDiffLoading.tsx"],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => InlineDiffLoading,
   variants: {
     short: { props: { lines: 3 }, note: "Deferred renderer with three known lines." },

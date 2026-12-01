@@ -1,8 +1,8 @@
 // l10n-allow-file: nested subagent geometry fixtures.
 import { expect, test } from "bun:test";
-import { layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { SUBAGENTS, type Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { withSubagentRows, SUBAGENT_ROW } from "../src/agent-session/acpmux/subagents/subagentRows";
+import { layoutConversation, type AcpmuxRow } from "../src/chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import { withSubagentRows, SUBAGENT_ROW } from "../src/chat/transcript/subagents/subagentRows";
 
 const agents: Subagent[] = [
   { id: "unit", parent: "coverage", name: "Unit tests", state: "completed", startedAt: 0, endedAt: 1000 },

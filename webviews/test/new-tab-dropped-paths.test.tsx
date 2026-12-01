@@ -5,8 +5,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { ComposerAttachment, DroppedKind, LinkItem } from "../src/agent-session/acpmux/attachments";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { ComposerAttachment, DroppedKind, LinkItem } from "../src/chat/transcript/attachments";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -82,7 +82,7 @@ test("a folder and a zip dropped on the New Tab page go with the prompt as links
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   // The inline view places a drop in the field (the default view is the strip since #55723).
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings({ attachmentView: "inline" });
   const asked: unknown[][] = [];
   const looked: [DroppedKind, string[]][] = [];

@@ -2,7 +2,7 @@
 // The same five calls (read a file, search for text, find files, fetch a page, search the web) in the
 // shape each harness's ACP adapter sends them (toolNames.ts), for the test that they read alike and
 // the gallery's `agent-pane.harness-tool-names`. Every path and query is made up.
-import type { AcpmuxActivity } from "./model";
+import type { AcpmuxActivity } from "../../chat/transcript/model";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

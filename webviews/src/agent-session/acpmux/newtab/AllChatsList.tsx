@@ -8,19 +8,19 @@ import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, 
 import { ContextMenu } from "../../../ui/ContextMenu";
 
 import { VirtualList } from "../../../ui/VirtualList";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 
 import { AgentMark } from "../tabMarks";
-import type { HarnessIconSpec } from "../../shared/harnessIcons";
-import { ageLabel, nextAgeLabel } from "../newTabModel";
-import { useNt } from "./strings";
-import { useLabelClock } from "../clock";
+import type { HarnessIconSpec } from "../../../chat/shared/harnessIcons";
+import { ageLabel, nextAgeLabel } from "../../../chat/transcript/newTabModel";
+import { useNt } from "../../../chat/transcript/newtab/strings";
+import { useLabelClock } from "../../../chat/transcript/clock";
 import { ChatFilterMenu, type ChatStatusFilter } from "./ChatFilterMenu";
 import { ChatRecencyMenu } from "./ChatRecencyMenu";
 import { liveMatches, withRecency } from "./chatQueryTerms";
 import { AllChatsLoading } from "./AllChatsLoading";
 import { useLasting } from "../../../ui/lasting";
-import { useAutoRetry } from "../autoRetry";
+import { useAutoRetry } from "../../../chat/transcript/autoRetry";
 import {
   type AllChatsRow,
   type LoadChatsPage,
@@ -32,8 +32,8 @@ import {
   watchable,
 } from "./allChatsListModel";
 import { pressToOpen } from "../../../ui/pressToOpen";
-import { useChatListStatusPills } from "../chatDisplay";
-import { WithFacts } from "../chips/FactsHoverCard";
+import { useChatListStatusPills } from "../../../chat/transcript/chatDisplay";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 /// A running chat or one waiting on the user (acpmux's own sessions): it leads the list, showing its state in place of the age.
 export type ActiveChat = {
   id: string;

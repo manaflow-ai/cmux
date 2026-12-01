@@ -8,9 +8,9 @@
 // to the completion (hub/tool_read_images.rs), so its row draws the image the same way.
 import { useMemo } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { mergeToolItem } from "../toolActivity";
-import { ImageViewerContext } from "./imageViewerContext";
-import type { ToolRow as ToolRowComponent } from "./ToolRow";
+import { mergeToolItem } from "../../../chat/transcript/toolActivity";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import type { ToolRow as ToolRowComponent } from "../../../chat/transcript/conversation/ToolRow";
 
 /// `tall`: the image is a phone screenshot (390×844), not a desktop one; `mixed`: the call returns both.
 type Props = { returnsImage: boolean; harness?: "claude" | "codex"; text?: boolean; tall?: boolean; mixed?: boolean };
@@ -110,8 +110,8 @@ export default componentEntry<Props>({
   pane: true,
   height: 420,
   covers: ["agent-session/acpmux/toolImages.ts#toolImages", "agent-session/acpmux/conversation/ToolRow.tsx#ToolImages"],
-  load: async () => galleryReadImage((await import("./ToolRow")).ToolRow),
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css"), import("../chips/chips.css")]),
+  load: async () => galleryReadImage((await import("../../../chat/transcript/conversation/ToolRow")).ToolRow),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../../../chat/transcript/chips/chips.css")]),
   widths: { narrow: 420, normal: 720 },
   variants: {
     "returned-image": {

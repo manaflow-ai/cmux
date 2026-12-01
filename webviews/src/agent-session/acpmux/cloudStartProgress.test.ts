@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture prompts and host words, not shipped UI.
 import { expect, test } from "bun:test";
-import type { CloudStartAsk, CloudStartProgress } from "./cloudStartProgress";
-import { translate } from "./i18n";
+import type { CloudStartAsk, CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
+import { translate } from "../../chat/transcript/i18n";
 import {
   cloudRefusalText,
   cloudStartAsk,
@@ -12,7 +12,7 @@ import {
   cloudStartWayOn,
   cloudFolderTooBig,
   folderSizeText,
-} from "./cloudStartProgress";
+} from "../../chat/transcript/cloudStartProgress";
 
 const begun = () => cloudStartBegun("k-1", "fix the build", "/Users/me/src/paint/");
 

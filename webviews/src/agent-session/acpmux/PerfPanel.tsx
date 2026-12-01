@@ -9,10 +9,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Switch } from "../../ui/Switch";
-import { copyTextResult } from "./conversation/clipboard";
-import { translate, useT } from "./i18n";
+import { copyTextResult } from "../../chat/transcript/conversation/clipboard";
+import { translate, useT } from "../../chat/transcript/i18n";
 import { clockTime } from "./inspectorModel";
-import { acpmuxPerf } from "./perf";
+import { acpmuxPerf } from "../../chat/transcript/perf";
 import {
   appendEvents,
   byteText,
@@ -29,8 +29,8 @@ import {
   type PerfEvent,
   type PerfSpanEvent,
 } from "./perfPanelModel";
-import { perfReporter, type PerfReporter, type PerfSend } from "./perfReporter";
-import { acpWire } from "./wire";
+import { perfReporter, type PerfReporter, type PerfSend } from "../../chat/transcript/perfReporter";
+import { acpWire } from "../../chat/transcript/wire";
 import "./Inspector.css";
 
 /** The page's own state for Copy diagnosis: its marks and render counts (perf.ts) and its wire stats. */

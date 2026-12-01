@@ -10,7 +10,7 @@
 import type { ComponentProps } from "react";
 import { componentEntry } from "../../gallery/format";
 import { CloudStartView } from "./CloudStartView";
-import type { CloudStartProgress } from "./cloudStartProgress";
+import type { CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
 
 const noPlan: CloudStartProgress = {
@@ -78,7 +78,7 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
     "upgrade",
     "refusal",
   ],
-  styles: () => Promise.all([import("./styles.css"), import("./conversation/conversation.css")]),
+  styles: () => Promise.all([import("./styles.css"), import("../../chat/transcript/conversation/conversation.css")]),
   load: () => import("./CloudStartView").then((module) => module.CloudStartView),
   widths: { narrow: 400, normal: 620, wide: 760 },
   height: 260,

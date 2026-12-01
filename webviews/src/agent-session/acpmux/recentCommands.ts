@@ -2,7 +2,7 @@
 // 2026-11-01: "our + button results are still really bad"). The + menu lists at most
 // PLUS_RECENT_COMMANDS of them; every other command and skill stays under / (the slash list, which
 // the + menu's "Commands and skills…" row opens). Local UI memory, never sent to the host.
-import type { SlashCommand } from "./slashCommands";
+import type { SlashCommand } from "../../chat/transcript/slashCommands";
 
 const RECENT_COMMANDS_KEY = "cmux.acpmux.recentSlashCommands";
 /// How many names are kept: more than the menu shows, so a command the next chat's agent doesn't

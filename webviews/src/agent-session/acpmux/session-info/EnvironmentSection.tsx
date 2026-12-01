@@ -11,15 +11,15 @@
 // repository is there, which the pane opens in the browser as it opens a reply's link, and Changes
 // opens the diff.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import { machineColor } from "../machineColor";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { machineColor } from "../../../chat/transcript/machineColor";
 
-import { chatMachine, type ChatPlace } from "../chatMachine";
-import { homePath } from "../sessionList";
+import { chatMachine, type ChatPlace } from "../../../chat/transcript/chatMachine";
+import { homePath } from "../../../chat/transcript/sessionList";
 import { chatProject } from "./chatFolders";
-import { Counts } from "../changes/Counts";
+import { Counts } from "../../../chat/transcript/changes/Counts";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { Switch } from "../../../ui/Switch";
 import "../../../ui/controls.css";
@@ -27,7 +27,7 @@ import { CloudRepositoryPicker } from "./CloudRepositoryPicker";
 import { loadAttachedCloudRepos, type AttachedCloudRepo, type PendingCloudRepo } from "./cloudRepositoryPickerModel";
 import { type Summary, REMOTE_CONTROL_ICON, MACHINE_KIND_LABELS } from "./environmentSectionModel";
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
-import { WithFacts } from "../chips/FactsHoverCard";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 import {
   MachinePlace,
   SessionInfoCloudRows,
@@ -35,7 +35,7 @@ import {
   type SessionInfoCloudLook,
 } from "../hybrid/SessionInfoCloud";
 import type { MachinePlaceLook } from "../hybrid/machinePlace";
-import type { HybridLook } from "../hybrid/hybridModel";
+import type { HybridLook } from "../../../chat/transcript/hybrid/hybridModel";
 /// Something the chat was granted (App.tsx `accessGrants`): its label, and how Revoke takes it back.
 export type AccessGrant = {
   id: string;

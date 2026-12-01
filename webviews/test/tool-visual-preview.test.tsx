@@ -6,17 +6,17 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { ToolRow } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolRow"));
-const { McpCallRows } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/McpCallRows"));
+const { ToolRow } = await importWithDom(() => import("../src/chat/transcript/conversation/ToolRow"));
+const { McpCallRows } = await importWithDom(() => import("../src/chat/transcript/conversation/McpCallRows"));
 const { default: gallery } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/ToolRow.gallery"),
 );
-const { toolImages } = await importWithDom(() => import("../src/agent-session/acpmux/toolImages"));
+const { toolImages } = await importWithDom(() => import("../src/chat/transcript/toolImages"));
 const { ToolVisualRow } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/ToolVisualPreview"),
+  () => import("../src/chat/transcript/conversation/ToolVisualPreview"),
 );
 const { ImageViewerContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/imageViewerContext"),
+  () => import("../src/chat/transcript/conversation/imageViewerContext"),
 );
 
 const image = "data:image/png;base64,iVBORw0KGgo=";
@@ -102,8 +102,8 @@ test.each(["inline", "file"])("a new %s capture keeps its preview open and updat
         </ImageViewerContext.Provider>,
       ),
     );
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const { resetLinkStore, seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const { resetLinkStore, seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
   const nextImage = `${image}AAAA`;
   const first = kind === "file" ? "/Volumes/Fixtures/capture-preview-first.png" : image;
   const next = kind === "file" ? "/Volumes/Fixtures/capture-preview-next.png" : nextImage;

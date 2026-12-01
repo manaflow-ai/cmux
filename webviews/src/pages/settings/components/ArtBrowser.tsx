@@ -2,7 +2,7 @@
 // (cmux.settings.art.search) for public-domain works; a click downloads one into the backgrounds
 // folder and sets it (cmux.settings.art.use). Thumbnails come from the host at museum/<key>.
 import { memo, useState } from "react";
-import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../../chat/transcript/stableHandlers";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { useStore } from "../context";

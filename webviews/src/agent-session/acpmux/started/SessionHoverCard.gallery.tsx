@@ -1,13 +1,13 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { sessionEntry } from "../sessionList";
-import { type SessionHoverInfo, SessionHoverStore, hoverInfo } from "./sessionHover";
-import { SessionHoverContent } from "./SessionHoverCard";
-import { SessionHoverContext } from "./sessionHoverCardModel";
-import { StartedSessionChip } from "./StartedSessionCard";
-import { SubsessionContext, SubsessionStore } from "../subagents/subsessions";
-import { IncomingMessageLine } from "../conversation/IncomingMessageCard";
+import { sessionEntry } from "../../../chat/transcript/sessionList";
+import { type SessionHoverInfo, SessionHoverStore, hoverInfo } from "../../../chat/transcript/started/sessionHover";
+import { SessionHoverContent } from "../../../chat/transcript/started/SessionHoverCard";
+import { SessionHoverContext } from "../../../chat/transcript/started/sessionHoverCardModel";
+import { StartedSessionChip } from "../../../chat/transcript/started/StartedSessionCard";
+import { SubsessionContext, SubsessionStore } from "../../../chat/transcript/subagents/subsessions";
+import { IncomingMessageLine } from "../../../chat/transcript/conversation/IncomingMessageCard";
 
 type Props = { mode: "states" | "chip" | "reply" | "sender" };
 

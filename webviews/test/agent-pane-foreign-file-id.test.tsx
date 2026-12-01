@@ -8,12 +8,12 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { importWithDom } from "./support/importWithDom";
 
-const { foreignFileIds } = await importWithDom(() => import("../src/agent-session/acpmux/chips/paths"));
+const { foreignFileIds } = await importWithDom(() => import("../src/chat/transcript/chips/paths"));
 const { AgentMessageBody } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/AgentMessageBody"),
+  () => import("../src/chat/transcript/conversation/AgentMessageBody"),
 );
-const { PromptText } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/PromptText"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { PromptText } = await importWithDom(() => import("../src/chat/transcript/conversation/PromptText"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { useDom } = await importWithDom(() => import("./support/unknownWrite"));
 
 useDom();

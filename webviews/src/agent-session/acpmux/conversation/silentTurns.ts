@@ -18,11 +18,11 @@
 // - It had no effects: no file edit, no message to another agent or chat, no PR opened, merged or
 //   landed, no push. Such a turn keeps its one folded "Worked for" line in the transcript, since work
 //   happened there.
-import type { AcpmuxActivity, AcpmuxBackgroundTurn, AcpmuxRow } from "../model";
-import { continuesTurn, opensTurn } from "../turnStart";
-import { BACKGROUND_TURN, backgroundWeight } from "./backgroundTurns";
-import { toolGroups } from "./toolGroups";
-import { isVisiblyEmptyMessage } from "./visibleMessage";
+import type { AcpmuxActivity, AcpmuxBackgroundTurn, AcpmuxRow } from "../../../chat/transcript/model";
+import { continuesTurn, opensTurn } from "../../../chat/transcript/turnStart";
+import { BACKGROUND_TURN, backgroundWeight } from "../../../chat/transcript/conversation/backgroundTurns";
+import { toolGroups } from "../../../chat/transcript/conversation/toolGroups";
+import { isVisiblyEmptyMessage } from "../../../chat/transcript/conversation/visibleMessage";
 
 /// One silent turn, as the hat lists it.
 export type SilentTurn = {

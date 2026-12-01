@@ -5,13 +5,13 @@
 // limit, went on with nothing in the transcript saying so.
 import { expect, jest, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxCompaction, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxCompaction, AcpmuxRow } from "../src/chat/transcript/model";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CompactionNote } from "../src/agent-session/acpmux/conversation/CompactionNote";
-import { compactTokens } from "../src/agent-session/acpmux/conversation/compactionNoteModel";
-import { compactionOf } from "../src/agent-session/acpmux/direct/sessionUpdates";
+import { CompactionNote } from "../src/chat/transcript/conversation/CompactionNote";
+import { compactTokens } from "../src/chat/transcript/conversation/compactionNoteModel";
+import { compactionOf } from "../src/chat/transcript/direct/sessionUpdates";
 import { setExperimentSwitches } from "../src/experiments/switches";
 
 test("the threshold insight needs opt-in and an observed automatic boundary", () => {

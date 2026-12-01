@@ -7,7 +7,7 @@ import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { RunScroll } from "./RunScroll";
+import { RunScroll } from "../../../chat/transcript/conversation/RunScroll";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

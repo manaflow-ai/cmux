@@ -2,7 +2,7 @@
 // state (HybridMounts.placementLine): the move in flight first, then the reported place.
 import { expect, test } from "bun:test";
 import { placementLine } from "../src/agent-session/acpmux/hybrid/placementLine";
-import type { MoveView, PlaceState } from "../src/agent-session/acpmux/place/placeModel";
+import type { MoveView, PlaceState } from "../src/chat/transcript/place/placeModel";
 
 const t = ((key: string, vars?: Record<string, string>) => (vars ? `${key}:${vars.to}` : key)) as never;
 const moving = { state: "moving", to: "atlas-cloud" } as MoveView;

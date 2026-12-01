@@ -13,7 +13,7 @@ import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate: t } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

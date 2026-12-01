@@ -3,10 +3,10 @@
 // hiding punctuation-only replies: "well there are cases (rare) that you would want to see it...").
 // The "." it answers another agent's message with, or ends a background turn with, draws nothing.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { turnView } from "./turns";
-import { isVisiblyEmptyMessage } from "./visibleMessage";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
+import { isVisiblyEmptyMessage } from "../../../chat/transcript/conversation/visibleMessage";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

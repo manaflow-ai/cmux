@@ -3,9 +3,9 @@
 /// sizes"), and each kind's own cap (an image preview's IMAGE_BUDGET_BYTES, a recording's
 /// MAX_AUDIO_BYTES) caps nothing about their sum: ten screenshots' previews passed it (Leo,
 /// 2026-10-31: "this is completely hardlocked bc of message size").
-import { promptBlocks, type ComposerAttachment, type InlineReadOptions, type PromptBlock } from "./attachments";
-import { withoutFrames } from "./composer/videoPrompt";
-import { fitFrames } from "./composer/videoFramePick";
+import { promptBlocks, type ComposerAttachment, type InlineReadOptions, type PromptBlock } from "../../chat/transcript/attachments";
+import { withoutFrames } from "../../chat/transcript/composer/videoPrompt";
+import { fitFrames } from "../../chat/transcript/composer/videoFramePick";
 
 /// The bytes a prompt's blocks may carry: under acpmux's 31 MiB, with room for the message's
 /// envelope (its ids, `_meta`, the bubble's display parts).

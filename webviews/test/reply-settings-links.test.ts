@@ -1,7 +1,7 @@
 // ask-073fa3e7ff (Leo: "just give me the link for now"): a Settings link an agent writes in its
 // answer is a link the pane draws and the host opens on that exact setting, not plain text.
 import { expect, test } from "bun:test";
-import { appHref, linkHref } from "../src/agent-session/acpmux/replyHref";
+import { appHref, linkHref } from "../src/chat/transcript/replyHref";
 
 test("a settings link in an answer is an app link", () => {
   for (const href of [

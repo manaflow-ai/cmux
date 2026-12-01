@@ -7,7 +7,7 @@ import {
   mergeProcess,
   recentProcesses,
   type SessionInfoProcess,
-} from "../src/agent-session/acpmux/session-info/processes";
+} from "../src/chat/transcript/session-info/processes";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000e5";
 const row = (n: number, state = n % 1_000 === 3 ? "running" : "exited") =>

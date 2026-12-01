@@ -12,8 +12,8 @@ export default componentEntry<Props>({
   pane: true,
   covers: ["agent-session/acpmux/conversation/DateLine.tsx", "agent-session/acpmux/conversation/timestamps.ts"],
   load: async () => {
-    const { DateLine } = await import("./DateLine");
-    const { currentLanguage, setPaneLanguage } = await import("../i18n");
+    const { DateLine } = await import("../../../chat/transcript/conversation/DateLine");
+    const { currentLanguage, setPaneLanguage } = await import("../../../chat/transcript/i18n");
     return function DateLines({ language }: Props) {
       useEffect(() => {
         const previous = currentLanguage();
@@ -40,7 +40,7 @@ export default componentEntry<Props>({
       props: { language: "fr" },
       play: async (ctx) => {
         await ctx.waitFor(() => ctx.document.querySelector("time")?.textContent?.includes("aujourd’hui"));
-        const { setPaneLanguage } = await import("../i18n");
+        const { setPaneLanguage } = await import("../../../chat/transcript/i18n");
         setPaneLanguage("ja");
         await ctx.waitFor(() => ctx.document.querySelector("time")?.textContent?.includes("今日"));
       },

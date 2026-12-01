@@ -21,7 +21,7 @@ beforeAll(() => {
 });
 afterAll(async () => {
   delete scope.cmuxAcpmuxMockCapabilities;
-  (await import("./native")).setNativeHost(undefined);
+  (await import("../../chat/transcript/native")).setNativeHost(undefined);
   await settleReact();
   for (const key of ["window", "document"] as const)
     if (had[key]) scope[key] = before[key];
@@ -48,7 +48,7 @@ async function paneWithNewerRecord(held: boolean) {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const { mockSessions } = await import("./mockFixture");
-  const { setNativeHost } = await import("./native");
+  const { setNativeHost } = await import("../../chat/transcript/native");
   (await import("./rows/chatSource")).resetChatRowsState(held ? "on" : undefined);
   const a = mockSessions[0]!.sessionId;
   const asked: { method: string; params: any }[] = [];

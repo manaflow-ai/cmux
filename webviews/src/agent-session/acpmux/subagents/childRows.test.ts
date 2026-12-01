@@ -1,7 +1,7 @@
 // l10n-allow-file: public-safe child transcript fixtures, not shipped copy.
 import { expect, test } from "bun:test";
-import { SubagentFold } from "./subagentFold";
-import { isCompletedPlumbingTool } from "../hiddenTools";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
+import { isCompletedPlumbingTool } from "../../../chat/transcript/hiddenTools";
 
 type Step = { update: Record<string, unknown>; acpmux: Record<string, unknown> };
 const own = (update: Record<string, unknown>, id = "parent"): Step => ({
@@ -122,7 +122,7 @@ test("child views preserve call generations, match cold replay and keep old snap
 });
 
 test("a subagent's background shell that ended reads ended in its view, never running", async () => {
-  const { transcriptBackground } = await import("../summary/sessionSummary");
+  const { transcriptBackground } = await import("../../../chat/transcript/summary/sessionSummary");
   const fold = new SubagentFold();
   const steps: Step[] = [
     spawn("parent", null),

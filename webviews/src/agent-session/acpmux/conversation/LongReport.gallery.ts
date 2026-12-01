@@ -6,8 +6,8 @@
 // name, number and path is made up (acme/atlas-web).
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, session, summary, tool, user, SESSION_ID } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxSessionEntry } from "../sessionList";
-import { finishedTaskLook } from "./taskLine.experiment";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
+import { finishedTaskLook } from "../../../chat/transcript/conversation/taskLine.experiment";
 import { openEndedStretch } from "./endedStretchPlay";
 
 const REPO = "acme/atlas-web";

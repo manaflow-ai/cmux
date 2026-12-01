@@ -3,7 +3,7 @@
 // keep their files differently; each says how a file comes out of its
 // tray and goes back, and this runs the history (attachmentUndo.ts) between them and the editor's own.
 import { useEffect, useRef, type RefObject } from "react";
-import type { PromptEditorHandle } from "../../agent-session/acpmux/composer/PromptEditor";
+import type { PromptEditorHandle } from "../../chat/transcript/composer/PromptEditor";
 import { AttachmentUndo, undoChord, type AttachmentEdit } from "./attachmentUndo";
 
 export type FileTray<T> = {

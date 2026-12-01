@@ -15,7 +15,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
 import type { EventRecord } from "../../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
 import { playbackAt, playbackWindow } from "../../src/agent-session/acpmux/sim/playback";
 import { runSimulationAsync, type SimResult, createSimulation } from "../../src/agent-session/acpmux/sim/run";
 import { runLayoutCase } from "./layoutCaseRunner";
@@ -25,18 +25,18 @@ import { replayScenario, type SimScenario } from "../../src/agent-session/acpmux
 import { SCENARIOS, longRun } from "../../src/agent-session/acpmux/sim/scenarios";
 import { seekPlan, type SeekOptions } from "../../src/agent-session/acpmux/sim/seek";
 import { TRANSCRIPT_ROW } from "../../src/agent-session/acpmux/transcriptSelectors";
-import { resetFlickerLogForTests, startFlickerLog, type FlickerEvent } from "../../src/agent-session/acpmux/flickerLog";
+import { resetFlickerLogForTests, startFlickerLog, type FlickerEvent } from "../../src/chat/transcript/flickerLog";
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
 import "katex/dist/katex.min.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import "../../src/agent-session/acpmux/chips/chips.css";
+import "../../src/chat/transcript/conversation/conversation.css";
+import "../../src/chat/transcript/chips/chips.css";
 import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/bottomStack.css";
-import "../../src/agent-session/acpmux/markdownField.css";
+import "../../src/chat/transcript/markdownField.css";
 
 const query = new URLSearchParams(location.search);
 // `?motion=on` (the churn lane, `live`): the pane's own motion plays, as in the app.
@@ -248,9 +248,9 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 async function watch(options: WatchOptions): Promise<WatchResult> {
   const started = performance.now();
   // The pane's words, as the app's page head loads them (the rule runs draw the keys, and keep doing so).
-  const strings = (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
+  const strings = (await import("../../src/chat/transcript/generated/strings.json")).default;
   globalThis.__cmuxPaneStrings = { en: strings.en } as never;
-  const { setPaneLanguage } = await import("../../src/agent-session/acpmux/i18n");
+  const { setPaneLanguage } = await import("../../src/chat/transcript/i18n");
   setPaneLanguage("en");
   const scenario = options.records
     ? replayScenario(options.name ?? "records", options.records)

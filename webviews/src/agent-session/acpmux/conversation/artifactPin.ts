@@ -1,7 +1,7 @@
 // A preview normally belongs to the active chat. Pin keeps its document visible when the
 // reader switches chats, without treating another chat's replies as this document's versions.
 // These are UI-only snapshots: app restart and cross-device retention belong to Artifacts.
-import type { Artifact } from "./artifactPreview";
+import type { Artifact } from "../../../chat/transcript/conversation/artifactPreview";
 
 export type OpenedArtifact = Artifact & {
   sessionId?: string;

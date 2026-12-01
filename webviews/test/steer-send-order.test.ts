@@ -14,10 +14,10 @@
 // later, with the agent's records between them: the reducer and the turn view, as the pane runs them.
 import { describe, expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { runSimulation } from "../src/agent-session/acpmux/sim/run";
 import { sim, type SimBuilder } from "../src/agent-session/acpmux/sim/script";
-import { SUPERSEDED, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { SUPERSEDED, turnView } from "../src/chat/transcript/conversation/turns";
 
 const STEER = "STOP BOTTLENECKING ON HUGE-BLUE";
 

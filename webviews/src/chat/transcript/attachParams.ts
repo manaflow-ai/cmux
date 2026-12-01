@@ -1,6 +1,6 @@
 // The kinds a v1 attach asks for by name, and its plain params (direct.ts `sendAttach`). A chat whose
 // rows come from the store asks its hold instead (rows/holdKinds.ts).
-import type { AttachParams } from "./protocol/generated/types";
+import type { AttachParams } from "./protocol/wireTypes";
 
 /// The mux record acpmux logs when a session's marks change (threadMinimap/bookmarks.ts); the pane
 /// attaches with it. Here, so the page's first classic script builds the attach with no React

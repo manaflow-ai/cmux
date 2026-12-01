@@ -2,8 +2,8 @@
 // A chat's sub-sessions as the summary card lists them and the transcript's cards read them
 // (subsessions.ts), from acpmux's session summaries as the pane cuts them (sessionList.ts).
 import { expect, test } from "bun:test";
-import { sessionEntry } from "../sessionList";
-import { noteReplaced } from "../sessionIndex";
+import { sessionEntry } from "../../../chat/transcript/sessionList";
+import { noteReplaced } from "../../../chat/transcript/sessionIndex";
 import {
   SubsessionStore,
   subagentDisplayName,
@@ -12,8 +12,8 @@ import {
   subsessionInfo,
   subsessionRows,
   waitingLine,
-} from "./subsessions";
-import { translate } from "../i18n";
+} from "../../../chat/transcript/subagents/subsessions";
+import { translate } from "../../../chat/transcript/i18n";
 
 /// A session summary as acpmux sends it, with the fields the sub-session rows read.
 function summary(sessionId: string, fields: Record<string, unknown> = {}) {

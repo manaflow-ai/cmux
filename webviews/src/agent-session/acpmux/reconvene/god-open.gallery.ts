@@ -16,7 +16,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { arms, showArm, type Arm } from "./arm";
 
 /// The chat's whole prompt count: the summary's `turnCount`, which the client sends as `promptCount`

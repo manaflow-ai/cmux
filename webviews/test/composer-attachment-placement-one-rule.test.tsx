@@ -22,8 +22,8 @@ import {
   readComposerSettings,
   setAttachmentView,
   setComposerSettings,
-} from "../src/agent-session/acpmux/composerSettings";
-import { translate } from "../src/agent-session/acpmux/i18n";
+} from "../src/chat/transcript/composerSettings";
+import { translate } from "../src/chat/transcript/i18n";
 
 afterEach(() => setComposerSettings({ attachmentView: "strip" }));
 

@@ -19,7 +19,7 @@ import {
   REFUSED_RETRY_MAX_MS,
   RETRY_FIRST_MS,
   SELF_RETRY_SAID_MS,
-} from "../src/agent-session/acpmux/hostRetry";
+} from "../src/chat/transcript/hostRetry";
 
 const HOUR_MS = 3_600_000;
 /// A handshake that finds no daemon (the lookup fails at once on a missing socket).

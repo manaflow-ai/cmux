@@ -13,8 +13,8 @@ import {
   shownRepoRows,
   worktreeName,
   type RepoFolder,
-} from "./projectRepos";
-import { githubRepository } from "./githubRepository";
+} from "../../chat/transcript/projectRepos";
+import { githubRepository } from "../../chat/transcript/githubRepository";
 
 const cmux = (branch: string) => ({ root: "/Users/me/src/cmux", name: "cmux", branch });
 const lane = (name: string): RepoFolder => ({

@@ -32,14 +32,14 @@
 // agent; the workflow's own line opens no transcript, since it has none. Stop is the workflow's own,
 // on its line, as in the workflow pane (summary/WorkflowSideTab.tsx): acpmux stops a run, not one
 // agent of it, so a workflow's agents carry no stop button of their own.
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import type { BackgroundCommand } from "../session-info/processes";
-import type { StartedSession } from "../started/startedSessions";
-import { subagentsIn } from "../subagents/subagentRows";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
+import { subagentsIn } from "../../../chat/transcript/subagents/subagentRows";
 import type { ListedSubagent } from "./listedSubagents";
-import type { Subagent } from "../subagents/subagentFold";
-import { workflowDetailRequest, workflowOf } from "../summary/foldWorkflows";
-import type { WorkflowAgent } from "../summary/workflow";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { workflowDetailRequest, workflowOf } from "../../../chat/transcript/summary/foldWorkflows";
+import type { WorkflowAgent } from "../../../chat/transcript/summary/workflow";
 import { workflowPaneId } from "../summary/workflowTranscript";
 
 /// A task's or a group's state. `stopped` is a cancel, a disconnect or a call its agent left

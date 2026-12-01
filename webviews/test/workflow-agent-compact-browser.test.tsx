@@ -19,7 +19,7 @@ await requireBrowserLane("workflow-agent-compact-browser.test.tsx", async () => 
   setDefaultTimeout(60_000);
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { WorkflowAgentRow } = await import("../src/agent-session/acpmux/session-info/WorkflowTasks");
-  const { createWorkflowAdapter } = await import("../src/agent-session/acpmux/summary/foldWorkflows");
+  const { createWorkflowAdapter } = await import("../src/chat/transcript/summary/foldWorkflows");
   const { workflowFixture } = await import("../src/agent-session/acpmux/summary/workflowFixture");
   const { chromium } = await import("playwright");
 

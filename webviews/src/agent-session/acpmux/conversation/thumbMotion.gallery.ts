@@ -3,7 +3,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
 import { NEAR_ATTRIBUTE } from "../../../scrollers";
-import { thumbMotion } from "./thumbMotion.experiment";
+import { thumbMotion } from "../../../chat/transcript/conversation/thumbMotion.experiment";
 
 const snapshot = chat(
   Array.from({ length: 60 }, (_, index) => [

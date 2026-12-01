@@ -3,8 +3,8 @@
 // preview opens the latest one. Only loopback hosts the pane's frame may load qualify (the page's
 // CSP `frame-src` and URL+AgentPanePreview.swift name the same ones); 0.0.0.0, which a server binds
 // but a browser does not reach, reads as localhost.
-import type { AcpmuxRow } from "../model";
-import { stripAnsi } from "./toolOutputModel";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { stripAnsi } from "../../../chat/transcript/conversation/toolOutputModel";
 
 // The host ends the name (`localhost.evil.com` is not loopback, a sentence's closing dot is fine);
 // a colon after it must start a port.

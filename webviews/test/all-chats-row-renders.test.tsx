@@ -54,7 +54,7 @@ afterEach(async () => {
   root = undefined;
   clock = T0;
   const { resetSettledChatsForTests } = await import("../src/agent-session/acpmux/newtab/settledCache");
-  const { resetDeviceChatsForTests } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { resetDeviceChatsForTests } = await import("../src/chat/transcript/newtab/deviceChats");
   resetSettledChatsForTests();
   resetDeviceChatsForTests();
 });
@@ -160,7 +160,7 @@ test("a pointer over a row draws no row (hover is CSS)", async () => {
 });
 
 test("a push that renames one chat draws that row alone, though every row comes back as a new object", async () => {
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   let chats = chatsOf(100);
   await mountList(() => chats.map((chat) => ({ ...chat })));
   chats = chats.map((chat) => (chat.key === "claude-code:chat-7" ? { ...chat, title: "Renamed" } : chat));
@@ -295,7 +295,7 @@ for (const n of [1_000, 10_000]) {
 }
 
 test("an age's label clock wakes at exactly the first minute its words change", async () => {
-  const { ageLabel, nextAgeLabel } = await import("../src/agent-session/acpmux/newTabModel");
+  const { ageLabel, nextAgeLabel } = await import("../src/chat/transcript/newTabModel");
   const t = ((key: string, vars?: Record<string, unknown>) => `${key}${JSON.stringify(vars ?? {})}`) as never;
   const end = T0 + 8 * 24 * 60 * MINUTE;
   for (const offset of [0, 1, 17_000, 29_999, 30_000, 30_001, 45_000, 59_999]) {

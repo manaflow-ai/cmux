@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { NeedsYouPanel } from "../../../src/agent-session/acpmux/needsYou/NeedsYou";
-import type { NeedsYouItem } from "../../../src/agent-session/acpmux/needsYou/model";
+import type { NeedsYouItem } from "../../../src/chat/transcript/needsYou/model";
 import type { NeedsYouActions } from "../../../src/agent-session/acpmux/needsYou/needsYouModel";
 import type { VisibleListCase } from "./case";
 

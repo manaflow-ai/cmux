@@ -3,9 +3,9 @@
 // went in, above the reply that answers it, whatever opened the turn (Leo, 2026-11-12, on his
 // question drawn under its own answer: "in this case you didnt respond to me at all...").
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "./turns";
-import { isVisiblyEmptyMessage } from "./visibleMessage";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
+import { isVisiblyEmptyMessage } from "../../../chat/transcript/conversation/visibleMessage";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

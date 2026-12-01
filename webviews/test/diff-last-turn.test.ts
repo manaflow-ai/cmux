@@ -5,8 +5,8 @@
 // Before: the card opened the chat folder's whole branch diff (or the overlay in the chat), the
 // tab had no turn scope, and its menu listed a Last turn row that could never be picked.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { latestTurnCheckpointPair, turnCheckpointPair } from "../src/agent-session/acpmux/changes/turnCheckpointSource";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { latestTurnCheckpointPair, turnCheckpointPair } from "../src/chat/transcript/changes/turnCheckpointSource";
 import { repositoryFile, viewChangesTurn } from "../src/agent-session/acpmux/turnChanges/viewChanges";
 import { sourceMenuModel } from "../src/toolbar-model";
 import { validDiffSource } from "../src/diff-viewer/session";

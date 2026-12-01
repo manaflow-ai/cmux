@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { translatorFor } from "../i18n";
-import { autoSizeRowView } from "./autosizeModel";
+import { translatorFor } from "../../../chat/transcript/i18n";
+import { autoSizeRowView } from "../../../chat/transcript/autosize/autosizeModel";
 import {
   GREW_FOR_MEMORY,
   HELD_AT_PLAN_LIMIT,

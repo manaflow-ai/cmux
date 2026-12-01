@@ -6,23 +6,23 @@
 // listed whole here (Leo, 2026-11-01: "our + button results are still really bad"): at most a few
 // recent ones, then one "Commands and skills…" row that opens the slash list, which searches them
 // all (composerPlusRegistry.ts, recentCommands.ts).
-import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
+import { SHORTCUT_ACTIONS, useShortcut } from "../../chat/transcript/shortcuts";
 import { PaperclipIcon, Picker, PlusIcon, type Section } from "./ComposerPickers";
 import { runComposerPlusAction, type ComposerPlusEntry, isComposerCommand } from "./composerPlusRegistry";
-import type { SlashCommand } from "./slashCommands";
-import { useT } from "./i18n";
+import type { SlashCommand } from "../../chat/transcript/slashCommands";
+import { useT } from "../../chat/transcript/i18n";
 
 import { experimentArm } from "../../experiments/experiment";
-import { composerPlusCommands } from "./composerPlusCommands.experiment";
-import { composerPlusReturnHint } from "./composerPlusReturnHint.experiment";
+import { composerPlusCommands } from "../../chat/transcript/composerPlusCommands.experiment";
+import { composerPlusReturnHint } from "../../chat/transcript/composerPlusReturnHint.experiment";
 import type { PageClient } from "../../pages/shared/pageClient";
 import { Tooltip } from "../../ui/Tooltip";
 import { Button } from "../../ui/Button";
 import { useComposerContribution } from "./composer/extensionCommands";
 import { toolbarButtonsFrom, type ToolbarButton } from "./composer/toolbarButtons";
 import { composerPlusMenuSections, composerActionIcon, composerPlusReturnVerb } from "./composerPlusMenuModel";
-import { acpmuxPerf } from "./perf";
-import { useStableHandlers } from "./stableHandlers";
+import { acpmuxPerf } from "../../chat/transcript/perf";
+import { useStableHandlers } from "../../chat/transcript/stableHandlers";
 import { memo, useEffect } from "react";
 import { PLAN_TOGGLE_OPENER } from "./composerControls";
 import { registerPicker } from "./pickerOpeners";

@@ -5,7 +5,7 @@
 // gesture in the pane. A card may have one text field (`input`, a secret the person types): its value
 // goes as `value`, only with a button that `submitsInput`, and is never kept here. A module store, so
 // a push that arrives before the chat mounts is kept.
-import { viewStore } from "../paneViewStore";
+import { viewStore } from "../../../chat/transcript/paneViewStore";
 
 /// `check`: the action is the card's checkmark ("Ask me first"), drawn checked when true; a click
 /// sends the action like a button and the host pushes the card again with the new value.

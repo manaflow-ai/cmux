@@ -7,8 +7,8 @@
 // list made from the last one by in-place replacements (sessionIndex.ts `noteReplaced`) moves only the replaced
 // entries (binary insert). A replacement that could fold or unfold other chats (a parent listed or not, a chat's
 // `spawnedBy` changed), or a list made any other way, builds the buckets again from the whole list.
-import { replacedSince } from "./sessionIndex";
-import { activityTime, folded, listed, sessionMark, type AcpmuxSessionEntry } from "./sessionList";
+import { replacedSince } from "../../chat/transcript/sessionIndex";
+import { activityTime, folded, listed, sessionMark, type AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 import type { SteerAct } from "./steerQueue/log";
 import {
   STALLED_MS,

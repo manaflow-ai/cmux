@@ -4,7 +4,7 @@
 // row's actions; a delete asks once, inline. A running agent reply is a DraftRow: the same shape,
 // with the text growing and a quiet "writing" mark instead of the time.
 import { memo, useContext, useState, type ReactNode, type ReactElement } from "react";
-import { Markdown } from "../../agent-session/acpmux/conversation/Markdown";
+import { Markdown } from "../../chat/transcript/conversation/Markdown";
 import type { Strings } from "../shared/i18n";
 import { MessageAttachments } from "./AttachmentViews";
 import { Avatar } from "./Avatar";

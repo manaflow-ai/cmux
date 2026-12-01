@@ -10,13 +10,13 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { ComposerAttachment, DroppedKind, LinkItem } from "../src/agent-session/acpmux/attachments";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { ComposerAttachment, DroppedKind, LinkItem } from "../src/chat/transcript/attachments";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { inlineTokenIds } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+const { inlineTokenIds } = await importWithDom(() => import("../src/chat/transcript/attachments"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const scope = globalThis as Record<string, unknown>;
@@ -72,7 +72,7 @@ beforeAll(() => {
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings({ attachmentView: "inline" });
 });
 
@@ -161,7 +161,7 @@ test("a file dropped in shell mode waits in the strip: the command holds no atta
 });
 
 test("the both view reads as the strip: a draft's attachment shows once, in the strip", async () => {
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings({ attachmentView: "both" });
   try {
     const asked: unknown[][] = [];
@@ -180,7 +180,7 @@ test("the both view reads as the strip: a draft's attachment shows once, in the 
 });
 
 test("the strip view shows a draft's attachments once, in the strip; its × takes the node out of the text", async () => {
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings({ attachmentView: "inline" });
   const asked: unknown[][] = [];
   const shells: string[] = [];

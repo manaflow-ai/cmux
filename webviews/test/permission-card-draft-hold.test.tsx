@@ -6,8 +6,8 @@
 // (permissionKeys.ts heldOnCard).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
-import type { PermissionClientState } from "../src/agent-session/acpmux/permissions/protocol";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
+import type { PermissionClientState } from "../src/chat/transcript/permissions/protocol";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -42,7 +42,7 @@ afterAll(async () => {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { PermissionCard } = await import("../src/agent-session/acpmux/PermissionCard");
+const { PermissionCard } = await import("../src/chat/transcript/PermissionCard");
 const { heldOnCard } = await import("../src/agent-session/acpmux/permissionKeys");
 
 const ask: AcpmuxPermission = {

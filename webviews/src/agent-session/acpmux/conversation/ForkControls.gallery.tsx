@@ -13,7 +13,7 @@ import type React from "react";
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 type Theme = "light" | "dark";
 type Props = { forkAny: boolean; theme: Theme };
@@ -75,10 +75,10 @@ export default componentEntry<Props>({
   widths: { narrow: 420, normal: 680 },
   anchors: [{ selector: ".cv-user__actions" }],
   covers: ["agent-session/acpmux/conversation/MessageActions.tsx#ForkButton"],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => {
-    const { UserBubble } = await import("./UserBubble");
-    const { TurnActionsContext } = await import("./turnActions");
+    const { UserBubble } = await import("../../../chat/transcript/conversation/UserBubble");
+    const { TurnActionsContext } = await import("../../../chat/transcript/conversation/turnActions");
     return function GalleryForkControls({ forkAny, theme }: Props) {
       const actions = {
         fork: () => undefined,

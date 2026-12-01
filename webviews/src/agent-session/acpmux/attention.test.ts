@@ -1,7 +1,7 @@
 // The reader is at the chat while their hand moved on the page within the idle time (attention.ts):
 // away once it passes untouched, back on the next input, and the timer does no work per move.
 import { expect, test } from "bun:test";
-import { createAttention, presentAt } from "./attention";
+import { createAttention, presentAt } from "../../chat/transcript/attention";
 
 /// An event target and a clock the test drives: `fire` dispatches an input, `advance` moves time and
 /// runs the timers that came due.

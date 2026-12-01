@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lengthFits } from "./videoLengthFit";
+import { lengthFits } from "../../../chat/transcript/composer/videoLengthFit";
 
 const box = (left: number, top: number, width: number, height: number) => ({
   left,

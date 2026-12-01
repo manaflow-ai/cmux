@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { noteOlderScrollTarget, olderScrollTargetTop } from "./olderScrollTarget";
+import { noteOlderScrollTarget, olderScrollTargetTop } from "../../../chat/transcript/conversation/olderScrollTarget";
 
 test("keeps a native scrollbar target while the older-history room drains", () => {
   expect(noteOlderScrollTarget(undefined, 640, 1_000, true)).toBe(640);

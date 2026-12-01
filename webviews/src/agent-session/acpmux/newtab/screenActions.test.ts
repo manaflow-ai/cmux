@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { setCloudMachinesForTest } from "../cloudMachines";
+import { setCloudMachinesForTest } from "../../../chat/transcript/cloudMachines";
 import { newTabScreenActions } from "./screenActions";
 
 test("fix-from-link selects the created chat while New Tab stays mounted", async () => {

@@ -6,7 +6,7 @@
 import { expect, test } from "bun:test";
 import { emptySnapshot } from "../src/agent-session/acpmux/snapshotCache";
 import { StartingSends, withStartingPrompt, type StartingSend } from "../src/agent-session/acpmux/startingSends";
-import { acpmuxSendsReady, untilAcpmuxTakesSends } from "../src/agent-session/acpmux/sendWhenReady";
+import { acpmuxSendsReady, untilAcpmuxTakesSends } from "../src/chat/transcript/sendWhenReady";
 
 function rows(sends: StartingSends, snapshotRows: { id: string; kind: string }[] = []) {
   const snapshot = { ...emptySnapshot(), rows: snapshotRows } as ReturnType<typeof emptySnapshot>;

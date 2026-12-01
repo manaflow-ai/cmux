@@ -9,7 +9,7 @@ import {
   memoryRequestFailed,
   memoryRequestStarted,
   settleMemoryOffer,
-} from "./memoryInbox";
+} from "../../../chat/transcript/conversation/memoryInbox";
 
 const FACTS = ["Use bun, never npm.", "Run webview tests from webviews/.", "Ask before pushing."];
 const RECORD = { offerId: "o1", file: "CLAUDE.md", facts: FACTS, heading: "## Learned in chats", created: false };

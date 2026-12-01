@@ -1,5 +1,5 @@
-import { SPINNER_DELAY_MS, useDelayedVisible } from "./useDelayedVisible";
-import { Spinner, type SpinnerLook } from "./Spinner";
+import { SPINNER_DELAY_MS, useDelayedVisible } from "../../../chat/transcript/conversation/useDelayedVisible";
+import { Spinner, type SpinnerLook } from "../../../chat/transcript/conversation/Spinner";
 
 type DelayedSpinnerProps = {
   size?: number;

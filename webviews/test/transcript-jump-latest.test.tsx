@@ -2,7 +2,7 @@
 // centered above the composer, shown only while the reader is scrolled up from the latest message.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
 
@@ -42,7 +42,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 const { JUMP_LATEST } = await import("../src/agent-session/acpmux/transcriptSelectors");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
@@ -60,7 +60,7 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { FOLLOW_BOTTOM_DEADBAND_PX } = await import("../src/agent-session/acpmux/virtualTranscriptModel");
+const { FOLLOW_BOTTOM_DEADBAND_PX } = await import("../src/chat/transcript/virtualTranscriptModel");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

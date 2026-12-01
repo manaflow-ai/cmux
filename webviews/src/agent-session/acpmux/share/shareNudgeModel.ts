@@ -12,8 +12,8 @@
 // it reacts to the turn's end and to the person.
 import { useEffect, useRef, useState } from "react";
 import type { TipHost } from "../../../ui/featureTips/store";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 import { turnEndedBetween } from "../snapshotCache";
 
 /** The nudge's record id in the app's tip records (lower-case, digits and dashes). */

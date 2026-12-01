@@ -5,11 +5,11 @@
 // it was a reply to an ask from you". The card still reads the answer under the quote, so it
 // settles as before.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { answerOf, answerPrompt, askQuote, chosenAnswer, nextStepAsk, pickedAnswer } from "./nextStepAsk";
-import { quoteMarkdown } from "./selectionReplyModel";
-import { NEXT_STEP, turnView, turnViewFrom } from "./turns";
-import { askKey, claimAnswer, resetAnswerClaims } from "./waitingAskStore";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { answerOf, answerPrompt, askQuote, chosenAnswer, nextStepAsk, pickedAnswer } from "../../../chat/transcript/conversation/nextStepAsk";
+import { quoteMarkdown } from "../../../chat/transcript/conversation/selectionReplyModel";
+import { NEXT_STEP, turnView, turnViewFrom } from "../../../chat/transcript/conversation/turns";
+import { askKey, claimAnswer, resetAnswerClaims } from "../../../chat/transcript/conversation/waitingAskStore";
 
 const scope = globalThis as { localStorage?: Storage };
 const kept = scope.localStorage;

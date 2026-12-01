@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { toolGroups } from "./conversation/toolGroups";
+import { toolGroups } from "../../chat/transcript/conversation/toolGroups";
 import { organizationRows } from "./organizationFixture";
 
 // Since the 2026-11-14 change a one-file shell read (step 3, `sed -n '1,60p' …`) is a read: it stays

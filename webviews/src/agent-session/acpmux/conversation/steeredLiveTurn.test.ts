@@ -8,8 +8,8 @@
 // becomes when the turn ends. A prompt queued behind the turn is no steer: the turn stays one live
 // group under its prompt's "Working for", with nothing ended in it.
 import { expect, test } from "bun:test";
-import { isEditCard, type AcpmuxRow } from "../model";
-import { turnView } from "./turns";
+import { isEditCard, type AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const T = 1_800_000_000_000;
 const STEER_AT = T + 206_000;

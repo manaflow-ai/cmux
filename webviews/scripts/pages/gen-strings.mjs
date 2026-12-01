@@ -50,7 +50,7 @@ export const LOCALES = [
   "zh-Hant",
 ];
 
-/** The pane connect card's own words outside `connect.` (acpmux/ConnectCard.tsx), for pages that draw it. */
+/** The pane connect card's own words outside `connect.` (chat/transcript/ConnectCard.tsx), for pages that draw it. */
 const CONNECT_CARD_KEYS = [
   "picker.tryAgain",
   "picker.connectClaude.refused",
@@ -107,7 +107,7 @@ export const PAGES = {
       { file: "webviews/src/pages/diff/Localizable.xcstrings" },
       // The changes view's Stage, Commit and Push, which the viewer reuses (cx-ueuc8, diff-viewer/git.ts).
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/chat/transcript/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) =>
@@ -207,7 +207,7 @@ export const PAGES = {
       { file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" },
       {
         // Connect Claude's one click and its progress line, the chat's connect card's own words.
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/chat/transcript/Localizable.xcstrings.d",
         keys: (all) => all.filter((key) => key.startsWith("connect.")),
       },
       // Settings > Integrations > Connections: the shared connect card and All connections.
@@ -236,7 +236,7 @@ export const PAGES = {
         keys: () => ["terminalHistory.unavailable"],
       },
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/chat/transcript/Localizable.xcstrings.d",
         keys: () => [
           "files.searching",
           "find.next",
@@ -424,12 +424,12 @@ export const PAGES = {
     catalogs: [{ file: "webviews/src/pages/setup-card/Localizable.xcstrings" }],
   },
   // The agent pane's rows the channels Home reuses for agent runs (tool calls, shell blocks,
-  // diffs, Markdown): only their keys, installed as the pane's table (agent-session/acpmux/i18n.ts).
+  // diffs, Markdown): only their keys, installed as the pane's table (chat/transcript/i18n.ts).
   "home-channels-pane": {
     out: "webviews/src/pages/home-channels/generated/pane-strings.json",
     catalogs: [
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/chat/transcript/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) =>
@@ -469,7 +469,7 @@ export const PAGES = {
     out: "webviews/src/pages/changelog/generated/pane-strings.json",
     catalogs: [
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/chat/transcript/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) =>
@@ -488,16 +488,16 @@ export const PAGES = {
     ],
   },
   // Settings > Agents > Harnesses draws the agent pane's plan usage card under each account
-  // (ProviderAccounts.tsx, acpmux/PlanUsageCard.tsx), which reads the pane's table; the page installs
+  // (ProviderAccounts.tsx, chat/transcript/PlanUsageCard.tsx), which reads the pane's table; the page installs
   // only its `planUsage.` keys (settings/paneStrings.ts). Without them the shipped page showed the
   // raw keys (planUsage.window.session) in every account's usage. Settings > Integrations >
-  // Connections draws each app as the pane's connect card (acpmux/ConnectCard.tsx), so the page also
+  // Connections draws each app as the pane's connect card (chat/transcript/ConnectCard.tsx), so the page also
   // installs that card's own words (CONNECT_CARD_KEYS).
   "settings-pane": {
     out: "webviews/src/pages/settings/generated/pane-strings.json",
     catalogs: [
       {
-        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        file: "webviews/src/chat/transcript/Localizable.xcstrings.d",
         keys: (all) =>
           all.filter(
             (key) => key.startsWith("planUsage.") || key.startsWith("connect.") || CONNECT_CARD_KEYS.includes(key),
@@ -520,12 +520,12 @@ export const PAGES = {
     out: "webviews/src/pages/editor/generated/strings.json",
     catalogs: [{ file: "webviews/src/pages/editor/Localizable.xcstrings" }],
   },
-  // The agent pane and its new tab screen (agent-session/acpmux, `newTab.` keys); its table lives
-  // next to it. The pane's build splits it into locales/<code>.js (build-agent-pane-web.sh).
+  // The chat transcript components (src/chat/transcript, `newTab.` keys too) that Home, Chief web and
+  // the pages draw; its table lives next to them. Builds split it into locales/<code>.js.
   agentPane: {
-    out: "webviews/src/agent-session/acpmux/generated/strings.json",
+    out: "webviews/src/chat/transcript/generated/strings.json",
     catalogs: [
-      { file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d" },
+      { file: "webviews/src/chat/transcript/Localizable.xcstrings.d" },
       // An app section's failure row (apps/scene/SceneFailure.tsx) says what the native
       // AppFailureNSView says: the app platform's own `apps.failure.` and Reload keys.
       {
@@ -784,19 +784,17 @@ function writeStamp(name, page, outputs) {
   } catch {}
 }
 
-/** Writes the pane and acpmux protocol types; true when a generator failed. */
+/** Writes the pane protocol types; true when a generator failed. */
 async function writeProtocols() {
   const scripts = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
   if (process.versions.bun) {
     const { writePaneProtocol } = await import("../pane-protocol-codegen.ts");
-    const { writeAcpmuxProtocol } = await import("../acpmux-protocol-codegen.ts");
     writePaneProtocol({ log: () => {} });
-    writeAcpmuxProtocol({ log: () => {} });
     return false;
   }
   const { spawnSync } = await import("node:child_process");
   let failed = false;
-  for (const script of ["pane-protocol-codegen.ts", "acpmux-protocol-codegen.ts"]) {
+  for (const script of ["pane-protocol-codegen.ts"]) {
     const run = spawnSync("bun", [path.join(scripts, script)], { stdio: ["ignore", "ignore", "inherit"] });
     if (run.error?.code === "ENOENT") return false;
     failed ||= run.status !== 0;
@@ -813,8 +811,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // The design scale's Tailwind theme and token list are build output too (gen-design-scale.mjs).
   const { writeDesignScale } = await import("./gen-design-scale.mjs");
   const scaleFailed = writeDesignScale({ check, log: () => {} });
-  // The pane and acpmux protocol types are build output too (pane-protocol-codegen.ts,
-  // acpmux-protocol-codegen.ts), written only where they changed. Bun imports them; under node
+  // The pane protocol types are build output too (pane-protocol-codegen.ts),
+  // written only where they changed. Bun imports them; under node
   // (their imports carry no extension) bun runs them, skipped when no bun is installed.
   const protocolFailed = check ? false : await writeProtocols();
   const bestEffort = process.argv.includes("--best-effort") || (!check && process.env.CMUX_STRINGS_BEST_EFFORT === "1");

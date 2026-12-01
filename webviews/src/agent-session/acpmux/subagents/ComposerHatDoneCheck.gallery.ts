@@ -12,7 +12,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { chat, row, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo, recentRun } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 import { RUNNING_TRAY_LINE } from "./subagentSelectors";
 
 function agent(name: string, minutes: number, state: Subagent["state"] = "running", ran = 0.8): Subagent {

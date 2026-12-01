@@ -7,11 +7,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translatorFor } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translatorFor } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { queuePauseReason } = await importWithDom(() => import("../src/agent-session/acpmux/queuePause"));
 const { mergeQueue } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
 const { ownQueue, queuedMessageRows } = await importWithDom(

@@ -2,7 +2,7 @@
 // card asks for it. A failed read is asked again on the next request; an answer that arrives
 // after the session changed is dropped.
 import { useCallback, useRef, useState } from "react";
-import { readTurnCheckpoint, type TurnCheckpointLoad } from "./turnCheckpoint";
+import { readTurnCheckpoint, type TurnCheckpointLoad } from "../../../chat/transcript/changes/turnCheckpoint";
 
 /// Reads one turn's checkpoint pair, named by the row that starts the turn.
 export type TurnCheckpointRead = (turn: { rowId: string }) => Promise<unknown>;

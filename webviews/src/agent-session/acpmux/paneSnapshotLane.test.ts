@@ -1,6 +1,6 @@
 // PendingPaneDraw: a record that would draw the pane while a draw is pending waits for its commit.
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 
 const snap = (id: string): AcpmuxSnapshot =>

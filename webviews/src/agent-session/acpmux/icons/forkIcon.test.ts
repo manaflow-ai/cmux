@@ -4,7 +4,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SEND_ICONS } from "../composer/sendMenuModel";
 import { forkMenuRows } from "../header/forkMenu";
-import { FORK_ICON } from "./forkIcon";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
 
 const repoRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
 const webSrc = join(repoRoot, "webviews/src");

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cmuxCommandRefusal, composerCommand } from "./cmuxCommands";
+import { cmuxCommandRefusal, composerCommand } from "../../chat/transcript/cmuxCommands";
 import {
   commandPlace,
   dropHandedCloudStart,
@@ -7,7 +7,7 @@ import {
   handCloudStart,
   receiveHandedCloudStart,
   takeHandedCloudStart,
-} from "./commandPlace";
+} from "../../chat/transcript/commandPlace";
 
 // Leo, 2026-11-06: "Shared chat commands can start in cloud."
 

@@ -6,7 +6,7 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { FolderPopover, type FolderChoice } from "../../../src/agent-session/acpmux/FolderPopover";
-import type { GitHubPicker } from "../../../src/agent-session/acpmux/githubRepos";
+import type { GitHubPicker } from "../../../src/chat/transcript/githubRepos";
 import "../../../src/agent-session/acpmux/styles.css";
 import "../../../src/agent-session/acpmux/composerStates.css";
 import "../../../src/agent-session/acpmux/composerLocation.css";

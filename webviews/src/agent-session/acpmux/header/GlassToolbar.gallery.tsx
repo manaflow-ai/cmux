@@ -6,11 +6,11 @@ import { createElement } from "react";
 import type { ComponentProps, CSSProperties } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { ShortcutLabels } from "../shortcuts";
+import type { ShortcutLabels } from "../../../chat/transcript/shortcuts";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
-import type { GlassToolbarLook } from "./glassToolbar.experiment";
+import type { GlassToolbarLook } from "../../../chat/transcript/header/glassToolbar.experiment";
 import { PanelToggle } from "./PanelToggle";
-import { FORK_ICON } from "../icons/forkIcon";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
 
 type ToolsProps = ComponentProps<typeof import("./ChatHeaderTools").ChatHeaderTools>;
 type Props = ToolsProps & {
@@ -85,7 +85,7 @@ const glassShown =
   async (ctx) => {
     // The App's workspace push (headerState `workspace`): the glass title reads "cmux" over "3 chats".
     if (look !== "off") {
-      const { setHeaderState } = await import("./headerState");
+      const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
       setHeaderState({ workspace: { title: "cmux", chats: 3 } });
     }
     await ctx.waitFor(() =>
@@ -140,7 +140,7 @@ export default componentEntry<Props>({
   load: () =>
     Promise.all([
       import("./ChatHeaderTools"),
-      import("../shortcuts"),
+      import("../../../chat/transcript/shortcuts"),
       import("./ThreadTitle"),
       import("./ChatHeaderStatus"),
     ]).then(

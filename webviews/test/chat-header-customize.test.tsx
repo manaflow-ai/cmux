@@ -35,7 +35,7 @@ test("the right-click menu moves, switches, hides and shows the quick actions", 
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { applyHostEvent } = await import("../src/agent-session/acpmux/pageHost");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   // Every quick action but Files shown (the list before the chat menu took the less-used ones), and
   // nothing open yet (other files in this run share the page's modules).
   configureQuickActions({ quickActions: ["terminal", "splitDown", "browser", "changes", "preview", "newTab"] });

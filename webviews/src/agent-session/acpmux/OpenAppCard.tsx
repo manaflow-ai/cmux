@@ -1,7 +1,7 @@
-import { postNative } from "./native";
+import { postNative } from "../../chat/transcript/native";
 import { useCloudPreviewPorts, type CloudPreviewPort } from "./cloudPreviewPorts";
 import { useState } from "react";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 
 type Props = {
   enabled?: boolean;

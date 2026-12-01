@@ -1,4 +1,4 @@
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { watchedApp } from "./watchBannerModel";
 /// A chat that shows a Claude Code or Codex session another app runs, without running it
 /// (acpmux `hub/watch.rs`): the transcript follows that app live; a reply, or Take Over, makes this

@@ -4,7 +4,7 @@
 // same rows drawn normally do show them, so the test proves the boundary, not missing fixtures.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -47,9 +47,9 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { setChipHost } = await import("../src/chat/transcript/chips/host");
+const { translate } = await import("../src/chat/transcript/i18n");
 
 afterAll(async () => {
   setChipHost(undefined);

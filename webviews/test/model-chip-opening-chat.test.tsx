@@ -75,7 +75,7 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 
 /// The pane of chat `s-opus` while acpmux has not attached it yet (its loading state: a spinner over
 /// an empty transcript): the snapshot names the selected chat but has no summary. The picker's

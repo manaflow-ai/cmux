@@ -3,7 +3,7 @@
 // freezes once the line is read (conversation/sinceNews.ts `sinceCount`, conversation/unreadState.ts
 // `noteUnreadCount`; design/transcript-overlays.md).
 import { beforeEach, expect, test } from "bun:test";
-import { SINCE_COUNT_CAP, SinceTurnHold, runningTurnFrom, sinceCount, sinceNews } from "./conversation/sinceNews";
+import { SINCE_COUNT_CAP, SinceTurnHold, runningTurnFrom, sinceCount, sinceNews } from "../../chat/transcript/conversation/sinceNews";
 import {
   dissipateUnread,
   noteUnreadCount,
@@ -11,9 +11,9 @@ import {
   noteUnreadSide,
   readUnread,
   resetUnreadForTest,
-} from "./conversation/unreadState";
-import { MESSAGE_RUN, SINCE_DIVIDER, type AcpmuxRow } from "./model";
-import { SUBAGENT_STARTED } from "./subagents/subagentRows";
+} from "../../chat/transcript/conversation/unreadState";
+import { MESSAGE_RUN, SINCE_DIVIDER, type AcpmuxRow } from "../../chat/transcript/model";
+import { SUBAGENT_STARTED } from "../../chat/transcript/subagents/subagentRows";
 
 beforeEach(() => resetUnreadForTest());
 

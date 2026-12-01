@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import {
   computerStatusOf,
   elapsedSeconds,
@@ -10,7 +10,7 @@ import {
   statusTicks,
   whyRow,
   type ComputerStatus,
-} from "./computerStatus";
+} from "../../../chat/transcript/auto/computerStatus";
 
 const t: typeof translate = (key, values) => translate(key, values, "en");
 const base: ComputerStatus = {

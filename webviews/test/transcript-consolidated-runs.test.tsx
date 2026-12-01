@@ -5,13 +5,13 @@
 // stay in sight.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { runStretches } from "../src/agent-session/acpmux/conversation/toolGroups";
-import { ToolRows } from "../src/agent-session/acpmux/conversation/TurnRows";
-import { toolGroupLabel, toolGroups } from "../src/agent-session/acpmux/conversation/toolGroups";
-import { toolRunSummary } from "../src/agent-session/acpmux/conversation/toolRunSummary";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { runStretches } from "../src/chat/transcript/conversation/toolGroups";
+import { ToolRows } from "../src/chat/transcript/conversation/TurnRows";
+import { toolGroupLabel, toolGroups } from "../src/chat/transcript/conversation/toolGroups";
+import { toolRunSummary } from "../src/chat/transcript/conversation/toolRunSummary";
+import { translate } from "../src/chat/transcript/i18n";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 
 const call = (id: string, kind: string, extra: Record<string, unknown> = {}): AcpmuxActivity => ({
   kind: "tool",

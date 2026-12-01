@@ -14,7 +14,7 @@
 // the same peer is a row of its own that takes over what the row before it still held, so a
 // reload, which replays the same records, draws the same rows. A held message is never a prompt
 // row: it reaches the chat as a prompt only when acpmux delivers it.
-import type { AcpmuxAgentPair, AcpmuxRow } from "../model";
+import type { AcpmuxAgentPair, AcpmuxRow } from "../../../chat/transcript/model";
 
 export const AGENT_PAIR_ROW = "agentPair";
 

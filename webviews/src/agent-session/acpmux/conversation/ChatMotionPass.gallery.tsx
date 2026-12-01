@@ -19,12 +19,12 @@ import { useEffect, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
-import { CHAT_MOTION_ATTR, MINIMAL_MOTION } from "./frameBudget";
-import { followMotion } from "./followMotion.experiment";
-import { pendingMessagesRow, withWaitingRows } from "./pendingMessages";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { CHAT_MOTION_ATTR, MINIMAL_MOTION } from "../../../chat/transcript/conversation/frameBudget";
+import { followMotion } from "../../../chat/transcript/conversation/followMotion.experiment";
+import { pendingMessagesRow, withWaitingRows } from "../../../chat/transcript/conversation/pendingMessages";
 import { CARD_DRAFT, playScriptedTurn, scriptedHistory, type ScriptedView } from "./scriptedTurn";
-import { turnView } from "./turns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const expanded = new Set<string>();
 const scope = globalThis as { cmuxExperiments?: Record<string, string> };
@@ -170,7 +170,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
       import("../composerStates.css"),
       import("../bottomStack.css"),

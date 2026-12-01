@@ -8,23 +8,23 @@ import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
+import { setChatDisplay } from "../src/chat/transcript/chatDisplay";
 import { SessionInfo } from "../src/agent-session/acpmux/session-info/SessionInfo";
-import { DEFAULT_ORDER } from "../src/agent-session/acpmux/session-info/sectionOrder";
+import { DEFAULT_ORDER } from "../src/chat/transcript/session-info/sectionOrder";
 import {
   hiddenSessionInfoSections,
   PICKABLE_SESSION_INFO_SECTIONS,
   sessionInfoSectionKey,
   withoutHiddenSections,
-} from "../src/agent-session/acpmux/session-info/shownSections";
+} from "../src/chat/transcript/session-info/shownSections";
 import { orderSections } from "../src/agent-session/acpmux/session-info/native/nativeSessionInfoModel";
 import type { NativeInfoSection } from "../src/agent-session/acpmux/session-info/native/model";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { translate } from "../src/chat/transcript/i18n";
 import {
   DEFAULT_SECTIONS,
   resetSessionInfoState,
   setSessionInfoMore,
-} from "../src/agent-session/acpmux/session-info/sessionInfoState";
+} from "../src/chat/transcript/session-info/sessionInfoState";
 import { assistant, chat } from "../src/gallery/fixtures/acpmux";
 import { settleReact } from "./support/domTeardown";
 

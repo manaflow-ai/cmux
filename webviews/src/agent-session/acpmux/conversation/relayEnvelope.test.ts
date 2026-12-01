@@ -2,9 +2,9 @@
 // A lane VM's message the lane-gh broker relayed: its label is left out of the card, kept for the
 // agent (relayEnvelope.ts).
 import { expect, test } from "bun:test";
-import { incomingPrompt } from "./incomingMessage";
-import { inboxMessages, inboxNotice } from "./inboxNotice";
-import { relayEnvelope, withoutRelayHead } from "./relayEnvelope";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { inboxMessages, inboxNotice } from "../../../chat/transcript/conversation/inboxNotice";
+import { relayEnvelope, withoutRelayHead } from "../../../chat/transcript/conversation/relayEnvelope";
 
 /// As the broker writes it (leo-workspace machines/lane-gh-broker.json, action send), from a
 /// transcript of 2026-11-05.

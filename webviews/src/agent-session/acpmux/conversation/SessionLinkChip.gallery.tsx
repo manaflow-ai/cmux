@@ -7,12 +7,12 @@
 import { useLayoutEffect } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { StartedSessionChip } from "../started/StartedSessionCard";
-import { SubsessionContext, SubsessionStore } from "../subagents/subsessions";
-import type { AcpmuxSessionEntry } from "../sessionList";
-import { acpmuxSendCall } from "./acpmuxSends";
-import { IncomingMessageLine } from "./IncomingMessageCard";
-import { AcpmuxSendLine } from "./SentMessageLine";
+import { StartedSessionChip } from "../../../chat/transcript/started/StartedSessionCard";
+import { SubsessionContext, SubsessionStore } from "../../../chat/transcript/subagents/subsessions";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
+import { acpmuxSendCall } from "../../../chat/transcript/conversation/acpmuxSends";
+import { IncomingMessageLine } from "../../../chat/transcript/conversation/IncomingMessageCard";
+import { AcpmuxSendLine } from "../../../chat/transcript/conversation/SentMessageLine";
 
 type Look = "theme" | "accent" | "quiet" | "link-blue";
 type Props = { look: Look };
@@ -97,8 +97,8 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
-      import("../started/startedSessions.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
+      import("../../../chat/transcript/started/startedSessions.css"),
       import("./SessionLinkChip.gallery.css"),
     ]),
   load: async () => SessionLinkChipGallery,

@@ -1,7 +1,7 @@
 import { useExperimentSwitch } from "../../experiments/switches";
 import { pointOnVisualViewport } from "../../ui/visualViewportBox";
-import { useT } from "./i18n";
-import { postNative } from "./native";
+import { useT } from "../../chat/transcript/i18n";
+import { postNative } from "../../chat/transcript/native";
 import "./composerCustomizer.css";
 
 // The Customize button centered in the quiet row under the chat box (Leo, 2026-11-24: "give my

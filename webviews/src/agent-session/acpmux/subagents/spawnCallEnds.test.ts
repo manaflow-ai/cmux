@@ -7,7 +7,7 @@
 // own (its subagent's group row stands for it), and its end draws none either.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 let seq = 0;
 const event = (kind: string, dir: "mux" | "in", msg: EventRecord["msg"]): EventRecord => ({

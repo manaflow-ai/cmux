@@ -7,10 +7,10 @@
 // that started and ended at that one event. These are the records of that chat (claude-sr2-260,
 // seq 96661 and 96662), trimmed.
 import { expect, test } from "bun:test";
-import { SubagentFold } from "../src/agent-session/acpmux/subagents/subagentFold";
+import { SubagentFold } from "../src/chat/transcript/subagents/subagentFold";
 import { withSubagentLines, type DoneLineCache } from "../src/agent-session/acpmux/subagents/runningTray";
-import { SUBAGENT_DONE } from "../src/agent-session/acpmux/subagents/subagentRows";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { SUBAGENT_DONE } from "../src/chat/transcript/subagents/subagentRows";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const CHAT = "01a20715-796a-720e-b116-7af26af4b742";
 const LAPTOP = `${CHAT}/toolu_01AvHhv1UknUxmTIqWRx93dH`;

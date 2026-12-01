@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { repoRecoveryFor } from "./repoRecoveryCardModel";
+import { repoRecoveryFor } from "../../../chat/transcript/conversation/repoRecoveryCardModel";
 
 describe("repository tool recovery", () => {
   test("recognizes needs_github and keeps retry contract", () => {

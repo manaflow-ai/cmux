@@ -17,7 +17,7 @@ import {
   pickedDisplayValue,
   QUEUEING_KEY,
   subscribeChatDisplay,
-} from "./chatDisplay";
+} from "../../chat/transcript/chatDisplay";
 
 const STORAGE_KEY = "cmux.acpmux.queueing";
 

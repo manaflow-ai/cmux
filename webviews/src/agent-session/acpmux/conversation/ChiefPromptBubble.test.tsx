@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "bun:test";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { ChiefPromptBubble } from "./ChiefPromptBubble";
+import { ChiefPromptBubble } from "../../../chat/transcript/conversation/ChiefPromptBubble";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

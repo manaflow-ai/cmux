@@ -3,8 +3,8 @@
 // Move to… submenu (header/chatRows.ts `moveMachineRow`), as rows that are on or off on their own
 // (Transcript view's Wrap lines draws the same check). A chat whose acpmux says nothing of Auto
 // gets neither row.
-import { heldInCloud, type AutoSession } from "../autoSession/autoSession";
-import type { Translate } from "../i18n";
+import { heldInCloud, type AutoSession } from "../../../chat/transcript/autoSession/autoSession";
+import type { Translate } from "../../../chat/transcript/i18n";
 import type { ChatMenuChild } from "./chatHeaderToolsModel";
 
 export function autoRows(

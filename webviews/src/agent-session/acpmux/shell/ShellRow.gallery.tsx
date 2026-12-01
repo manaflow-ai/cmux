@@ -2,10 +2,10 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import { ShellRow } from "./ShellRow";
-import { ShellActionsContext } from "./shellRowModel";
-import type { ShellRun } from "./shellRuns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { ShellRow } from "../../../chat/transcript/shell/ShellRow";
+import { ShellActionsContext } from "../../../chat/transcript/shell/shellRowModel";
+import type { ShellRun } from "../../../chat/transcript/shell/shellRuns";
 
 const now = 1_760_000_000_000;
 
@@ -133,7 +133,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./ShellRow.gallery.css"),
     ]),
   checks: {

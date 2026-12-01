@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { copiesAsImage, copyAttachmentImage, dragAttachmentImage, isCopyKey } from "./attachmentImageCopy";
 import { TEAR_OFF_PX, tornOff } from "./stripReorder";
 

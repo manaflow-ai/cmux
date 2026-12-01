@@ -5,12 +5,12 @@
 // about 1.25 times an event, and lanes chased a second pass that was the counter. One commit, one count.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { turnView } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
+const { turnView } = await importWithDom(() => import("../src/chat/transcript/conversation/turns"));
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -56,7 +56,7 @@ installJsdomScroller(dom.window as never, () => VIEWPORT);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { acpmuxPerf } = await import("../src/agent-session/acpmux/perf");
+const { acpmuxPerf } = await import("../src/chat/transcript/perf");
 
 afterAll(async () => {
   await settleReact();

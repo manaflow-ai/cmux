@@ -3,7 +3,7 @@ import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { ContextRing } from "./ComposerPickers";
-import { contextRingMotion } from "./contextRingMotion.experiment";
+import { contextRingMotion } from "../../chat/transcript/contextRingMotion.experiment";
 
 type Props = {
   /// The share used before and after (percent): a compaction's drop or a turn's rise.

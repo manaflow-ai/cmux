@@ -3,9 +3,9 @@ import { flushSync } from "react-dom";
 import { focusRoute } from "../../../ui/focusRoute";
 import { Popover, type UiAnchor } from "../../../ui/Popover";
 import { VirtualList } from "../../../ui/VirtualList";
-import { postNative } from "../native";
-import { NativeError } from "../nativeError";
-import { useT, type Translate } from "../i18n";
+import { postNative } from "../../../chat/transcript/native";
+import { NativeError } from "../../../chat/transcript/nativeError";
+import { useT, type Translate } from "../../../chat/transcript/i18n";
 import { type AttachedCloudRepo } from "./cloudRepositoryPickerModel";
 import { knownRepos } from "./lastKnownRepos";
 

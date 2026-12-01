@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixtures, not shipped UI.
 import { describe, expect, test } from "bun:test";
-import { chosenAnswer, nextStepAsk } from "./nextStepAsk";
+import { chosenAnswer, nextStepAsk } from "../../../chat/transcript/conversation/nextStepAsk";
 
 describe("nextStepAsk", () => {
   test("a tagged yes-or-no question gets Yes and Not now, its tail as the muted line", () => {

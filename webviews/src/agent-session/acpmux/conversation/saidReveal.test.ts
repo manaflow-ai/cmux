@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { revealedSaid, saidRows } from "./saidReveal";
 
 const row = (id: string, kind: string, text: string): AcpmuxRow => ({ id, version: 1, at: 0, kind, text });

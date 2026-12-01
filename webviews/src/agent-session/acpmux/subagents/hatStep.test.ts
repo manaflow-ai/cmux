@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { experimentArm } from "../../../experiments/experiment";
 import { hatPhase } from "./hatStep";
-import { hatStepLook } from "./hatStep.experiment";
+import { hatStepLook } from "../../../chat/transcript/subagents/hatStep.experiment";
 
 test("the hat says the kind of call by default, never the call", () => {
   expect(experimentArm(hatStepLook, { overrides: {}, stored: {} })).toBe("phase");

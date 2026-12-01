@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { HandoffReviewMessage } from "./ReviewMessage";
-import type { Handoff } from "./protocol";
-import { handoffStrings } from "./strings";
+import type { Handoff } from "../../../chat/transcript/handoff/protocol";
+import { handoffStrings } from "../../../chat/transcript/handoff/strings";
 
 const session = {
   sessionId: "source",

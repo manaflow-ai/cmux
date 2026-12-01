@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { experimentArm, isArm } from "../../experiments/experiment";
 import { useExperimentSwitch } from "../../experiments/switches";
-import { composerV2Look, type ComposerV2Look } from "./composerV2.experiment";
+import { composerV2Look, type ComposerV2Look } from "../../chat/transcript/composerV2.experiment";
 import { type ComposerLook, useComposerLook } from "./composerLook";
 import { OnNewTab } from "./newTabComposer";
 

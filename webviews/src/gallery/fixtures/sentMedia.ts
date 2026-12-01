@@ -8,7 +8,7 @@ import {
   composerSettingsSnapshot,
   setComposerSettings,
   type AttachmentView,
-} from "../../agent-session/acpmux/composerSettings";
+} from "../../chat/transcript/composerSettings";
 import type { Play } from "../play";
 
 /// Whether the page draws in attachment view `view` (agentPane.attachmentView) yet: set before the

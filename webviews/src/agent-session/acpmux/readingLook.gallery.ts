@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures and experiment controls, not shipped UI.
 import { agentPaneEntry } from "../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../gallery/fixtures/acpmux";
-import { readingLook } from "./readingLook.experiment";
+import { readingLook } from "../../chat/transcript/readingLook.experiment";
 
 const snapshot = chat([
   user("Review the small fetch helper and explain how to use it.", 4),

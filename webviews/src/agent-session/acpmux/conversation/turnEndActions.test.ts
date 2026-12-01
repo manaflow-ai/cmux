@@ -6,10 +6,10 @@
 // calls such a turn quiet (no reply to tell), and `backgroundFooters` gave a footer only to a turn
 // that ended with a reply, so the chat's last rows had no buttons under them while earlier replies did.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { isEmptyFooter, turnView } from "./turns";
-import { turnCopyText } from "./turnCopy";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { isEmptyFooter, turnView } from "../../../chat/transcript/conversation/turns";
+import { turnCopyText } from "../../../chat/transcript/conversation/turnCopy";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

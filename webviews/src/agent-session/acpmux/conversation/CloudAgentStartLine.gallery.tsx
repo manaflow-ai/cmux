@@ -5,8 +5,8 @@
 // bare "Thinking" stood. `thinking-before` is that old line.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { CloudAgentStartLine } from "./CloudAgentStartLine";
-import { Thinking } from "./Thinking";
+import { CloudAgentStartLine } from "../../../chat/transcript/conversation/CloudAgentStartLine";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
 
 type Props = { agent: string; ago: number; before?: boolean };
 
@@ -33,7 +33,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/cloudStartViewModel.ts",
   ],
   keywords: ["cloud", "machine", "start", "agent", "thinking", "first message"],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => Stage,
   widths: { narrow: 300, normal: 620, wide: 760 },
   height: 120,

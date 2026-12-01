@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 import { expect, test } from "bun:test";
-import { retryParts, retryQuietMs } from "./conversation/thinkingModel";
-import { readTurnRetry } from "./direct/records";
+import { retryParts, retryQuietMs } from "../../chat/transcript/conversation/thinkingModel";
+import { readTurnRetry } from "../../chat/transcript/direct/records";
 
 const t = (key: string, vars?: Record<string, unknown>) => `${key}${vars ? JSON.stringify(vars) : ""}`;
 

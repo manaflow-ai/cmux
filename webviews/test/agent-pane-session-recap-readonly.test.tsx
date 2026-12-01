@@ -5,8 +5,8 @@
 import { expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { readOnlyRegistry } from "../src/agent-session/acpmux/rows/registry";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { readOnlyRegistry } from "../src/chat/transcript/rows/registry";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const row: AcpmuxRow = {
   id: "recap-2",

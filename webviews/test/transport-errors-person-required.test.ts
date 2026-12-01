@@ -4,10 +4,10 @@
 // from the CLI, a script or an agent". The pane shows its own sentence for that reason, in the
 // pane's language, and never acpmux's words.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { AcpmuxRpcError } from "../src/agent-session/acpmux/handoff/protocol";
+import { translate } from "../src/chat/transcript/i18n";
+import { AcpmuxRpcError } from "../src/chat/transcript/handoff/protocol";
 import { PermissionGroupClient } from "../src/agent-session/acpmux/permissions/client";
-import { errorMessage, isHostRefusal } from "../src/agent-session/acpmux/transportErrors";
+import { errorMessage, isHostRefusal } from "../src/chat/transcript/transportErrors";
 
 const ACPMUX_ENGLISH = "approve this on the Mac app";
 const refusal = (what: string) =>

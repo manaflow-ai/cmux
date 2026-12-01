@@ -75,11 +75,11 @@ const mountApp = async (root: { render(node: unknown): void }) => {
   );
 };
 const { AgentProgressStore, markAgentProgressSource } =
-  await import("../src/agent-session/acpmux/subagents/agentProgressSource");
-const { SubagentFold } = await import("../src/agent-session/acpmux/subagents/subagentFold");
+  await import("../src/chat/transcript/subagents/agentProgressSource");
+const { SubagentFold } = await import("../src/chat/transcript/subagents/subagentFold");
 const { bindSessionInfoPane, setSessionInfoOpen } =
-  await import("../src/agent-session/acpmux/session-info/sessionInfoState");
-type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
+  await import("../src/chat/transcript/session-info/sessionInfoState");
+type Subagent = import("../src/chat/transcript/subagents/subagentFold").Subagent;
 const agents: Subagent[] = ["workflow-a", "workflow-b"].map((id) => ({
   id,
   name: id,

@@ -6,12 +6,12 @@ import postcss from "postcss";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { reactCompilerMode } from "../../reactCompiler.mjs";
-import { reactCompilerPlugin } from "../agent-pane/reactCompilerPlugin.mjs";
-import { artifactRuntimePlugin } from "../agent-pane/artifactRuntimePlugin.mjs";
-import { tailwindPlugin } from "../agent-pane/tailwindCompile.mjs";
-import { createJsonParsePlugin } from "../agent-pane/jsonParsePlugin.mjs";
-import { katexStylePlugin } from "../agent-pane/katexStylePlugin.mjs";
-import { packedShikiPlugin } from "../agent-pane/packedShikiPlugin.mjs";
+import { reactCompilerPlugin } from "../bundle/reactCompilerPlugin.mjs";
+import { artifactRuntimePlugin } from "../bundle/artifactRuntimePlugin.mjs";
+import { tailwindPlugin } from "../bundle/tailwindCompile.mjs";
+import { createJsonParsePlugin } from "../bundle/jsonParsePlugin.mjs";
+import { katexStylePlugin } from "../bundle/katexStylePlugin.mjs";
+import { packedShikiPlugin } from "../bundle/packedShikiPlugin.mjs";
 import { factorSharedCss } from "./factor-shared-css.mjs";
 import focusRingGate from "../postcss/focusRingGate.mjs";
 
@@ -35,7 +35,7 @@ const result = await build({
   minify: true,
   legalComments: "none",
   loader: { ".png": "dataurl", ".woff2": "dataurl" },
-  alias: { shiki: path.join(srcRoot, "agent-session/acpmux/shiki") },
+  alias: { shiki: path.join(srcRoot, "chat/transcript/shiki") },
   chunkNames: "__shared/[name]-[hash]",
   logLevel: "warning",
   metafile: true,
@@ -80,7 +80,7 @@ for (const page of pages) {
     minify: true,
     legalComments: "none",
     loader: { ".png": "dataurl", ".woff2": "dataurl" },
-    alias: { shiki: path.join(srcRoot, page === "github" ? "pages/github/shiki" : "agent-session/acpmux/shiki") },
+    alias: { shiki: path.join(srcRoot, page === "github" ? "pages/github/shiki" : "chat/transcript/shiki") },
     logLevel: "warning",
     plugins: [artifactRuntimePlugin(), tailwindPlugin, jsonParseSettingsPagePlugin, katexStylePlugin({ split: false })],
   });

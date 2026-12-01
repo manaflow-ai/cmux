@@ -5,8 +5,8 @@
 // shown chat for an ask pending in an open sub-session below it (acpmux server/requests.rs
 // `route_ask_below`), so the card answers through the shown chat as its own asks do, keys included.
 // A chat its agent made another way (`spawnedBy`) is not answered so and stays in Needs you.
-import type { AcpmuxSessionEntry } from "../sessionList";
-import type { WatchedAsk } from "../needsYou/model";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
+import type { WatchedAsk } from "../../../chat/transcript/needsYou/model";
 
 /// One ask below the shown chat, and the sub-session that asked: its name and whether it is a
 /// direct child (`Sub-session · tests`) or further down (`Related · lint`).

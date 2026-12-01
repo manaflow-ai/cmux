@@ -6,7 +6,7 @@ import type {
   AcpmuxNotifications,
   AcpmuxRequestName,
   AcpmuxRequests,
-} from "./generated/methods";
+} from "../../../chat/transcript/protocol/generated/methods";
 
 export type RawRequest = (method: string, params: Record<string, unknown>, deadline?: number) => Promise<unknown>;
 

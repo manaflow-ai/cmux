@@ -1,5 +1,5 @@
-import { Icon } from "./icons/Icon";
-import { useT } from "./i18n";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import { useT } from "../../chat/transcript/i18n";
 
 /// How the composer row of a chat a cmux terminal runs (Toggle Terminal and Chat) says where its
 /// model and mode are set, in place of the chips that cannot apply there

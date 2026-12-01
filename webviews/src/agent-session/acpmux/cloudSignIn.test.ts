@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { makeCloudSignInRetry, oneCloudStart, type CloudStartAnswer } from "./cloudRun";
-import { CLOUD_SIGN_IN_ANSWERS, startAfterSignIn, waitForCloudSignIn } from "./cloudSignIn";
+import { makeCloudSignInRetry, oneCloudStart, type CloudStartAnswer } from "../../chat/transcript/cloudRun";
+import { CLOUD_SIGN_IN_ANSWERS, startAfterSignIn, waitForCloudSignIn } from "../../chat/transcript/cloudSignIn";
 
 type Call = [string, Record<string, unknown> | undefined];
 

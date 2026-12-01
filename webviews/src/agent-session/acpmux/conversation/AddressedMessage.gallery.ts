@@ -7,7 +7,7 @@
 // "foo -> bar:" left as their bubble.
 import { agentPaneEntry } from "../../../gallery/format";
 import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "./incomingMessage";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
 
 const CONFIRMED =
   "summary-panel -> claude-sr2: Confirmed. On feat-cmux-next today, the overlay card is as tall as its content and ends 15px under its last section (the body padding). Measured over the chat and with a diff in place, at 1400px and 900px tall: a 140px card each time. 560px / 80% is only a cap for content taller than that, and the body scrolls past it. Nothing stretches it, so no fix needed. The only full-height column is the opt-in Push placement setting; the default is overlay.";

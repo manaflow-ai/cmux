@@ -5,8 +5,8 @@
 // the address a link (PromptText.tsx PromptTyped).
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { isPromptMarkdown } from "./promptMarkdown";
-import { PromptTyped } from "./PromptText";
+import { isPromptMarkdown } from "../../../chat/transcript/conversation/promptMarkdown";
+import { PromptTyped } from "../../../chat/transcript/conversation/PromptText";
 
 const draw = (text: string) => renderToStaticMarkup(<PromptTyped text={text} show={(shown) => shown} />);
 const literal = (html: string) => html.startsWith('<span class="cv-user__typed">');

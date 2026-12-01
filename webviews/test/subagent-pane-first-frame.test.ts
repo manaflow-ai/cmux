@@ -15,7 +15,7 @@
 //     the chat, which it does not show (`adoptionPlan`).
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -24,7 +24,7 @@ const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-se
 const { adoptionPlan, carriedAnchor, keepAdoptedTail, sessionAdoption } = await importWithDom(
   () => import("../src/agent-session/acpmux/newtab/adoption"),
 );
-const { keptTail, resetKeptTailsForTests } = await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
+const { keptTail, resetKeptTailsForTests } = await importWithDom(() => import("../src/chat/transcript/tailCache"));
 
 const START = Date.UTC(2026, 10, 5, 9, 0, 0);
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import type { HeaderWorktree } from "./worktreePillModel";
 
 /// Where Apply stands. `key` is the action's idempotency key, kept until the host answers that it

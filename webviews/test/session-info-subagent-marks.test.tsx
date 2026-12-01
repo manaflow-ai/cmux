@@ -11,13 +11,13 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChildSessionRows } from "../src/agent-session/acpmux/session-info/ChildSessionRows";
 import { SubagentsSection } from "../src/agent-session/acpmux/session-info/SubagentsSection";
-import type { StartedSession } from "../src/agent-session/acpmux/started/startedSessions";
-import { rowIconSize } from "../src/agent-session/acpmux/icons/iconSize";
-import { agentTone } from "../src/agent-session/acpmux/subagents/agentTones";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { AgentMark } from "../src/agent-session/shared/AgentMark";
-import { rememberHarnessIcons } from "../src/agent-session/shared/harnessIcons";
-import { configureSenderIconLook, SENDER_ICON_BADGE_KEY } from "../src/agent-session/acpmux/subagents/senderIconLook";
+import type { StartedSession } from "../src/chat/transcript/started/startedSessions";
+import { rowIconSize } from "../src/chat/transcript/icons/iconSize";
+import { agentTone } from "../src/chat/transcript/subagents/agentTones";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import { AgentMark } from "../src/chat/shared/AgentMark";
+import { rememberHarnessIcons } from "../src/chat/shared/harnessIcons";
+import { configureSenderIconLook, SENDER_ICON_BADGE_KEY } from "../src/chat/transcript/subagents/senderIconLook";
 
 // Sender Badge: None draws each row's icon as before the sender badge (SenderIcon.tsx); these
 // tests pin that look.

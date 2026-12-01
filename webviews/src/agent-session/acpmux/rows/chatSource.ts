@@ -5,12 +5,12 @@
 //
 // A chat left keeps its last window here (`kept`), settled rows only, for its next select to draw
 // where v1's kept tail would be; the store's first window then replaces it in one step.
-import { HOLD_ATTACH_CAPABILITY } from "../attachParams";
+import { HOLD_ATTACH_CAPABILITY } from "../../../chat/transcript/attachParams";
 import { type AdaptedChat, ChatAdapter, type ChatRowsContext } from "./adapter";
 import { CHAT_ROWS_OFF, CHAT_ROWS_OTHER_SID, CHAT_ROWS_SLOW, ChatRowsHost, type ChatRowsPost } from "./host";
 import { addChatRowsHost, listenForChatRows, receiveChatRows, removeChatRowsHost } from "./receiver";
 import { type ChatFall, ChatRowStore, type ChatRowsSnapshot } from "./store";
-import { SNAPSHOT_GLOBAL } from "../chatSnapshot/shared";
+import { SNAPSHOT_GLOBAL } from "../../../chat/transcript/chatSnapshot/shared";
 
 /// What this document knows of the host's switch: `off` once a host said it has no such operation
 /// (`chat.rows.off`: the page host's `unknown_op` or the old bridge's `unsupported`), and then no

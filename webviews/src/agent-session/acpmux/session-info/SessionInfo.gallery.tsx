@@ -18,20 +18,20 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play, PlayContext } from "../../../gallery/play";
 import { WAVE_CLASS } from "../../../ui/wave";
 import { activity, assistant, chat, CONTEXT_BREAKDOWN, CWD, tool } from "../../../gallery/fixtures/acpmux";
-import type { StartedSession } from "../started/startedSessions";
-import type { Subagent } from "../subagents/subagentFold";
-import { createWorkflowAdapter } from "../summary/foldWorkflows";
-import { sessionSummary, type SummarySource, type SummaryWakeup } from "../summary/sessionSummary";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { createWorkflowAdapter } from "../../../chat/transcript/summary/foldWorkflows";
+import { sessionSummary, type SummarySource, type SummaryWakeup } from "../../../chat/transcript/summary/sessionSummary";
 import { parallelWorkflowProcesses, workflowFixture, type WorkflowFixtureStage } from "../summary/workflowFixture";
 import { SessionInfo, SessionInfoPanel } from "./SessionInfo";
-import type { SessionInfoPlacement } from "./sessionInfoModel";
+import type { SessionInfoPlacement } from "../../../chat/transcript/session-info/sessionInfoModel";
 import { SubagentBanner, SubagentTitle } from "./SubagentScopeHeader";
 import type { SubagentHeaderVariant } from "./subagentScopeHeaderModel";
 import { subagentSummary, type SubagentScope } from "./subagentScope";
 import { outputArtifacts } from "./outputsSectionModel";
-import { DEFAULT_SECTIONS } from "./sessionInfoState";
-import { sessionEntry, type AcpmuxSessionEntry } from "../sessionList";
-import type { SessionUsageStats } from "../usageStats";
+import { DEFAULT_SECTIONS } from "../../../chat/transcript/session-info/sessionInfoState";
+import { sessionEntry, type AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
+import type { SessionUsageStats } from "../../../chat/transcript/usageStats";
 import { MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 
 type Props = ComponentProps<typeof SessionInfo> & {

@@ -6,8 +6,8 @@
 // decides to look up who else is working on stuff potentially".
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, session, tool, user } from "../../../gallery/fixtures/acpmux";
-import { WHO_ELSE_SCHEMA } from "./whoElseCalls";
-import real from "./whoElseCalls.fixture.json";
+import { WHO_ELSE_SCHEMA } from "../../../chat/transcript/conversation/whoElseCalls";
+import real from "../../../chat/transcript/conversation/whoElseCalls.fixture.json";
 
 const MINUTE = 60_000;
 const file = (path: string, edited: boolean) => ({ repo: "github.com/example/cmux", path, edited });

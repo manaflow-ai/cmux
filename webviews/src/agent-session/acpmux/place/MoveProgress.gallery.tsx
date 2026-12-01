@@ -2,7 +2,7 @@
 import { componentEntry } from "../../../gallery/format";
 import type { MoveProgress } from "./MoveProgress";
 import { MOVES, at } from "./fixtures";
-import type { MoveView } from "./placeModel";
+import type { MoveView } from "../../../chat/transcript/place/placeModel";
 
 type Props = Parameters<typeof MoveProgress>[0];
 

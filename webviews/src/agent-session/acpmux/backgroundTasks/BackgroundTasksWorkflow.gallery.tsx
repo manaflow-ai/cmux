@@ -4,9 +4,9 @@
 // as the app's workflow pane reads it (summary/useWorkflowTranscript.ts), never a blank pane (Leo,
 // 2026-10-29: "i also like the way it just loads in the subagent stuff instantly :(").
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxRow } from "../model";
-import { SUBAGENTS } from "../subagents/subagentFold";
-import { backgroundCommands } from "../session-info/processes";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
+import { backgroundCommands } from "../../../chat/transcript/session-info/processes";
 import { parallelWorkflowProcesses, workflowFixture } from "../summary/workflowFixture";
 import { workflowPaneId, type TranscriptRead } from "../summary/workflowTranscript";
 import { backgroundGroups } from "./backgroundTasks";

@@ -23,7 +23,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { loadTurn, type LoadStep } from "../src/agent-session/acpmux/loadFixture";
-import { classifyFrames, type FrameRecord } from "../src/agent-session/acpmux/firstLoadFrames";
+import { classifyFrames, type FrameRecord } from "../src/chat/transcript/firstLoadFrames";
 import { pngBase64 } from "../bench/godFixture";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { installPaintedFrames } from "./support/paintedFrames";

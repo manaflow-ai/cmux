@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "./model";
-import { MAX_TOOL_IMAGES, toolImages } from "./toolImages";
+import type { AcpmuxActivity } from "../../chat/transcript/model";
+import { MAX_TOOL_IMAGES, toolImages } from "../../chat/transcript/toolImages";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const completed = (fields: Partial<Tool>): Tool => ({

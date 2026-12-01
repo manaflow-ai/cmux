@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { translatorFor } from "../i18n";
+import { translatorFor } from "../../../chat/transcript/i18n";
 import {
   awakeRow,
   clockText,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { holdSettle, releaseSettle, settledRead, whenSettled } from "./paneSettle";
+import { holdSettle, releaseSettle, settledRead, whenSettled } from "../../chat/transcript/paneSettle";
 
 describe("paneSettle", () => {
   test("a store's news waits for the pending draw, the newest per key", () => {

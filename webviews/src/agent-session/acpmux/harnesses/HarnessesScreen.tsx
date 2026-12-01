@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
-import { AgentMark } from "../../shared/AgentMark";
-import { WaitSpinner } from "../conversation/WaitSpinner";
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
-import { type StringKey, useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import type { AcpmuxSnapshot } from "../model";
+import { AgentMark } from "../../../chat/shared/AgentMark";
+import { WaitSpinner } from "../../../chat/transcript/conversation/WaitSpinner";
+import { type HarnessHealth, needsLogin } from "../../../chat/transcript/harnessHealthNoticeModel";
+import { type StringKey, useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import type { PickerCatalog } from "../modelCatalogData";
 import { harnessRows, type HarnessRow, type HarnessStatus } from "./harnessRows";
 import { HostCommandFailed, runHostCommand } from "./hostCommand";

@@ -1,5 +1,5 @@
 import type { Strings } from "../shared/i18n";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 import { AppIcon, Badge } from "./parts";
 import type { AppsSnapshot, AppsStore } from "./store";
 

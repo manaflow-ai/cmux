@@ -87,7 +87,7 @@ afterAll(async () => {
   }
 }, 900_000);
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 
 /// A model a harness lists, and the mark its own provider draws (AgentMark's brand key).
 type Row = { id: string; name: string; provider: string };

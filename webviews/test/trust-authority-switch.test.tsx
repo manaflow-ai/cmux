@@ -21,7 +21,7 @@ const saved = Object.keys(replacements).map((key) => [key, key in globals, globa
 Object.assign(globals, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { useFolderTrustAsk } = await import("../src/agent-session/acpmux/useFolderTrustAsk");
+const { useFolderTrustAsk } = await import("../src/chat/transcript/useFolderTrustAsk");
 type Hook = ReturnType<typeof useFolderTrustAsk>;
 const host = dom.window.document.getElementById("root")!;
 let root: ReturnType<typeof createRoot>;

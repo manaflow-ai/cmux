@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { act, createRef } from "react";
 import { JSDOM } from "jsdom";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldHandle } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -81,7 +81,7 @@ afterAll(async () => {
 
 async function render(markdown: string, onSubmit?: (value: string) => void) {
   const { createRoot } = await import("react-dom/client");
-  const { MarkdownField } = await import("../src/agent-session/acpmux/MarkdownField");
+  const { MarkdownField } = await import("../src/chat/transcript/MarkdownField");
   root = createRoot(host);
   await act(async () =>
     root!.render(
@@ -258,7 +258,7 @@ test("a quote picked while the composer is unmounted appends after the draft onc
   quoteIntoComposer(composer, heldQuotes, "> Second\n\n");
 
   const { createRoot } = await import("react-dom/client");
-  const { MarkdownField } = await import("../src/agent-session/acpmux/MarkdownField");
+  const { MarkdownField } = await import("../src/chat/transcript/MarkdownField");
   const mount = async () => {
     root = createRoot(host);
     await act(async () =>

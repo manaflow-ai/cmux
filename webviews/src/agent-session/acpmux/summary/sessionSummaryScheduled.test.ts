@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { sessionSummary, transcriptBackground } from "./sessionSummary";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { sessionSummary, transcriptBackground } from "../../../chat/transcript/summary/sessionSummary";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

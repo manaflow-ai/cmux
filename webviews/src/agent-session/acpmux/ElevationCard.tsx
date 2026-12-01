@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { useT } from "./i18n";
-import type { AcpmuxSecretAsk } from "./model";
+import { useT } from "../../chat/transcript/i18n";
+import type { AcpmuxSecretAsk } from "../../chat/transcript/model";
 import { commandLine } from "./elevationCommand";
 
 /// An agent's ask to run one command as root (acpmux `hub/elevation.rs`, `request_elevation`),

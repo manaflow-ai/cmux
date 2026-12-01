@@ -7,11 +7,11 @@
 import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { SUPERSEDED, footerLabel, isEmptyFooter, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { TurnFooter } from "../src/agent-session/acpmux/conversation/TurnRows";
-import { waterfall } from "../src/agent-session/acpmux/conversation/waterfallSpans";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { translate } from "../src/chat/transcript/i18n";
+import { SUPERSEDED, footerLabel, isEmptyFooter, turnView } from "../src/chat/transcript/conversation/turns";
+import { TurnFooter } from "../src/chat/transcript/conversation/TurnRows";
+import { waterfall } from "../src/chat/transcript/conversation/waterfallSpans";
 
 const START = Date.UTC(2026, 10, 3, 20, 0, 0);
 let at = START;

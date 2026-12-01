@@ -44,7 +44,7 @@ beforeAll(() => {
 });
 afterAll(async () => {
   delete scope.cmuxAcpmuxMockCapabilities;
-  (await import("./native")).setNativeHost(undefined);
+  (await import("../../chat/transcript/native")).setNativeHost(undefined);
   await settleReact();
   for (const key of ["window", "document"] as const)
     if (had[key]) scope[key] = before[key];
@@ -75,7 +75,7 @@ test.each(refusals)(
     const { AcpmuxDirectClient } = await import("./direct");
     const { MockAcpmuxSocket, mockHost } = await import("./mock");
     const { mockSessions } = await import("./mockFixture");
-    const { setNativeHost } = await import("./native");
+    const { setNativeHost } = await import("../../chat/transcript/native");
     const { resetChatRowsState } = await import("./rows/chatSource");
     resetChatRowsState();
     const a = mockSessions[0]!.sessionId;

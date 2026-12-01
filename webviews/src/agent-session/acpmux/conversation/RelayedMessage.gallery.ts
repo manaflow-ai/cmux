@@ -10,8 +10,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "./incomingMessage";
-import { inboxText } from "./inboxNotice";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { inboxText } from "../../../chat/transcript/conversation/inboxNotice";
 
 const SENDER = "build-box/lane-3";
 

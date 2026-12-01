@@ -32,7 +32,7 @@ import {
   SESSION_CHIP,
   TRANSCRIPT_SPACING_KINDS,
   TRANSCRIPT_STATUS_ROWS,
-} from "../src/agent-session/acpmux/transcriptSpacing";
+} from "../src/chat/transcript/transcriptSpacing";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { pinLiveTurnRuns } from "./support/liveTurnRuns";
 import { CLOCK_ON_LINE, pinArms } from "./support/pinArms";

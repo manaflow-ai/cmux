@@ -14,9 +14,9 @@
 //   - a chat whose attach fails does not stay on screen as if it had been read.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
-import { NO_FOLD_TOGGLES as NO_FOLDS } from "../src/agent-session/acpmux/conversation/viewFolds";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import { turnView, WORKED } from "../src/chat/transcript/conversation/turns";
+import { NO_FOLD_TOGGLES as NO_FOLDS } from "../src/chat/transcript/conversation/viewFolds";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 

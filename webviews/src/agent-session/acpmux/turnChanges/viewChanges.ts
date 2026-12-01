@@ -5,11 +5,11 @@
 // built from the tool calls (`viewChangesPatch`), which shows any file. Either way it is a tab on the
 // chat's right, never a view over the chat (Leo, 2026-11-03: "the diff thing/changes viewer still
 // doesn't open up on the right pane? why? just put it in a tab???").
-import { editPatch, turnFiles, turnPathsOnly, turnRows, type TurnFile } from "../diff";
-import type { AcpmuxRow } from "../model";
-import { readTurnCheckpoint, turnDisplay } from "../changes/turnCheckpoint";
-import { readTurnFromRows, turnCheckpointPair, type CheckpointDiff } from "../changes/turnCheckpointSource";
-import { currentLanguage, translatorFor } from "../i18n";
+import { editPatch, turnFiles, turnPathsOnly, turnRows, type TurnFile } from "../../../chat/transcript/diff";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { readTurnCheckpoint, turnDisplay } from "../../../chat/transcript/changes/turnCheckpoint";
+import { readTurnFromRows, turnCheckpointPair, type CheckpointDiff } from "../../../chat/transcript/changes/turnCheckpointSource";
+import { currentLanguage, translatorFor } from "../../../chat/transcript/i18n";
 
 /// The top level of the repository holding `folder`, from the host's `git.status` for it
 /// (GitStatusResult `root`); undefined when the folder is not in one or the read fails.

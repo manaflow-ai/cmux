@@ -13,7 +13,7 @@ beforeAll(() => {
   };
 });
 
-const mod = () => import("../src/agent-session/acpmux/cloudLastPick");
+const mod = () => import("../src/chat/transcript/cloudLastPick");
 const sent: Record<string, unknown>[] = [];
 const post = async (_method: string, params: Record<string, unknown>) => void sent.push(params);
 
@@ -43,7 +43,7 @@ test("a pick naming no model keeps the model last picked on the same agent, not 
 
 test("a Cloud pick never changes This Mac's last pick, and a This Mac pick never changes Cloud's", async () => {
   const { cloudLastPick, rememberCloudPick } = await mod();
-  const { lastPick, rememberPick } = await import("../src/agent-session/acpmux/lastPick");
+  const { lastPick, rememberPick } = await import("../src/chat/transcript/lastPick");
   rememberPick({ harness: "claude", model: "opus-5.5" }, "/p", post);
   rememberCloudPick({ harness: "codex", model: "gpt-6.1" }, post);
   expect(lastPick("/p")).toEqual({ harness: "claude", model: "opus-5.5" });
@@ -72,7 +72,7 @@ test("the app's copy seeds a page until the page picks; a bad copy seeds nothing
 
 test("the New Tab context's lastPicks.cloud seeds Cloud's last pick", async () => {
   const { cloudLastPick } = await mod();
-  const { newTabHost } = await import("../src/agent-session/acpmux/newTabModel");
+  const { newTabHost } = await import("../src/chat/transcript/newTabModel");
   newTabHost({
     newTab: {
       lastPicks: {

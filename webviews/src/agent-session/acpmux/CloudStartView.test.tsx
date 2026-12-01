@@ -8,10 +8,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import { CloudStartView } from "./CloudStartView";
-import { startupChecklist } from "./cloudStartViewModel";
+import { startupChecklist } from "../../chat/transcript/cloudStartViewModel";
 import cloudStartGallery from "./CloudStartView.gallery";
-import type { CloudStartProgress } from "./cloudStartProgress";
-import { createGitHubPicker, githubFullName } from "./githubRepos";
+import type { CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
+import { createGitHubPicker, githubFullName } from "../../chat/transcript/githubRepos";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -600,7 +600,7 @@ test("the harness row says Starting until the harness has started", () => {
 });
 
 test("row state words are screen-reader only, hidden by the card's own sheet", async () => {
-  const css = await Bun.file(new URL("./cloudStart.css", import.meta.url)).text();
+  const css = await Bun.file(new URL("../../chat/transcript/cloudStart.css", import.meta.url)).text();
   expect(css).toMatch(/\.acpmux-cloud-start \.visually-hidden\s*\{[^}]*clip: rect\(0 0 0 0\)/);
   const html = renderToStaticMarkup(
     <CloudStartView start={{ key: "k", task: "hi", state: "failed", step: "opening", machineStartedAt: 1_000 }} />,

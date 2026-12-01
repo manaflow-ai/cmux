@@ -6,9 +6,9 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../model";
-import { nextStepAsk, pinnedAsk } from "./nextStepAsk";
-import { foldMotion } from "./fold";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { nextStepAsk, pinnedAsk } from "../../../chat/transcript/conversation/nextStepAsk";
+import { foldMotion } from "../../../chat/transcript/conversation/fold";
 import { PendingAsks, useLeavingAsks, withLeaving } from "./PendingAsks";
 import {
   answeredAsks,
@@ -20,10 +20,10 @@ import {
   shownAsks,
   withAnswered,
   subscribeAnswers,
-} from "./waitingAskStore";
-import { NextStepRow } from "../rows/NextStepRow";
-import { TurnActionsContext } from "./turnActions";
-import { NEXT_STEP, turnView, turnViewFrom, waitingAsks } from "./turns";
+} from "../../../chat/transcript/conversation/waitingAskStore";
+import { NextStepRow } from "../../../chat/transcript/rows/NextStepRow";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { NEXT_STEP, turnView, turnViewFrom, waitingAsks } from "../../../chat/transcript/conversation/turns";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

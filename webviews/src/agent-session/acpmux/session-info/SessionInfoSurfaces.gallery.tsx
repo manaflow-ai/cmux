@@ -9,13 +9,13 @@ import { componentEntry } from "../../../gallery/format";
 import { activity, chat, CWD, tool } from "../../../gallery/fixtures/acpmux";
 import { ArtifactPanel } from "../conversation/ArtifactPanel";
 import { useArtifactCoversPane } from "../conversation/artifactPanelModel";
-import { ChatFindBar } from "../conversation/ChatFindBar";
-import { useChatFind } from "../conversation/chatFind";
-import { diffHunks, diffLines, type TurnFile } from "../diff";
+import { ChatFindBar } from "../../../chat/transcript/conversation/ChatFindBar";
+import { useChatFind } from "../../../chat/transcript/conversation/chatFind";
+import { diffHunks, diffLines, type TurnFile } from "../../../chat/transcript/diff";
 import { ChatHeaderTools } from "../header/ChatHeaderTools";
-import { setHeaderState } from "../header/headerState";
+import { setHeaderState } from "../../../chat/transcript/header/headerState";
 import { useSessionInfo } from "./useSessionInfo";
-import { setSessionInfoOpen } from "./sessionInfoState";
+import { setSessionInfoOpen } from "../../../chat/transcript/session-info/sessionInfoState";
 
 const BEFORE = "#!/bin/bash\nexport PATH=/usr/local/bin:$PATH\n";
 const AFTER = [

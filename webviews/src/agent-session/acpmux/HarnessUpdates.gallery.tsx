@@ -5,9 +5,9 @@
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import { HarnessUpdatesSection } from "./HarnessUpdates";
-import { type HarnessHealth, type UpdateOffer } from "./harnessHealthNoticeModel";
-import { useHarnessUpdateList } from "./harnessUpdateList";
-import { agentDisplayName } from "./agents";
+import { type HarnessHealth, type UpdateOffer } from "../../chat/transcript/harnessHealthNoticeModel";
+import { useHarnessUpdateList } from "../../chat/transcript/harnessUpdateList";
+import { agentDisplayName } from "../../chat/transcript/agents";
 
 const row = (id: string, version: string, latest: string, command: string): HarnessHealth => ({
   id,

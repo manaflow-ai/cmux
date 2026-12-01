@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import type { KnownPaths } from "../attachments";
+import type { KnownPaths } from "../../../chat/transcript/attachments";
 import { clearPushedDrops, noteDomDrop, pushedDropPaths, receivePushedDrop } from "./dropPush";
 
 afterEach(() => clearPushedDrops());

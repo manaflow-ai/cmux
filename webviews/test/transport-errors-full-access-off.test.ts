@@ -3,10 +3,10 @@
 // as `error.reason`; the pane's host answers `transport.full_access_off`. Both show the localized
 // refusal, and both count as a host refusal a queued mode pick reports.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { AcpmuxRpcError } from "../src/agent-session/acpmux/handoff/protocol";
+import { translate } from "../src/chat/transcript/i18n";
+import { AcpmuxRpcError } from "../src/chat/transcript/handoff/protocol";
 import { HarnessSwitch } from "../src/agent-session/acpmux/harnessSwitch";
-import { errorMessage, isHostRefusal } from "../src/agent-session/acpmux/transportErrors";
+import { errorMessage, isHostRefusal } from "../src/chat/transcript/transportErrors";
 
 const daemon = Object.assign(new Error("full-access modes are turned off in cmux Settings"), {
   code: -32000,

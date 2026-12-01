@@ -11,9 +11,9 @@ import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { composerPlusRegistry } from "./composerPlusRegistry";
 import { FolderPopover } from "./FolderPopover";
 import { openComposerControl, PLAN_TOGGLE_OPENER } from "./composerControls";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { registerPicker } from "./pickerOpeners";
-import { ShortcutsContext } from "./shortcuts";
+import { ShortcutsContext } from "../../chat/transcript/shortcuts";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

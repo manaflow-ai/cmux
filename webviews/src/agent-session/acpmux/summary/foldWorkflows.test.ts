@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { Subagent } from "../subagents/subagentFold";
-import { createWorkflowAdapter, workflowDetailRequest, workflowDraft, workflowSignals } from "./foldWorkflows";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { createWorkflowAdapter, workflowDetailRequest, workflowDraft, workflowSignals } from "../../../chat/transcript/summary/foldWorkflows";
 
 const node = (id: string, fields: Partial<Subagent> = {}): Subagent => ({
   id,

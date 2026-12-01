@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { useT } from "./i18n";
-import type { AcpmuxSecretAsk } from "./model";
+import { useT } from "../../chat/transcript/i18n";
+import type { AcpmuxSecretAsk } from "../../chat/transcript/model";
 
 /// An agent's ask for a secret (cx-ncc.42), among the chat's asks above the composer: what it asks
 /// for and why, a private field, Provide and Decline. The value goes to acpmux only (`onAnswer`),

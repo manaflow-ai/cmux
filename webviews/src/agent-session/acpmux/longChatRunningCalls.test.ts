@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { EventRecord } from "./direct";
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -169,8 +169,8 @@ const collect = () => (globalThis as { Bun?: { gc?: (sync: boolean) => void } })
 /// contribution per row). Returns how many of the rows drawn for the first `early` records are still alive once the
 /// turn went far past them, the rows drawn against the rows the chat holds, and the rail's card entries for the turn.
 async function drawnWhileRunning(count: number, early: number) {
-  const { turnViewFrom } = await import("./conversation/turns");
-  const { minimapTurns, cardEntries } = await import("./threadMinimap/model");
+  const { turnViewFrom } = await import("../../chat/transcript/conversation/turns");
+  const { minimapTurns, cardEntries } = await import("../../chat/transcript/threadMinimap/model");
   const earlyRows: WeakRef<AcpmuxRow>[] = [];
   const folds = new Set<string>();
   let view: ReturnType<typeof turnViewFrom> | undefined;

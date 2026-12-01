@@ -7,7 +7,7 @@
 // Motion here (instant); the browser test (thread-minimap-motion.test.ts) checks their curves.
 import { afterAll, afterEach, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
@@ -55,7 +55,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport, a pane `paneWidth` wide, and a scroll offset.
 const VIEWPORT = 600;
@@ -90,7 +90,7 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { setBookmarkTransport } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
+const { setBookmarkTransport } = await import("../src/chat/transcript/threadMinimap/bookmarks");
 // acpmux's bookmarks for the chat, answering at once (thread-bookmarks.test.tsx covers its replies).
 const acpmuxMarks = new Set<number>();
 setBookmarkTransport({
@@ -369,7 +369,7 @@ test("focus in the card keeps it; Escape there or focus leaving rail and card cl
 });
 
 test("the rail never outgrows a short transcript", async () => {
-  const { railHeight, RAIL_HEIGHTS } = await import("../src/agent-session/acpmux/threadMinimap/model");
+  const { railHeight, RAIL_HEIGHTS } = await import("../src/chat/transcript/threadMinimap/model");
   // 60 prompts in an 820 px window over a 200 px transcript: the rail fits the transcript, less the
   // mask's 24 px top band and 4 px past each end (the foot has no band since 2026-11-17).
   expect(railHeight(60, 820, 200)).toBe(200 - 28 - 4);
@@ -381,7 +381,7 @@ test("the rail never outgrows a short transcript", async () => {
 });
 
 test("the rail is never taller than 480 px, whatever the prompt count or the pane's height", async () => {
-  const { railHeight } = await import("../src/agent-session/acpmux/threadMinimap/model");
+  const { railHeight } = await import("../src/chat/transcript/threadMinimap/model");
   // Leo, 2026-11-04: "make it look like codex's size" and "the height of the left scroll rail should
   // never be affected by anything". As tall as its ticks up to 480 px; past 48 prompts its list scrolls.
   for (const count of [1, 4, 12, 24, 70, 1000])
@@ -530,7 +530,7 @@ test("the wheel over the padding of a rail that fits its prompts reaches the tra
 });
 
 test("a wheel over a rail that scrolls itself is not the reader's: the transcript keeps following", async () => {
-  const { followTrace } = await import("../src/agent-session/acpmux/followTrace");
+  const { followTrace } = await import("../src/chat/transcript/followTrace");
   const view = await mount(70);
   const input = jest.spyOn(followTrace, "input");
   try {
@@ -562,7 +562,7 @@ test("a wheel over a rail that scrolls itself is not the reader's: the transcrip
 });
 
 test("a wheel over a rail that scrolls itself leaves a jump's landing correction running", async () => {
-  const { settleScroll } = await import("../src/agent-session/acpmux/threadMinimap/scrollMotion");
+  const { settleScroll } = await import("../src/chat/transcript/threadMinimap/scrollMotion");
   const view = await mount(70);
   const frames = (count: number) =>
     act(async () => {
@@ -597,7 +597,7 @@ test("a wheel over a rail that scrolls itself leaves a jump's landing correction
 });
 
 test("a rail that fits its prompts passes the wheel through to the transcript", async () => {
-  const { followTrace } = await import("../src/agent-session/acpmux/followTrace");
+  const { followTrace } = await import("../src/chat/transcript/followTrace");
   const view = await mount(8);
   const input = jest.spyOn(followTrace, "input");
   try {
@@ -848,8 +848,8 @@ test("the card draws outside the transcript scroller, whose edge mask would keep
 });
 
 test("the wheel and the scrolling keys over the card reach the transcript's own listeners, as inside it", async () => {
-  const { followTrace } = await import("../src/agent-session/acpmux/followTrace");
-  const { animateScroll } = await import("../src/agent-session/acpmux/threadMinimap/scrollMotion");
+  const { followTrace } = await import("../src/chat/transcript/followTrace");
+  const { animateScroll } = await import("../src/chat/transcript/threadMinimap/scrollMotion");
   const view = await mount(8);
   const input = jest.spyOn(followTrace, "input");
   try {
@@ -916,7 +916,7 @@ test("the wheel and the scrolling keys over the card reach the transcript's own 
 });
 
 test("a layout correction rebases an in-flight rail jump", async () => {
-  const { animateScroll, stopScroll } = await import("../src/agent-session/acpmux/threadMinimap/scrollMotion");
+  const { animateScroll, stopScroll } = await import("../src/chat/transcript/threadMinimap/scrollMotion");
   const view = await mount(8);
   try {
     view.scroller.scrollTop = 1000;

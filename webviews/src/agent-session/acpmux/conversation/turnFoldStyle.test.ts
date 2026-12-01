@@ -5,9 +5,9 @@
 // if you do it for Claude". Lucas, 2026-11-06 (Codex parity): Claude, Gemini and Muse fold a finished
 // turn under "Worked for" as Codex does; Claude's in-place runs are the experiment's `runs` arm.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { SINCE_DIVIDER, type AcpmuxRow } from "../model";
-import { WORKED, turnView } from "./turns";
-import { CLAUDE_IN_PLACE, TURN_FOLD_STYLES, turnFoldStyle } from "./turnFoldStyle";
+import { SINCE_DIVIDER, type AcpmuxRow } from "../../../chat/transcript/model";
+import { WORKED, turnView } from "../../../chat/transcript/conversation/turns";
+import { CLAUDE_IN_PLACE, TURN_FOLD_STYLES, turnFoldStyle } from "../../../chat/transcript/conversation/turnFoldStyle";
 
 // Claude's older in-place arm, as the experiment's host override sets it (claudeTurnFold.experiment.ts).
 const inPlace = () => {

@@ -16,7 +16,7 @@
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import type { MarkdownFieldHandle } from "../MarkdownField";
+import type { MarkdownFieldHandle } from "../../../chat/transcript/MarkdownField";
 import { arms, showArm, type Arm } from "./arm";
 import { COMPOSER_MD_FIELD } from "../composerSelectors";
 

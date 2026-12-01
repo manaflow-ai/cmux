@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { MOTION_MS } from "../../motion/scale.generated";
-import { chatSwitchParts, playChatSwitch } from "./chatSwitch";
+import { chatSwitchParts, playChatSwitch } from "../../chat/transcript/chatSwitch";
 
 const CEILING_MS = MOTION_MS.large;
 

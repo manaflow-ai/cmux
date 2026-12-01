@@ -1,13 +1,13 @@
 // l10n-allow-file: assertions use the localized builder output, not shipped copy.
 import { expect, test } from "bun:test";
-import type { Translate } from "../src/agent-session/acpmux/i18n";
-import type { SessionUsageStats } from "../src/agent-session/acpmux/usageStats";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { Translate } from "../src/chat/transcript/i18n";
+import type { SessionUsageStats } from "../src/chat/transcript/usageStats";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import type { IMessageView } from "../src/agent-session/acpmux/session-info/imessage";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { NativeInfoActions } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/native/model"),
 );
@@ -178,9 +178,9 @@ test("native iMessage reveals Connect once and keeps the person's fold across re
   const { JSDOM } = await import("jsdom");
   const { act, createElement } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { setNativeHost } = await import("../src/agent-session/acpmux/native");
+  const { setNativeHost } = await import("../src/chat/transcript/native");
   const { resetSessionInfoState, sessionInfoState } =
-    await import("../src/agent-session/acpmux/session-info/sessionInfoState");
+    await import("../src/chat/transcript/session-info/sessionInfoState");
   const { runNativeSessionInfoAction, setNativeSessionInfoHost } =
     await import("../src/agent-session/acpmux/session-info/native/host");
   const dom = new JSDOM("<!doctype html><main id=root></main>", { url: "http://localhost/" });

@@ -9,7 +9,7 @@
 // with it otherwise (the bundle's own attach reads the chat's newest page, which holds them, and
 // takes over the one subscription acpmux keeps per chat and connection). A request still out past
 // `EARLY_OPEN_FRESH_MS` from its send is dropped. Every other frame comes in as it did.
-import { EARLY_OPEN_FRESH_MS, type EarlyAsk, type EarlyEvent, type EarlyWire } from "./earlyOpen";
+import { EARLY_OPEN_FRESH_MS, type EarlyAsk, type EarlyEvent, type EarlyWire } from "../../../chat/transcript/chatSnapshot/earlyOpen";
 
 /// `replied` once its answer came; `as` the bundle's id for it once taken.
 type Ask = EarlyAsk & { state: "out" | "claimed" | "dropped"; as?: number | string; replied?: boolean };

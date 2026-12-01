@@ -6,7 +6,7 @@
 // is asked and nothing draws.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { PromptCoach } from "./conversation/promptCoach";
+import type { PromptCoach } from "../../chat/transcript/conversation/promptCoach";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -31,7 +31,7 @@ afterAll(async () => {
 });
 afterEach(async () => {
   dom.window.localStorage.clear();
-  const { setChatDisplay } = await import("./chatDisplay");
+  const { setChatDisplay } = await import("../../chat/transcript/chatDisplay");
   setChatDisplay({});
 });
 
@@ -129,7 +129,7 @@ test("a history batch that holds the coach record after its offer asks nothing",
 });
 
 test("with the setting off, nothing is asked and no card draws", async () => {
-  const { setChatDisplay, PROMPT_COACH_KEY } = await import("./chatDisplay");
+  const { setChatDisplay, PROMPT_COACH_KEY } = await import("../../chat/transcript/chatDisplay");
   setChatDisplay({ [PROMPT_COACH_KEY]: false });
   const { client, cards, until, settle, asked, rows } = await open([
     OFFER,

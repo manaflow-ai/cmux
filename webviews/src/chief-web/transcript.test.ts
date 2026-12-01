@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../agent-session/acpmux/model";
+import type { AcpmuxRow } from "../chat/transcript/model";
 import { ChiefTranscript } from "./transcript";
 
 const history = (count: number): readonly AcpmuxRow[] =>

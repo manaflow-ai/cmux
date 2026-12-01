@@ -12,7 +12,7 @@
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import type { ComposerHatHeadAlignState } from "../../../gallery/fixtures/ComposerHatHeadAlignStage";
-import { trayHeadHeightLook } from "./trayHeadHeight.experiment";
+import { trayHeadHeightLook } from "../../../chat/transcript/subagents/trayHeadHeight.experiment";
 
 type Props = { start?: ComposerHatHeadAlignState };
 

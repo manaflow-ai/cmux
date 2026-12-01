@@ -2,8 +2,8 @@
 // message is kept." over a turn whose prompt had gone through: no free transcript line for a send
 // that only waited on the agent service. A failed row keeps its sentence (failedSendText).
 import { expect, test } from "bun:test";
-import { translate } from "./i18n";
-import { failedSendText, heldSendNotice } from "./sendFailure";
+import { translate } from "../../chat/transcript/i18n";
+import { failedSendText, heldSendNotice } from "../../chat/transcript/sendFailure";
 
 const coded = (code: string, extra: Record<string, unknown> = {}) =>
   Object.assign(new Error(code), { code, origin: "native", ...extra });

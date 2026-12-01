@@ -3,13 +3,13 @@
 // icons". A person's own messages with nothing drawn between them stand the turn gap apart, which holds
 // each one's action row; the `group` look (Leo, 2026-11-27) keeps them the footer gap apart.
 import { expect, test } from "bun:test";
-import { gridMark, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { gridMark, type AcpmuxRow } from "../src/chat/transcript/model";
 import {
   MARK_MESSAGE,
   MARK_PROMPT,
   TRANSCRIPT_TURN_GAP,
   transcriptGap,
-} from "../src/agent-session/acpmux/transcriptGrid";
+} from "../src/chat/transcript/transcriptGrid";
 
 let clock = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

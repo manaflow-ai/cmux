@@ -4,8 +4,8 @@
 // that row's drawn height, and turns shaped as a fresh look at the same rows shapes them.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { TurnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { TurnView } from "../src/chat/transcript/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -45,10 +45,10 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { gridMark, isLineRow, isStatusRow } = await import("../src/agent-session/acpmux/model");
-const { turnView, turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
-const { minimapTurns } = await import("../src/agent-session/acpmux/threadMinimap/model");
-const { transcriptGap } = await import("../src/agent-session/acpmux/transcriptGrid");
+const { gridMark, isLineRow, isStatusRow } = await import("../src/chat/transcript/model");
+const { turnView, turnViewFrom } = await import("../src/chat/transcript/conversation/turns");
+const { minimapTurns } = await import("../src/chat/transcript/threadMinimap/model");
+const { transcriptGap } = await import("../src/chat/transcript/transcriptGrid");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => VIEWPORT });

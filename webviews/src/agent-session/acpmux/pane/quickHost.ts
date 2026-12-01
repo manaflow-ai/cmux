@@ -1,5 +1,5 @@
 import { QUICK_MESSAGES } from "../paneSurface";
-import { callNative } from "../callNative";
+import { callNative } from "../../../chat/transcript/callNative";
 
 /// Asks the host to show the Quick Composer's chat in a window.
 export const postOpenInWindow = (sessionId: string) =>

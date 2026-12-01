@@ -16,7 +16,7 @@ import {
   tool,
   user,
 } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity, AcpmuxSnapshot } from "../model";
+import type { AcpmuxActivity, AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 const PEER = "gcp-codex-lane-11";
 const send = (to: string, message: string): AcpmuxActivity =>

@@ -4,7 +4,7 @@ import {
   currentCloudTeam,
   followCloudTeamChange,
   refreshCloudMachines,
-} from "./cloudMachines";
+} from "../../chat/transcript/cloudMachines";
 
 describe("the active team from cloudMachine.list", () => {
   test("a signed-in reply names the team; signed out or a refused read clears it", async () => {

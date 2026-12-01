@@ -7,9 +7,9 @@
 // Before: another agent's message that opened the next turn counted as "nothing can answer it"
 // (turns.ts `shapeTurn`), so the card went back into the prose, with no buttons left to answer.
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { answerThrough } from "./turnActions";
-import { NEXT_STEP, turnView, turnViewFrom, waitingAsks } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { answerThrough } from "../../../chat/transcript/conversation/turnActions";
+import { NEXT_STEP, turnView, turnViewFrom, waitingAsks } from "../../../chat/transcript/conversation/turns";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>

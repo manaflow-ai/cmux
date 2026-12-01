@@ -20,7 +20,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { gridLength } from "../src/agent-session/acpmux/transcriptGrid";
+import { gridLength } from "../src/chat/transcript/transcriptGrid";
 
 await requireBrowserLane("transcript-fold-no-blank-space-browser.test.ts", async () => {
   setDefaultTimeout(120_000);

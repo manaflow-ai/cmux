@@ -6,8 +6,8 @@
 // The turn-view test is conversation/turnEndLooseRows.test.ts.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
 
 const line = (id: string, minutes: number, background: Record<string, unknown>): AcpmuxRow =>
   row(BACKGROUND_TURN, minutes, {

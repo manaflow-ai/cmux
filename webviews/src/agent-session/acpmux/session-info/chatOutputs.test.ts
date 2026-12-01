@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { TurnFile } from "../diff";
-import type { AcpmuxRow } from "../model";
+import type { TurnFile } from "../../../chat/transcript/diff";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { chatOutputs } from "./chatOutputs";
 
 const reply = (text: string, id = "r1"): AcpmuxRow => ({ id, version: 1, at: 0, kind: "assistant", text });

@@ -5,9 +5,9 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../model";
-import { WORKED, turnView } from "./turns";
-import { WorkingFor } from "./WorkingFor";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { WORKED, turnView } from "../../../chat/transcript/conversation/turns";
+import { WorkingFor } from "../../../chat/transcript/conversation/WorkingFor";
 
 const prompt: AcpmuxRow = { id: "p", version: 1, at: 0, kind: "user", text: "Fix it" };
 const call = (id: string, status: "completed" | "in_progress") => ({

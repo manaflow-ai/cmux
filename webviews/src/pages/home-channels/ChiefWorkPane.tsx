@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 import type { Strings } from "../shared/i18n";
 import type { ChiefWorkStore } from "./ChiefWorkStore";
 import { ChiefWorkPanel } from "./ChiefWorkPanel";

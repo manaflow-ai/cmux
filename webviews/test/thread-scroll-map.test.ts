@@ -2,8 +2,8 @@
 // scroll height, so every prompt and reply draws at its place, the bar is the view, and a point on
 // the rail scrolls the view there.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow, ConversationLayout } from "../src/agent-session/acpmux/model";
-import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
+import type { AcpmuxRow, ConversationLayout } from "../src/chat/transcript/model";
+import { minimapTurns } from "../src/chat/transcript/threadMinimap/model";
 import {
   MAP_HIT,
   MAP_MIN_THUMB,
@@ -14,7 +14,7 @@ import {
   marksIn,
   markAt,
   scrollTopAt,
-} from "../src/agent-session/acpmux/threadMinimap/mapGeometry";
+} from "../src/chat/transcript/threadMinimap/mapGeometry";
 
 const row = (id: string, kind: string, text = id): AcpmuxRow => ({ id, kind, version: 1, at: 0, text });
 /// `count` turns, each a prompt 100 px tall and a reply 300 px tall.

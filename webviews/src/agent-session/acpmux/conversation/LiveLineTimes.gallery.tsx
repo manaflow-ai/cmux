@@ -11,9 +11,9 @@
 // Tests: webviews/test/transcript-live-line-times.test.tsx, transcript-live-line-call-done.test.tsx.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { liveLineTimes } from "./liveLineTimes.experiment";
-import { Thinking } from "./Thinking";
-import { WorkingCountsContext, type WorkingCounts } from "./workingForModel";
+import { liveLineTimes } from "../../../chat/transcript/conversation/liveLineTimes.experiment";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { WorkingCountsContext, type WorkingCounts } from "../../../chat/transcript/conversation/workingForModel";
 
 type Props = { arm: "labelled" | "turn" | "hover"; thoughts?: boolean };
 
@@ -47,7 +47,7 @@ export default componentEntry<Props>({
   pane: true,
   height: 90,
   widths: { narrow: 360, normal: 560 },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   covers: ["agent-session/acpmux/conversation/Thinking.tsx#Thinking"],
   experiment: {
     definition: liveLineTimes,

@@ -26,8 +26,8 @@ Object.assign(scope, replacements);
 const React = await import("react");
 const { act } = React;
 const { createRoot } = await import("react-dom/client");
-const { useFolderTrustAsk } = await import("../src/agent-session/acpmux/useFolderTrustAsk");
-type TrustSource = import("../src/agent-session/acpmux/folderTrust").TrustSource;
+const { useFolderTrustAsk } = await import("../src/chat/transcript/useFolderTrustAsk");
+type TrustSource = import("../src/chat/transcript/folderTrust").TrustSource;
 
 const root = createRoot(dom.window.document.getElementById("root")!);
 afterAll(async () => {

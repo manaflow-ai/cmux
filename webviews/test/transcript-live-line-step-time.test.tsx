@@ -10,10 +10,10 @@ import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
 import { mergeToolItem } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { StatusVerbContext } from "../src/agent-session/acpmux/statusVerbs";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
+import { StatusVerbContext } from "../src/chat/transcript/statusVerbs";
 
 // The line's two times (liveLineTimes.experiment.ts `labelled`) on the line itself
 // (liveTurnClock.experiment.ts `line`): this file reads the thinking time and the turn's clock.
@@ -135,7 +135,7 @@ test("thinking ticks from its first chunk after a silence, and a later silence s
 });
 
 test("every finished row's own time: milliseconds under a second, none for one stamped at one moment", async () => {
-  const { spanDuration } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { spanDuration } = await import("../src/chat/transcript/conversation/turns");
   const t = ((key: string, args: { n: number }) => (key === "duration.ms" ? `${args.n}ms` : key)) as never;
   // The background launch's call, as the fixture times it, and the Bash step.
   expect(spanDuration(t, agent!.tool!.endedAt! - agent!.tool!.startedAt!)).toBe("411ms");

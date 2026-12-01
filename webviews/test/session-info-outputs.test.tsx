@@ -8,17 +8,17 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { Artifact } from "../src/agent-session/acpmux/conversation/artifactPreview";
-import type { SessionSummary } from "../src/agent-session/acpmux/summary/sessionSummary";
+import type { Artifact } from "../src/chat/transcript/conversation/artifactPreview";
+import type { SessionSummary } from "../src/chat/transcript/summary/sessionSummary";
 import { until } from "./support/until";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { renderId } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/renderCall"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { renderId } = await importWithDom(() => import("../src/chat/transcript/conversation/renderCall"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
 const { DEFAULT_SECTIONS, resetSessionInfoState, setSessionInfoMore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { OutputsSection } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/OutputsSection"));
 const { OUTPUTS_SHOWN, outputArtifacts, outputLinks } = await importWithDom(
@@ -26,8 +26,8 @@ const { OUTPUTS_SHOWN, outputArtifacts, outputLinks } = await importWithDom(
 );
 const { SummaryBody } = await importWithDom(() => import("../src/agent-session/acpmux/summary/SummaryBody"));
 const { activity, assistant, chat, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
-const { resetLinkStore } = await importWithDom(() => import("../src/agent-session/acpmux/chips/linkStore"));
+const { setChipHost } = await importWithDom(() => import("../src/chat/transcript/chips/host"));
+const { resetLinkStore } = await importWithDom(() => import("../src/chat/transcript/chips/linkStore"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

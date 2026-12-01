@@ -62,7 +62,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { UiProvider } = await import("../src/ui/UiProvider");
 const { AgentProgressContext, AgentProgressStore } =
-  await import("../src/agent-session/acpmux/subagents/agentProgressStore");
+  await import("../src/chat/transcript/subagents/agentProgressStore");
 const { SubagentsSection } = await import("../src/agent-session/acpmux/session-info/SubagentsSection");
 
 const shown: PopupModel[] = [];

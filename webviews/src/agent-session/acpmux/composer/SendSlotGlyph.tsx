@@ -16,13 +16,13 @@
 import type React from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { experimentArm } from "../../../experiments/experiment";
-import { Icon } from "../icons/Icon";
-import { Spinner } from "../conversation/icons";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
 import { ArrowUpIcon, ReturnIcon, StopIcon } from "../ComposerPickers";
 import { RETURN_GLYPH_PATH } from "../composerPickerModel";
-import { reducedMotion } from "../threadMinimap/scrollMotion";
-import { sendStopMorph, type SendStopMorphArm } from "./sendStopMorph.experiment";
-import { stopPresence } from "./stopPresence.experiment";
+import { reducedMotion } from "../../../chat/transcript/threadMinimap/scrollMotion";
+import { sendStopMorph, type SendStopMorphArm } from "../../../chat/transcript/composer/sendStopMorph.experiment";
+import { stopPresence } from "../../../chat/transcript/composer/stopPresence.experiment";
 import { useStopPresence, type StopPresence } from "./turnPresence";
 import {
   MORPH_MS,

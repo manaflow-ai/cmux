@@ -14,7 +14,7 @@
 // - Any refusal shows: a thenable's, a throw's, and a deny with feedback that rejects or throws.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -49,8 +49,8 @@ afterAll(async () => {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { PermissionCard } = await import("../src/agent-session/acpmux/PermissionCard");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { PermissionCard } = await import("../src/chat/transcript/PermissionCard");
+const { translate } = await import("../src/chat/transcript/i18n");
 
 const ask = (permissionId: string, allowId = `${permissionId}-yes`): AcpmuxPermission => ({
   permissionId,
@@ -435,7 +435,7 @@ test("an answer taken late, past the card's memory of taken answers, stays taken
 });
 
 test("external access settings is a side action and Skip never opens feedback", async () => {
-  const { setNativeHost } = await import("../src/agent-session/acpmux/native");
+  const { setNativeHost } = await import("../src/chat/transcript/native");
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   setNativeHost(async (method, params) => {
     calls.push({ method, params });
@@ -502,8 +502,8 @@ test("external access recovery action metric", async () => {
 });
 
 test("remote access settings refusal is localized and never answers the ask", async () => {
-  const { setNativeHost } = await import("../src/agent-session/acpmux/native");
-  const { NativeError } = await import("../src/agent-session/acpmux/nativeError");
+  const { setNativeHost } = await import("../src/chat/transcript/native");
+  const { NativeError } = await import("../src/chat/transcript/nativeError");
   setNativeHost(async () => {
     throw new NativeError({ code: "remote.unsupported", userMessage: "remote.unsupported" });
   });

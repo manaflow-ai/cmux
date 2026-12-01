@@ -8,7 +8,7 @@ import {
   matchingWorkspaces,
   type BrowserWorkspaceChat,
   type BrowserWorkspaces,
-} from "../src/agent-session/acpmux/browser/workspaces";
+} from "../src/chat/transcript/browser/workspaces";
 
 const chat = (tabId: string, title: string, extra: Partial<BrowserWorkspaceChat> = {}): BrowserWorkspaceChat => ({
   tabId,

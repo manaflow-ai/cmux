@@ -11,8 +11,8 @@ import { pinKindsHead } from "../../../gallery/fixtures/kindsHead";
 import { activity, assistant, chat, row, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
-import { trayHeadHeightLook } from "./trayHeadHeight.experiment";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { trayHeadHeightLook } from "../../../chat/transcript/subagents/trayHeadHeight.experiment";
 
 const running = (task: string, minutes: number, action: string): Subagent => ({
   id: `agent-${task.toLowerCase().replaceAll(/[^a-z]+/g, "-")}`,

@@ -3,7 +3,7 @@
 // only the newest waiting, failures logged and nothing else; the answer's row joins the ready set and
 // its retention's deleted turns leave it; and the prompt rows the page draws map to those marks.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import {
   bindMarks,
   chatAfterRewind,

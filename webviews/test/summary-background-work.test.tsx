@@ -9,22 +9,22 @@ import { afterEach, expect, jest, setSystemTime, test } from "bun:test";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { WorkingCounts } from "../src/agent-session/acpmux/conversation/workingForModel";
-import type { StartedSession } from "../src/agent-session/acpmux/started/startedSessions";
-import type { SessionSummary, SummaryBackgroundTask } from "../src/agent-session/acpmux/summary/sessionSummary";
+import type { WorkingCounts } from "../src/chat/transcript/conversation/workingForModel";
+import type { StartedSession } from "../src/chat/transcript/started/startedSessions";
+import type { SessionSummary, SummaryBackgroundTask } from "../src/chat/transcript/summary/sessionSummary";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { pageClocks } = await importWithDom(() => import("../src/ui/pageClock"));
-const { WorkingFor } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/WorkingFor"));
+const { WorkingFor } = await importWithDom(() => import("../src/chat/transcript/conversation/WorkingFor"));
 const { WorkingCountsContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/workingForModel"),
+  () => import("../src/chat/transcript/conversation/workingForModel"),
 );
 const { orderedSessions } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/childSessionRowsModel"),
+  () => import("../src/chat/transcript/session-info/childSessionRowsModel"),
 );
 const { backgroundCommands, processesOf } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/processes"),
+  () => import("../src/chat/transcript/session-info/processes"),
 );
 const { SubagentStatusList } = await importWithDom(
   () => import("../src/agent-session/acpmux/summary/SubagentStatusList"),

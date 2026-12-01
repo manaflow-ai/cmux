@@ -11,13 +11,13 @@
 import { useEffect, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { ComposerAttachment } from "../attachments";
-import type { AcpmuxRow, PromptImage } from "../model";
-import { frameName, framesNote } from "../composer/videoPrompt";
-import { primeSentImages, withSentShapes } from "./imageEntries";
-import { ImageViewerContext } from "./imageViewerContext";
-import { TurnActionsContext } from "./turnActions";
-import { UserBubble } from "./UserBubble";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
+import type { AcpmuxRow, PromptImage } from "../../../chat/transcript/model";
+import { frameName, framesNote } from "../../../chat/transcript/composer/videoPrompt";
+import { primeSentImages, withSentShapes } from "../../../chat/transcript/conversation/imageEntries";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
 
 type Shot = { width: number; height: number; hue: number };
 type Prompt = {

@@ -4,7 +4,7 @@
 // taken back when acpmux refuses it.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow, ConversationLayout } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, ConversationLayout } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame } from "./support/railFrame";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
@@ -36,12 +36,12 @@ Object.assign(scope, replacements);
 
 const { act, createElement, createRef } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { ThreadMinimap } = await import("../src/agent-session/acpmux/threadMinimap/ThreadMinimap");
-const { setBookmarkTransport } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
-const { PromptMarksSession } = await import("../src/agent-session/acpmux/threadMinimap/promptMarks");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { PromptActions } = await import("../src/agent-session/acpmux/conversation/MessageActions");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { ThreadMinimap } = await import("../src/chat/transcript/threadMinimap/ThreadMinimap");
+const { setBookmarkTransport } = await import("../src/chat/transcript/threadMinimap/bookmarks");
+const { PromptMarksSession } = await import("../src/chat/transcript/threadMinimap/promptMarks");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { PromptActions } = await import("../src/chat/transcript/conversation/MessageActions");
+const { translate } = await import("../src/chat/transcript/i18n");
 
 afterAll(async () => {
   setBookmarkTransport(undefined);

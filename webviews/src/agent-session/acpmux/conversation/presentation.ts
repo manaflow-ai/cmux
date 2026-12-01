@@ -8,11 +8,11 @@ import {
   makeChatDetailDefault,
   resetChatDetails,
   setChatDetail,
-} from "./chatDetailChoice";
-import { presentationOfDetail, type Presentation } from "../chatDetail";
-import { defaultChatDetail } from "../chatDisplay";
+} from "../../../chat/transcript/conversation/chatDetailChoice";
+import { presentationOfDetail, type Presentation } from "../../../chat/transcript/chatDetail";
+import { defaultChatDetail } from "../../../chat/transcript/chatDisplay";
 
-export { PRESENTATIONS, isPresentation, type Presentation } from "../chatDetail";
+export { PRESENTATIONS, isPresentation, type Presentation } from "../../../chat/transcript/chatDetail";
 
 /// The chat's presentation: Messages at the Messages level, else Transcript.
 export const presentationOf = (sessionId: string | undefined): Presentation =>

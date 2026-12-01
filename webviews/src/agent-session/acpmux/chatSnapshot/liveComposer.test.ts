@@ -2,8 +2,8 @@
 // its own typing and clicks while the copy stays, and the page is as it was once the copy goes.
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { fitLiveComposer, liveComposerTakes, showsLiveComposer, undoLiveComposer } from "./liveComposer";
-import { SNAPSHOT_HOST_TAG } from "./shared";
+import { fitLiveComposer, liveComposerTakes, showsLiveComposer, undoLiveComposer } from "../../../chat/transcript/chatSnapshot/liveComposer";
+import { SNAPSHOT_HOST_TAG } from "../../../chat/transcript/chatSnapshot/shared";
 
 const BOX = '<form class="acpmux-composer"><div class="acpmux-composer-box">';
 const composer = (draft: string, chip = "Bypass permissions") =>

@@ -6,7 +6,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
 import {
   AskTracker,
   PENDING_ASKS_OP,
@@ -14,8 +14,8 @@ import {
   SIDE_SESSION_METHOD,
   type PendingEntry,
 } from "../src/agent-session/acpmux/needsYou/asks";
-import { needsYouItems } from "../src/agent-session/acpmux/needsYou/model";
-import { sessionEntry } from "../src/agent-session/acpmux/sessionList";
+import { needsYouItems } from "../src/chat/transcript/needsYou/model";
+import { sessionEntry } from "../src/chat/transcript/sessionList";
 
 const parse = (message: unknown, sessionId: string): AcpmuxPermission | undefined => {
   const id = (message as { permissionId?: unknown }).permissionId;

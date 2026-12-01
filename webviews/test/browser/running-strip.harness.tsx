@@ -4,7 +4,7 @@
 // (scripts/cmux-next/build-agent-pane-web.sh). The test draws one background command, one that opens its output and one with
 // nothing to open (`window.__showTray`).
 import { createRoot } from "react-dom/client";
-import { setPaneLanguage } from "../../src/agent-session/acpmux/i18n";
+import { setPaneLanguage } from "../../src/chat/transcript/i18n";
 import { SubagentTray } from "../../src/agent-session/acpmux/subagents/SubagentTray";
 import { finishedTrayItems, trayItems } from "../../src/agent-session/acpmux/subagents/runningTray";
 import "../../src/pages/shared/desktop.css";
@@ -20,7 +20,7 @@ import "../../src/agent-session/acpmux/summary/summary.css";
 import "../../src/agent-session/acpmux/subagents/subagents.css";
 import "../../src/agent-session/acpmux/session-info/sessionInfo.css";
 
-globalThis.__cmuxPaneStrings ??= (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
+globalThis.__cmuxPaneStrings ??= (await import("../../src/chat/transcript/generated/strings.json")).default;
 setPaneLanguage("en");
 
 const root = document.getElementById("root")!;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxTimeBreakdown } from "../model";
+import type { AcpmuxTimeBreakdown } from "../../../chat/transcript/model";
 import {
   hasUnknownCategoryTokens,
   normalizedTimeBreakdown,

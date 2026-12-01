@@ -10,14 +10,14 @@
 // of the newest answer (its scroller read 33,553,656 + 776 = 2^25), Jump to latest included.
 import { expect, test } from "bun:test";
 
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import {
   LAYOUT_HEIGHT_LIMIT,
   type OlderReserve,
   olderReserve,
   ROOM_AND_ROWS_MAX,
   roomWithLeftAbove,
-} from "./olderReserve";
+} from "../../../chat/transcript/conversation/olderReserve";
 
 // A turn: a prompt and a reply, 187 px together, as the bench's grown turns draw at 1200 px wide.
 const TURN_PX = 187;

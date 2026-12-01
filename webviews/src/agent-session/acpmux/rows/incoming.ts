@@ -5,10 +5,10 @@
 // never names a sender the record did not. The same gate as v1's (direct.ts, the user row) decides
 // `author`, `viaCli`, `sentFrom` and `agentText`: a prompt read as another agent's carries none of
 // the person's.
-import type { AcpmuxRow } from "../model";
-import { noticeRowText } from "../conversation/agentNotice";
-import { inboxText } from "../conversation/inboxNotice";
-import { type IncomingContext, type IncomingPrompt, incomingPrompt } from "../conversation/incomingMessage";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { noticeRowText } from "../../../chat/transcript/conversation/agentNotice";
+import { inboxText } from "../../../chat/transcript/conversation/inboxNotice";
+import { type IncomingContext, type IncomingPrompt, incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
 
 /// What the record proves of who sent a prompt (the translator's `user.rs` `sender`): the kind, and
 /// for another agent's message the sender as far as acpmux proved it.

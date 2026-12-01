@@ -9,7 +9,7 @@ import {
   type ShareListener,
   ShareSocket,
   type ShareSocketLike,
-} from "../src/agent-session/guest/shareSocket";
+} from "../src/chat/guest/shareSocket";
 
 class FakeSocket implements ShareSocketLike {
   sent: Record<string, unknown>[] = [];

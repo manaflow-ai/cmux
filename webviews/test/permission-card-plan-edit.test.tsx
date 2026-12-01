@@ -8,8 +8,8 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { permissionFromMessage } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
-import { PermissionCard } from "../src/agent-session/acpmux/PermissionCard";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
+import { PermissionCard } from "../src/chat/transcript/PermissionCard";
 import { teardownDom } from "./support/domTeardown";
 
 const PLAN = "## Retry uploads\n\n1. Add `withRetry`";

@@ -12,7 +12,7 @@ import {
   runComposerPlusAction,
 } from "./composerPlusRegistry";
 import { composerPlusMenuSections } from "./composerPlusMenuModel";
-import { composerPlusCommands } from "./composerPlusCommands.experiment";
+import { composerPlusCommands } from "../../chat/transcript/composerPlusCommands.experiment";
 import { loadRecentCommandNames, PLUS_RECENT_COMMANDS, recentCommands, rememberRecentCommand } from "./recentCommands";
 
 test("the plus registry puts attach first, then the composer's actions, then the searches", () => {

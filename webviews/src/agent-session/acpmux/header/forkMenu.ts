@@ -1,7 +1,7 @@
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
-import type { Translate } from "../i18n";
-import { openForkMenu } from "../conversation/messageMenu";
-import { FORK_ICON } from "../icons/forkIcon";
+import type { Translate } from "../../../chat/transcript/i18n";
+import { openForkMenu } from "../../../chat/transcript/conversation/messageMenu";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
 
 /** Primary Fork is a leaf action; destination choices never interpose on the ordinary click. */
 export function forkMenuRows(

@@ -9,7 +9,7 @@ import { useLayoutEffect, useRef } from "react";
 import { componentEntry } from "../../gallery/format";
 import { noChat } from "../../gallery/fixtures/acpmux";
 import type { ComposerHandle } from "./Composer";
-import type { CloudStartProgress } from "./cloudStartProgress";
+import type { CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
 
 type State = "starting" | "copying" | "stalled" | "failed" | "signing-in";
 type Props = { state: State };
@@ -51,7 +51,7 @@ export default componentEntry<Props>({
   widths: { narrow: 400, normal: 640, wide: 860 },
   covers: ["agent-session/acpmux/Composer.tsx#Composer", "agent-session/acpmux/CloudStartView.tsx"],
   keywords: ["cloud", "start", "stuck", "stalled", "locked", "composer"],
-  styles: () => Promise.all([import("./styles.css"), import("./conversation/conversation.css")]),
+  styles: () => Promise.all([import("./styles.css"), import("../../chat/transcript/conversation/conversation.css")]),
   load: async () => {
     const [{ Composer }, { CloudStartView }] = await Promise.all([import("./Composer"), import("./CloudStartView")]);
     return function GalleryComposerCloudStart({ state }: Props) {

@@ -1,8 +1,8 @@
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { ChevronIcon } from "../ComposerPickers";
 import { EnvironmentIcon } from "../EnvironmentPicker";
-import { useT, type Translate } from "../i18n";
-import type { PlaceMode, PlaceState } from "./placeModel";
+import { useT, type Translate } from "../../../chat/transcript/i18n";
+import type { PlaceMode, PlaceState } from "../../../chat/transcript/place/placeModel";
 import { faceText, placeName } from "./placeText";
 import "./place.css";
 

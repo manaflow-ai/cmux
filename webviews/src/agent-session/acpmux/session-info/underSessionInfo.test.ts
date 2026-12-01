@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { transcriptColumn } from "../model";
-import { FLOAT_MARGIN, sessionInfoOverChat } from "./sessionInfoModel";
-import { SESSION_INFO_WIDTH } from "./sessionInfoState";
+import { transcriptColumn } from "../../../chat/transcript/model";
+import { FLOAT_MARGIN, sessionInfoOverChat } from "../../../chat/transcript/session-info/sessionInfoModel";
+import { SESSION_INFO_WIDTH } from "../../../chat/transcript/session-info/sessionInfoState";
 import { SESSION_INFO_STACK_GAP, underSessionInfo, underSessionInfoRoom } from "./underSessionInfo";
 
 /// The live preview card's width (computerUse/computerUsePreview.css).

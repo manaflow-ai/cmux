@@ -2,8 +2,8 @@
 // (Leo, 2026-11-22: "if the previews dont show up, what's the point? likewise, why do the favicons
 // keep turning into globes after stuff?").
 import { afterEach, expect, test } from "bun:test";
-import { setChipHost } from "./host";
-import { askSiteAgain, resetLinkStore, seedLinkStore, SITE_RETRY_MS } from "./linkStore";
+import { setChipHost } from "../../../chat/transcript/chips/host";
+import { askSiteAgain, resetLinkStore, seedLinkStore, SITE_RETRY_MS } from "../../../chat/transcript/chips/linkStore";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 

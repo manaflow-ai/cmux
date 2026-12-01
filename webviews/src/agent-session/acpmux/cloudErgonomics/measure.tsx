@@ -7,8 +7,8 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { Thinking } from "../conversation/Thinking";
-import { THINKING_VERBS } from "../conversation/thinkingVerbs";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { THINKING_VERBS } from "../../../chat/transcript/conversation/thinkingVerbs";
 import {
   classifyError,
   controlsIn,
@@ -23,7 +23,7 @@ import {
   type Effect,
   type ErrorClass,
   clockIn,
-} from "./classify";
+} from "../../../chat/transcript/cloudErgonomics/classify";
 import { cloudErgonomicsStates, type ErgoState } from "./states";
 import { UNCOVERED } from "./turnFailureFixtures";
 

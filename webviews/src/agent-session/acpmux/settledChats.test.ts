@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { session } from "../../gallery/fixtures/acpmux";
 import { createSettleWatch, isSettleUndoKey, settledShelf, settledToastText, settleReasonText } from "./settledChats";
-import { noteReplaced } from "./sessionIndex";
-import { type AcpmuxSessionEntry, sessionEntry, settleTags } from "./sessionList";
+import { noteReplaced } from "../../chat/transcript/sessionIndex";
+import { type AcpmuxSessionEntry, sessionEntry, settleTags } from "../../chat/transcript/sessionList";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 1_800_000_000_000;

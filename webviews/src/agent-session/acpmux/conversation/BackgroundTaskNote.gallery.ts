@@ -7,7 +7,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
-import type { AcpmuxBackgroundState } from "../model";
+import type { AcpmuxBackgroundState } from "../../../chat/transcript/model";
 
 /// A Bash call Claude ran in the background, and how its shell stands.
 const shell = (command: string, background: AcpmuxBackgroundState, minutes: number) =>

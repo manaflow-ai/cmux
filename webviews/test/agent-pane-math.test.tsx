@@ -48,7 +48,7 @@ afterAll(async () => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
+const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
 
 const katexLoaded = () => Object.keys(require.cache).some((file) => file.includes("node_modules/katex/"));
 const settle = async () => {

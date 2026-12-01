@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { WorkedFor } from "../conversation/TurnRows";
+import { WorkedFor } from "../../../chat/transcript/conversation/TurnRows";
 import { PullRequestChip } from "../header/PullRequestChip";
-import type { HeaderPullRequest } from "../header/headerState";
-import type { AcpmuxRow } from "../model";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { endFinishMoment, startFinishMoment } from "./finishMoments";
 import { settleReact } from "../../../../test/support/domTeardown";
 

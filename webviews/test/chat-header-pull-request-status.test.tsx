@@ -32,7 +32,7 @@ const replacements: Record<string, unknown> = {
 };
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { headerState } = await import("../src/agent-session/acpmux/header/headerState");
+const { headerState } = await import("../src/chat/transcript/header/headerState");
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");

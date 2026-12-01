@@ -3,9 +3,9 @@
 // where the files are holds nothing past its deadline, and a cancelled file is never uploaded.
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { promptBlocks, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import { uploadToMachine } from "../src/agent-session/acpmux/cloudUploads";
-import { intakeFiles, LOCAL_PATHS_DEADLINE_MS } from "../src/agent-session/acpmux/composer/intakeFiles";
+import { promptBlocks, type ComposerAttachment } from "../src/chat/transcript/attachments";
+import { uploadToMachine } from "../src/chat/transcript/cloudUploads";
+import { intakeFiles, LOCAL_PATHS_DEADLINE_MS } from "../src/chat/transcript/composer/intakeFiles";
 import { fitPromptBudget } from "../src/agent-session/acpmux/promptBudget";
 
 test("two clipboard items for the same native screenshot produce one path without reading either file", async () => {
@@ -342,7 +342,7 @@ test("an image whose chip is gone stops its original's upload", async () => {
     if (method === "chat.upload.finish") return { path: `/tmp/${String(params.token)}` };
     return null;
   };
-  const { uploadToMachine } = await import("../src/agent-session/acpmux/cloudUploads");
+  const { uploadToMachine } = await import("../src/chat/transcript/cloudUploads");
   const big = new File([new Uint8Array(8 * 1024 * 1024)], "shot.png", { type: "image/png" });
   const originals: string[] = [];
   await intakeFiles(
@@ -362,7 +362,7 @@ test("an image whose chip is gone stops its original's upload", async () => {
 // Review (Codex): the strip shows the chat on screen. A chip pasted in chat A is out of view, not
 // removed, while B is shown, so A's image keeps uploading its original.
 test("an image's chip counts as removed only from the strip of the chat it was pasted in", async () => {
-  const { chipRemoved } = await import("../src/agent-session/acpmux/composer/attachmentIntakeModel");
+  const { chipRemoved } = await import("../src/chat/transcript/composer/attachmentIntakeModel");
   const base = {
     chip: "img",
     stagedHere: true,

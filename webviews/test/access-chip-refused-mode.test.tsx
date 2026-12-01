@@ -111,7 +111,7 @@ async function render(
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const snapshot = {
     type: "snapshot",
     protocolVersion: 1,
@@ -292,7 +292,7 @@ test("a daemon that predates start_mode clears what the previous daemon said", a
   // method-not-found: the rows are no longer managed.
   await answer({ harness: "claude", modeId: null, fullAccess: "managed" });
   const direct = await import("../src/agent-session/acpmux/direct");
-  const { AcpmuxRpcError } = await import("../src/agent-session/acpmux/handoff/protocol");
+  const { AcpmuxRpcError } = await import("../src/chat/transcript/handoff/protocol");
   const client: Client = Object.create(direct.AcpmuxDirectClient.prototype);
   (client as unknown as { request: () => Promise<unknown> }).request = () =>
     Promise.reject(new AcpmuxRpcError({ code: -32601, message: "Method not found" }));
@@ -308,7 +308,7 @@ test("a refusal other than method-not-found keeps the managed mark", async () =>
   // a missing method): it still manages full access, so the rows stay managed.
   await answer({ harness: "claude", modeId: null, fullAccess: "managed" });
   const direct = await import("../src/agent-session/acpmux/direct");
-  const { AcpmuxRpcError } = await import("../src/agent-session/acpmux/handoff/protocol");
+  const { AcpmuxRpcError } = await import("../src/chat/transcript/handoff/protocol");
   const client: Client = Object.create(direct.AcpmuxDirectClient.prototype);
   (client as unknown as { request: () => Promise<unknown> }).request = () =>
     Promise.reject(new AcpmuxRpcError({ code: -32602, message: "Invalid params" }));
@@ -379,7 +379,7 @@ for (const [why, first] of [
   test(`${why} does not stop a shown chat from learning the managed mark`, async () => {
     const startMode = await import("../src/agent-session/acpmux/startMode");
     const direct = await import("../src/agent-session/acpmux/direct");
-    const { AcpmuxRpcError } = await import("../src/agent-session/acpmux/handoff/protocol");
+    const { AcpmuxRpcError } = await import("../src/chat/transcript/handoff/protocol");
     const client: Client = Object.create(direct.AcpmuxDirectClient.prototype);
     let asked = 0;
     (client as unknown as { request: () => Promise<unknown> }).request = () => {

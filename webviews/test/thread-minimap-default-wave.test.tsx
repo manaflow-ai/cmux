@@ -8,7 +8,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame } from "./support/railFrame";
 
@@ -48,10 +48,10 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { transcriptColumn } = await import("../src/agent-session/acpmux/model");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { threadMinimapLayout } = await import("../src/agent-session/acpmux/threadMinimap/layout.experiment");
-const { LIT_OPACITY, threadMinimapLit } = await import("../src/agent-session/acpmux/threadMinimap/lit.experiment");
+const { transcriptColumn } = await import("../src/chat/transcript/model");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
+const { threadMinimapLayout } = await import("../src/chat/transcript/threadMinimap/layout.experiment");
+const { LIT_OPACITY, threadMinimapLit } = await import("../src/chat/transcript/threadMinimap/lit.experiment");
 const { experimentArm } = await import("../src/experiments/experiment");
 
 // This test checks the command's target, not its animation clock. Keep the step synchronous even

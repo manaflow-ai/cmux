@@ -1,11 +1,11 @@
 // Session Info's Usage model, derived from the same usageStats source as UsageSection.tsx.
 // The page formats and orders values; the App only draws rows and forwards actions.
-import type { Translate } from "../../i18n";
-import type { AcpmuxSessionEntry } from "../../sessionList";
-import { byUsage, cacheUsageRows, type SessionUsageStats, UNKNOWN, usageCost, usageTokens } from "../../usageStats";
-import type { AcpmuxTimeBreakdown, AcpmuxUsageLimits } from "../../model";
+import type { Translate } from "../../../../chat/transcript/i18n";
+import type { AcpmuxSessionEntry } from "../../../../chat/transcript/sessionList";
+import { byUsage, cacheUsageRows, type SessionUsageStats, UNKNOWN, usageCost, usageTokens } from "../../../../chat/transcript/usageStats";
+import type { AcpmuxTimeBreakdown, AcpmuxUsageLimits } from "../../../../chat/transcript/model";
 import { hasUnknownCategoryTokens, normalizedTimeBreakdown } from "../timeBreakdownModel";
-import { planLimitRows } from "../../usageLimits";
+import { planLimitRows } from "../../../../chat/transcript/usageLimits";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
 
 export const USAGE_SYMBOL = "waveform.path";

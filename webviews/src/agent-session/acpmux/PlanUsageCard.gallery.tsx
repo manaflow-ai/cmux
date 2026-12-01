@@ -7,9 +7,9 @@ import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { ContextRing } from "./ComposerPickers";
 import { UsageRingMenu } from "./composerChrome";
-import type { AcpmuxUsageLimits } from "./model";
-import { PlanUsageCardBody, type PlanUsageLook } from "./PlanUsageCard";
-import { planUsageLook } from "./planUsageLook.experiment";
+import type { AcpmuxUsageLimits } from "../../chat/transcript/model";
+import { PlanUsageCardBody, type PlanUsageLook } from "../../chat/transcript/PlanUsageCard";
+import { planUsageLook } from "../../chat/transcript/planUsageLook.experiment";
 
 /// The gallery's pinned clock, so the reset times read the same in every capture.
 const NOW = Date.UTC(2026, 10, 4, 3, 0);
@@ -134,7 +134,7 @@ export default componentEntry<Props>({
       import("./styles.css"),
       import("./composerControls.css"),
       import("./contextCard.css"),
-      import("./planUsageCard.css"),
+      import("../../chat/transcript/planUsageCard.css"),
       import("./PlanUsageCard.gallery.css"),
     ]),
   load: async () => GalleryPlanUsage,

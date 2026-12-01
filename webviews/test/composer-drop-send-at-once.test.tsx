@@ -10,13 +10,13 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useImperativeHandle, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { ComposerAttachment, LinkItem, PromptBlock } from "../src/agent-session/acpmux/attachments";
-import type { UploadResult } from "../src/agent-session/acpmux/cloudUploads";
+import type { ComposerAttachment, LinkItem, PromptBlock } from "../src/chat/transcript/attachments";
+import type { UploadResult } from "../src/chat/transcript/cloudUploads";
 import {
   useAttachmentIntake,
   useSendWhenAttached,
   type AttachmentIntakeOptions,
-} from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
+} from "../src/chat/transcript/composer/attachmentIntakeModel";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -181,7 +181,7 @@ test("a dropped 3 GB video is its tile in the drop's frame, and Send goes at onc
   expect(handle.current!.hold(() => {})).toBe(false);
   // The transfer goes on behind the sent prompt, and its stand-in settles to the saved file's link.
   await until(() => uploads === 1);
-  const { settleBehindSend } = await import("../src/agent-session/acpmux/composer/sendBehind");
+  const { settleBehindSend } = await import("../src/chat/transcript/composer/sendBehind");
   const settled = settleBehindSend(sent[0]![0]!);
   await act(async () => finish({ paths: [`/remote/uploads/${file.name}`] }));
   const result = await settled;
@@ -207,7 +207,7 @@ test("a video dropped in a chat on this Mac goes as its path, with Send never he
   const { sent, held } = press(handle);
   expect(held).toBe(false);
   expect(sent).toHaveLength(1);
-  const { settleBehindSend } = await import("../src/agent-session/acpmux/composer/sendBehind");
+  const { settleBehindSend } = await import("../src/chat/transcript/composer/sendBehind");
   const settled = settleBehindSend(sent[0]![0]!);
   await act(async () => answer([{ path: `/Users/me/Desktop/${file.name}`, folder: false }]));
   const result = await settled;
@@ -219,7 +219,7 @@ test("a video dropped in a chat on this Mac goes as its path, with Send never he
 });
 
 test("a prompt sent ahead of its file shows as sent at once and reaches the agent with the file's link", async () => {
-  const { sendBehind } = await import("../src/agent-session/acpmux/composer/sendBehind");
+  const { sendBehind } = await import("../src/chat/transcript/composer/sendBehind");
   const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
   const { MockAcpmuxSocket, mockHost } = await import("../src/agent-session/acpmux/mock");
   const prompts: PromptBlock[][] = [];
@@ -283,7 +283,7 @@ test("a prompt sent ahead of its file shows as sent at once and reaches the agen
 });
 
 test("a prompt whose file failed to go fails its row with the host's words, never sent without it", async () => {
-  const { sendBehind } = await import("../src/agent-session/acpmux/composer/sendBehind");
+  const { sendBehind } = await import("../src/chat/transcript/composer/sendBehind");
   const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
   const { MockAcpmuxSocket, mockHost } = await import("../src/agent-session/acpmux/mock");
   const prompts: PromptBlock[][] = [];

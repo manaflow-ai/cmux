@@ -9,9 +9,9 @@
 // rows measured twice) and the mounted rows then moved as they drew (cmuxterm-hq#13406).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { MeasurableRenderer, NativeRegistry, RowProps } from "../src/agent-session/acpmux/rows/rowProps";
-import { KeptLayouts, keptHeightFor } from "../src/agent-session/acpmux/conversation/keptLayouts";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { MeasurableRenderer, NativeRegistry, RowProps } from "../src/chat/transcript/rows/rowProps";
+import { KeptLayouts, keptHeightFor } from "../src/chat/transcript/conversation/keptLayouts";
 import { teardownDom } from "./support/domTeardown";
 import { actTurn, until } from "./support/until";
 import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
@@ -59,8 +59,8 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { layoutAhead } = await import("../src/agent-session/acpmux/transcriptKeptLayouts");
-const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
+const { layoutAhead } = await import("../src/chat/transcript/transcriptKeptLayouts");
+const { defaultRegistry } = await import("../src/chat/transcript/rows/registry");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

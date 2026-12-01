@@ -6,13 +6,13 @@
 // (session-info/scheduled.ts), latest first. The lists, their order and their words come from the page's
 // own helpers, so both panels say the same thing.
 import { useState } from "react";
-import { formatDuration, spanDuration } from "../../conversation/turns";
-import type { StringKey, Translate } from "../../i18n";
-import { openCommand } from "../../processTerminal";
-import { modelName, phaseAgents, phaseState, tally, workflowDetailRequest } from "../../summary/foldWorkflows";
-import type { SummaryBackgroundTask, SummaryWakeup } from "../../summary/sessionSummary";
-import type { WorkflowAgent, WorkflowSummary } from "../../summary/workflow";
-import { agentLine, agentModelLabel, outputLine, sharedModel } from "../../summary/workflowView";
+import { formatDuration, spanDuration } from "../../../../chat/transcript/conversation/turns";
+import type { StringKey, Translate } from "../../../../chat/transcript/i18n";
+import { openCommand } from "../../../../chat/transcript/processTerminal";
+import { modelName, phaseAgents, phaseState, tally, workflowDetailRequest } from "../../../../chat/transcript/summary/foldWorkflows";
+import type { SummaryBackgroundTask, SummaryWakeup } from "../../../../chat/transcript/summary/sessionSummary";
+import type { WorkflowAgent, WorkflowSummary } from "../../../../chat/transcript/summary/workflow";
+import { agentLine, agentModelLabel, outputLine, sharedModel } from "../../../../chat/transcript/summary/workflowView";
 import {
   arrivalKey,
   sessionInfoLists,
@@ -21,14 +21,14 @@ import {
   splitCommands,
   type BackgroundCommand,
   type SessionInfoProcess,
-} from "../processes";
+} from "../../../../chat/transcript/session-info/processes";
 import { COMMAND_STATE } from "../tasksSectionModel";
 import { scheduledTrailing, splitScheduled, type ScheduledEntry } from "../scheduled";
 import { TASK_ICONS } from "../taskIcons";
-import { orderedCountWords } from "../subagentsSectionModel";
-import { compactTokens } from "../../conversation/compactionNoteModel";
+import { orderedCountWords } from "../../../../chat/transcript/session-info/subagentsSectionModel";
+import { compactTokens } from "../../../../chat/transcript/conversation/compactionNoteModel";
 import type { NativeInfoActions, NativeInfoButton, NativeInfoRow, NativeInfoSection, NativeInfoTone } from "./model";
-import { nativeExternalUrl } from "./links";
+import { nativeExternalUrl } from "../../../../chat/transcript/session-info/native/links";
 import { AGENT_SIDE_ICONS, type AgentSideRow } from "../agentSide";
 
 export type TasksSectionInput = {

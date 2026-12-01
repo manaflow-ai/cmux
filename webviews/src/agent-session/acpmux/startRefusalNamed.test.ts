@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { HarnessSwitch, type SwitchPort } from "./harnessSwitch";
 import { startFailureView } from "./startFailure";
 import { HARNESS_MISSING, ROUTE_UNAVAILABLE, startRefusalAction } from "./startRefusal";
-import type { Translate } from "./i18n";
+import type { Translate } from "../../chat/transcript/i18n";
 
 const t: Translate = ((key: string, params?: Record<string, string>) =>
   `${key}${params ? JSON.stringify(params) : ""}`) as Translate;

@@ -4,8 +4,8 @@
 // draws must be the rows the whole refold draws, right after the click and after the gap below it fills.
 import { afterEach, expect, test } from "bun:test";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { PromptHeads } from "../src/agent-session/acpmux/promptHeads";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { PromptHeads } from "../src/chat/transcript/promptHeads";
 import { connectClient, FakeDaemon, logFor, VirtualClock } from "../bench/stateGrowth";
 import type { GodOptions } from "../bench/godFixture";
 

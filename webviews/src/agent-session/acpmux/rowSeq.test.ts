@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { OrderedRows } from "./direct";
 import { freezeRowSeqChunks, ROW_SEQ_CHUNK, RowSeq, rowSeqKeptPrefix, rowSeqOf } from "./rowSeq";
-import { keptPrefix } from "./conversation/prefixFlatMap";
+import { keptPrefix } from "../../chat/transcript/conversation/prefixFlatMap";
 
 /// SplitMix32-ish seeded generator, so a failure replays from its seed.
 function seeded(seed: number): (below: number) => number {

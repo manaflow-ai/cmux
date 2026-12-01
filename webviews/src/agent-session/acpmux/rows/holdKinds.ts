@@ -2,7 +2,7 @@
 // log and streams only these kinds, each one the page's own state and never a row
 // (acpmux-book/src/translate/kinds.rs, `PageState`). holdKinds.test.ts holds the list to that table.
 // Of `subsession` the page reads only its `limits` event on a hold (`holdReads`).
-import type { AttachParams } from "../protocol/generated/types";
+import type { AttachParams } from "../../../chat/transcript/protocol/generated/types";
 
 /// Exact kinds, sorted. acpmux takes at most `HOLD_MAX_KINDS` and no category (server/requests.rs
 /// `hold_attach_filter`).

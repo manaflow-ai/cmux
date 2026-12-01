@@ -6,7 +6,7 @@
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import type { ComposerHatHeadState } from "../../../gallery/fixtures/ComposerHatHeadStage";
-import { hatDoneLook } from "./hatParts.experiment";
+import { hatDoneLook } from "../../../chat/transcript/subagents/hatParts.experiment";
 
 type Props = { start?: ComposerHatHeadState };
 

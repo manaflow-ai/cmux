@@ -9,7 +9,7 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { GALLERY_NOW } from "../../../gallery/clock";
 import { activity, chat, row, session, summary, tool, SESSION_ID } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
 import "./TurnHeaderSpacing.gallery.css";
 
 const SENDER = "ci-watch";

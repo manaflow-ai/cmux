@@ -127,13 +127,13 @@ export default componentEntry<UrlChipProps>({
     "agent-session/acpmux/chips/LinkHoverCard.tsx#LinkHoverCard",
     "agent-session/acpmux/chips/PullRequestCard.tsx#PullRequestCardBody",
   ],
-  load: () => import("./LinkChips").then((module) => module.UrlChip),
+  load: () => import("../../../chat/transcript/chips/LinkChips").then((module) => module.UrlChip),
   styles: () =>
     Promise.all([
       import("../../shared/styles.css"),
       import("../styles.css"),
-      import("../conversation/conversation.css"),
-      import("./chips.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
+      import("../../../chat/transcript/chips/chips.css"),
     ]),
   widths: { narrow: 360, normal: 640, wide: 860 },
   variants: {

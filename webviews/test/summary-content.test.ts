@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { subagentsIn } from "../src/agent-session/acpmux/subagents/subagentRows";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { subagentsIn } from "../src/chat/transcript/subagents/subagentRows";
 import { chatHasSummaryContent } from "../src/agent-session/acpmux/summary/summaryContent";
 
 // The chat asks on every streamed snapshot whether its summary has content, and lists its

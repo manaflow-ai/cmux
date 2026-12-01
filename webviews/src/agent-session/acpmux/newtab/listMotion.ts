@@ -8,8 +8,8 @@
 // and a change mid-motion starts from what is on screen. Reduce Motion drops the slides (rule 7):
 // its move token is 0.
 import { type RefObject, useLayoutEffect, useRef } from "react";
-import { isAgentMotionOff } from "../../shared/motion";
-import { entranceAllowed } from "../../shared/pageReveal";
+import { isAgentMotionOff } from "../../../chat/shared/motion";
+import { entranceAllowed } from "../../../chat/shared/pageReveal";
 
 type Places = Map<string, { x: number; y: number }>;
 

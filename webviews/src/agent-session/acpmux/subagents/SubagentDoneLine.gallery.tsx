@@ -20,9 +20,9 @@
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import type { Subagent } from "./subagentFold";
-import { doneReportLook, type DoneReportLook } from "./doneReport.experiment";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { doneReportLook, type DoneReportLook } from "../../../chat/transcript/subagents/doneReport.experiment";
 
 type Look = "fill" | "cap60" | "before";
 /** `pane`: the column's width in CSS px, for the narrow pane. `subsession`: the line is a
@@ -146,11 +146,11 @@ export default componentEntry<Props>({
     ],
   },
   load: async () => {
-    const { SubagentDoneLine } = await import("./SubagentDoneLine");
-    const { DoneReportLookContext } = await import("./subagentDoneLineModel");
-    const { SubagentNavContext, SubagentViewsContext } = await import("./subagentGroupModel");
-    const { SubagentReplyContext } = await import("./wholeReport");
-    const { SubsessionContext, SubsessionStore } = await import("./subsessions");
+    const { SubagentDoneLine } = await import("../../../chat/transcript/subagents/SubagentDoneLine");
+    const { DoneReportLookContext } = await import("../../../chat/transcript/subagents/subagentDoneLineModel");
+    const { SubagentNavContext, SubagentViewsContext } = await import("../../../chat/transcript/subagents/subagentGroupModel");
+    const { SubagentReplyContext } = await import("../../../chat/transcript/subagents/wholeReport");
+    const { SubsessionContext, SubsessionStore } = await import("../../../chat/transcript/subagents/subsessions");
     // The sub-session's own chat, titled, as the session list has it.
     const store = new SubsessionStore();
     store.set([
@@ -163,7 +163,7 @@ export default componentEntry<Props>({
         status: "idle",
         lane: "done",
         harness: "claude",
-      } as unknown as import("../sessionList").AcpmuxSessionEntry,
+      } as unknown as import("../../../chat/transcript/sessionList").AcpmuxSessionEntry,
     ]);
     const subsessions = { store, open: () => undefined };
     return function GallerySubagentDone({
@@ -233,7 +233,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./subagents.css"),
       import("./SubagentDoneLine.gallery.css"),
     ]),

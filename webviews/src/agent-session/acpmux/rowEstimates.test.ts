@@ -24,13 +24,13 @@ import {
   statusEdge,
   type AcpmuxRow,
   type AcpmuxActivity,
-} from "./model";
-import { turnView } from "./conversation/turns";
-import { SENT_IMAGE_HEIGHT } from "./conversation/userBubbleModel";
-import { COLLAPSED_PROMPT_LINES, PROMPT_MORE_HEIGHT } from "./conversation/promptCollapse";
-import { chatDisplay, currentChatMetrics, drawnFontSize } from "./chatDisplay";
-import { gridLength, TRANSCRIPT_FOOTER_CONTROL, TRANSCRIPT_LINE_ROW } from "./transcriptGrid";
-import { setComposerSettings } from "./composerSettings";
+} from "../../chat/transcript/model";
+import { turnView } from "../../chat/transcript/conversation/turns";
+import { SENT_IMAGE_HEIGHT } from "../../chat/transcript/conversation/userBubbleModel";
+import { COLLAPSED_PROMPT_LINES, PROMPT_MORE_HEIGHT } from "../../chat/transcript/conversation/promptCollapse";
+import { chatDisplay, currentChatMetrics, drawnFontSize } from "../../chat/transcript/chatDisplay";
+import { gridLength, TRANSCRIPT_FOOTER_CONTROL, TRANSCRIPT_LINE_ROW } from "../../chat/transcript/transcriptGrid";
+import { setComposerSettings } from "../../chat/transcript/composerSettings";
 
 const reply = (id: string, text: string) => ({ id, version: 1, at: 0, kind: "assistant", text });
 // A footer carries its answer's text, for Copy (conversation/turns.ts), so the estimate never reads it.

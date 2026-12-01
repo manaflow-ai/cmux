@@ -2,7 +2,7 @@
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { permissionFromMessage } from "../permissionMessage";
-import { PermissionCard } from "../PermissionCard";
+import { PermissionCard } from "../../../chat/transcript/PermissionCard";
 import { PermissionPanel } from "./Panel";
 
 // Long enough to pass the inline card's edit cap at the gallery's 640 px height.
@@ -112,7 +112,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/permissions/ProposedEdits.tsx",
   ],
   load: async () => ApprovalEdits,
-  styles: () => Promise.all([import("../styles.css"), import("../conversation/conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   widths: { narrow: 360, normal: 540, wide: 760 },
   height: 640,
   variants: {

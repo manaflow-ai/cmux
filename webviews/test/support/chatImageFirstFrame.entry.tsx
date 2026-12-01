@@ -2,11 +2,11 @@
 // acpmux prompt record read through the pane's own parser, with its image's bytes late.
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { UserBubble } from "../../src/agent-session/acpmux/conversation/UserBubble";
-import { TurnActionsContext } from "../../src/agent-session/acpmux/conversation/turnActions";
-import { clearImageEntries } from "../../src/agent-session/acpmux/conversation/imageEntries";
-import { recordedPromptParts } from "../../src/agent-session/acpmux/inlinePrompt";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import { UserBubble } from "../../src/chat/transcript/conversation/UserBubble";
+import { TurnActionsContext } from "../../src/chat/transcript/conversation/turnActions";
+import { clearImageEntries } from "../../src/chat/transcript/conversation/imageEntries";
+import { recordedPromptParts } from "../../src/chat/transcript/inlinePrompt";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
 
 type Heights = { first: number; painted: number; loaded: number; imageLoaded: boolean };
 

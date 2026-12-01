@@ -7,8 +7,8 @@
 // be able to have infinite chats, infinitely long chats").
 import { afterEach, expect, test } from "bun:test";
 import { type EventRecord, HELD_RECORDS } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { PromptHeads } from "../src/agent-session/acpmux/promptHeads";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { PromptHeads } from "../src/chat/transcript/promptHeads";
 import { connectClient, FakeDaemon, logFor, VirtualClock } from "../bench/stateGrowth";
 
 const SESSION = "indexed-gap";

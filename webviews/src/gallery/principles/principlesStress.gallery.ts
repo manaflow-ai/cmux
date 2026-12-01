@@ -6,8 +6,8 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../format";
 import { activity, assistant, chat, row, summary, tool, user } from "../fixtures/acpmux";
 import { minutesAgo } from "../clock";
-import { SUBAGENTS, type Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
-import type { AcpmuxRow } from "../../agent-session/acpmux/model";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 const LONG_TITLE =
   "Find out why the sidebar drag test flakes on the narrow layout only when two splits are open and the second one holds a diff with a very long file name";

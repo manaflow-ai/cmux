@@ -9,7 +9,7 @@ import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
 import { setPreviewComposerLook } from "./composerLook";
-import type { DictationUpdate } from "./dictationText";
+import type { DictationUpdate } from "../../chat/transcript/dictationText";
 
 const finished = [
   user("Add retries with backoff to the fetch helper", 10),

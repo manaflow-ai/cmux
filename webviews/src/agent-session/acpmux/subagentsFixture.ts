@@ -15,8 +15,8 @@
 // and the auditor, helpers that stay running through every step, so a capture can open 3 or more
 // subagents' panes and record where each lands (design/pane-placement.md).
 import { received } from "./incomingFixture";
-import type { AcpmuxRow } from "./model";
-import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
+import type { AcpmuxRow } from "../../chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 
 export const SUBAGENT_TRAY_STEPS = 6;
 /// The most subagents `agents` starts.

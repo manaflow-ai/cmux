@@ -11,8 +11,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { SubsessionLimits } from "../src/agent-session/acpmux/model";
-import type { StartedSession } from "../src/agent-session/acpmux/started/startedSessions";
+import type { SubsessionLimits } from "../src/chat/transcript/model";
+import type { StartedSession } from "../src/chat/transcript/started/startedSessions";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -21,10 +21,10 @@ const { SubagentLimitStepper } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/SubagentLimitStepper"),
 );
 const { resetSessionInfoState } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
-const { sessionEntry } = await importWithDom(() => import("../src/agent-session/acpmux/sessionList"));
-const { startedSessions } = await importWithDom(() => import("../src/agent-session/acpmux/started/startedSessions"));
+const { sessionEntry } = await importWithDom(() => import("../src/chat/transcript/sessionList"));
+const { startedSessions } = await importWithDom(() => import("../src/chat/transcript/started/startedSessions"));
 const { slotCounts, subsessionLimits } = await importWithDom(
   () => import("../src/agent-session/acpmux/subsessionLimits"),
 );

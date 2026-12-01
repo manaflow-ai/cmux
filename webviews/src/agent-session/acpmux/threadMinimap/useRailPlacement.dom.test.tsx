@@ -48,7 +48,7 @@ test("an Interface Scale change places the rail again", async () => {
     return computed(...args);
   };
   // Imported after the DOM is in place: the scale store listens on `window` when it loads.
-  const { useRailPlacement } = await import("./useRailPlacement");
+  const { useRailPlacement } = await import("../../../chat/transcript/threadMinimap/useRailPlacement");
 
   const placements: number[] = [];
   function Probe() {

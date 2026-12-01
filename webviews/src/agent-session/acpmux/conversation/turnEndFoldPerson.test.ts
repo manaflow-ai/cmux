@@ -8,9 +8,9 @@
 // looks good while doing so. aka fast fades and comfy (maybe eased) and fast and snappy and satisfying
 // transition animations".
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { foldCrossesPerson, TURN_END_PACE_MS, type TurnEndCapture } from "./turnEndFold";
-import { LIVE_THINKING } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { foldCrossesPerson, TURN_END_PACE_MS, type TurnEndCapture } from "../../../chat/transcript/conversation/turnEndFold";
+import { LIVE_THINKING } from "../../../chat/transcript/conversation/turns";
 
 const drawn = (id: string, top: number, extra: { person?: boolean; gone?: boolean } = {}) => ({
   id,
@@ -78,7 +78,7 @@ for (const [steered, snap] of [
 ] as const)
   test(`a turn's end ${steered ? (snap ? "with a steer, snap, plays nothing" : "with a steer plays the crossing fold") : "with no steer folds"}, read off the drawn rows`, async () => {
     const { JSDOM } = await import("jsdom");
-    const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("./turnEndFold");
+    const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("../../../chat/transcript/conversation/turnEndFold");
     const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
     const thread = dom.window.document.querySelector<HTMLElement>("main")!;
     if (snap) thread.setAttribute("data-turn-end-cross", "snap");
@@ -172,7 +172,7 @@ for (const [steered, snap] of [
 // copies, drawn whole where it lands, never slid across the bubble; the rows on one side stay kept.
 test("a kept row the swap draws across the person's message goes with the copies", async () => {
   const { JSDOM } = await import("jsdom");
-  const { captureTurnEnd } = await import("./turnEndFold");
+  const { captureTurnEnd } = await import("../../../chat/transcript/conversation/turnEndFold");
   const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
   const thread = dom.window.document.querySelector<HTMLElement>("main")!;
   const proto = dom.window.HTMLElement.prototype;
@@ -228,7 +228,7 @@ test("a kept row the swap draws across the person's message goes with the copies
 // arm with every other fold, and `snap` has no clock.
 test("the crossing fold's clocks are the page's settle token", async () => {
   const { JSDOM } = await import("jsdom");
-  const { turnEndCrossTiming } = await import("./turnEndFold");
+  const { turnEndCrossTiming } = await import("../../../chat/transcript/conversation/turnEndFold");
   const { MOTION_MS, MOTION_SETTLE_MS } = await import("../../../motion/scale.generated");
   const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
   const thread = dom.window.document.querySelector<HTMLElement>("main")!;

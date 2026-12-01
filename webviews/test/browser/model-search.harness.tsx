@@ -13,7 +13,7 @@ import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/modelPicker.css";
 
 // The pane's strings, as its dev entry installs them (acpmux/dev.tsx).
-globalThis.__cmuxPaneStrings ??= (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
+globalThis.__cmuxPaneStrings ??= (await import("../../src/chat/transcript/generated/strings.json")).default;
 
 const params = new URLSearchParams(location.search);
 const look = params.get("look") === "flat" ? "flat" : "harness";

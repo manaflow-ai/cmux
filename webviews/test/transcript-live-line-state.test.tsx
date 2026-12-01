@@ -6,19 +6,19 @@
 // that read 1h 22m 31s for a 3.5 min call.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { SUBAGENTS } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { SILENT_MS } from "../src/agent-session/acpmux/conversation/thinkingModel";
-import { WorkingCountsContext } from "../src/agent-session/acpmux/conversation/workingForModel";
-import { THINKING, trayWaitAgents, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import { SUBAGENTS } from "../src/chat/transcript/subagents/subagentFold";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { SILENT_MS } from "../src/chat/transcript/conversation/thinkingModel";
+import { WorkingCountsContext } from "../src/chat/transcript/conversation/workingForModel";
+import { THINKING, trayWaitAgents, turnView } from "../src/chat/transcript/conversation/turns";
 import { withSubagentLines } from "../src/agent-session/acpmux/subagents/runningTray";
 import longWait from "../src/agent-session/acpmux/conversation/LongSubagentWait.gallery";
 import { GALLERY_NOW } from "../src/gallery/clock";
 
 import type { ReactNode } from "react";
-import { StatusVerbContext } from "../src/agent-session/acpmux/statusVerbs";
+import { StatusVerbContext } from "../src/chat/transcript/statusVerbs";
 
 // The clock on the live line (liveTurnClock.experiment.ts `line`), which this file times; with the
 // shipped `top` the line says only "Thinking" and "Working for" over the work holds the clock

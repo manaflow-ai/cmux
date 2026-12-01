@@ -10,9 +10,9 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play, PlayContext } from "../../../gallery/play";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "../conversation/incomingMessage";
-import type { AcpmuxRow } from "../model";
-import { threadMinimapCard } from "./card.experiment";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { threadMinimapCard } from "../../../chat/transcript/threadMinimap/card.experiment";
 
 const LONG_PROMPT =
   "Let's audit the rollout rules against the real failures from last week, and tell me which ones would have caught the updater regression before it reached the nightly channel";

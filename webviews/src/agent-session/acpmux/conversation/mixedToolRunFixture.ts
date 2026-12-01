@@ -1,5 +1,5 @@
 // l10n-allow-file: synthetic transcript fixture shared by the gallery and regression tests.
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
 
 export function mixedToolRunFixture(): AcpmuxActivity[] {
   const command = (id: string, description: string, output: string): AcpmuxActivity => ({

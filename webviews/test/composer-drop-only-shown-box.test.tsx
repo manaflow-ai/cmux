@@ -9,14 +9,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { JSDOM } from "jsdom";
 import { act, useImperativeHandle, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { AttachmentIntakeOptions } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
+import type { AttachmentIntakeOptions } from "../src/chat/transcript/composer/attachmentIntakeModel";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { useAttachmentIntake } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composer/attachmentIntakeModel"),
+  () => import("../src/chat/transcript/composer/attachmentIntakeModel"),
 );
-const { shownForDrop } = await importWithDom(() => import("../src/agent-session/acpmux/composer/dropOverlayState"));
+const { shownForDrop } = await importWithDom(() => import("../src/chat/transcript/composer/dropOverlayState"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT", "Node", "Element"] as const;

@@ -11,7 +11,7 @@ import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, row, user } from "../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../gallery/clock";
-import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 import { COMPOSER_MD_FIELD } from "./composerSelectors";
 
 const running = (name: string): Subagent => ({

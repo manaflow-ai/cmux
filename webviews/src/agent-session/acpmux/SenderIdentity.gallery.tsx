@@ -18,11 +18,11 @@ export default componentEntry<{ treatment: Treatment }>({
   ],
   styles: () => import("./threadMinimap/threadMinimap.css"),
   load: async () => {
-    const { SenderIdentityLabel } = await import("./SenderIdentityLabel");
-    const { resolveSenderIdentity } = await import("./senderIdentity");
-    const { SubsessionContext, SubsessionStore } = await import("./subagents/subsessions");
-    const { sessionEntry } = await import("./sessionList");
-    const { PreviewCard } = await import("./threadMinimap/PreviewCard");
+    const { SenderIdentityLabel } = await import("../../chat/transcript/SenderIdentityLabel");
+    const { resolveSenderIdentity } = await import("../../chat/transcript/senderIdentity");
+    const { SubsessionContext, SubsessionStore } = await import("../../chat/transcript/subagents/subsessions");
+    const { sessionEntry } = await import("../../chat/transcript/sessionList");
+    const { PreviewCard } = await import("../../chat/transcript/threadMinimap/PreviewCard");
     const remote = sessionEntry({
       sessionId: "fixture-review",
       name: "review-box/design-check",

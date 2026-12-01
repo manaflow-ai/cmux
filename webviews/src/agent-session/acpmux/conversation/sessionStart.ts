@@ -3,9 +3,9 @@
 // Session Info's Environment and the /status card hold them; the transcript draws a line only
 // where a turn's model or route changes from the turn before (Leo, 2026-11-05: "why does it even
 // show that ... like we know what it is ... giving tmi").
-import type { Translate } from "../i18n";
-import type { AcpmuxSessionStart } from "../model";
-import { modelIdName } from "../defaultChoice";
+import type { Translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxSessionStart } from "../../../chat/transcript/model";
+import { modelIdName } from "../../../chat/transcript/defaultChoice";
 
 /// sr2's harness (`~/.config/cmux/harnesses/claude-sr2.toml`).
 export const SR2_HARNESS = "claude-sr2";

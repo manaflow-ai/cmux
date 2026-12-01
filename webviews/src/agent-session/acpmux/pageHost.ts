@@ -5,20 +5,20 @@ import { deliverHandoffFailure } from "./dictation";
 import type { PageClient } from "../../pages/shared/pageClient";
 import { receiveTransportEvent, type TransportEvent } from "./bridgeSocket";
 import { receiveModelCatalog } from "./modelCatalogHost";
-import { setEditedFilesSettings } from "./turnChanges/settings";
-import { setComposerSettings } from "./composerSettings";
+import { setEditedFilesSettings } from "../../chat/transcript/turnChanges/settings";
+import { setComposerSettings } from "../../chat/transcript/composerSettings";
 import { setAgentDiffColors } from "./diffColors";
-import { setChatDisplay } from "./chatDisplay";
-import { setDeviceChats } from "./newtab/deviceChats";
+import { setChatDisplay } from "../../chat/transcript/chatDisplay";
+import { setDeviceChats } from "../../chat/transcript/newtab/deviceChats";
 import { setToolCards } from "./toolCards/toolCardStore";
 import { setPlanScopeDrift } from "./planScopeDriftStore";
 import { setRecentlyClosed } from "./newtab/recentlyClosed";
 import { setNowPlaying } from "./newtab/nowPlaying";
-import { setReadAloudState } from "./conversation/readAloud";
-import { setAttentionTabs } from "./needsYou/attentionTabs";
-import { setLinkPlaces, updateLinkPlaces } from "./chips/cmuxLinkPlaces";
-import { setHeaderState } from "./header/headerState";
-import { setTabRow } from "./header/tabRow";
+import { setReadAloudState } from "../../chat/transcript/conversation/readAloud";
+import { setAttentionTabs } from "../../chat/transcript/needsYou/attentionTabs";
+import { setLinkPlaces, updateLinkPlaces } from "../../chat/transcript/chips/cmuxLinkPlaces";
+import { setHeaderState } from "../../chat/transcript/header/headerState";
+import { setTabRow } from "../../chat/transcript/header/tabRow";
 import { receiveNativeRowToolInvocation } from "./header/nativeRowTools";
 import { setFloatingState } from "./floatingState";
 import { configureNativeSidebarPreviewVariant } from "./sidebarPreview";
@@ -31,12 +31,12 @@ import { setRemoteControl } from "./remoteControl";
 import { setPaneNotices } from "./paneNoticeStore";
 import { runNativeSessionInfoAction, setNativeSessionInfoHost } from "./session-info/native/host";
 import { addCloudPreviewPort, seedCloudPreviewPorts } from "./cloudPreviewPorts";
-import { noteChatTheme, SNAPSHOT_WRITE_EVENT } from "./chatSnapshot/live";
+import { noteChatTheme, SNAPSHOT_WRITE_EVENT } from "../../chat/transcript/chatSnapshot/live";
 
 import { scopedPageClient } from "./paneView";
 import { bridgeFor } from "./pane/viewBridges";
 
-export { agentPageOp, callPageHost, pageHostClient, resetPageHostClientForTests } from "./pageHostClient";
+export { agentPageOp, callPageHost, pageHostClient, resetPageHostClientForTests } from "../../chat/transcript/pageHostClient";
 
 export const HOST_EVENTS = "cmux.agent.host.events";
 /// NewTabPage's FOCUS_LOCATION_EVENT, kept here so the transport does not load the new tab page.

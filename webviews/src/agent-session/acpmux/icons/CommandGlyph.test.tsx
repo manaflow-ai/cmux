@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { loadHarnessSymbol, setHarnessSymbolHost } from "../../shared/harnessIcons";
+import { loadHarnessSymbol, setHarnessSymbolHost } from "../../../chat/shared/harnessIcons";
 import { CommandGlyph } from "./CommandGlyph";
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";

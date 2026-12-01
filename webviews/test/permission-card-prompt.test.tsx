@@ -7,7 +7,7 @@
 // allow and Deny mapped onto the options the agent offered, answered by 1/2/3, Return and Esc.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div><textarea id=elsewhere></textarea>", {
@@ -42,8 +42,8 @@ afterAll(async () => {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { PermissionCard } = await import("../src/agent-session/acpmux/PermissionCard");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { PermissionCard } = await import("../src/chat/transcript/PermissionCard");
+const { translate } = await import("../src/chat/transcript/i18n");
 const {
   commandPreview,
   optionButtonLabel,
@@ -52,7 +52,7 @@ const {
   permissionScopeText,
   permissionTitle,
   unwrapShell,
-} = await import("../src/agent-session/acpmux/permissions/prompt");
+} = await import("../src/chat/transcript/permissions/prompt");
 
 const SCRIPT = [
   "bash -c '",

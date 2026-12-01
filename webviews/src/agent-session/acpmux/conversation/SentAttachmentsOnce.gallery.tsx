@@ -9,11 +9,11 @@ import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { SCREEN_RECORDING_POSTER_JPEG } from "../../../gallery/fixtures/videoPoster";
 import { LOGIN_SCREENSHOT_PNG } from "../../../gallery/fixtures/toolImages";
-import type { AcpmuxRow, PromptContentPart } from "../model";
-import { recordedPromptParts } from "../inlinePrompt";
-import { ImageViewerContext } from "./imageViewerContext";
-import { TurnActionsContext } from "./turnActions";
-import { UserBubble } from "./UserBubble";
+import type { AcpmuxRow, PromptContentPart } from "../../../chat/transcript/model";
+import { recordedPromptParts } from "../../../chat/transcript/inlinePrompt";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
 
 const UPLOADS = "/Users/dev/.acpmux/uploads/01a18a35-b1e8-7951-ba2f-703bf916b9a6";
 const VIDEO = "Screen Recording 2026-11-22 at 2.11.52 AM.mov";

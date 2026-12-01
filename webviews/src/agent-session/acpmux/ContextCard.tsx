@@ -3,7 +3,7 @@
 // card with its stacked bar and Details link. Both use the shared glass hover card (.ui-card.ui-glass).
 import "./contextCard.css";
 
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { contextBreakdown, type Breakdown } from "./session-info/contextSectionModel";
 import { compactBreakdownRows, CACHE_SOON_MS, cacheTimeLeft, useCacheTimeLeft } from "./contextCardModel";
 import { intl } from "../../ui/intl";

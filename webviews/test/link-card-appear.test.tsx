@@ -83,11 +83,11 @@ async function openCard(answer: (params: Record<string, unknown>) => unknown) {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
-  const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
+  const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const { resetPullRequestStore } = await import("../src/chat/transcript/chips/pullRequestStore");
+  const { resetLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
   setPaneLanguage("en");
   resetPullRequestStore();
   resetLinkStore();
@@ -139,7 +139,7 @@ test("while the host reads, placeholder rows hold the card at its full size; the
     expect(card.textContent).toContain("manaflow-ai/cmux#37155");
     // The answer lands on the next ask (the store asks again while the host reads; here, now).
     answer = full;
-    const { askPullRequest, pullRequestAnswer } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+    const { askPullRequest, pullRequestAnswer } = await import("../src/chat/transcript/chips/pullRequestStore");
     await opened.act(async () => askPullRequest(PR_URL));
     await until(
       () => Boolean(pullRequestAnswer(PR_URL)?.pullRequest),
@@ -203,7 +203,7 @@ test("a settled answer stays settled when a later cache-only ask finds nothing (
     return { pullRequest: null, reading: false };
   });
   try {
-    const { askPullRequest, pullRequestAnswer } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+    const { askPullRequest, pullRequestAnswer } = await import("../src/chat/transcript/chips/pullRequestStore");
     const asked = cacheAsks.length;
     // An answer the same as the one held changes nothing to wait on: the host taking the ask is the
     // signal, and the act it lands in returns only after a task turn, once the store took the reply.
@@ -245,10 +245,10 @@ test("the pointer reaching a pull request link asks the host before the card ope
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   const { resetPullRequestStore, pullRequestAnswer } =
-    await import("../src/agent-session/acpmux/chips/pullRequestStore");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
+    await import("../src/chat/transcript/chips/pullRequestStore");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
   resetPullRequestStore();
   const asked: Record<string, unknown>[] = [];
   setChipHost(async (method, params) => {

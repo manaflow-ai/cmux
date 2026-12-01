@@ -18,9 +18,9 @@ import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, row, summary, user } from "../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../gallery/clock";
-import { hatPillPlace, type HatPillPlace } from "./hatPillPlace.experiment";
-import { jumpLatestPlace, type JumpLatestPlace } from "./jumpPlace.experiment";
-import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
+import { hatPillPlace, type HatPillPlace } from "../../chat/transcript/hatPillPlace.experiment";
+import { jumpLatestPlace, type JumpLatestPlace } from "../../chat/transcript/jumpPlace.experiment";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 import { JUMP_LATEST, JUMP_LATEST_SHOWN } from "./transcriptSelectors";
 
 const TUCKED = "agentPane.display.trayTucked";
@@ -78,9 +78,9 @@ const park =
   (options: Options = {}): Play =>
   async (ctx) => {
     if (options.info) {
-      const { setHeaderState } = await import("./header/headerState");
-      const { setChatDisplay } = await import("./chatDisplay");
-      const { setSessionInfoOpen } = await import("./session-info/sessionInfoState");
+      const { setHeaderState } = await import("../../chat/transcript/header/headerState");
+      const { setChatDisplay } = await import("../../chat/transcript/chatDisplay");
+      const { setSessionInfoOpen } = await import("../../chat/transcript/session-info/sessionInfoState");
       setHeaderState({ inspector: true });
       // setChatDisplay replaces every key, so the tucked hat and the handle go in with the placement.
       setChatDisplay({ ...display(options), "agentPane.display.sessionInfo.placement": options.info });

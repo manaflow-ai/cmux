@@ -3,9 +3,9 @@
 // kinda hitches/shifts a bit?"), except the turn's own Worked for, which always closes (Lucas,
 // 2026-11-11).
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { foldsToHold, withHeldFolds } from "../src/agent-session/acpmux/conversation/turnEndHold";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 
 // This file covers the `runs` arm of liveTurnWork.experiment.ts: a running turn keeps each finished
 // run in sight as its folded summary line. The `line` arm (one live line, as chatgpt.com draws a running

@@ -1,12 +1,12 @@
 // l10n-allow-file: gallery-only recovery fixtures and the rejected alternatives' copy.
 import { componentEntry } from "../../../gallery/format";
-import { RepoRecoveryCard, RepoRecoveryCardView } from "./RepoRecoveryCard";
+import { RepoRecoveryCard, RepoRecoveryCardView } from "../../../chat/transcript/conversation/RepoRecoveryCard";
 import {
   repoRecoveryView,
   type RepoRecovery,
   type RepoRecoveryPhase,
   type RepoRecoveryView,
-} from "./repoRecoveryCardModel";
+} from "../../../chat/transcript/conversation/repoRecoveryCardModel";
 
 /// `phase`: the card as it ships, started in that phase. `alt`: a rejected alternative, drawn with
 /// the same component and classes so the comparison is fair. `outcomes`: the shipped later lines.
@@ -59,7 +59,7 @@ export default componentEntry<Props>({
   height: 260,
   widths: { narrow: 360, normal: 560, wide: 720 },
   covers: ["agent-session/acpmux/conversation/RepoRecoveryCard.tsx#RepoRecoveryCard"],
-  styles: () => import("./conversation.css"),
+  styles: () => import("../../../chat/transcript/conversation/conversation.css"),
   load: async () =>
     function RepoRecoveryGallery({ recovery, phase, alt, outcomes }: Props) {
       const lines = (phases: RepoRecoveryPhase[]) =>

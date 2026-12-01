@@ -5,9 +5,9 @@
 // to make it count as/look liek a tool call … so then instead of worked for 0s with this it just goes
 // into the lower 17".
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { incomingPrompt } from "./incomingMessage";
-import { WORKED, turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { WORKED, turnView } from "../../../chat/transcript/conversation/turns";
 
 const SURGE =
   "Held during a message surge: 3 message(s) in 2 thread(s) need you. Routine and handled ones stay in your inbox archive.\n- 2 from ci-watch";

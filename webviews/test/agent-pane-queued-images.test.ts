@@ -6,8 +6,8 @@
 // at once, before acpmux answers.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { QueuedPrompt } from "../src/agent-session/acpmux/model";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { QueuedPrompt } from "../src/chat/transcript/model";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

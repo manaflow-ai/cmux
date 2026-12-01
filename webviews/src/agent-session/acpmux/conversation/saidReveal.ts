@@ -1,4 +1,4 @@
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 /// The `revealTurn` value that opens a chat at a message the command palette's chats page found by
 /// what was said in it (acpmux `chats/text.rs`, AgentChatsPalettePage.swift `saidReveal`):

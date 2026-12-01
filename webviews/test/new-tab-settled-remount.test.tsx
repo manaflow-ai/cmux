@@ -44,7 +44,7 @@ beforeAll(() => {
 afterAll(async () => {
   act(() => root?.unmount());
   // The device chats and the settled list are module state every later test file in this process shares.
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   setDeviceChats([]);
   globalThis.localStorage?.clear();
   const { resetSettledChatsForTests } = await import("../src/agent-session/acpmux/newtab/settledCache");
@@ -91,7 +91,7 @@ test("a New Tab list mounted again after a workspace close and open draws its ro
 });
 
 test("a chat that changed while no list was mounted is read once by the next list, over the rows it shows", async () => {
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   act(() => root!.unmount());
   setDeviceChats([{ key: "cg-steward-old", harness: "claude", updatedAt: 4 }]);
   answer = true;
@@ -136,7 +136,7 @@ test("a chat deleted since another page read the list is gone after the new page
 test("a list mounted again with nothing changed since keeps its rows when a later push reads the first page", async () => {
   // Only a first read over saved rows replaces them: a mount that read nothing leaves the list as
   // any loaded list, whose later pages stay when a push reads the first page again (#22793 review).
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   act(() => root!.unmount());
   const before = reads;
   await mountList();

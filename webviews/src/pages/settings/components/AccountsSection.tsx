@@ -7,7 +7,7 @@ import { useKeptItems } from "../keptItems";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { SignInBackend } from "../../../ui/SignInButton";
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
+import { AgentMark } from "../../../chat/shared/AgentMark";
 import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
 import { Select } from "../editors/Select";

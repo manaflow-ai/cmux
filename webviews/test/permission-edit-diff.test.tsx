@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { PermissionClientState, PermissionGroup } from "../src/agent-session/acpmux/permissions/protocol";
+import type { PermissionClientState, PermissionGroup } from "../src/chat/transcript/permissions/protocol";
 import { settleReact } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -64,7 +64,7 @@ beforeAll(async () => {
   host = window.document.getElementById("root")!;
   // Match the app's chunk preload. Pierre still paints asynchronously; waitForLines below observes
   // that paint, independently of whether an earlier test has warmed the syntax highlighter.
-  const { loadEditDiffHunks } = await import("../src/agent-session/acpmux/conversation/editDiffModel");
+  const { loadEditDiffHunks } = await import("../src/chat/transcript/conversation/editDiffModel");
   await loadEditDiffHunks();
 });
 
@@ -299,7 +299,7 @@ test("a long edit awaiting approval shows whole, never cut to a preview", async 
 async function renderAsk(toolCall: Record<string, unknown>, grouped: boolean, v2 = false) {
   const { createRoot } = await import("react-dom/client");
   const { PermissionPanel } = await import("../src/agent-session/acpmux/permissions/Panel");
-  const { PermissionCard } = await import("../src/agent-session/acpmux/PermissionCard");
+  const { PermissionCard } = await import("../src/chat/transcript/PermissionCard");
   const { permissionFromMessage } = await import("../src/agent-session/acpmux/direct");
   const request = {
     ...(v2 ? { subject: { type: "tool_call", toolCall } } : { toolCall }),

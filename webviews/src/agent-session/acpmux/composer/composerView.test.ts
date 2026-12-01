@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { queuePauseReason } from "../queuePause";
-import { composerTrustBlock } from "../useFolderTrustAsk";
+import { composerTrustBlock } from "../../../chat/transcript/useFolderTrustAsk";
 import { composerRows, composerView, sameComposerView } from "./composerView";
 
 const row = (id: string, kind: AcpmuxRow["kind"], extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>

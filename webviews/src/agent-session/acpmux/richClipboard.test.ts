@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { settleReact } from "../../../test/support/domTeardown";
 import { JSDOM } from "jsdom";
-import { htmlHasBlocks, htmlMarkdown, looksLikeMarkdown, markdownHtml } from "./richClipboard";
+import { htmlHasBlocks, htmlMarkdown, looksLikeMarkdown, markdownHtml } from "../../chat/transcript/richClipboard";
 
 const scope = globalThis as Record<string, unknown>;
 const KEYS = ["document", "Node"];

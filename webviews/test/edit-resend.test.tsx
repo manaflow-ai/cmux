@@ -45,9 +45,9 @@ const button = (label: string) =>
 
 test("a prompt edited in place forks the chat through the turn before it and sends the edited text", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
+  const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
   const { editableTurns } = await import("../src/agent-session/acpmux/conversation/editPrompt");
-  const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+  const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
   const sent: [string, number, string][] = [];
   // The first resend is refused (acpmux would not fork there): the draft stays open.
   const accept = [false, true];

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { inlineToken, type ComposerAttachment } from "./attachments";
-import type { AcpmuxRow, QueuedPrompt } from "./model";
-import { takeBackSteer } from "./conversation/pendingSteerModel";
+import { inlineToken, type ComposerAttachment } from "../../chat/transcript/attachments";
+import type { AcpmuxRow, QueuedPrompt } from "../../chat/transcript/model";
+import { takeBackSteer } from "../../chat/transcript/conversation/pendingSteerModel";
 import { settleReact } from "../../../test/support/domTeardown";
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -483,7 +483,7 @@ test("a placed prompt marks its attachments placed, through the echo; an unplace
 });
 
 test("a recorded part keeps acpmux's placed marker, and only a true one", async () => {
-  const { recordedPromptParts } = await import("./inlinePrompt");
+  const { recordedPromptParts } = await import("../../chat/transcript/inlinePrompt");
   const parts = recordedPromptParts({
     inlineParts: [
       { kind: "text", text: "look" },
@@ -507,7 +507,7 @@ test("a recorded part keeps acpmux's placed marker, and only a true one", async 
 // A mixed draft: one attachment placed in the text, one left in the strip. Only the placed one is
 // `placed`; the strip's goes after the text unmarked, so the bubble keeps it in its band.
 test("a mixed draft marks only the attachment it placed in the text", async () => {
-  const { inlinePrompt } = await import("./inlinePrompt");
+  const { inlinePrompt } = await import("../../chat/transcript/inlinePrompt");
   const built = inlinePrompt(`look${inlineToken("one")} here`, [image("one"), { ...image("two"), name: "two.png" }])!;
   // Each image sends its original after it (a companion file of the same name).
   const placedBy = (parts: readonly { name?: string; placed?: true }[]) => [
@@ -565,7 +565,7 @@ for (const recorded of [false, true]) {
 }
 
 test("Retry keeps an image recorded only in the legacy images shape beside inline parts", async () => {
-  const { restoreInline } = await import("./inlinePrompt");
+  const { restoreInline } = await import("../../chat/transcript/inlinePrompt");
   const row: AcpmuxRow = {
     id: "mixed",
     kind: "user",
@@ -597,7 +597,7 @@ test("Retry keeps an image recorded only in the legacy images shape beside inlin
 // well now we're going to expand". The pane's own row carries each image's size from its bytes, so
 // the row's estimate and its first frame are the image's sent shape, never a square slot.
 test("a sent image's own part carries its size from the send", async () => {
-  const { inlinePrompt } = await import("./inlinePrompt");
+  const { inlinePrompt } = await import("../../chat/transcript/inlinePrompt");
   // A PNG's signature and IHDR chunk: 640 x 400.
   const png = new Uint8Array(33);
   png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);

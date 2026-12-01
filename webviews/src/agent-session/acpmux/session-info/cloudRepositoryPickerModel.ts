@@ -1,4 +1,4 @@
-import { postNative } from "../native";
+import { postNative } from "../../../chat/transcript/native";
 
 export type AttachedCloudRepo = { repo: string; folder?: string; head?: string };
 export type PendingCloudRepo = {

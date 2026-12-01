@@ -6,7 +6,7 @@
 // throws), both drawing the default arrow in its place. Press the button to see a variant's dip.
 import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
-import { JumpToLatest } from "../../agent-session/acpmux/VirtualTranscript";
+import { JumpToLatest } from "../../chat/transcript/VirtualTranscript";
 import { configureThemeSlots, registerSlotVariant } from "../registry";
 import { jumpToBottomSlot } from "./index";
 
@@ -60,7 +60,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../../agent-session/acpmux/styles.css"),
-      import("../../agent-session/acpmux/conversation/conversation.css"),
+      import("../../chat/transcript/conversation/conversation.css"),
       import("../../ui/glass/glass.css"),
       import("./jumpToBottom.css"),
     ]),

@@ -9,7 +9,7 @@ import { memo } from "react";
 import type { DeckAlign, DragFeel } from "../../ui/NoticeDeck";
 import { NoticeStack, type NoticeQueue, type StackLayout } from "../../ui/NoticeStack";
 import type { ToastLook } from "../../ui/toastsV2.experiment";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import "./toastLayer.css";
 
 /// `layout` and `align` are the gallery's compared options; the pane ships the default deck.

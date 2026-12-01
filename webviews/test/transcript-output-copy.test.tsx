@@ -64,7 +64,7 @@ async function render(node: React.ReactNode) {
   // Each mount starts from no reader choices: a call's open state is kept by its id past an unmount
   // (transcriptDisclosureModel.ts useRowDisclosure), and these fixtures reuse their call ids.
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   if (root) act(() => root!.unmount());
   root = createRoot(host);
@@ -80,7 +80,7 @@ async function click(node: Element | undefined) {
 }
 
 test("a code card still streaming copies its exact code and says so", async () => {
-  const { PlainCode } = await import("../src/agent-session/acpmux/conversation/StreamingCode");
+  const { PlainCode } = await import("../src/chat/transcript/conversation/StreamingCode");
   const code = "def f():\n\treturn  1\n";
   await render(<PlainCode code={code} lang="python" open />);
   await click(button("Copy code"));
@@ -89,7 +89,7 @@ test("a code card still streaming copies its exact code and says so", async () =
 });
 
 test("a copy the page was refused never says Copied", async () => {
-  const { PlainCode } = await import("../src/agent-session/acpmux/conversation/StreamingCode");
+  const { PlainCode } = await import("../src/chat/transcript/conversation/StreamingCode");
   refuse = true;
   await render(<PlainCode code="echo hi" lang="sh" />);
   await click(button("Copy code"));
@@ -98,7 +98,7 @@ test("a copy the page was refused never says Copied", async () => {
 });
 
 test("a code handoff keeps the hidden highlighted card out of the accessibility tree", async () => {
-  const { CodeHandoff } = await import("../src/agent-session/acpmux/conversation/StreamingCode");
+  const { CodeHandoff } = await import("../src/chat/transcript/conversation/StreamingCode");
   await render(<CodeHandoff code={"x".repeat(200_001)} lang="text" />);
   const real = host.querySelector<HTMLElement>(".cv-code-handoff__real");
   expect(real?.getAttribute("aria-hidden")).toBe("true");
@@ -106,7 +106,7 @@ test("a code handoff keeps the hidden highlighted card out of the accessibility 
 });
 
 test("a code handoff completes immediately when pane animation is disabled", async () => {
-  const { CodeHandoff } = await import("../src/agent-session/acpmux/conversation/StreamingCode");
+  const { CodeHandoff } = await import("../src/chat/transcript/conversation/StreamingCode");
   document.documentElement.dataset.agentMotion = "off";
   try {
     // Over the highlight budget keeps this focused test on the handoff state machine rather than
@@ -126,7 +126,7 @@ const call = (kind: string, output: string, command?: string, title = "Tool") =>
   }) as never;
 
 async function openRow(kind: string, output: string, command?: string, title = "Tool") {
-  const { ToolRow } = await import("../src/agent-session/acpmux/conversation/ToolRow");
+  const { ToolRow } = await import("../src/chat/transcript/conversation/ToolRow");
   await render(<ToolRow item={call(kind, output, command, title)} />);
   await click(host.querySelector("button.cv-tool") ?? undefined);
 }
@@ -162,9 +162,9 @@ test("a long Markdown result scrolls through every line and toggles to Raw", asy
 });
 
 test("Find reveals the full rendered fetch result and copy keeps its complete source", async () => {
-  const { ToolRow } = await import("../src/agent-session/acpmux/conversation/ToolRow");
-  const { FindReveal, activityText } = await import("../src/agent-session/acpmux/conversation/chatFind");
-  const { menuPartAt } = await import("../src/agent-session/acpmux/conversation/menuParts");
+  const { ToolRow } = await import("../src/chat/transcript/conversation/ToolRow");
+  const { FindReveal, activityText } = await import("../src/chat/transcript/conversation/chatFind");
+  const { menuPartAt } = await import("../src/chat/transcript/conversation/menuParts");
   const output = `${"## Section\n\nA paragraph.\n\n".repeat(20)}The **service** is healthy.`;
   const item = call("fetch", output, undefined, "Fetch https://example.test/report");
   expect(activityText(item)).toContain("The service is healthy.");
@@ -227,7 +227,7 @@ test("an opened call's output copies whole, without colour codes", async () => {
 // No Copy shows on hover; its right-click menu's Copy Output copies it whole (menuParts.ts; Leo
 // dogfood 2026-10-13: hover buttons everywhere).
 test("an opened call's output copies whole from its menu", async () => {
-  const { menuPartAt } = await import("../src/agent-session/acpmux/conversation/menuParts");
+  const { menuPartAt } = await import("../src/chat/transcript/conversation/menuParts");
   const count = 5000;
   const lines = Array.from({ length: count }, (_, index) => `\x1b[1mrow\x1b[0m ${index}`);
   await openRow("other", lines.join("\n"));

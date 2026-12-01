@@ -2,8 +2,8 @@
 import { agentPaneEntry } from "../format";
 import { GALLERY_NOW, minutesAgo } from "../clock";
 import { activity, assistant, chat, row, session, SESSION_ID, summary, tool, user } from "../fixtures/acpmux";
-import type { AcpmuxSnapshot } from "../../agent-session/acpmux/model";
-import { SUBAGENTS, type Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 import { RUNNING_TRAY_LINE } from "../../agent-session/acpmux/subagents/subagentSelectors";
 
 export const STACK_QUESTION =

@@ -9,8 +9,8 @@
 // Tests: webviews/test/transcript-live-line-true-state.test.tsx.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { Thinking } from "./Thinking";
-import { WorkingCountsContext, type WorkingCounts } from "./workingForModel";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { WorkingCountsContext, type WorkingCounts } from "../../../chat/transcript/conversation/workingForModel";
 
 type Phase = "thinking" | "running" | "waiting" | "subagents";
 type Props = { phase: Phase };
@@ -51,7 +51,7 @@ export default componentEntry<Props>({
   pane: true,
   height: 90,
   widths: { narrow: 360, normal: 560 },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   covers: ["agent-session/acpmux/conversation/Thinking.tsx#Thinking"],
   variants: {
     thinking: {

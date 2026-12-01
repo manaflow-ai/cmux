@@ -9,7 +9,7 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { noChat } from "../../gallery/fixtures/acpmux";
 import type { Play, PlayContext } from "../../gallery/play";
-import { cloudStartComposerLook } from "./cloudStartComposer.experiment";
+import { cloudStartComposerLook } from "../../chat/transcript/cloudStartComposer.experiment";
 import { COMPOSER_EDITOR } from "./composerSelectors";
 
 const PROMPT = "Run the sidebar tests and fix what fails";

@@ -4,9 +4,9 @@
 // own reducer, must reach the transcript as the card with the other session's row.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity } from "../model";
-import { whoElseCall } from "./whoElseCalls";
-import fixture from "./whoElseCalls.fixture.json";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { whoElseCall } from "../../../chat/transcript/conversation/whoElseCalls";
+import fixture from "../../../chat/transcript/conversation/whoElseCalls.fixture.json";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

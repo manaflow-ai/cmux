@@ -7,8 +7,8 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import type { AcpmuxSessionEntry, SessionPullRequest } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import type { AcpmuxSessionEntry, SessionPullRequest } from "../src/chat/transcript/sessionList";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -271,7 +271,7 @@ test("after a typed space the hidden suggestion is not taken by Tab", async () =
 // Greptile on #21882: no session summary carries a PR yet, so the live source is the chat folder's
 // own PR, which the App reads with gh for the header's chip (header/headerState.ts, cx-tcwj).
 test("the chat folder's PR from the header's gh read is suggested when no session reports one", async () => {
-  const { headerState, setHeaderState } = await import("../src/agent-session/acpmux/header/headerState");
+  const { headerState, setHeaderState } = await import("../src/chat/transcript/header/headerState");
   const header = (pullRequest: unknown) =>
     act(async () => setHeaderState({ pullRequest, version: headerState().version + 1 }));
   const live = {
@@ -390,9 +390,9 @@ test("the + menu keeps the full draft as a selected goal's arguments", async () 
 });
 
 test("the + menu uses the current pane language for existing actions", async () => {
-  const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+  const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
   const prior = globalThis.__cmuxPaneStrings;
-  globalThis.__cmuxPaneStrings = (await import("../src/agent-session/acpmux/generated/strings.json")).default;
+  globalThis.__cmuxPaneStrings = (await import("../src/chat/transcript/generated/strings.json")).default;
   try {
     await act(async () => setPaneLanguage("de"));
     await render(fresh([]));

@@ -4,8 +4,8 @@
 // hold and, under Reduce Motion, steps instead of sweeping.
 import { expect, test } from "bun:test";
 import { experimentArm } from "../../../experiments/experiment";
-import { holdApplies, holdProgress, isDestructiveAsk } from "./holdToApprove";
-import { HOLD_DURATIONS_MS, holdToApprove, holdToApproveDuration } from "./holdToApprove.experiment";
+import { holdApplies, holdProgress, isDestructiveAsk } from "../../../chat/transcript/permissions/holdToApprove";
+import { HOLD_DURATIONS_MS, holdToApprove, holdToApproveDuration } from "../../../chat/transcript/permissions/holdToApprove.experiment";
 
 test("the experiment is off by default and holds 600 ms when on", () => {
   expect(experimentArm(holdToApprove, { overrides: {}, stored: {} })).toBe("off");

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { EnvironmentPicker, type MoveTarget } from "../../../src/agent-session/acpmux/EnvironmentPicker";
-import type { Environment } from "../../../src/agent-session/acpmux/environments";
+import type { Environment } from "../../../src/chat/transcript/environments";
 import "../../../src/agent-session/acpmux/styles.css";
 import "../../../src/agent-session/acpmux/composerStates.css";
 import "../../../src/agent-session/acpmux/composerLocation.css";

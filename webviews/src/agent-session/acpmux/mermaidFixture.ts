@@ -3,7 +3,7 @@
 // capture shows the chart drawn in the real app's chat (user, Nov 20: the nightly's chat showed
 // "Couldn't draw this chart" and the raw source instead). The chart is the user's, as in
 // webviews/test/fixtures/mermaid-front-door.mmd.
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 const CHART = `flowchart LR
     Slack([Slack events]) --> CS

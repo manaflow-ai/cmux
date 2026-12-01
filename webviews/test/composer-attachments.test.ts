@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
-const { installFileDropLifecycle } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+const { installFileDropLifecycle } = await importWithDom(() => import("../src/chat/transcript/attachments"));
 
 type EventView = { Event: typeof Event };
 

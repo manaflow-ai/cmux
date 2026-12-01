@@ -9,8 +9,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, activity, assistant, chat, session, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "./incomingMessage";
-import { inboxText } from "./inboxNotice";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { inboxText } from "../../../chat/transcript/conversation/inboxNotice";
 
 type Message = { from: string; text: string; blocker?: boolean };
 type Thread = {

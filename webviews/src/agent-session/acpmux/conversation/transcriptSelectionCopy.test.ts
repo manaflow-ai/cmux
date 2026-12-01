@@ -2,9 +2,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { JSDOM } from "jsdom";
-import { htmlMarkdown } from "../richClipboard";
-import { menuPartRef } from "./menuParts";
-import { installSelectionCopy, selectionHtml } from "./selectionCopy";
+import { htmlMarkdown } from "../../../chat/transcript/richClipboard";
+import { menuPartRef } from "../../../chat/transcript/conversation/menuParts";
+import { installSelectionCopy, selectionHtml } from "../../../chat/transcript/conversation/selectionCopy";
 
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();

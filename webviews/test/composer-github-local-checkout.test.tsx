@@ -37,8 +37,8 @@ Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
-const { createGitHubPicker, useGitHubPicker } = await import("../src/agent-session/acpmux/githubRepos");
-const { newWorktree } = await import("../src/agent-session/acpmux/startFolderModel");
+const { createGitHubPicker, useGitHubPicker } = await import("../src/chat/transcript/githubRepos");
+const { newWorktree } = await import("../src/chat/transcript/startFolderModel");
 const { forgetAddedRepos, rememberAddedRepo } = await import("../src/agent-session/acpmux/addedRepos");
 
 // acme/api and acme/web were added as projects (Add project… → GitHub); the folder menu lists only those.

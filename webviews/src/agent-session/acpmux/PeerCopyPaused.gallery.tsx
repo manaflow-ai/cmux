@@ -6,7 +6,7 @@
 import { componentEntry } from "../../gallery/format";
 import { GALLERY_NOW } from "../../gallery/clock";
 import type { PeerCopyBanner } from "./PeerCopyBanner";
-import { pausedMachineResume } from "./pausedMachine.experiment";
+import { pausedMachineResume } from "../../chat/transcript/pausedMachine.experiment";
 
 type Props = Parameters<typeof PeerCopyBanner>[0];
 

@@ -12,8 +12,8 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { ContextRing } = await importWithDom(() => import("../src/agent-session/acpmux/ComposerPickers"));
-const { compactingUsage } = await importWithDom(() => import("../src/agent-session/acpmux/usageStats"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { compactingUsage } = await importWithDom(() => import("../src/chat/transcript/usageStats"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

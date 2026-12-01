@@ -11,9 +11,9 @@ import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dialog } from "../../../ui/Dialog";
 import { NoticeStack } from "../../../ui/NoticeStack";
-import { useAutoRetry } from "../autoRetry";
-import { useT, translate } from "../i18n";
-import { copyTextResult } from "../conversation/clipboard";
+import { useAutoRetry } from "../../../chat/transcript/autoRetry";
+import { useT, translate } from "../../../chat/transcript/i18n";
+import { copyTextResult } from "../../../chat/transcript/conversation/clipboard";
 import { ShareDialogBody } from "./ShareDialog";
 import {
   shareClient,

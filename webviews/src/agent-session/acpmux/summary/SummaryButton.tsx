@@ -1,6 +1,6 @@
 import { useContext, useEffect } from "react";
 import { PanelToggle } from "../header/PanelToggle";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { ChatViewParked, registerPicker } from "../pickerOpeners";
 import type { SummaryCardControl } from "./cardState";
 

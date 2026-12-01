@@ -5,14 +5,14 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { normalizeCatalog } from "../acpmux/direct";
-import { AgentMark, hasAgentMark } from "./AgentMark";
+import { AgentMark, hasAgentMark } from "../../chat/shared/AgentMark";
 import {
   harnessIcon,
   harnessSymbolsSnapshot,
   loadHarnessSymbol,
   parseHarnessIconSpec,
   setHarnessSymbolHost,
-} from "./harnessIcons";
+} from "../../chat/shared/harnessIcons";
 
 const draw = (agent: string, fallback?: string) =>
   renderToStaticMarkup(<AgentMark agent={agent} size={16} {...(fallback ? { fallback } : {})} />);

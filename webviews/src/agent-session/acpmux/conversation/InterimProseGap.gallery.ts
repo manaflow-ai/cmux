@@ -11,7 +11,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { activity, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
 import { openEndedStretch } from "./endedStretchPlay";
 
 const command = (title: string, line: string) =>

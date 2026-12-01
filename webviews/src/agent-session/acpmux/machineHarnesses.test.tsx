@@ -16,7 +16,7 @@ import {
   withMachineHarnesses,
 } from "./machineHarnesses";
 import { useMachineHarnesses } from "./catalog";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 /// A peer's `_acpmux/harnesses` as acpmux forwards it (requests.rs adds `peer`).
 const STUDIO_REPLY = {

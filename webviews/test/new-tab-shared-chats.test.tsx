@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -70,7 +70,7 @@ const connected = (sessions: AcpmuxSessionEntry[]) => ({
 });
 
 async function titles(sessions: AcpmuxSessionEntry[]): Promise<string[]> {
-  const { recentChatCards } = await import("../src/agent-session/acpmux/newtab/screenModel");
+  const { recentChatCards } = await import("../src/chat/transcript/newtab/screenModel");
   return recentChatCards(sessions, T0 + 60_000, undefined, [], 6, true).map((card) => card.title);
 }
 

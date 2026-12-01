@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { HeaderQuickTool } from "./headerQuickTools";
-import { resetHeaderStateForTests, setHeaderState, headerState } from "./headerState";
+import type { HeaderQuickTool } from "../../../chat/transcript/header/headerQuickTools";
+import { resetHeaderStateForTests, setHeaderState, headerState } from "../../../chat/transcript/header/headerState";
 import {
   dockSections,
   morphFace,
@@ -8,7 +8,7 @@ import {
   readTopRightLayout,
   recentPanes,
   resetRecentPanes,
-} from "./topRightLayout";
+} from "../../../chat/transcript/header/topRightLayout";
 
 const tool = (id: HeaderQuickTool["id"], pressed = false): HeaderQuickTool => ({
   id,

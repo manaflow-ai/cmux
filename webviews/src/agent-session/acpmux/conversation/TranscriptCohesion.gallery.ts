@@ -4,7 +4,7 @@
 // claude/live/transcript-agent-text-and-collapsed-tool-row.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxSnapshot } from "../model";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 function transcript(family: "codex" | "claude"): AcpmuxSnapshot {
   const snapshot = chat(

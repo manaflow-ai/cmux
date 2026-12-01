@@ -3,8 +3,8 @@
 // steps type a query and step through its matches as a reader would.
 import { componentEntry } from "../../../gallery/format";
 import { assistant, user } from "../../../gallery/fixtures/acpmux";
-import { ChatFindBar } from "./ChatFindBar";
-import { useChatFind } from "./chatFind";
+import { ChatFindBar } from "../../../chat/transcript/conversation/ChatFindBar";
+import { useChatFind } from "../../../chat/transcript/conversation/chatFind";
 
 const rows = [
   user("Why does the retry loop give up after one try?", 6),
@@ -47,7 +47,7 @@ export default componentEntry<Record<string, never>>({
   height: 64,
   covers: ["agent-session/acpmux/conversation/ChatFindBar.tsx#ChatFindBar"],
   load: async () => ChatFindBarGallery,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   widths: { narrow: 360, normal: 640 },
   variants: {
     empty: { note: "The bar as it opens: an empty field, the steps off.", props: {} },

@@ -13,15 +13,15 @@ import { readFileSync } from "node:fs";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { SubagentHarnessContext } from "../subagents/subagentGroupModel";
-import { SubagentDoneLine } from "../subagents/SubagentDoneLine";
-import { acpmuxSendCall } from "./acpmuxSends";
-import { agentMessage } from "./agentMessages";
-import { MessageCard } from "./MessageCard";
-import { AcpmuxSendLine } from "./SentMessageLine";
-import { ToolGroupRow } from "./ToolGroupRow";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { SubagentHarnessContext } from "../../../chat/transcript/subagents/subagentGroupModel";
+import { SubagentDoneLine } from "../../../chat/transcript/subagents/SubagentDoneLine";
+import { acpmuxSendCall } from "../../../chat/transcript/conversation/acpmuxSends";
+import { agentMessage } from "../../../chat/transcript/conversation/agentMessages";
+import { MessageCard } from "../../../chat/transcript/conversation/MessageCard";
+import { AcpmuxSendLine } from "../../../chat/transcript/conversation/SentMessageLine";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -238,7 +238,7 @@ test("every message preview is cut by the one rule: one muted span that ellipsiz
   expect(rows["send-message"]!.querySelectorAll(".cv-agentmsg__preview")).toHaveLength(1);
   // The shell send's first line is a received line's one preview span.
   expect(rows["acpmux-send"]!.querySelectorAll(".cv-received__preview")).toHaveLength(1);
-  const css = readFileSync(new URL("./AgentMessageRow.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../chat/transcript/conversation/AgentMessageRow.css", import.meta.url), "utf8");
   const rule = /\.cv-agentmsg__preview \{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(rule).toContain("text-overflow: ellipsis");
   expect(rule).toContain("white-space: nowrap");
@@ -317,7 +317,7 @@ test("the chevron follows the words and the trailing column ends the line", () =
   // Leo, 2026-11-03: "this how chatgpt does their chevrons". In the transcript a row's chevron
   // sits right after its words and its status or duration ends the line
   // (test/transcript-chevron-after-label.test.ts measures it in Chromium).
-  const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
   const block = (selector: string) => {
     const at = css.indexOf(`\n${selector} {`);
     return at < 0 ? "" : css.slice(at, css.indexOf("}", at));
@@ -330,7 +330,7 @@ test("the chevron follows the words and the trailing column ends the line", () =
   // A message line's sentence joins the line in the transcript, so the chevron can precede Copy;
   // outside it (Home's run ledger) the sentence keeps the free width.
   expect(block(".acpmux-row .cv-agentmsg__line > .cv-agentmsg__sentence")).toContain("display: contents");
-  const agentCss = readFileSync(new URL("./AgentMessageRow.css", import.meta.url), "utf8");
+  const agentCss = readFileSync(new URL("../../../chat/transcript/conversation/AgentMessageRow.css", import.meta.url), "utf8");
   const sentence = /\.cv-agentmsg__sentence \{([^}]*)\}/.exec(agentCss)?.[1] ?? "";
   expect(sentence).toContain("flex: 1 1 0");
   expect(sentence).toContain("overflow: hidden");
@@ -347,6 +347,6 @@ test("the subagent row has no full-row hit area over its name chip", () => {
 });
 
 test("a started sub-session's row names the session, with no narration in front of it", () => {
-  const source = readFileSync(new URL("./SubsessionCallCard.tsx", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../../../chat/transcript/conversation/SubsessionCallCard.tsx", import.meta.url), "utf8");
   expect(source).not.toContain('t("subsession.started"');
 });

@@ -49,7 +49,7 @@ import path from "node:path";
 import type { Browser, BrowserContext, CDPSession, Page } from "playwright";
 import { chromium } from "./browsers";
 import { papercutEvents } from "../test/support/papercutChat";
-import { classifyFrames, MOVE_TOLERANCE_PX, type FrameRecord } from "../src/agent-session/acpmux/firstLoadFrames";
+import { classifyFrames, MOVE_TOLERANCE_PX, type FrameRecord } from "../src/chat/transcript/firstLoadFrames";
 import { perfRow } from "./perfRow";
 import { pick } from "./scenarioFilter";
 import { segmenter } from "./replySegments";

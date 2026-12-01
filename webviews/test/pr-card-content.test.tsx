@@ -102,13 +102,13 @@ async function card(answer: Record<string, unknown>, url = PR_URL, known = KNOWN
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   // The card words every age in the pane's language, so the pane's language is pinned here
   // rather than left to the runner's (a test must not read the machine).
   setPaneLanguage("en");
-  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
-  const { PullRequestCardBody } = await import("../src/agent-session/acpmux/chips/PullRequestCard");
+  const { resetPullRequestStore } = await import("../src/chat/transcript/chips/pullRequestStore");
+  const { PullRequestCardBody } = await import("../src/chat/transcript/chips/PullRequestCard");
   const calls: string[] = [];
   resetPullRequestStore();
   setChipHost(async (method) => {
@@ -221,7 +221,7 @@ test("a card whose address is not a pull request link keeps owner/repo#N as text
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { PullRequestCardBody } = await import("../src/agent-session/acpmux/chips/PullRequestCard");
+  const { PullRequestCardBody } = await import("../src/chat/transcript/chips/PullRequestCard");
   const element = dom.window.document.getElementById("root")!;
   const root = createRoot(element);
   await act(async () =>

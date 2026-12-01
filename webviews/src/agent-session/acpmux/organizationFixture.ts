@@ -5,9 +5,9 @@
 // a question asked and answered (the answered QuestionCard), a checklist of three steps, then a
 // thought and five shell steps under "Ran 5 commands", and the prose after them. The same turn as
 // the gallery's `agent-pane.claude-desktop-organization`; every name and path in it is made up.
-import type { AcpmuxActivity, AcpmuxRow } from "./model";
-import type { AgentQuestion } from "./question/model";
-import { QUESTION_RECORD } from "./question/record";
+import type { AcpmuxActivity, AcpmuxRow } from "../../chat/transcript/model";
+import type { AgentQuestion } from "../../chat/transcript/question/model";
+import { QUESTION_RECORD } from "../../chat/transcript/question/record";
 
 const SECOND = 1_000;
 

@@ -18,7 +18,7 @@ import {
   resetLaunchSettleForTest,
   watchLaunchSettle,
   type SettleBox,
-} from "../src/agent-session/acpmux/launchSettle";
+} from "../src/chat/transcript/launchSettle";
 
 const T0 = 1_700_000_000_000;
 const box = (y: number, h = 40): SettleBox => ({ x: 0, y, w: 600, h });

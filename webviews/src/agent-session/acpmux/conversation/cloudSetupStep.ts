@@ -1,5 +1,5 @@
 // The first Cloud send's setup steps, and which one a start waits on (CloudSetupSteps.tsx draws them).
-import type { CloudStartProgress } from "../cloudStartProgress";
+import type { CloudStartProgress } from "../../../chat/transcript/cloudStartProgress";
 
 export const CLOUD_SETUP_STEPS = ["account", "plan", "model"] as const;
 export type CloudSetupStepId = (typeof CLOUD_SETUP_STEPS)[number];

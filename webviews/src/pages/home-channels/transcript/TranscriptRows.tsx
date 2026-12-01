@@ -4,8 +4,8 @@
 // Delivered receipts, an unsent line and the typing bubble. A bubble's right-click menu has Copy,
 // the tapbacks, and on a failed send Try Again and Delete (retry-prompt-ok: a re-send is the person's call).
 import { memo, type ReactNode } from "react";
-import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
-import { Markdown } from "../../../agent-session/acpmux/conversation/Markdown";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { MessageAttachments } from "../AttachmentViews";
 import { Avatar } from "../Avatar";

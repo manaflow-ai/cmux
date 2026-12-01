@@ -17,28 +17,28 @@ import {
   type CSSProperties,
   type FocusEvent,
 } from "react";
-import { useStableCallback } from "../stableCallback";
-import { SessionMark } from "../../shared/AgentMark";
-import { useLabelClock } from "../clock";
-import { agentDisplayName } from "../agents";
+import { useStableCallback } from "../../../chat/transcript/stableCallback";
+import { SessionMark } from "../../../chat/shared/AgentMark";
+import { useLabelClock } from "../../../chat/transcript/clock";
+import { agentDisplayName } from "../../../chat/transcript/agents";
 import { HEADER_GLYPH } from "../header/chatHeaderToolsModel";
 import { HeaderIcon } from "../header/HeaderIcon";
-import { useT, type StringKey } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { NeedsYouMark } from "./NeedsYouMark";
-import { useAnswerHoldSet } from "../answerHold";
+import { useT, type StringKey } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { NeedsYouMark } from "../../../chat/transcript/needsYou/NeedsYouMark";
+import { useAnswerHoldSet } from "../../../chat/transcript/answerHold";
 import { KeyHint } from "../../../ui/KeyHint";
-import { nextShortAge, shortAge } from "../sessionList";
+import { nextShortAge, shortAge } from "../../../chat/transcript/sessionList";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
 import { VirtualList } from "../../../ui/VirtualList";
-import { onOpenNeedsYou } from "./links";
-import type { NeedsYouAnswer, NeedsYouItem, NeedsYouKind } from "./model";
+import { onOpenNeedsYou } from "../../../chat/transcript/needsYou/links";
+import type { NeedsYouAnswer, NeedsYouItem, NeedsYouKind } from "../../../chat/transcript/needsYou/model";
 import type { AskContext } from "./context";
 import { sameItemRowProps } from "./rowProps";
 import { RowMemory, RowMemoryContext, useRowState } from "./rowMemory";
-import { reply as questionReply, selection, type AgentQuestion, type QuestionReply } from "../question/model";
-import "./needsYou.css";
+import { reply as questionReply, selection, type AgentQuestion, type QuestionReply } from "../../../chat/transcript/question/model";
+import "../../../chat/transcript/needsYou/needsYou.css";
 import {
   answerKey,
   askText,
@@ -69,7 +69,7 @@ const KINDS: Record<NeedsYouKind, StringKey> = {
   tab: "needsYou.kind.tab",
 };
 
-const CHIEF_AVATAR = new URL("../mascots/ChiefMascotOrb.png", import.meta.url).href;
+const CHIEF_AVATAR = new URL("../../../chat/transcript/mascots/ChiefMascotOrb.png", import.meta.url).href;
 
 /// What a row calls on a press. One shared object calls the latest actions, so a new `actions` draws no row.
 type RowActions = Pick<NeedsYouActions, "answer" | "goTo" | "ask" | "reply" | "open">;

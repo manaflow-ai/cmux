@@ -2,7 +2,7 @@
 // The shared chat's readers: an author only from the daemon's `person_message` provenance, an
 // answerer only from a person `answeredBy`, presence without the reader, and pictures only inline.
 import { expect, test } from "bun:test";
-import { answeredBy, chatPresence, displayName, initials, promptAuthor, queuedAuthor } from "./participants";
+import { answeredBy, chatPresence, displayName, initials, promptAuthor, queuedAuthor } from "../../../chat/transcript/multiplayer/participants";
 
 test("a prompt's author comes only from person_message provenance", () => {
   const msg = {

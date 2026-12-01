@@ -1,7 +1,7 @@
 import { intl } from "../../../ui/intl";
 import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
-import { currentLanguage, useT, type StringKey, type Translate } from "../i18n";
+import { currentLanguage, useT, type StringKey, type Translate } from "../../../chat/transcript/i18n";
 import {
   RESERVE_STOPS,
   poolLevel,

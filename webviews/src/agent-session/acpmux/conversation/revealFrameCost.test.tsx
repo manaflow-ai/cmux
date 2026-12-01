@@ -7,8 +7,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { RevealedMarkdown } from "./RevealedMarkdown";
-import { revealFrames } from "./revealedMarkdownModel";
+import { RevealedMarkdown } from "../../../chat/transcript/conversation/RevealedMarkdown";
+import { revealFrames } from "../../../chat/transcript/conversation/revealedMarkdownModel";
 import { streamedReply } from "../loadFixture";
 import { settleReact } from "../../../../test/support/domTeardown";
 

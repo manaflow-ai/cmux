@@ -12,7 +12,7 @@ import {
   AGENT_DIFF_THEME_LIGHT,
   diffUnsafeCSS,
   registerAgentDiffTheme,
-} from "../../agent-session/acpmux/diffTheme";
+} from "../../chat/transcript/diffTheme";
 
 /// The page's theme: the host's `data-theme`, else the system's.
 function pageThemeType(): "light" | "dark" {

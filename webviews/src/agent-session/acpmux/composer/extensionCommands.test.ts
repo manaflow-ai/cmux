@@ -4,10 +4,10 @@ import { Schema } from "@milkdown/kit/prose/model";
 import { history, undo } from "@milkdown/kit/prose/history";
 import { EditorState, TextSelection } from "@milkdown/kit/prose/state";
 import { MockAppPanelsClient } from "../../../apps/scene/panelsMock";
-import { mergedCommands } from "../cmuxCommands";
-import { applyCommand, returnPicks, slashMatches, slashNames, slashTrigger } from "../slashCommands";
+import { mergedCommands } from "../../../chat/transcript/cmuxCommands";
+import { applyCommand, returnPicks, slashMatches, slashNames, slashTrigger } from "../../../chat/transcript/slashCommands";
 import { ComposerContributions, extensionCommandsFrom, withExtensionCommands } from "./extensionCommands";
-import { commandEdit, slashTokensPlugin } from "./slashTokens";
+import { commandEdit, slashTokensPlugin } from "../../../chat/transcript/composer/slashTokens";
 
 const schema = new Schema({
   nodes: {

@@ -15,7 +15,7 @@ import {
   DEFAULT_CHAT_LAYOUT,
   resolveChatLayout,
   useChatLayout,
-} from "../src/agent-session/acpmux/chatLayout";
+} from "../src/chat/transcript/chatLayout";
 import { teardownDom } from "./support/domTeardown";
 
 const root = join(import.meta.dir, "..", "..");
@@ -94,7 +94,7 @@ describe("chat layout resolution", () => {
 describe("chat layout hot-applies from the display event", () => {
   test("switching looks reshapes the open page without a reload", async () => {
     const { createRoot } = await import("react-dom/client");
-    const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
+    const { setChatDisplay } = await import("../src/chat/transcript/chatDisplay");
     const html = document.documentElement;
     const container = document.createElement("div");
     document.body.appendChild(container);

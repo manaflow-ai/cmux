@@ -6,10 +6,10 @@
 // end, so no "Worked for" tooltip (Lawrence and Lucas, 2026-11-11 standup: no time on hover).
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { layoutConversation } from "../model";
-import { translate, type Translate } from "../i18n";
-import { footerLabel, isEmptyFooter, turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { layoutConversation } from "../../../chat/transcript/model";
+import { translate, type Translate } from "../../../chat/transcript/i18n";
+import { footerLabel, isEmptyFooter, turnView } from "../../../chat/transcript/conversation/turns";
 import {
   MARK_FOOTER_ROW,
   MARK_STEP,
@@ -18,9 +18,9 @@ import {
   TRANSCRIPT_FOOTER_GAP,
   rowMark,
   transcriptGap,
-} from "../transcriptGrid";
-import { TurnFooter } from "./TurnRows";
-import { CapacityWaitContext } from "../capacityWait";
+} from "../../../chat/transcript/transcriptGrid";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { CapacityWaitContext } from "../../../chat/transcript/capacityWait";
 
 const t: Translate = (key, values) => translate(key, values, "en");
 

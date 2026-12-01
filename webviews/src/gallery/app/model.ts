@@ -3,7 +3,7 @@
 // from the scene's own snapshot, so the chrome names the same chats the pane does. Only the pane
 // that hosts the scene is live; the sidebar, the tab strips and any other pane are static DOM, so
 // the page costs one stage and nothing else.
-import type { AcpmuxSessionEntry } from "../../agent-session/acpmux/sessionList";
+import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 import type { AgentPaneVariant } from "../format";
 import { windowGeometry, windowSize, type ChromeMetrics, type PaneLayout, type Rect } from "../window";
 

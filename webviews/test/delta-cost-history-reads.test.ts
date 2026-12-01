@@ -3,10 +3,10 @@
 // update cost more as the transcript grew (bench/transcript-replay.bench.ts long log). The rows
 // here count every read of their fields: the 5,000 rows before the live one are never read again.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { renderPages } from "../src/agent-session/acpmux/conversation/renderCall";
-import { withoutQuietThoughts } from "../src/agent-session/acpmux/conversation/thoughts";
-import { transcriptBackground } from "../src/agent-session/acpmux/summary/sessionSummary";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { renderPages } from "../src/chat/transcript/conversation/renderCall";
+import { withoutQuietThoughts } from "../src/chat/transcript/conversation/thoughts";
+import { transcriptBackground } from "../src/chat/transcript/summary/sessionSummary";
 
 const row = (id: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>
   ({ id, version: 1, at: 0, kind: "assistant", text: id, ...extra }) as AcpmuxRow;

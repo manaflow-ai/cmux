@@ -5,9 +5,9 @@
 // no buttons at the bottom even thuogh you have visibly stopped doing things".
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
-import { turnEndActions } from "./turnEndActions.experiment";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { turnEndActions } from "../../../chat/transcript/conversation/turnEndActions.experiment";
 
 /// A turn a background task's end woke, that acpmux called quiet (no reply to tell).
 const woke = (id: string, minutes: number, summary: string, extra: Partial<AcpmuxRow["background"]> = {}): AcpmuxRow =>

@@ -14,17 +14,17 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
+import { translate } from "../src/chat/transcript/i18n";
 import {
   forksAnyTurn,
   latestForkSeq,
   messageMenuTarget,
   resetKnownForksAnyTurnForTests,
-} from "../src/agent-session/acpmux/conversation/messageMenu";
+} from "../src/chat/transcript/conversation/messageMenu";
 import { promptTurns, trackEditableTurns } from "../src/agent-session/acpmux/conversation/editPrompt";
-import { TurnActionsContext, type TurnActions } from "../src/agent-session/acpmux/conversation/turnActions";
-import { UserBubble } from "../src/agent-session/acpmux/conversation/UserBubble";
+import { TurnActionsContext, type TurnActions } from "../src/chat/transcript/conversation/turnActions";
+import { UserBubble } from "../src/chat/transcript/conversation/UserBubble";
 
 const START = Date.UTC(2026, 10, 11, 9, 0, 0);
 const CHAT = "sr2-chat";

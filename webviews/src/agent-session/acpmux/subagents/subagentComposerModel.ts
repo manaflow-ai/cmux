@@ -1,4 +1,4 @@
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { type Draft } from "./subagentDrafts";
 
 /// The prompt after a send failed: the failed message comes back whole, never dropped and never

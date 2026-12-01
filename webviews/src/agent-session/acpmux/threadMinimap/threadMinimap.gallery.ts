@@ -1,9 +1,9 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import { setBookmarkTransport } from "./bookmarks";
-import { threadMinimapLayout } from "./layout.experiment";
-import { LANDING_OFFSET } from "./model";
+import { setBookmarkTransport } from "../../../chat/transcript/threadMinimap/bookmarks";
+import { threadMinimapLayout } from "../../../chat/transcript/threadMinimap/layout.experiment";
+import { LANDING_OFFSET } from "../../../chat/transcript/threadMinimap/model";
 
 // The gallery has no acpmux: the chat's marks live in this page, answered as acpmux answers them.
 const galleryMarks = new Map<string, Set<number>>();

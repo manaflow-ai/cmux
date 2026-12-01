@@ -8,9 +8,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { previewDocument } from "./htmlPreviewModel";
-import type { AgentQuestion } from "./model";
-import { QuestionCard } from "./QuestionCard";
+import { previewDocument } from "../../../chat/transcript/question/htmlPreviewModel";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
+import { QuestionCard } from "../../../chat/transcript/question/QuestionCard";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const fixture = (name: string): AgentQuestion =>

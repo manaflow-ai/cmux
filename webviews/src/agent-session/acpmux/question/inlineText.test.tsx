@@ -3,9 +3,9 @@
 import { expect, test } from "bun:test";
 import { isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { hasMarks, inlineText, plainText } from "./inlineText";
-import type { AgentQuestion } from "./model";
-import { QuestionCard } from "./QuestionCard";
+import { hasMarks, inlineText, plainText } from "../../../chat/transcript/question/inlineText";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
+import { QuestionCard } from "../../../chat/transcript/question/QuestionCard";
 
 const html = (text: string) => renderToStaticMarkup(<>{inlineText(text)}</>);
 

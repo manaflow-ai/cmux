@@ -4,9 +4,9 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
-import type { AcpmuxRow } from "../model";
-import { WORKED } from "./turns";
-import { isSettledRow, rowFrameStyle, settledBefore, settledRowHeight } from "./settledRowSkip";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { WORKED } from "../../../chat/transcript/conversation/turns";
+import { isSettledRow, rowFrameStyle, settledBefore, settledRowHeight } from "../../../chat/transcript/conversation/settledRowSkip";
 
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>
   ({ id, kind, ...extra }) as AcpmuxRow;

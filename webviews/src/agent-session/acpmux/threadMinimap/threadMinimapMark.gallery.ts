@@ -1,8 +1,8 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { setBookmarkTransport } from "./bookmarks";
-import { threadMinimapMark } from "./mark.experiment";
+import { setBookmarkTransport } from "../../../chat/transcript/threadMinimap/bookmarks";
+import { threadMinimapMark } from "../../../chat/transcript/threadMinimap/mark.experiment";
 
 // The compact rail's four tick states (rest, the lit band, hovered, bookmarked) at each bookmarked
 // look mark.experiment.ts keeps, side by side in the compare view: grey at 55%, grey at 70% (the

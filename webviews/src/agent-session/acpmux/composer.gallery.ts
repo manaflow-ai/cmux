@@ -16,17 +16,17 @@ import {
   user,
 } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
-import type { MarkdownFieldElement } from "./MarkdownField";
-import type { AcpmuxSnapshot } from "./model";
-import type { SessionPullRequest } from "./sessionList";
+import type { MarkdownFieldElement } from "../../chat/transcript/MarkdownField";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import type { SessionPullRequest } from "../../chat/transcript/sessionList";
 import { composerStatePlays } from "./composerStatePlays";
 import { extensionCommandsFrom } from "./composer/extensionCommands";
 import { MOCK_COMPOSER_COMMANDS } from "../../apps/scene/panelsMock";
 import { SCREEN_RECORDING_POSTER_JPEG } from "../../gallery/fixtures/videoPoster";
 import { LOGIN_TESTS_MP4 } from "../../gallery/fixtures/toolImages";
-import { parseProbes, pickFrameTimes } from "./composer/videoFramePick";
+import { parseProbes, pickFrameTimes } from "../../chat/transcript/composer/videoFramePick";
 import { COMPOSER_MD, MODEL_PICKER, PLUS_PICKER } from "./composerSelectors";
-import { MODEL_PICKER_STYLE_KEY } from "./chatDisplay";
+import { MODEL_PICKER_STYLE_KEY } from "../../chat/transcript/chatDisplay";
 
 /// A screen recording on the Desktop, as the host's `video.info` reads it (AgentPaneVideoInfo.swift).
 const VIDEO_PATH = "/Users/dev/Desktop/Screen Recording 2026-10-25 at 10.42.13.mov";

@@ -6,8 +6,8 @@
 // send effect, which call `follow(true, ...)` and read it first).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";

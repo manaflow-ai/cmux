@@ -1,8 +1,8 @@
 import { useId, useState } from "react";
-import { Markdown } from "./conversation/Markdown";
-import { ChevronDown, Close } from "./conversation/icons";
-import { useT } from "./i18n";
-import { approvedPlanClosed, approvedPlanKey, rememberApprovedPlanClosed, type ApprovedPlan } from "./approvedPlan";
+import { Markdown } from "../../chat/transcript/conversation/Markdown";
+import { ChevronDown, Close } from "../../chat/transcript/conversation/icons";
+import { useT } from "../../chat/transcript/i18n";
+import { approvedPlanClosed, approvedPlanKey, rememberApprovedPlanClosed, type ApprovedPlan } from "../../chat/transcript/approvedPlan";
 import "./ApprovedPlanBand.css";
 
 /// The approved plan, a row of the composer hat beside the goal: folded to its heading by default,

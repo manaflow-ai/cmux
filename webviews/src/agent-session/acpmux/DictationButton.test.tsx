@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { DictationButton } from "./DictationButton";
 import { DictationCancelButton } from "./DictationListening";
 import type { Dictation } from "./dictation";
-import { SHORTCUT_ACTIONS, ShortcutsContext } from "./shortcuts";
+import { SHORTCUT_ACTIONS, ShortcutsContext } from "../../chat/transcript/shortcuts";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -147,7 +147,7 @@ test("Codex's ✕ cancels the session (drops its words), as Esc does", async () 
 });
 
 test("a dictation app as the source names it on the mic; cmux's own keeps Dictate", async () => {
-  const { setComposerSettings } = await import("./composerSettings");
+  const { setComposerSettings } = await import("../../chat/transcript/composerSettings");
   const { setDictationApps } = await import("./dictationSources");
   setDictationApps([{ id: "chatgpt", bundleId: "com.openai.codex" }]);
   setComposerSettings({ dictationSource: "chatgpt" });

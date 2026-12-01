@@ -7,7 +7,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, user } from "../../gallery/fixtures/acpmux";
-import { composerPlace, type ComposerPlace } from "./composerPlace.experiment";
+import { composerPlace, type ComposerPlace } from "../../chat/transcript/composerPlace.experiment";
 import { COMPOSER_MD_FIELD } from "./composerSelectors";
 
 const turns = (count = 24) =>

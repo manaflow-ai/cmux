@@ -10,7 +10,7 @@
 // move nothing the reader reads. test/pinned-tool-rows-browser.test.ts plays them in Chromium.
 import { activity, assistant, chat, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
 
 const ROW = "pinned-tool-rows-run";
 const paragraph = (index: number) =>

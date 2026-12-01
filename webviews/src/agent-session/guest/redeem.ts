@@ -14,7 +14,7 @@
 // account and that's it"): the page asks the room `whoami` first and shows "Join as <name>". The
 // redeem body stays `{attempt_id, secret, name}`; the room adds the account from its own verified
 // sign-in, never from anything this page sends.
-import { displayName } from "../acpmux/multiplayer/participants";
+import { displayName } from "../../chat/transcript/multiplayer/participants";
 
 /** A share or secret id as the daemon makes them: 128-bit, URL-safe. */
 const ID = /^[A-Za-z0-9_-]{8,128}$/;

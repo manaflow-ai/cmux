@@ -9,7 +9,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, row, summary, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import { stoppedTurnLook } from "./stoppedTurn.experiment";
+import { stoppedTurnLook } from "../../../chat/transcript/conversation/stoppedTurn.experiment";
 
 const prompt = "Migrate the parser to the new token stream";
 

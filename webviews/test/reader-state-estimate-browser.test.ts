@@ -199,7 +199,7 @@ await requireBrowserLane("reader-state-estimate-browser.test.ts", async () => {
       async ([one, w, id]) => {
         const model = (await import(
           /* @vite-ignore */ `${location.origin}/src/agent-session/acpmux/model.ts`
-        )) as typeof import("../src/agent-session/acpmux/model");
+        )) as typeof import("../src/chat/transcript/model");
         return model.layoutConversation([one as never], w, undefined, undefined, undefined, undefined, id).heights[0]!;
       },
       [shown, width, session] as const,
@@ -208,7 +208,7 @@ await requireBrowserLane("reader-state-estimate-browser.test.ts", async () => {
     page.evaluate(async (value) => {
       const settings = (await import(
         /* @vite-ignore */ `${location.origin}/src/agent-session/acpmux/turnChanges/settings.ts`
-      )) as typeof import("../src/agent-session/acpmux/turnChanges/settings");
+      )) as typeof import("../src/chat/transcript/turnChanges/settings");
       settings.setEditedFilesSettings(value ? { show: value as never } : {});
     }, show);
 

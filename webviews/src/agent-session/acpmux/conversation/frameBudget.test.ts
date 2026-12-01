@@ -11,7 +11,7 @@ import {
   minimalMotion,
   QUIET_FRAMES,
   rowsMoved,
-} from "./frameBudget";
+} from "../../../chat/transcript/conversation/frameBudget";
 import { motionMode } from "../../../ui/motion/motionMode";
 
 const FRAME = 1000 / 60;

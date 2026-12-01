@@ -1,4 +1,4 @@
-import { acpmuxPerf } from "./perf";
+import { acpmuxPerf } from "../../chat/transcript/perf";
 import { useLocationShortcut } from "./composerControls";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Combobox } from "../../ui/Combobox";
@@ -6,9 +6,9 @@ import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../.
 import { Popover } from "../../ui/Popover";
 import { BrowseFailure } from "./BrowseFailure";
 import { browseFailureMessage } from "./browseFailureModel";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { ChevronIcon } from "./ComposerPickers";
-import { WaitSpinner } from "./conversation/WaitSpinner";
+import { WaitSpinner } from "../../chat/transcript/conversation/WaitSpinner";
 import {
   DevicesIcon,
   EnvironmentIcon,
@@ -20,7 +20,7 @@ import {
   type MoveTarget,
 } from "./EnvironmentPicker";
 import { SECTION_LABELS, environmentStateLabel, useMachineRefresh } from "./environmentPickerModel";
-import { machineColor } from "./machineColor";
+import { machineColor } from "../../chat/transcript/machineColor";
 import {
   isCloudMachineRow,
   refreshCloudMachines,
@@ -33,7 +33,7 @@ import {
   currentCloudLastSeenAt,
   freshCloudMachine,
   useCloudLastSeenAt,
-} from "./cloudMachines";
+} from "../../chat/transcript/cloudMachines";
 import {
   environmentReady,
   environmentPickable,
@@ -47,15 +47,15 @@ import {
   type OffloadKind,
   type OffloadReasons,
   type PeerGroup,
-} from "./environments";
-import type { PeerLinkDetail } from "./linkState";
+} from "../../chat/transcript/environments";
+import type { PeerLinkDetail } from "../../chat/transcript/linkState";
 import type { UnavailableGroup } from "./environmentPickerModel";
 import { BranchGlyph } from "./BranchGlyph";
 import { FolderPopover } from "./FolderPopover";
 import { isGitHubLocation } from "./folderRows";
 import { cloudRepositoryPick, cloudSourceFolders, type CloudFolder } from "./sourcePickerModel";
-import { GitHubMark, GitHubGlyph } from "./GitHubIcons";
-import { githubFolderRepo, useGitHubPicker, type GitHubPicker, isGitURLFolder } from "./githubRepos";
+import { GitHubMark, GitHubGlyph } from "../../chat/transcript/GitHubIcons";
+import { githubFolderRepo, useGitHubPicker, type GitHubPicker, isGitURLFolder } from "../../chat/transcript/githubRepos";
 import { ExtraFolderList } from "./ExtraFolderList";
 import {
   addExtraFolder,
@@ -72,18 +72,18 @@ import { DeviceGlyphShapes } from "../../ui/DeviceGlyph";
 import { DEVICE_GLYPH_VIEWBOX } from "../../ui/deviceGlyphPaths";
 import { useDeviceKind } from "../../ui/deviceKinds";
 import { projectSuffixes } from "./projectSuffix";
-import { belowCheckout, folderRepo, isMainCheckout, worktreeName, type ProjectRepo } from "./projectRepos";
-import { isAgentHome, projectLabel, SessionsBy, startedByPerson } from "./sessionList";
-import { translate as t, useT } from "./i18n";
+import { belowCheckout, folderRepo, isMainCheckout, worktreeName, type ProjectRepo } from "../../chat/transcript/projectRepos";
+import { isAgentHome, projectLabel, SessionsBy, startedByPerson } from "../../chat/transcript/sessionList";
+import { translate as t, useT } from "../../chat/transcript/i18n";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusAfterEscape } from "../../ui/escapeFocus";
 import type { RunModeRows } from "./sandboxRun";
-import { machineLoadWarning, type MachineResources } from "./machineResources";
-import { useComposerSettings } from "./composerSettings";
+import { machineLoadWarning, type MachineResources } from "../../chat/transcript/machineResources";
+import { useComposerSettings } from "../../chat/transcript/composerSettings";
 import { useConnectionQuiet } from "../../ui/lasting";
 import { repickMachine, type RepickMachine } from "./cloudRepick";
-import { CONTEXT_LABELS, splitForMiddleTruncation, locationMenuResize } from "./composerContextModel";
+import { CONTEXT_LABELS, splitForMiddleTruncation, locationMenuResize } from "../../chat/transcript/composerContextModel";
 import {
   FOLDER_CHIP_LABELS,
   FOLDERLESS_CLOUD_LABELS,
@@ -93,11 +93,11 @@ import {
   startedCloudFolderName,
   folderMenu,
   type FolderChipState,
-} from "./folderlessCloud";
-import { chatComputerId, ownMachineName, type ChatPlace, routeOnOwnCloud } from "./chatMachine";
+} from "../../chat/transcript/folderlessCloud";
+import { chatComputerId, ownMachineName, type ChatPlace, routeOnOwnCloud } from "../../chat/transcript/chatMachine";
 import { useMachineCard } from "./useMachineCard";
 import { AutoIcon } from "./AutoWhere";
-import { AUTO_LOOK } from "./autoWhereModel";
+import { AUTO_LOOK } from "../../chat/transcript/autoWhereModel";
 import { useSameValue } from "./session-info/sameValue";
 /// How a new chat's strip asks where it runs (gallery seam; `where-machine` ships). Leo, 2026-11-03,
 /// on Codex desktop's strip: "chatgpt codex has nicer ways to deal with stuff".

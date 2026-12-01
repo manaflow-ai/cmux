@@ -15,7 +15,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { FOLD_DROP_MS } from "../src/agent-session/acpmux/conversation/fold";
+import { FOLD_DROP_MS } from "../src/chat/transcript/conversation/fold";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";

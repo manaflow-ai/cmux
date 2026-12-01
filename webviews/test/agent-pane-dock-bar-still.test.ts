@@ -19,7 +19,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { papercutPane } from "./support/papercutChat";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
-import { TRAY_ENTER_ATTR, TRAY_ENTER_HEIGHT, TRAY_GHOST } from "../src/agent-session/acpmux/subagents/trayMotionModel";
+import { TRAY_ENTER_ATTR, TRAY_ENTER_HEIGHT, TRAY_GHOST } from "../src/chat/transcript/subagents/trayMotionModel";
 
 await requireBrowserLane("agent-pane-dock-bar-still.test.ts", async () => {
   setDefaultTimeout(300_000);

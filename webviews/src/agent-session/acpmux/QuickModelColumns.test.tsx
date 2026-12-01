@@ -4,10 +4,10 @@ import { afterEach, expect, test } from "bun:test";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
+import type { ChatAccounts, NewChatAccount, ChatAccountList } from "../../chat/transcript/chatAccounts";
 import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
-import { authText, type SessionAuth } from "./sessionAuth";
-import { translate } from "./i18n";
+import { authText, type SessionAuth } from "../../chat/transcript/sessionAuth";
+import { translate } from "../../chat/transcript/i18n";
 import { settleReact } from "../../../test/support/domTeardown";
 import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth } from "./modelMenuWidth";
 

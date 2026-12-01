@@ -8,9 +8,9 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { trayItems, finishedTrayItems } from "../../agent-session/acpmux/subagents/runningTray";
 import { SubagentTray } from "../../agent-session/acpmux/subagents/SubagentTray";
-import type { Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
-import { Thinking } from "../../agent-session/acpmux/conversation/Thinking";
-import type { HatStepArm } from "../../agent-session/acpmux/subagents/hatStep.experiment";
+import type { Subagent } from "../../chat/transcript/subagents/subagentFold";
+import { Thinking } from "../../chat/transcript/conversation/Thinking";
+import type { HatStepArm } from "../../chat/transcript/subagents/hatStep.experiment";
 
 export type HatBurstScene = "lone" | "parallel";
 

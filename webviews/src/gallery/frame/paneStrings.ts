@@ -10,12 +10,12 @@ import { addPseudoLocales } from "../pseudo";
 
 /** Installs the pane's string tables (with the pseudo-locales) and switches the pane to the stage's language. */
 export async function installPaneStrings(): Promise<void> {
-  const strings = (await import("../../agent-session/acpmux/generated/strings.json")).default as unknown as Record<
+  const strings = (await import("../../chat/transcript/generated/strings.json")).default as unknown as Record<
     string,
     Record<string, string>
   >;
   addPseudoLocales(strings);
   globalThis.__cmuxPaneStrings = strings as never;
-  const { paneLanguage, setPaneLanguage } = await import("../../agent-session/acpmux/i18n");
+  const { paneLanguage, setPaneLanguage } = await import("../../chat/transcript/i18n");
   setPaneLanguage(paneLanguage());
 }

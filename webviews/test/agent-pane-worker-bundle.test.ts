@@ -6,8 +6,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Metafile } from "esbuild";
-import { bundledLanguages } from "../src/agent-session/acpmux/shiki";
-import { HIGHLIGHTED_LANGUAGES } from "../src/agent-session/acpmux/shikiLanguages";
+import { bundledLanguages } from "../src/chat/transcript/shiki";
+import { HIGHLIGHTED_LANGUAGES } from "../src/chat/transcript/shikiLanguages";
 
 const work = mkdtempSync(path.join(tmpdir(), "agent-pane-worker-bundle-"));
 const output = path.join(work, "highlight-worker.js");

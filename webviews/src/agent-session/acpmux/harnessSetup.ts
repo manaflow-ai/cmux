@@ -6,7 +6,7 @@
 // model (ComposerPickers). One setup at a time, page-wide, so the model menu and its chip show the
 // same progress however often the menu opens and closes; a new pick replaces it.
 import { useSyncExternalStore } from "react";
-import { type HarnessHealth, needsLogin } from "./harnessHealthNoticeModel";
+import { type HarnessHealth, needsLogin } from "../../chat/transcript/harnessHealthNoticeModel";
 import { HostCommandFailed, runHostCommand } from "./harnesses/hostCommand";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;

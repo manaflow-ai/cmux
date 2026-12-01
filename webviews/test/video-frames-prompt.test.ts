@@ -6,20 +6,20 @@
 // them: attachmentBlocks sent a link chip as its resource_link alone. Now the frames go after the
 // link, with a note naming each one's time, and the sent bubble leaves both out.
 import { expect, test } from "bun:test";
-import { promptBlocks, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import { intakeFiles } from "../src/agent-session/acpmux/composer/intakeFiles";
-import { isVideoAttachment, parseVideoInfo } from "../src/agent-session/acpmux/composer/videoAttachments";
+import { promptBlocks, type ComposerAttachment } from "../src/chat/transcript/attachments";
+import { intakeFiles } from "../src/chat/transcript/composer/intakeFiles";
+import { isVideoAttachment, parseVideoInfo } from "../src/chat/transcript/composer/videoAttachments";
 import {
   frameTextOf,
   frameTime,
   rowImageNames,
   withoutFramesNotes,
   withoutVideoFrames,
-} from "../src/agent-session/acpmux/composer/videoPrompt";
-import { restoreInline } from "../src/agent-session/acpmux/inlinePrompt";
+} from "../src/chat/transcript/composer/videoPrompt";
+import { restoreInline } from "../src/chat/transcript/inlinePrompt";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 import { fitPromptBudget } from "../src/agent-session/acpmux/promptBudget";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f7";
 const UPLOADED = "/Users/dev/Library/Application Support/cmux/Chat Uploads/0190a000-upload/0/screen-demo.mp4";

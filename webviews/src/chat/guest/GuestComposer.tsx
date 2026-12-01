@@ -4,10 +4,10 @@
 // "Declined: …" or "Not sent: …", as the owner's own declined line does. A refused one (never held)
 // ends in a quiet Try again, which sends it again with its own id and text.
 import { type KeyboardEvent, type ReactNode, useState } from "react";
-import { type StringKey, useT } from "../acpmux/i18n";
-import type { QueuedPrompt } from "../acpmux/model";
-import { AuthorChip } from "../acpmux/multiplayer/Faces";
-import type { Participant } from "../acpmux/multiplayer/participants";
+import { type StringKey, useT } from "../transcript/i18n";
+import type { QueuedPrompt } from "../transcript/model";
+import { AuthorChip } from "../transcript/multiplayer/Faces";
+import type { Participant } from "../transcript/multiplayer/participants";
 import { type GuestPrompt, isOpen, PROMPT_MAX_BYTES, promptBytes } from "./guestPrompts";
 import { Button } from "../../ui/Button";
 

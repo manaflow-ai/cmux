@@ -5,7 +5,7 @@ import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, type Browser, type Page } from "playwright";
 import { Inspector } from "../src/agent-session/acpmux/Inspector";
-import { AcpWireLog } from "../src/agent-session/acpmux/wire";
+import { AcpWireLog } from "../src/chat/transcript/wire";
 import { chat } from "../src/gallery/fixtures/acpmux";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

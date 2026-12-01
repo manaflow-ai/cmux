@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { minutesAgo } from "../../gallery/clock";
 import { session } from "../../gallery/fixtures/acpmux";
 import { homeLists } from "./homeListsModel";
-import { withoutChildren } from "./sessionList";
+import { withoutChildren } from "../../chat/transcript/sessionList";
 
 test("homeLists excludes unlisted and not-ready sessions, then caps each section", () => {
   const current = session({ sessionId: "current", status: "waiting", updatedAt: minutesAgo(0) });

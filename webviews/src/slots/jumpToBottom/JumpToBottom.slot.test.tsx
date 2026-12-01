@@ -8,8 +8,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import slotsSchema from "../../../../schemas/theme/slots.json";
-import { JumpToLatest } from "../../agent-session/acpmux/VirtualTranscript";
-import { ArrowDown } from "../../agent-session/acpmux/conversation/icons";
+import { JumpToLatest } from "../../chat/transcript/VirtualTranscript";
+import { ArrowDown } from "../../chat/transcript/conversation/icons";
 import { configureThemeSlots, slotVariantIds } from "../registry";
 import { JUMP_TO_BOTTOM_VARIANTS, jumpToBottomSlot, registerJumpToBottomVariants } from "./index";
 

@@ -6,9 +6,9 @@
 // (trayMotion.experiment.ts; view Compare arms): the house settle (shipped) and a tight fade.
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import { trayMotionLook } from "./trayMotion.experiment";
+import { trayMotionLook } from "../../../chat/transcript/subagents/trayMotion.experiment";
 
-import type { TrayFoldHeadArm } from "./trayFoldHead.experiment";
+import type { TrayFoldHeadArm } from "../../../chat/transcript/subagents/trayFoldHead.experiment";
 
 type Props = { start?: number; foldHead?: TrayFoldHeadArm };
 

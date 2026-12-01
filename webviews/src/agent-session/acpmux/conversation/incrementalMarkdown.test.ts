@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { IncrementalMarkdown } from "./incrementalMarkdown";
+import { IncrementalMarkdown } from "../../../chat/transcript/conversation/incrementalMarkdown";
 
 // A fling over a long chat mounts each reply it passes; every mount parsed the reply's whole text
 // again on the frame that showed it. A finished text parses once.

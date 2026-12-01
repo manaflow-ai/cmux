@@ -41,7 +41,7 @@ import type { Browser, CDPSession, Page } from "playwright";
 import { chromium } from "./browsers";
 import type { ServerWebSocket } from "bun";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
-import { percentile, round2 } from "../src/agent-session/acpmux/perf";
+import { percentile, round2 } from "../src/chat/transcript/perf";
 import { installPaintedFrames } from "../test/support/paintedFrames";
 import { newestPage } from "./daemonPage";
 import { godLog, LATEST_TEXT, SCALES, type Scale } from "./godFixture";

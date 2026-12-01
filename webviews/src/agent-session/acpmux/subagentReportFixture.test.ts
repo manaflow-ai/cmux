@@ -30,7 +30,7 @@ test("the capped subagent's own log in the mock daemon reads back its whole repo
   const { WORKED_SESSION } = await import("./mockFixture");
   const { CAPPED_ID, PREVIEW, REPORT, subagentReportLog, subagentReportRows } = await import("./subagentReportFixture");
   const { foldOwnLog } = await import("./subagents/subagentOwnLog");
-  const { lastReply } = await import("./subagents/wholeReport");
+  const { lastReply } = await import("../../chat/transcript/subagents/wholeReport");
   const client = await AcpmuxDirectClient.connect(
     mockHost,
     () => undefined,

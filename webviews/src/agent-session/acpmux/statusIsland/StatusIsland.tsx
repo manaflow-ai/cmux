@@ -8,13 +8,13 @@
 //
 // It replaces nothing: the permission cards, Needs you and the sidebar dots stay as they are.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { useT } from "../i18n";
-import type { NeedsYouAnswer, NeedsYouItem } from "../needsYou/model";
+import { useT } from "../../../chat/transcript/i18n";
+import type { NeedsYouAnswer, NeedsYouItem } from "../../../chat/transcript/needsYou/model";
 import { askText } from "../needsYou/needsYouModel";
-import type { AcpmuxPermission } from "../model";
-import { composerPromptOf, promptHoldsDraft } from "../composerTyped";
-import { harnessName } from "../permissions/planBuild";
-import { permissionCommand, permissionTitle } from "../permissions/prompt";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import { composerPromptOf, promptHoldsDraft } from "../../../chat/transcript/composerTyped";
+import { harnessName } from "../../../chat/transcript/permissions/planBuild";
+import { permissionCommand, permissionTitle } from "../../../chat/transcript/permissions/prompt";
 import { focusRoute } from "../../../ui/focusRoute";
 import { islandAnswers, islandExpanded, islandToggle, type IslandState } from "./model";
 import "./statusIsland.css";

@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { UiProvider } from "../../../ui/UiProvider";
 import { settleReact } from "../../../../test/support/domTeardown";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import { AutoReserveControl, MovedChip, lastMoveText, movedChipText } from "./AutoReserveControl";
 import { AutoReserveGallery } from "./AutoReserveControl.gallery";
 import { poolLevel, snapReserve, type AutoReserveState } from "./autoReserveModel";

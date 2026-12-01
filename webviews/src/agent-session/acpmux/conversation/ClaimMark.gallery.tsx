@@ -1,10 +1,10 @@
 // l10n-allow-file: deterministic gallery fixtures, not shipped UI.
 // Claim checks (design/claim-checks.md): one reply per fixture turn, drawn in each of the three looks.
 import { componentEntry } from "../../../gallery/format";
-import type { ClaimCheck } from "../model";
-import { ClaimLookContext, type ClaimLook } from "./claimLookContext";
-import { Markdown } from "./Markdown";
-import { TurnActionsContext } from "./turnActions";
+import type { ClaimCheck } from "../../../chat/transcript/model";
+import { ClaimLookContext, type ClaimLook } from "../../../chat/transcript/conversation/claimLookContext";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
 
 type Turn = { title: string; reply: string; claims: ClaimCheck[] };
 

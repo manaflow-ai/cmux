@@ -4,10 +4,10 @@
 // "Subagent disconnected: <old subagent>" lines and a start line of empty pills in his live turn:
 // "and more bullshit somehow happened here".
 import { expect, test } from "bun:test";
-import { SubagentFold } from "../src/agent-session/acpmux/subagents/subagentFold";
+import { SubagentFold } from "../src/chat/transcript/subagents/subagentFold";
 import { withSubagentLines, type DoneLineCache } from "../src/agent-session/acpmux/subagents/runningTray";
-import { SUBAGENT_DONE, SUBAGENT_STARTED } from "../src/agent-session/acpmux/subagents/subagentRows";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { SUBAGENT_DONE, SUBAGENT_STARTED } from "../src/chat/transcript/subagents/subagentRows";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const row = (id: string, kind: string, at: number, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

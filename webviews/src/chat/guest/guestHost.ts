@@ -3,11 +3,11 @@
 // native calls refuse before any page host or WebKit handler is looked for (so a guest page opened
 // in cmux's own browser never reaches that app), chip calls refuse, and no bookmark transport,
 // message-menu source or pane action table exists. Installed before the page draws (main.tsx).
-import { setChipHost } from "../acpmux/chips/host";
-import { setMessageMenuSource } from "../acpmux/conversation/messageMenu";
-import { setNativeHost } from "../acpmux/native";
-import { NativeError } from "../acpmux/nativeError";
-import { setBookmarkTransport } from "../acpmux/threadMinimap/bookmarks";
+import { setChipHost } from "../transcript/chips/host";
+import { setMessageMenuSource } from "../transcript/conversation/messageMenu";
+import { setNativeHost } from "../transcript/native";
+import { NativeError } from "../transcript/nativeError";
+import { setBookmarkTransport } from "../transcript/threadMinimap/bookmarks";
 
 const refuse = (): Promise<never> => Promise.reject(new NativeError({ code: "native.unsupported", origin: "native" }));
 

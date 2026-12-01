@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture replies, not shipped UI.
 import { expect, test } from "bun:test";
 import { fakeClient, records, settle } from "./support/fakeAcpmuxClient";
-import { turnViewFrom, WORKED } from "../src/agent-session/acpmux/conversation/turns";
+import { turnViewFrom, WORKED } from "../src/chat/transcript/conversation/turns";
 
 const CHAT = "assistant-phase";
 const chunk = (messageId: string, text: string, phase?: unknown) => ({

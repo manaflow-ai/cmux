@@ -8,14 +8,14 @@ import { avatarRows } from "./avatarRow";
 import { miniRow } from "./miniRow";
 import { revokeAccessRows } from "./grantsMenu";
 import { cloudMachineRows } from "../cloudMachineMenu";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 import { PanelToggle } from "./PanelToggle";
-import type { QuickAction } from "./quickActions";
+import type { QuickAction } from "../../../chat/transcript/header/quickActions";
 import type { NativeRowToolsHost } from "./useNativeRowTools";
 import type { NativeRowNeedsYou } from "./nativeRowTools";
 import { NeedsYouButton } from "../needsYou/NeedsYou";
-import { FORK_ICON } from "../icons/forkIcon";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
 import { MOTION_MS } from "../../../motion/scale.generated";
 
 type HeaderToolsProps = {
@@ -158,7 +158,7 @@ const avatarShown: Play = avatarLook("");
 // The App reports Terminal's, Browser's (a plain browser and the chat's page, both Browser's to close),
 // and Changes' panels open and panes beside the chat (its headerState push).
 const panelsOpen: Play = async (ctx) => {
-  const { setHeaderState } = await import("./headerState");
+  const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
   setHeaderState({ lit: ["splitRight", "splitBrowserRight", "openDiffViewer", "preview"], sideTabs: true });
   await ctx.waitFor(() => ctx.document.querySelector('.acpmux-header-tool[aria-pressed="true"]'));
 };
@@ -230,7 +230,7 @@ const groupTreatment =
 // menu's trigger keeps the square too (Leo, 2026-10-26: "why is the button not toggled?"; 2026-11-02:
 // "HAVE THE ... TOGGLED HIGHLIGHT", his reference; #28962 removed only the resting fill).
 const plainIcons: Play = async (ctx) => {
-  const { setHeaderState } = await import("./headerState");
+  const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
   setHeaderState({ lit: ["splitRight"] });
   await ctx.waitFor(() => ctx.document.querySelector('[data-quick-action="terminal"][aria-pressed="true"]'));
   await ctx.hover({ role: "button", name: "Chat summary" });
@@ -279,7 +279,7 @@ const sessionInfoOpen =
   async (ctx) => {
     if (accentless) {
       const [{ applyAgentTheme }, { agentPaneTheme }, tokens] = await Promise.all([
-        import("../../shared/theme"),
+        import("../../../chat/shared/theme"),
         import("../../../gallery/theme/web"),
         import("../../../gallery/theme/tokens"),
       ]);
@@ -315,7 +315,7 @@ const sessionInfoOpen =
 
 // The App found the chat branch's pull request: open, 3 of 5 checks passed, one failing (cx-tcwj).
 const pullRequestChip: Play = async (ctx) => {
-  const { setHeaderState } = await import("./headerState");
+  const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
   setHeaderState({
     pullRequest: {
       url: "https://github.com/manaflow-ai/cmux/pull/19375",
@@ -368,7 +368,7 @@ async function chipShown(ctx: PlayContext) {
 // A click on the chip opens its status: title, state and review, then each check, failing first
 // (cx-ncc.77.1).
 const pullRequestStatus: Play = async (ctx) => {
-  const { setHeaderState } = await import("./headerState");
+  const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
   setHeaderState({
     pullRequest: {
       url: "https://github.com/manaflow-ai/cmux/pull/19560",
@@ -398,7 +398,7 @@ const pullRequestStatus: Play = async (ctx) => {
 
 // A green pull request's status offers Merge; Merge asks in place before it merges (cx-ncc.77.4).
 const pullRequestMerge: Play = async (ctx) => {
-  const { setHeaderState } = await import("./headerState");
+  const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
   setHeaderState({
     pullRequest: {
       url: "https://github.com/manaflow-ai/cmux/pull/19605",
@@ -591,7 +591,7 @@ const nativeComparison: HeaderToolsProps = {
 const nativeComparisonPlay =
   (native: boolean): Play =>
   async (ctx) => {
-    const { setHeaderState } = await import("./headerState");
+    const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
     setHeaderState({
       pullRequest: {
         url: "https://github.com/example/project/pull/123",
@@ -631,7 +631,7 @@ const frozenAt =
 const motionLit =
   (lit: string[], at?: number): Play =>
   async (ctx) => {
-    const { setHeaderState } = await import("./headerState");
+    const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
     setHeaderState({ lit: [] });
     await new Promise((done) => setTimeout(done, 300));
     setHeaderState({ lit });
@@ -641,7 +641,7 @@ const motionLit =
 const motionArrive =
   (at?: number): Play =>
   async (ctx) => {
-    const { setHeaderState } = await import("./headerState");
+    const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
     setHeaderState({ lit: [] });
     await new Promise((done) => setTimeout(done, 300));
     // Changes shows while its diff is open: it arrives, and Terminal and Browser make room.

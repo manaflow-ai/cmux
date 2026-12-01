@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { OrderedRows } from "./direct";
-import { keptPrefix, noteKeptPrefix } from "./conversation/prefixFlatMap";
-import { turnViewFrom } from "./conversation/turns";
+import { keptPrefix, noteKeptPrefix } from "../../chat/transcript/conversation/prefixFlatMap";
+import { turnViewFrom } from "../../chat/transcript/conversation/turns";
 
 const EVENT_COUNT = 192_000;
 

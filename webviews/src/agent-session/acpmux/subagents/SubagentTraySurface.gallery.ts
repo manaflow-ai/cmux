@@ -10,8 +10,8 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, row, user } from "../../../gallery/fixtures/acpmux";
 import { recentRun } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
-import { traySurfaceLook } from "./traySurface.experiment";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { traySurfaceLook } from "../../../chat/transcript/subagents/traySurface.experiment";
 import { RUNNING_TRAY_LIST_LINE } from "./subagentSelectors";
 
 const ended = (name: string, minutes: number, ran: number): Subagent => ({

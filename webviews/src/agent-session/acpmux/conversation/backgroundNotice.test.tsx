@@ -14,7 +14,7 @@ import {
   backgroundNotice,
   useBackgroundNotice,
 } from "./backgroundNotice";
-import { AcpmuxRpcError } from "../handoff/protocol";
+import { AcpmuxRpcError } from "../../../chat/transcript/handoff/protocol";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 describe("backgroundNotice", () => {

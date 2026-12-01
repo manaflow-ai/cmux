@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { SUBAGENTS, SubagentFold, stopReasonOf, subagentStops } from "./subagentFold";
-import { sessionSummary } from "../summary/sessionSummary";
-import { transcriptPullRequestKey, transcriptSummaryVersion } from "../summary/transcriptPullRequests";
+import { SUBAGENTS, SubagentFold, stopReasonOf, subagentStops } from "../../../chat/transcript/subagents/subagentFold";
+import { sessionSummary } from "../../../chat/transcript/summary/sessionSummary";
+import { transcriptPullRequestKey, transcriptSummaryVersion } from "../../../chat/transcript/summary/transcriptPullRequests";
 
 // session/update records as acpmux sends them: a subagent's own updates carry its id in
 // `_meta.acpmux.subagent`, spawns and state changes in `_meta.acpmux.subagents`.
@@ -523,7 +523,7 @@ describe("stopReasonOf", () => {
 });
 
 test("a Claude Agent call's result gives its subagent the agentId a SendMessage to it names", async () => {
-  const { agentNames } = await import("../conversation/agentNames");
+  const { agentNames } = await import("../../../chat/transcript/conversation/agentNames");
   const fold = new SubagentFold();
   feed(
     fold,
@@ -553,7 +553,7 @@ test("a Claude Agent call's result gives its subagent the agentId a SendMessage 
 });
 
 test("the agentId is the last one a result names, after a report that mentions another", async () => {
-  const { agentIdIn } = await import("./subagentFold");
+  const { agentIdIn } = await import("../../../chat/transcript/subagents/subagentFold");
   expect(agentIdIn("Found agentId: aaaa1111bbbb2222 in the log.\n\nagentId: a39e817af38ddf5e7 (internal ID)")).toBe(
     "a39e817af38ddf5e7",
   );

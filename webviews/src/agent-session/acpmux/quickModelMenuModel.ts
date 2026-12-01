@@ -1,14 +1,14 @@
-import { type SessionAuth } from "./sessionAuth";
-import type { HarnessUpdates } from "./harnessUpdateList";
+import { type SessionAuth } from "../../chat/transcript/sessionAuth";
+import type { HarnessUpdates } from "../../chat/transcript/harnessUpdateList";
 import { useEffect, useRef, useState } from "react";
-import { agentBrand, hasAgentMark } from "../shared/AgentMark";
-import { AGENT_BRANDS } from "../shared/agentBrands.generated";
-import { agentKey } from "../shared/agentKey";
-import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
+import { agentBrand, hasAgentMark } from "../../chat/shared/AgentMark";
+import { AGENT_BRANDS } from "../../chat/shared/agentBrands.generated";
+import { agentKey } from "../../chat/shared/agentKey";
+import type { ChatAccountList, ChatAccounts } from "../../chat/transcript/chatAccounts";
 import { type Choice } from "./composerPickerModel";
-import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSettings";
-import { harnessIcon } from "../shared/harnessIcons";
-import type { ClaudeConnectRowProps } from "./claudeConnect";
+import { type ReasoningSliderStyle, type HarnessPlacement } from "../../chat/transcript/composerSettings";
+import { harnessIcon } from "../../chat/shared/harnessIcons";
+import type { ClaudeConnectRowProps } from "../../chat/transcript/claudeConnect";
 
 /// What the model button's menu lists (Leo 2026-10-20: every composer's one model control): the
 /// harness's top models, numbered, then Effort, More models and Account submenus, then Fast mode.

@@ -1,9 +1,9 @@
 import { memo } from "react";
-import type { AutoResumeStatus } from "./autoResumeStatus";
+import type { AutoResumeStatus } from "../../chat/transcript/autoResumeStatus";
 import { useConnectionQuiet } from "../../ui/lasting";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { Notice } from "./NoticeSlot";
-import { retryLabel } from "./subagents/retryState";
+import { retryLabel } from "../../chat/transcript/subagents/retryState";
 
 /// One quiet line in the existing composer notice slot, shared by local and Cloud chats: only while
 /// the daemon waits to retry, and only once that has lasted the shared 10 s (a capacity or transport

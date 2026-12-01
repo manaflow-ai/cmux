@@ -2,11 +2,11 @@
 import { expect, test } from "bun:test";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { translate } from "../i18n";
-import type { AcpmuxRow } from "../model";
-import { StatusVerbContext, type StatusVerbConfig } from "../statusVerbs";
-import { WorkingFor } from "./WorkingFor";
-import { WAITING_LABEL, WaitingOnContext, type WaitingOn } from "./waitingOn";
+import { translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { StatusVerbContext, type StatusVerbConfig } from "../../../chat/transcript/statusVerbs";
+import { WorkingFor } from "../../../chat/transcript/conversation/WorkingFor";
+import { WAITING_LABEL, WaitingOnContext, type WaitingOn } from "../../../chat/transcript/conversation/waitingOn";
 
 const row: AcpmuxRow = { id: "live", kind: "working", version: 1, at: 0, below: true, thinkingNow: true };
 const custom: StatusVerbConfig = { mode: "custom", verbs: ["Planning", "Reading"] };

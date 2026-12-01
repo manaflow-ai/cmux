@@ -308,7 +308,7 @@ afterEach(async () => {
   ])
     delete globals[key];
   dom.window.sessionStorage.clear();
-  (await import("../src/agent-session/acpmux/tailCache")).resetKeptTailsForTests();
+  (await import("../src/chat/transcript/tailCache")).resetKeptTailsForTests();
 });
 
 /// One macrotask, inside act: timers, socket answers and React commits due now run.
@@ -584,7 +584,7 @@ test("an attach containing only restart metadata reads the reply before publishi
   const { mockHost } = await import("../src/agent-session/acpmux/mock");
   Daemon.refusing = false;
   Daemon.metadataOnlyAttach = true;
-  const snapshots: import("../src/agent-session/acpmux/model").AcpmuxSnapshot[] = [];
+  const snapshots: import("../src/chat/transcript/model").AcpmuxSnapshot[] = [];
   const client = await AcpmuxDirectClient.connect(
     mockHost,
     (snapshot) => snapshots.push(snapshot),
@@ -632,7 +632,7 @@ test("a rejected metadata tail cannot move history reads behind a newer reply", 
       },
     },
   });
-  let latest: import("../src/agent-session/acpmux/model").AcpmuxSnapshot | undefined;
+  let latest: import("../src/chat/transcript/model").AcpmuxSnapshot | undefined;
   const client = await AcpmuxDirectClient.connect(
     mockHost,
     (snapshot) => {

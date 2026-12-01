@@ -12,7 +12,7 @@ import path from "node:path";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -86,7 +86,7 @@ afterEach(async () => {
   root = undefined;
   // An opened inline diff is a transcript disclosure, kept by row id and path across renders.
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
 });
 
@@ -128,8 +128,8 @@ const LATEST = editRow("edit-latest", "/repo/src/b.ts");
 
 async function renderCards(onOpenDiff: (rowId: string, path?: string, opener?: HTMLElement) => void = () => undefined) {
   const { createRoot } = await import("react-dom/client");
-  const { EditedFilesCard } = await import("../src/agent-session/acpmux/conversation/EditedFilesCard");
-  const { SessionEditsContext } = await import("../src/agent-session/acpmux/turnChanges/sessionRows");
+  const { EditedFilesCard } = await import("../src/chat/transcript/conversation/EditedFilesCard");
+  const { SessionEditsContext } = await import("../src/chat/transcript/turnChanges/sessionRows");
   root = createRoot(host);
   await act(async () =>
     root!.render(
@@ -195,7 +195,7 @@ test("cards keep only Undo in their actions, with no View changes or Second opin
 
 test("a lone card with no session rows is the latest", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { EditedFilesCard } = await import("../src/agent-session/acpmux/conversation/EditedFilesCard");
+  const { EditedFilesCard } = await import("../src/chat/transcript/conversation/EditedFilesCard");
   root = createRoot(host);
   await act(async () => root!.render(<EditedFilesCard row={EARLIER} onOpenDiff={() => undefined} />));
   const card = host.querySelector<HTMLElement>(".acpmux-edited")!;
@@ -229,7 +229,7 @@ test("the one-file card's chevron is keyboard reachable and opens its diff inlin
 
 test("the opened card names each file from the repository and opens exact diff targets, without inventing Undo support", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { EditedFilesCard } = await import("../src/agent-session/acpmux/conversation/EditedFilesCard");
+  const { EditedFilesCard } = await import("../src/chat/transcript/conversation/EditedFilesCard");
   const first = editRow("relative-first", "src/net/retry.ts");
   const second = editRow("relative-second", "src/net/client.ts");
   const row = { ...first, items: [...first.items!, ...second.items!] };
@@ -255,8 +255,8 @@ test("the opened card names each file from the repository and opens exact diff t
 
 test("a file outside the checkpoint reads from the chat's folder, not from the disk root (Lucas, 2026-11-14)", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { EditedFilesCard } = await import("../src/agent-session/acpmux/conversation/EditedFilesCard");
-  const { SessionCwdContext } = await import("../src/agent-session/acpmux/turnChanges/sessionRows");
+  const { EditedFilesCard } = await import("../src/chat/transcript/conversation/EditedFilesCard");
+  const { SessionCwdContext } = await import("../src/chat/transcript/turnChanges/sessionRows");
   const first = editRow("absolute-first", "/Users/me/code/app/webviews/test/scratch.test.ts");
   const second = editRow("absolute-second", "/Users/me/code/app/webviews/test/other.test.ts");
   const row = { ...first, items: [...first.items!, ...second.items!] };
@@ -278,7 +278,7 @@ test("a file outside the checkpoint reads from the chat's folder, not from the d
 
 test("without a diff opener, the diff still opens inline, with no Open in Changes", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { EditedFilesCard } = await import("../src/agent-session/acpmux/conversation/EditedFilesCard");
+  const { EditedFilesCard } = await import("../src/chat/transcript/conversation/EditedFilesCard");
   root = createRoot(host);
   await act(async () => root!.render(<EditedFilesCard row={LATEST} />));
   expect(host.querySelector(".acpmux-review-changes")).toBeNull();

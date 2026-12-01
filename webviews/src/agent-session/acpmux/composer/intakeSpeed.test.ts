@@ -5,7 +5,7 @@
 // streamed, copied or read in proportion to its size, so a 2 GB recording is ready as fast as a 5 MB
 // one. Before, a 188 MB screen recording that reached the session's store took 128 s.
 import { expect, test } from "bun:test";
-import { intakeFiles } from "./intakeFiles";
+import { intakeFiles } from "../../../chat/transcript/composer/intakeFiles";
 
 /// The most a paste may take to become a sendable chip, any size.
 const SENDABLE_MS = 50;

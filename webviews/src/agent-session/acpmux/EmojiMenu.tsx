@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { useEscapingList } from "../../ui/popupHost";
 import { PickerOption, PickerOptionList } from "../../ui/PickerPrimitives";
 import { useComposerListBox } from "./backdropLayerModel";
-import type { EmojiMatch } from "./emojiShortcodes";
-import type { emojiShortcodeLook } from "./emojiShortcodeLook.experiment";
-import { useT } from "./i18n";
+import type { EmojiMatch } from "../../chat/transcript/emojiShortcodes";
+import type { emojiShortcodeLook } from "../../chat/transcript/emojiShortcodeLook.experiment";
+import { useT } from "../../chat/transcript/i18n";
 
 type Look = keyof (typeof emojiShortcodeLook)["arms"];
 

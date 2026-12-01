@@ -3,8 +3,8 @@
 // (EmptyState's TourOffer, centered in the plain new chat); `row` and `card` exist here alone, around
 // the real empty state, so the choice is made on what each looks like.
 import { EmptyState } from "../EmptyState";
-import { translate as t } from "../i18n";
-import { TourGlyph } from "./TourCard";
+import { translate as t } from "../../../chat/transcript/i18n";
+import { TourGlyph } from "../../../chat/transcript/repoTour/TourCard";
 import { TourOffer } from "./TourOffer";
 import "./tourOfferDesigns.css";
 

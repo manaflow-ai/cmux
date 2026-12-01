@@ -12,7 +12,7 @@ import {
   registerChatDisplayHost,
   resetChatDisplayForTests,
   setChatDisplay,
-} from "../src/agent-session/acpmux/chatDisplay";
+} from "../src/chat/transcript/chatDisplay";
 import { setModelChipIcon, useModelChipIcon } from "../src/agent-session/acpmux/modelChipIcon";
 import { queueingOn, setQueueing } from "../src/agent-session/acpmux/queueing";
 

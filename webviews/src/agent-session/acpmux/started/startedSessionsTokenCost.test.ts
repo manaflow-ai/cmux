@@ -6,9 +6,9 @@
 // `withSubagentLines`, turns.ts `turnViewFrom`, the layout) walked the whole chat again to find
 // where it changed. The same class as subagents/subagentLinesTokenCost.test.ts.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { keptPrefix, noteKeptPrefix, prefixWalks } from "../conversation/prefixFlatMap";
-import { STARTED_SESSIONS, type StartedCache, type StartedSession, withStartedSessions } from "./startedSessions";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { keptPrefix, noteKeptPrefix, prefixWalks } from "../../../chat/transcript/conversation/prefixFlatMap";
+import { STARTED_SESSIONS, type StartedCache, type StartedSession, withStartedSessions } from "../../../chat/transcript/started/startedSessions";
 
 const row = (id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

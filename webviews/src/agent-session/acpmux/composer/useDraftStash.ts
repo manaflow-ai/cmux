@@ -3,7 +3,7 @@
 // newest (or the picked) one comes back, before whatever was typed meanwhile, so nothing typed is
 // ever replaced. The composer gives its own draft's reads and writes.
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import { dropStashed, readStashed, stashDraft, useStash } from "./draftStash";
 
 export type HeldDraft = { text: string; attachments: ComposerAttachment[] };

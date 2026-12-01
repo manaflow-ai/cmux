@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
-import { TranscriptActivityRow } from "./TranscriptActivityRow";
+import { TranscriptActivityRow } from "../../../chat/transcript/conversation/TranscriptActivityRow";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");

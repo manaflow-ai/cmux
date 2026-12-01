@@ -53,7 +53,7 @@ const { createRoot } = await import("react-dom/client");
 const { AllChatsList } = await import("../src/agent-session/acpmux/newtab/AllChatsList");
 const { HomeLists } = await import("../src/agent-session/acpmux/HomeLists");
 const { age } = await import("../src/agent-session/acpmux/homeListsModel");
-const { ageLabel } = await import("../src/agent-session/acpmux/newTabModel");
+const { ageLabel } = await import("../src/chat/transcript/newTabModel");
 const { session } = await import("../src/gallery/fixtures/acpmux");
 
 afterAll(async () => {

@@ -10,10 +10,10 @@ import { agentPaneEntry } from "../../gallery/format";
 import { assistant, chat, row, user } from "../../gallery/fixtures/acpmux";
 import { GALLERY_NOW, minutesAgo } from "../../gallery/clock";
 import type { PlayContext } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
-import type { TaskGoal } from "./goal";
-import { goalHatPlace } from "./goalHat.experiment";
-import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import type { TaskGoal } from "../../chat/transcript/goal";
+import { goalHatPlace } from "../../chat/transcript/goalHat.experiment";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 
 // These variants check the carded head's columns (icon, time, chevron); the one-line head (trayFoldHead
 // `line`, the default since Leo, 2026-11-25) draws none while tucked, so they pin the carded `groups` head.

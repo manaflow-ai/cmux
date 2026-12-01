@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery-only prototypes for a taste pick, not shipped UI.
 // The prototypes' views, which discoveryPrototypes.tsx mounts from the composer gallery's play steps.
 import { COMPOSER_KEYS } from "./composerHelp";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { KeyHint } from "../../ui/KeyHint";
 
 const dim = "var(--acpmux-composer-dim)";

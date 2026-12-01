@@ -11,7 +11,7 @@ import {
   type HatQuestionActions,
   type HatReplyLook,
 } from "../../agent-session/acpmux/question/HatQuestions";
-import type { HatQuestion } from "../../agent-session/acpmux/question/hatModel";
+import type { HatQuestion } from "../../chat/transcript/question/hatModel";
 
 export const STAGE_QUESTIONS: readonly HatQuestion[] = [
   {

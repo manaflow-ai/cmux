@@ -11,7 +11,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { HatQuestion } from "../src/agent-session/acpmux/question/hatModel";
+import type { HatQuestion } from "../src/chat/transcript/question/hatModel";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -64,7 +64,7 @@ afterAll(async () => {
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { HatQuestions } = await import("../src/agent-session/acpmux/question/HatQuestions");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { translate } = await import("../src/chat/transcript/i18n");
 const { CHILD_QUESTION } = await import("../src/gallery/fixtures/HatQuestionsStage");
 
 async function mount(question: HatQuestion = CHILD_QUESTION, refuse = false) {

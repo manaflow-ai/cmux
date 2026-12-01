@@ -41,7 +41,7 @@ async function sendTokens(policy: ReturnType<typeof motion>) {
   const { window } = new JSDOM("<!doctype html><html><body></body></html>");
   Object.assign(scope, { window, document: window.document });
   try {
-    const { applyAgentTheme } = await import("../src/agent-session/shared/theme");
+    const { applyAgentTheme } = await import("../src/chat/shared/theme");
     applyAgentTheme({ ...theme, motion: policy } as Parameters<typeof applyAgentTheme>[0]);
     const style = window.document.documentElement.style;
     return {

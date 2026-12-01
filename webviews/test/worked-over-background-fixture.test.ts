@@ -5,8 +5,8 @@
 // notification is its summary's notice line (incomingMessage.ts), never a bubble.
 import { expect, test } from "bun:test";
 import { workedOverBackgroundEvents } from "../src/agent-session/acpmux/conversation/WorkedOverBackground.gallery";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { incomingPrompt } from "../src/agent-session/acpmux/conversation/incomingMessage";
+import { turnView } from "../src/chat/transcript/conversation/turns";
+import { incomingPrompt } from "../src/chat/transcript/conversation/incomingMessage";
 import { connect, fakeDaemon } from "./support/agentPairDaemon";
 
 test("the gallery's background task notification draws as its notice line, not a bubble", async () => {

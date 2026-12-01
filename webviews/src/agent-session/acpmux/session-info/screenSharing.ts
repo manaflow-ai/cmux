@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { actionRefusal } from "../actionRefusal";
-import type { ChatMachine } from "../chatMachine";
-import { useT, type StringKey } from "../i18n";
-import { postNative } from "../native";
+import { actionRefusal } from "../../../chat/transcript/actionRefusal";
+import type { ChatMachine } from "../../../chat/transcript/chatMachine";
+import { useT, type StringKey } from "../../../chat/transcript/i18n";
+import { postNative } from "../../../chat/transcript/native";
 
 /// What the chat's machine offers (cmuxterm-hq screen-sharing references, "cmux mapping": `Share`
 /// only on this Mac, `View screen` for a remote machine). Only the routes native can open today are

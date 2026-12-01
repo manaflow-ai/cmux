@@ -15,7 +15,7 @@ export default componentEntry<ComponentProps<typeof SandboxRunView>>({
   experimental: true,
   pane: true,
   covers: ["agent-session/acpmux/SandboxRunView.tsx"],
-  styles: () => Promise.all([import("./styles.css"), import("./conversation/conversation.css")]),
+  styles: () => Promise.all([import("./styles.css"), import("../../chat/transcript/conversation/conversation.css")]),
   load: () => import("./SandboxRunView").then((module) => module.SandboxRunView),
   widths: { narrow: 400, normal: 620, wide: 760 },
   height: 360,

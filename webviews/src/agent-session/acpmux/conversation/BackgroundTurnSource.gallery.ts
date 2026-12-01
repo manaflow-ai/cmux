@@ -5,8 +5,8 @@
 // something"). test/background-turn-attribution.test.ts checks where the citation comes from.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, row, summary, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxBackgroundCause, AcpmuxBackgroundSource } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
+import type { AcpmuxBackgroundCause, AcpmuxBackgroundSource } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
 
 const opening = [
   user("Run the migration tests in the background and tell me if anything breaks", 12, { id: "src-prompt" }),

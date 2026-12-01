@@ -1,9 +1,9 @@
 // l10n-allow-file: synthetic prompt fixtures, not shipped UI.
 import { afterEach, expect, spyOn, test } from "bun:test";
 import * as marked from "marked";
-import { currentChatMetrics, setChatDisplay } from "./chatDisplay";
-import { COLLAPSED_PROMPT_LINES, PROMPT_MORE_HEIGHT } from "./conversation/promptCollapse";
-import { layoutConversation, type AcpmuxRow } from "./model";
+import { currentChatMetrics, setChatDisplay } from "../../chat/transcript/chatDisplay";
+import { COLLAPSED_PROMPT_LINES, PROMPT_MORE_HEIGHT } from "../../chat/transcript/conversation/promptCollapse";
+import { layoutConversation, type AcpmuxRow } from "../../chat/transcript/model";
 
 const text = "Describe this synthetic onboarding fixture";
 const long = "A long ordinary prompt about a session and its next sensible step. ".repeat(8).trim();

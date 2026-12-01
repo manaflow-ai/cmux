@@ -1,7 +1,7 @@
 // Every id kind a reply's prose links comes from one registry (proseIds.ts): pull requests,
 // commits, nightly builds and Actions runs (Leo 2026-11-10: "should these be linked too?").
 import { expect, test } from "bun:test";
-import { proseIds } from "./proseIds";
+import { proseIds } from "../../../chat/transcript/conversation/proseIds";
 
 const ids = (text: string, repository?: string, quietCommits = false) =>
   proseIds(text, { repository, quietCommits }).map(({ kind, text, href }) => ({ kind, text, href }));

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import { chat } from "../../gallery/fixtures/acpmux";
 import { Inspector } from "./Inspector";
-import { AcpWireLog } from "./wire";
+import { AcpWireLog } from "../../chat/transcript/wire";
 
 function InspectorColours() {
   const [wire] = useState(() => {

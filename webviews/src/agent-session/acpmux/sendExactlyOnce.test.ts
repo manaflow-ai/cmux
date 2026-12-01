@@ -95,8 +95,8 @@ async function connection(book: ReturnType<typeof ledger>, options: { sessionId?
 const userRows = (rows: Row[], text: string) => rows.filter((row) => row.kind === "user" && row.text === text);
 
 test("a prompt typed while no client is connected waits, then goes once on the next client", async () => {
-  const { callNative } = await import("./callNative");
-  const { pageClientLink, sendsHeldForHost } = await import("./sendWhenReady");
+  const { callNative } = await import("../../chat/transcript/callNative");
+  const { pageClientLink, sendsHeldForHost } = await import("../../chat/transcript/sendWhenReady");
   const book = ledger();
   const page = window as unknown as { cmuxAcpmuxActions?: Record<string, (params: any) => Promise<unknown>> };
   // The connection went: the pane removed the page's actions and looks for the next client.
@@ -134,8 +134,8 @@ test("a prompt typed while no client is connected waits, then goes once on the n
 });
 
 test("a send waiting for the next client goes back to its composer when the pane itself closes", async () => {
-  const { callNative } = await import("./callNative");
-  const { pageClientLink, sendsHeldForHost } = await import("./sendWhenReady");
+  const { callNative } = await import("../../chat/transcript/callNative");
+  const { pageClientLink, sendsHeldForHost } = await import("../../chat/transcript/sendWhenReady");
   delete (window as unknown as { cmuxAcpmuxActions?: unknown }).cmuxAcpmuxActions;
   pageClientLink.lost();
   const sent = callNative("chat.send", { text: "never sent" }).then(

@@ -1,7 +1,7 @@
 // The wire log keeps at most MAX_PAYLOAD_CHARS of a message, as a string of its own (wire.ts ownCopy): a slice of
 // a long message would keep the whole message alive, so a god chat's MB pages stayed in memory behind a 16K entry.
 import { expect, test } from "bun:test";
-import { AcpWireLog, MAX_PAYLOAD_CHARS, MAX_TEXT_CHARS, ownCopy } from "../src/agent-session/acpmux/wire";
+import { AcpWireLog, MAX_PAYLOAD_CHARS, MAX_TEXT_CHARS, ownCopy } from "../src/chat/transcript/wire";
 
 test("ownCopy gives back the same text, a cut surrogate pair included", () => {
   const text = `${"a".repeat(10)}\u{1F600}${"b".repeat(10)}`;

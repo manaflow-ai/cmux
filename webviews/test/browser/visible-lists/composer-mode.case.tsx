@@ -4,7 +4,7 @@ import { useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ComposerPickers } from "../../../src/agent-session/acpmux/ComposerPickers";
-import type { AcpmuxSnapshot } from "../../../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../../../src/chat/transcript/model";
 import { openPicker } from "../../../src/agent-session/acpmux/pickerOpeners";
 import { caseItems, type VisibleListCase } from "./case";
 // The agent pane's sheets for the composer's menus (their height bounds among them), as its galleries load them.

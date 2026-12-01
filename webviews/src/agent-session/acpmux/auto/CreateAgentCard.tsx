@@ -3,7 +3,7 @@
 // model's first answer. Presentation only; the page owns the values and what Start does.
 import "./computerAuto.css";
 import type { ReactNode } from "react";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { Button } from "../../../ui/Button";
 
 export function CreateAgentCard({

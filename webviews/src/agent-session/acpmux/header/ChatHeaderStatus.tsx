@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { Icon } from "../icons/Icon";
-import { TAB_ROW_ACCESSORY } from "./tabRow";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { TAB_ROW_ACCESSORY } from "../../../chat/transcript/header/tabRow";
 
 /** The slot stays in place; the problem label cannot resize it or move the header tools. Right's
  * Environment line uses this slot; Left uses the dedicated row below tabs. */

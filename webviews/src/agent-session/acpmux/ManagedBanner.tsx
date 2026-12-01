@@ -1,7 +1,7 @@
-import { useT } from "./i18n";
-import { Icon } from "./icons/Icon";
-import type { ManagedBy } from "./managedBy";
-import "./conversation/cardFit.css";
+import { useT } from "../../chat/transcript/i18n";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import type { ManagedBy } from "../../chat/transcript/managedBy";
+import "../../chat/transcript/conversation/cardFit.css";
 import "./managedBanner.css";
 
 /// The line over the composer of a chat the Chief or another chat's agent is driving now

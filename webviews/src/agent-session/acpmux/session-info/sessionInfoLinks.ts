@@ -8,8 +8,8 @@
 // cmux#66270: the panel sent every link to the header's Preview (`pane.action preview`), which the
 // App takes only for a local page (`URL.isAgentPanePreview`), and the refusal was dropped, so a
 // GitHub pull request, an issue or any web page in Sources or Changes did nothing on click.
-import { callChipHost } from "../chips/host";
-import { cmuxLinkTarget } from "../conversation/cmuxLinks";
+import { callChipHost } from "../../../chat/transcript/chips/host";
+import { cmuxLinkTarget } from "../../../chat/transcript/conversation/cmuxLinks";
 
 function webUrl(text: string | undefined): URL | undefined {
   if (!text) return undefined;

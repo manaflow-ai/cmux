@@ -1,4 +1,4 @@
-import type { AcpmuxTimeBreakdown, AcpmuxTimeCategory, AcpmuxTimeSpan } from "../model";
+import type { AcpmuxTimeBreakdown, AcpmuxTimeCategory, AcpmuxTimeSpan } from "../../../chat/transcript/model";
 
 export const TIME_SPANS_PER_PAGE = 24;
 export const MAX_RETAINED_SPANS = 512;

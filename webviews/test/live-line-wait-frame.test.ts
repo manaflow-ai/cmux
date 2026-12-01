@@ -2,8 +2,8 @@
 // its content's clone check compare it by what it says, so a streamed event that leaves its words
 // as they were draws the line's frame nothing (virtualTranscriptModel.ts `SAME_FIELD`).
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { isRowClone, sameRowFrame } from "../src/agent-session/acpmux/virtualTranscriptModel";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { isRowClone, sameRowFrame } from "../src/chat/transcript/virtualTranscriptModel";
 
 const liveLine = (fields: Record<string, unknown>): AcpmuxRow =>
   ({ id: "thinking-live", kind: "thinking", version: 1, turnPhase: "running", ...fields }) as unknown as AcpmuxRow;

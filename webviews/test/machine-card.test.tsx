@@ -8,11 +8,11 @@ import { JSDOM } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { CloudMachine } from "../src/agent-session/acpmux/cloudMachines";
-import type { MachineResources } from "../src/agent-session/acpmux/machineResources";
+import type { CloudMachine } from "../src/chat/transcript/cloudMachines";
+import type { MachineResources } from "../src/chat/transcript/machineResources";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate: t } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -77,7 +77,7 @@ afterEach(async () => {
   root = undefined;
   host.replaceChildren();
   delete (dom.window as unknown as { webkit?: unknown }).webkit;
-  (await import("../src/agent-session/acpmux/cloudMachines")).setCloudMachinesForTest([]);
+  (await import("../src/chat/transcript/cloudMachines")).setCloudMachinesForTest([]);
 });
 
 afterAll(async () => {
@@ -109,7 +109,7 @@ async function mount({
   const { createRoot } = await import("react-dom/client");
   const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
   const { setCloudMachinesForTest, setCloudMachinesForTestAccount } =
-    await import("../src/agent-session/acpmux/cloudMachines");
+    await import("../src/chat/transcript/cloudMachines");
   posted = [];
   (dom.window as unknown as { webkit: unknown }).webkit = {
     messageHandlers: {

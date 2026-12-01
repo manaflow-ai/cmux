@@ -5,8 +5,8 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
-const { PERMISSION_GROUP_OPS } = await importWithDom(() => import("../src/agent-session/acpmux/permissions/protocol"));
+const { setNativeHost } = await importWithDom(() => import("../src/chat/transcript/native"));
+const { PERMISSION_GROUP_OPS } = await importWithDom(() => import("../src/chat/transcript/permissions/protocol"));
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;

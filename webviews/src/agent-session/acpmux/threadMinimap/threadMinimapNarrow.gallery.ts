@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { threadMinimapGutter } from "./gutter.experiment";
+import { threadMinimapGutter } from "../../../chat/transcript/threadMinimap/gutter.experiment";
 
 const rows = Array.from({ length: 18 }, (_, index) => [
   user(`Prompt ${index + 1}: check the next part of the plan`, 200 - index * 2),

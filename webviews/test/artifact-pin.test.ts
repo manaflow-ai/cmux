@@ -1,6 +1,6 @@
 // W2-17: pinning preserves a document's provenance when the reader changes chats.
 import { expect, test } from "bun:test";
-import type { Artifact } from "../src/agent-session/acpmux/conversation/artifactPreview";
+import type { Artifact } from "../src/chat/transcript/conversation/artifactPreview";
 import {
   artifactVersionsForSession,
   changeArtifactPin,

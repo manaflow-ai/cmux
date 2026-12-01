@@ -5,7 +5,7 @@
 /// ⌥⌘2 and ⌥⌘3 while that list is open. Off, the menu is as it was. Auto's pick and its Send are
 /// Auto's own (autoWhereModel.ts); this file only decides whether the chevron shows and which row a
 /// digit names.
-import type { CloudPlanView } from "./cloudPlans";
+import type { CloudPlanView } from "../../chat/transcript/cloudPlans";
 
 /// The Auto list's rows, in order; a digit names the row at its place (⌥⌘1 is the first).
 export type AutoPlaceRow = "auto" | "cloudOnly" | "machine";

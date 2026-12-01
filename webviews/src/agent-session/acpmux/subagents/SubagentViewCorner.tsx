@@ -10,12 +10,12 @@
 // - Resume on a stopped helper (Leo, 2026-11-12: "A Resume button in cmux on a stopped helper's row
 //   and tab"), in either.
 import { useContext } from "react";
-import { TurnActionsContext } from "../conversation/turnActions";
-import { Icon } from "../icons/Icon";
-import { useT } from "../i18n";
-import { ResumeControl } from "./ResumeControl";
-import type { Subagent } from "./subagentFold";
-import { SubagentNavContext } from "./subagentGroupModel";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { useT } from "../../../chat/transcript/i18n";
+import { ResumeControl } from "../../../chat/transcript/subagents/ResumeControl";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { SubagentNavContext } from "../../../chat/transcript/subagents/subagentGroupModel";
 
 /// `view`: the id of the view shown (a subagent's, or a workflow agent's pane id), on the corner for
 /// automation and galleries to read which view this is.

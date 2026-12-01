@@ -3,9 +3,9 @@
 // id, U+FFFC), and the web search row drew and searched that text as it was: "Search the web for
 // ￼0ffcff4e-…￼ look at this".
 import { expect, test } from "bun:test";
-import { inlineToken, withoutInlineTokens } from "../attachments";
-import { EMPTY_OMNIBAR, omnibarContext } from "../omnibar";
-import { screenRows, searchWords } from "./screenModel";
+import { inlineToken, withoutInlineTokens } from "../../../chat/transcript/attachments";
+import { EMPTY_OMNIBAR, omnibarContext } from "../../../chat/transcript/omnibar";
+import { screenRows, searchWords } from "../../../chat/transcript/newtab/screenModel";
 
 const omnibar = omnibarContext(EMPTY_OMNIBAR)!;
 const ask = { harness: "claude", agent: "Claude Code" };

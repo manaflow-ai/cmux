@@ -2,13 +2,13 @@ import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { TurnFile } from "../src/agent-session/acpmux/diff";
+import type { TurnFile } from "../src/chat/transcript/diff";
 import { teardownDom } from "./support/domTeardown";
 
 let pending: Promise<void>;
 let resolve: () => void;
 let ready = false;
-await mock.module("../src/agent-session/acpmux/conversation/EditDiffHunks", () => ({
+await mock.module("../src/chat/transcript/conversation/EditDiffHunks", () => ({
   EditDiffHunks: () => {
     if (!ready) throw pending;
     return <div data-loaded-diff>Updated retry policy</div>;
@@ -84,7 +84,7 @@ async function draw(value: TurnFile) {
     resolve = done;
   });
   const { createRoot } = await import("react-dom/client");
-  const { EditDiff } = await import("../src/agent-session/acpmux/conversation/EditDiff");
+  const { EditDiff } = await import("../src/chat/transcript/conversation/EditDiff");
   root = createRoot(host);
   await act(async () => root!.render(<EditDiff file={value} />));
 }

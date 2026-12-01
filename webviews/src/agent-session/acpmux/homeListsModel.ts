@@ -1,9 +1,9 @@
-import { type StringKey, type Translate, translate } from "./i18n";
-import { ageWithDate } from "./timeLabels";
-import { needsYouItems, type NeedsYouItem, type WatchedAsk } from "./needsYou/model";
-import type { AttentionTab } from "./needsYou/attentionTabs";
-import { sessionIndex } from "./sessionIndex";
-import { activityTime, type AcpmuxSessionEntry, folded, listed, withoutChildren } from "./sessionList";
+import { type StringKey, type Translate, translate } from "../../chat/transcript/i18n";
+import { ageWithDate } from "../../chat/transcript/timeLabels";
+import { needsYouItems, type NeedsYouItem, type WatchedAsk } from "../../chat/transcript/needsYou/model";
+import type { AttentionTab } from "../../chat/transcript/needsYou/attentionTabs";
+import { sessionIndex } from "../../chat/transcript/sessionIndex";
+import { activityTime, type AcpmuxSessionEntry, folded, listed, withoutChildren } from "../../chat/transcript/sessionList";
 
 /// Home-list copy: keys of the pane's string table.
 export const HOME_LABELS = {

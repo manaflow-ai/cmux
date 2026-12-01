@@ -298,7 +298,7 @@ test("after a refused folder, Retry and a send start in the pane's start folder,
 });
 
 test("a project folder the person picks counts even when the tab sits in it", async () => {
-  const { newChatFolder } = await import("../src/agent-session/acpmux/startFolderModel");
+  const { newChatFolder } = await import("../src/chat/transcript/startFolderModel");
   const project = "/Users/you/code/app";
   expect(newChatFolder({ cwd: project, inherited: project, startFolder: `${project}/sub`, fresh: true })).toBe(project);
   // The inherited home folder or agent-home is never a pick: the start folder, else no folder.

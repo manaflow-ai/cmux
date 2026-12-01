@@ -60,7 +60,7 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 const window_ = dom.window as unknown as {
   webkit: unknown;
   cmuxAcpmuxBridge?: { receive(value: unknown): void };
@@ -136,7 +136,7 @@ test("checkpoints go offline when the link does", async () => {
 
 // Cloud chat recovery (App.tsx `cloudChatRecoveryActive`) and checkpoints read the same `linkUp`.
 test("the link is up for every emit reason but a lost or opening connection", async () => {
-  const { linkUp } = await import("../src/agent-session/acpmux/model");
+  const { linkUp } = await import("../src/chat/transcript/model");
   for (const reason of ["connected", "session changed", "agent_message_chunk", "history", "failed"])
     expect(linkUp(reason)).toBe(true);
   for (const reason of ["disconnected", "connecting", "connecting: socket closed"]) expect(linkUp(reason)).toBe(false);

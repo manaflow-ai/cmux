@@ -2,7 +2,7 @@
 // agent gets for them.
 import { expect, test } from "bun:test";
 import sharedCases from "../../../../cmux-tui/crates/acpmux/src/tool_mention_cases.json";
-import { returnPicks, slashMatches, slashTrigger, type SlashCommand } from "./slashCommands";
+import { returnPicks, slashMatches, slashTrigger, type SlashCommand } from "../../chat/transcript/slashCommands";
 import { withToolCommands } from "./composer/extensionCommands";
 import {
   isToolCommand,
@@ -13,7 +13,7 @@ import {
   toolOfHref,
   toolSlashCommands,
   toolWords,
-} from "./toolMentions";
+} from "../../chat/transcript/toolMentions";
 
 test("a message names a tool as its own @word outside code, once, in menu order", () => {
   expect(toolMentionsIn("open the app with @computer-use")).toEqual(["computer-use"]);

@@ -4,12 +4,12 @@
 // that it did."
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { turnCopyText } from "../conversation/turnCopy";
-import { TurnFooter } from "../conversation/TurnRows";
-import { translate } from "../i18n";
-import { SubagentFold } from "./subagentFold";
-import { childView, subagentFooter } from "./subagentRows";
-import { WholeReportBody } from "./WholeReportBody";
+import { turnCopyText } from "../../../chat/transcript/conversation/turnCopy";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { translate } from "../../../chat/transcript/i18n";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
+import { childView, subagentFooter } from "../../../chat/transcript/subagents/subagentRows";
+import { WholeReportBody } from "../../../chat/transcript/subagents/WholeReportBody";
 
 let seq = 0;
 function feed(fold: SubagentFold, update: any, acpmux: Record<string, unknown> = {}) {

@@ -2,7 +2,7 @@
 // folder's last pick until the person picks an agent or model there; a folder picked after that never
 // swaps the chips back to that folder's older pick.
 import { expect, test } from "bun:test";
-import { chipPick } from "./lastPick";
+import { chipPick } from "../../chat/transcript/lastPick";
 
 const claude = { harness: "claude", model: "opus" };
 const codex = { harness: "codex", model: "gpt-6.1" };

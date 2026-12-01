@@ -1,5 +1,5 @@
 import type { WidgetSize } from "../../../apps/scene/widgetsClient";
-import { useNt } from "./strings";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 
 export function useSizeName(): (size: WidgetSize) => string {
   const nt = useNt();

@@ -4,7 +4,7 @@
 // "Start <agent> in <folder>" rows (no chats: Lucas 2026-11-18), the folder completed from the known folders and, for a typed
 // path, the disk's answer; the rows come in ranked sections with headers.
 import { expect, test } from "bun:test";
-import { EMPTY_OMNIBAR, type OmnibarContext } from "../src/agent-session/acpmux/omnibar";
+import { EMPTY_OMNIBAR, type OmnibarContext } from "../src/chat/transcript/omnibar";
 import {
   folderMatches,
   launchIntent,
@@ -13,15 +13,15 @@ import {
   omnibarFolder,
   omnibarFolders,
   type LaunchAgent,
-} from "../src/agent-session/acpmux/newtab/launchRows";
+} from "../src/chat/transcript/newtab/launchRows";
 import {
   MAX_SUGGESTIONS,
   inlineCompletion,
   rowSection,
   screenRows,
   type ScreenRow,
-} from "../src/agent-session/acpmux/newtab/screenModel";
-import { type AcpmuxSessionEntry, recentFolders } from "../src/agent-session/acpmux/sessionList";
+} from "../src/chat/transcript/newtab/screenModel";
+import { type AcpmuxSessionEntry, recentFolders } from "../src/chat/transcript/sessionList";
 
 const HOME = "/Users/me";
 const AGENTS: LaunchAgent[] = [

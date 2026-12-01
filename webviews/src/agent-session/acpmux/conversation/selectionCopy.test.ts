@@ -4,8 +4,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { settleReact } from "../../../../test/support/domTeardown";
 import { JSDOM } from "jsdom";
-import { htmlMarkdown } from "../richClipboard";
-import { selectionHtml } from "./selectionCopy";
+import { htmlMarkdown } from "../../../chat/transcript/richClipboard";
+import { selectionHtml } from "../../../chat/transcript/conversation/selectionCopy";
 
 const scope = globalThis as Record<string, unknown>;
 const KEYS = ["document", "Node"];

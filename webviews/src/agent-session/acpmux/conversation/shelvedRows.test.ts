@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { SHELF_VIEWPORTS, shelfLine, shelvedHeight, shelvedRow } from "./shelvedRows";
+import { SHELF_VIEWPORTS, shelfLine, shelvedHeight, shelvedRow } from "../../../chat/transcript/conversation/shelvedRows";
 
 test("a row shelves only when it ends past the line above a followed view", () => {
   const line = 5_000 - 800 * SHELF_VIEWPORTS;

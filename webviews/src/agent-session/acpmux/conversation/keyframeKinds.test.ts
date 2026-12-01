@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { keyframeKinds, setEffectKeyframes } from "./keyframeKinds";
+import { keyframeKinds, setEffectKeyframes } from "../../../chat/transcript/conversation/keyframeKinds";
 
 /// A KeyframeEffect stand-in that counts its getKeyframes reads.
 function effect(frames: Keyframe[]) {

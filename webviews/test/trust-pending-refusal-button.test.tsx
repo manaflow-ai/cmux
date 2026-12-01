@@ -31,7 +31,7 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { useFolderTrustAsk } = await import("../src/agent-session/acpmux/useFolderTrustAsk");
+const { useFolderTrustAsk } = await import("../src/chat/transcript/useFolderTrustAsk");
 const { TrustAsk } = await import("../src/agent-session/acpmux/TrustAsk");
 const { failedRowTrustRetry } = await import("../src/agent-session/acpmux/failedRowTrustRetry");
 type Hook = ReturnType<typeof useFolderTrustAsk>;

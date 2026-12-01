@@ -6,11 +6,11 @@
 // [state], bro."
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { BackgroundTurnLine } from "./BackgroundTurnLine";
-import { backgroundRunFoldFor, backgroundRunRowId, foldBackgroundRuns } from "./backgroundRuns";
-import { BACKGROUND_TURN } from "./backgroundTurns";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BackgroundTurnLine } from "../../../chat/transcript/conversation/BackgroundTurnLine";
+import { backgroundRunFoldFor, backgroundRunRowId, foldBackgroundRuns } from "../../../chat/transcript/conversation/backgroundRuns";
+import { BACKGROUND_TURN } from "../../../chat/transcript/conversation/backgroundTurns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 // The default look: background turns draw inline, with no line of their own. The folds below are the
 // composer hat's earlier headers' (the Settings switch off): with its `line` header, the default, the

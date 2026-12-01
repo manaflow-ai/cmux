@@ -5,11 +5,11 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { translate } from "./i18n";
-import { AcpmuxRpcError } from "./handoff/protocol";
-import { NativeError } from "./nativeError";
-import { HOST_ERROR_DEADLINE_MS, hostErrorShows, hostIsReconnecting } from "./hostRetry";
-import { PEER_LINK_DEADLINE_MS, hostLineText, isRawDaemonText, peerLinkFailure } from "./hostLine";
+import { translate } from "../../chat/transcript/i18n";
+import { AcpmuxRpcError } from "../../chat/transcript/handoff/protocol";
+import { NativeError } from "../../chat/transcript/nativeError";
+import { HOST_ERROR_DEADLINE_MS, hostErrorShows, hostIsReconnecting } from "../../chat/transcript/hostRetry";
+import { PEER_LINK_DEADLINE_MS, hostLineText, isRawDaemonText, peerLinkFailure } from "../../chat/transcript/hostLine";
 
 // acpmux's refusal for a request on a peer that is down, as the daemon words it (peer_link.rs
 // `unreachable_error`) and as direct.ts hands it on (`reason` copied from `data.reason`).
@@ -156,7 +156,7 @@ test("a Cloud machine the account says sleeps is never said to be unreachable", 
 });
 
 test("cloudMachineAsleep: paused and starting stages sleep, ready and failed do not, twins never", async () => {
-  const { cloudMachineAsleep } = await import("./cloudMachines");
+  const { cloudMachineAsleep } = await import("../../chat/transcript/cloudMachines");
   const list = [
     { id: "a", name: "Box", stage: "paused" },
     { id: "b", name: "boot", stage: "connecting" },

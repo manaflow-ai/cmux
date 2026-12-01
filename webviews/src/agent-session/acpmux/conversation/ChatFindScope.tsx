@@ -1,11 +1,11 @@
 // Find in Chat's state (cx-ncc.86): it lives here, under the pane, so a keystroke in the find bar
 // renders the transcript alone, not the composer and header beside it. The pane's page actions
 // reach it through `findRef`.
-import { setStreamingRowBlocked } from "../streamingRow";
+import { setStreamingRowBlocked } from "../../../chat/transcript/streamingRow";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect } from "react";
-import type { AcpmuxRow } from "../model";
-import { type ChatFind, isFindRow, useChatFind } from "./chatFind";
-import { hiddenRowFolds } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { type ChatFind, isFindRow, useChatFind } from "../../../chat/transcript/conversation/chatFind";
+import { hiddenRowFolds } from "../../../chat/transcript/conversation/turns";
 
 export function ChatFindScope({
   rows,

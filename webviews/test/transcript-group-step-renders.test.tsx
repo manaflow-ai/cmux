@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createElement, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -66,15 +66,15 @@ const row = (items: AcpmuxActivity[], version: number): AcpmuxRow => ({
 
 async function draw(items: AcpmuxActivity[], version: number) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   root ??= createRoot(host);
   await act(async () => root!.render(<ToolRows row={row(items, version)} sessionId="step-renders" />));
 }
 
 test("a streaming call draws again alone; its 12 siblings and the thoughts stay drawn", async () => {
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
-  const { stepProbe } = await import("../src/agent-session/acpmux/conversation/toolGroupRowModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { stepProbe } = await import("../src/chat/transcript/conversation/toolGroupRowModel");
   resetTranscriptDisclosure();
   // A leading thought, 13 commands, and two consecutive thoughts in the middle (merged into a new
   // object on every update, thoughts.ts mergeThoughts).

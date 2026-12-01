@@ -8,9 +8,9 @@
 // closes the turn above, so a tool row under it stands the block gap any row under a footer stands;
 // a reply there keeps the turn gap a prompt has (design/chat-transcript.md, cmux#39023).
 import { afterEach, expect, test } from "bun:test";
-import { BACKGROUND_TURN } from "../src/agent-session/acpmux/conversation/backgroundTurns";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { BACKGROUND_TURN } from "../src/chat/transcript/conversation/backgroundTurns";
+import { turnView } from "../src/chat/transcript/conversation/turns";
+import { layoutConversation, type AcpmuxRow } from "../src/chat/transcript/model";
 import {
   FOOTER_WORKING_GAP_LOOKS,
   MARK_FOOTER_ROW,
@@ -24,7 +24,7 @@ import {
   TRANSCRIPT_TURN_GAP,
   rowMark,
   transcriptGap,
-} from "../src/agent-session/acpmux/transcriptGrid";
+} from "../src/chat/transcript/transcriptGrid";
 import { connect, fakeDaemon, record, type Step } from "./support/agentPairDaemon";
 
 const g = globalThis as { document?: unknown };

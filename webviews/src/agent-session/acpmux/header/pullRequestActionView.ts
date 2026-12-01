@@ -1,4 +1,4 @@
-import type { HeaderPullRequest } from "./headerState";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 
 export type PullRequestActionName = "state" | "fixChecks" | "addressComments" | "arm";
 export type PullRequestAction = (

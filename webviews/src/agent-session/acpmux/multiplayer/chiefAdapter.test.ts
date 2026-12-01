@@ -2,7 +2,7 @@
 // Home's people as shared chat faces: people only, never the reader, and a typer counts as here.
 import { expect, test } from "bun:test";
 import type { HomeParticipant } from "../../../pages/home-channels/types";
-import { chiefParticipant, chiefPresence } from "./chiefAdapter";
+import { chiefParticipant, chiefPresence } from "../../../chat/transcript/multiplayer/chiefAdapter";
 
 const person = (id: string, name: string, kind: HomeParticipant["kind"] = "human", chief = false): HomeParticipant => ({
   id,

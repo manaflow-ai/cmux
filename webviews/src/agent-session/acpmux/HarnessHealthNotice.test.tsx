@@ -8,8 +8,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { HarnessHealthNotice } from "./HarnessHealthNotice";
-import type { CloudSignIn as CloudSignInActions } from "./cloudAgentLogin";
-import { type HarnessHealth, type UpdateOffer } from "./harnessHealthNoticeModel";
+import type { CloudSignIn as CloudSignInActions } from "../../chat/transcript/cloudAgentLogin";
+import { type HarnessHealth, type UpdateOffer } from "../../chat/transcript/harnessHealthNoticeModel";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

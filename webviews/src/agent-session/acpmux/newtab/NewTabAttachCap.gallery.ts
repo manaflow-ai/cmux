@@ -9,7 +9,7 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { CWD, manySessions, noChat } from "../../../gallery/fixtures/acpmux";
-import type { MarkdownFieldElement } from "../MarkdownField";
+import type { MarkdownFieldElement } from "../../../chat/transcript/MarkdownField";
 
 const LONG = Array.from(
   { length: 40 },

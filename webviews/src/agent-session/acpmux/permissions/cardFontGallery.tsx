@@ -3,10 +3,10 @@
 // System UI and System UI, tight share a stack, as Inter and cmux Inter do, but not their tracking.
 import { type CSSProperties, type RefObject, useLayoutEffect, useState } from "react";
 import type { Play } from "../../../gallery/play";
-import { setChatDisplay } from "../chatDisplay";
-import { CHAT_UI_FONT_KEY, chatUiFontVariables, loadChatUiFont, type ChatUiFont } from "../chatUiFont";
-import type { AcpmuxPermission } from "../model";
-import { permissionCardHeight } from "./cardHeight";
+import { setChatDisplay } from "../../../chat/transcript/chatDisplay";
+import { CHAT_UI_FONT_KEY, chatUiFontVariables, loadChatUiFont, type ChatUiFont } from "../../../chat/transcript/chatUiFont";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import { permissionCardHeight } from "../../../chat/transcript/permissions/cardHeight";
 
 /// The fonts that share a stack in pairs: each pair tracks differently.
 export const PAIRED_UI_FONTS = ["system-ui", "system-ui-tight", "inter", "inter-tuned"] as const;

@@ -10,7 +10,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { SessionInfoPullRequestStatus } from "../src/agent-session/acpmux/session-info/changesSectionModel";
-import type { SummaryPullRequest } from "../src/agent-session/acpmux/summary/sessionSummary";
+import type { SummaryPullRequest } from "../src/chat/transcript/summary/sessionSummary";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -19,7 +19,7 @@ const { CHANGES_SHOWN, changesOrder, glyphState, visibleChanges } = await import
   () => import("../src/agent-session/acpmux/session-info/changesSectionModel"),
 );
 const { transcriptPullRequests } = await importWithDom(
-  () => import("../src/agent-session/acpmux/summary/transcriptPullRequests"),
+  () => import("../src/chat/transcript/summary/transcriptPullRequests"),
 );
 
 let dom: JSDOM | undefined;

@@ -3,7 +3,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -40,14 +40,14 @@ Object.assign(scope, replacements);
 const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 const { createRoot } = await import("react-dom/client");
-const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
-const { LaneNoticeBatch } = await import("../src/agent-session/acpmux/conversation/LaneNoticeBatch");
-const { batchLaneNotices } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
-const { PendingMessagesCard } = await import("../src/agent-session/acpmux/conversation/PendingMessagesCard");
-const { pendingMessagesRow } = await import("../src/agent-session/acpmux/conversation/pendingMessages");
-const { FindReveal, findRowIndex, findMemberRowId } = await import("../src/agent-session/acpmux/conversation/chatFind");
-const { PromptMarksSession } = await import("../src/agent-session/acpmux/threadMinimap/promptMarks");
-const { TranscriptDisclosureProvider } = await import("../src/agent-session/acpmux/conversation/transcriptDisclosure");
+const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
+const { LaneNoticeBatch } = await import("../src/chat/transcript/conversation/LaneNoticeBatch");
+const { batchLaneNotices } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
+const { PendingMessagesCard } = await import("../src/chat/transcript/conversation/PendingMessagesCard");
+const { pendingMessagesRow } = await import("../src/chat/transcript/conversation/pendingMessages");
+const { FindReveal, findRowIndex, findMemberRowId } = await import("../src/chat/transcript/conversation/chatFind");
+const { PromptMarksSession } = await import("../src/chat/transcript/threadMinimap/promptMarks");
+const { TranscriptDisclosureProvider } = await import("../src/chat/transcript/conversation/transcriptDisclosure");
 
 afterEach(() => {
   act(() => root?.unmount());

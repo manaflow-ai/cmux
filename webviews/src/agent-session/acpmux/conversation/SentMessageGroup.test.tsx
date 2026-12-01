@@ -12,11 +12,11 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { sendEntries, toolGroups } from "./toolGroups";
-import { ToolRows } from "./TurnRows";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { turnView } from "./turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { sendEntries, toolGroups } from "../../../chat/transcript/conversation/toolGroups";
+import { ToolRows } from "../../../chat/transcript/conversation/TurnRows";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

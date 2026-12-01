@@ -4,16 +4,16 @@
 // send's `messages`, each read as one sent-message row per recipient. Anything else stays a
 // command row. The reading is memoized per call snapshot (`acpmuxSendCalls`).
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../model";
-import { acpmuxMcpSends } from "./acpmuxMcpSends";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { acpmuxMcpSends } from "../../../chat/transcript/conversation/acpmuxMcpSends";
 import {
   acpmuxSend,
   acpmuxSendBatch,
   acpmuxSendCalls,
   acpmuxSendCallsParseCountForTests,
   resetAcpmuxSendCallsCacheForTests,
-} from "./acpmuxSends";
-import { sendEntries, toolGroups } from "./toolGroups";
+} from "../../../chat/transcript/conversation/acpmuxSends";
+import { sendEntries, toolGroups } from "../../../chat/transcript/conversation/toolGroups";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

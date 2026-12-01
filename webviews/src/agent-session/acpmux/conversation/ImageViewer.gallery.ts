@@ -43,7 +43,7 @@ const pastedScreenshot = () =>
   );
 const ROW = 38;
 const underTabRow: Play = async (ctx) => {
-  const { setTabRow } = await import("../header/tabRow");
+  const { setTabRow } = await import("../../../chat/transcript/header/tabRow");
   setTabRow({ height: ROW, trailingInset: 0, soloTab: true });
   // The row's layout settles before the click, so the click's step measures only the viewer opening.
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-stage[data-solo-tab] > .acpmux-scroll .acpmux-row"));

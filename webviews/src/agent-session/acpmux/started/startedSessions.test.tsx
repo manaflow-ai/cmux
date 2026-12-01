@@ -4,15 +4,15 @@
 // that open them.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { sessionEntry } from "../sessionList";
-import { renderInline } from "../conversation/inlineMarkdown";
-import { turnView } from "../conversation/turns";
-import { StartedSessionCards } from "./StartedSessionCard";
-import { AgentMark } from "../../shared/AgentMark";
-import { rowIconSize } from "../icons/iconSize";
-import { agentTone } from "../subagents/agentTones";
-import { configureSenderIconLook, SENDER_ICON_BADGE_KEY } from "../subagents/senderIconLook";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { sessionEntry } from "../../../chat/transcript/sessionList";
+import { renderInline } from "../../../chat/transcript/conversation/inlineMarkdown";
+import { turnView } from "../../../chat/transcript/conversation/turns";
+import { StartedSessionCards } from "../../../chat/transcript/started/StartedSessionCard";
+import { AgentMark } from "../../../chat/shared/AgentMark";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { agentTone } from "../../../chat/transcript/subagents/agentTones";
+import { configureSenderIconLook, SENDER_ICON_BADGE_KEY } from "../../../chat/transcript/subagents/senderIconLook";
 import {
   STARTED_SESSIONS,
   type StartedSession,
@@ -24,7 +24,7 @@ import {
   startedPullRequests,
   startedSessions,
   withStartedSessions,
-} from "./startedSessions";
+} from "../../../chat/transcript/started/startedSessions";
 
 const PARENT = "parent-1";
 

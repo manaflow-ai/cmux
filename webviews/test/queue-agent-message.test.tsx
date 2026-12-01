@@ -45,7 +45,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
+const { translatorFor } = await import("../src/chat/transcript/i18n");
 const host = dom.window.document.getElementById("root")!;
 const style = dom.window.document.createElement("style");
 style.textContent = readFileSync(
@@ -62,8 +62,8 @@ afterAll(async () => {
 
 const { createRoot } = await import("react-dom/client");
 const { ComposerQueue } = await import("../src/agent-session/acpmux/ComposerQueue");
-const { QueuedMessageCard } = await import("../src/agent-session/acpmux/conversation/QueuedMessageCard");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+const { QueuedMessageCard } = await import("../src/chat/transcript/conversation/QueuedMessageCard");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
 const { queuedMessageRows } = await import("../src/agent-session/acpmux/conversation/queuedMessages");
 
 const t = translatorFor("en");
@@ -297,9 +297,9 @@ test("a message sent now offers no second Send now, and never the person's queue
 // steer the agent has not read: its age, Retry and ⋯ are ONE group; no Pin, no hover Copy, no Read
 // after this step, no Open chat.
 test("a delivered steer's ⋯ is in its one action group, with no Pin, Copy, Read after this step or Open chat", async () => {
-  const { SteerWaitingActions } = await import("../src/agent-session/acpmux/conversation/QueuedMessageCard");
-  const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
-  const { ReceivedActions } = await import("../src/agent-session/acpmux/conversation/MessageActions");
+  const { SteerWaitingActions } = await import("../src/chat/transcript/conversation/QueuedMessageCard");
+  const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
+  const { ReceivedActions } = await import("../src/chat/transcript/conversation/MessageActions");
   const message = agent(8).message;
   const row = { id: "steer-row", version: 1, at: Date.now(), kind: "user", text: message.text };
   await show(
@@ -322,8 +322,8 @@ test("a delivered steer's ⋯ is in its one action group, with no Pin, Copy, Rea
 });
 
 test("a steer the agent has not read: no Read after this step, Send now in its ⋯ menu", async () => {
-  const { SteerWaitingActions } = await import("../src/agent-session/acpmux/conversation/QueuedMessageCard");
-  const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
+  const { SteerWaitingActions } = await import("../src/chat/transcript/conversation/QueuedMessageCard");
+  const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
   const sent: string[] = [];
   const message = agent(7).message;
   await show(

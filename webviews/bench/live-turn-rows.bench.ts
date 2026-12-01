@@ -14,9 +14,9 @@ import {
   type AcpmuxRow,
   type ConversationLayout,
   type RowHeights,
-} from "../src/agent-session/acpmux/model";
-import { turnViewFrom, type TurnView } from "../src/agent-session/acpmux/conversation/turns";
-import { subagentRowsFrom, type SubagentRows } from "../src/agent-session/acpmux/subagents/subagentRows";
+} from "../src/chat/transcript/model";
+import { turnViewFrom, type TurnView } from "../src/chat/transcript/conversation/turns";
+import { subagentRowsFrom, type SubagentRows } from "../src/chat/transcript/subagents/subagentRows";
 import { activity, assistant, tool, user } from "../src/gallery/fixtures/acpmux";
 import { perfRow, TARGET_MS } from "./perfRow";
 

@@ -6,11 +6,11 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { act, Profiler, useCallback, useRef } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldHandle } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { MarkdownField } = await importWithDom(() => import("../src/agent-session/acpmux/MarkdownField"));
+const { MarkdownField } = await importWithDom(() => import("../src/chat/transcript/MarkdownField"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const scope = globalThis as Record<string, unknown>;

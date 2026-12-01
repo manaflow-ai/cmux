@@ -3,13 +3,13 @@
 // have prettier errors"): toolFailure.ts reads the harness's raw result, the rows draw it.
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
-import { CommandRow } from "../src/agent-session/acpmux/conversation/CommandRow";
-import { ToolRow } from "../src/agent-session/acpmux/conversation/ToolRow";
-import { ToolRun } from "../src/agent-session/acpmux/conversation/ToolRun";
-import { ToolGroupRow } from "../src/agent-session/acpmux/conversation/ToolGroupRow";
-import { InStep } from "../src/agent-session/acpmux/conversation/toolFailureCauseModel";
-import { toolFailure } from "../src/agent-session/acpmux/conversation/toolFailure";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
+import { CommandRow } from "../src/chat/transcript/conversation/CommandRow";
+import { ToolRow } from "../src/chat/transcript/conversation/ToolRow";
+import { ToolRun } from "../src/chat/transcript/conversation/ToolRun";
+import { ToolGroupRow } from "../src/chat/transcript/conversation/ToolGroupRow";
+import { InStep } from "../src/chat/transcript/conversation/toolFailureCauseModel";
+import { toolFailure } from "../src/chat/transcript/conversation/toolFailure";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const call = (output: string, extra: Partial<Tool> = {}): Tool => ({

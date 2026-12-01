@@ -15,8 +15,8 @@ import type { CSSProperties, ReactNode } from "react";
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import type { Subagent } from "./subagentFold";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 type Look = "before" | "shipped" | "no-close" | "stopped";
 type Width = "half" | "third" | "quarter";
@@ -128,9 +128,9 @@ export default componentEntry<Props>({
   load: async () => {
     const { VirtualTranscript } = await import("../App");
     const { SubagentViewCorner } = await import("./SubagentViewCorner");
-    const { SubagentNavContext } = await import("./subagentGroupModel");
-    const { TurnActionsContext } = await import("../conversation/turnActions");
-    const { RESUME_CAPABILITY } = await import("./resumeState");
+    const { SubagentNavContext } = await import("../../../chat/transcript/subagents/subagentGroupModel");
+    const { TurnActionsContext } = await import("../../../chat/transcript/conversation/turnActions");
+    const { RESUME_CAPABILITY } = await import("../../../chat/transcript/subagents/resumeState");
     const actions = {
       retryCapabilities: new Set([RESUME_CAPABILITY]),
       resumeAgent: () => new Promise<undefined>(() => {}),
@@ -201,7 +201,7 @@ export default componentEntry<Props>({
     };
   },
   styles: () =>
-    Promise.all([import("../styles.css"), import("../conversation/conversation.css"), import("./subagents.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./subagents.css")]),
   variants: Object.fromEntries(
     (["before", "shipped", "no-close", "stopped"] as const).flatMap((look) =>
       (["half", "third", "quarter"] as const).map((width) => [`${look}-${width}`, variant(look, width)]),

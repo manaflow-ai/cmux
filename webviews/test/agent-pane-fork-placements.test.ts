@@ -13,13 +13,13 @@
 //     fork point (the record it forked through, not the chat's newest), each row once after.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { resetKeptTailsForTests } = await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
+const { resetKeptTailsForTests } = await importWithDom(() => import("../src/chat/transcript/tailCache"));
 const { openFork, openInOwnTab } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/openFork"),
 );

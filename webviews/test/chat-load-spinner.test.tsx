@@ -2,7 +2,7 @@
 // cmux#48605: a chat still reading its rows showed an empty pane with no sign it was loading.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -48,7 +48,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
 
 afterAll(async () => {
   setPaneLanguage("en");

@@ -5,7 +5,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { CWD, noChat } from "../../../gallery/fixtures/acpmux";
-import { newTabIconColumn } from "./iconColumn.experiment";
+import { newTabIconColumn } from "../../../chat/transcript/newtab/iconColumn.experiment";
 
 const newTab = (fields: Record<string, unknown> = {}) => ({
   newTab: {

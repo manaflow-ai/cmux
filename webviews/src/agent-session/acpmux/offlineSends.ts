@@ -12,10 +12,10 @@
 // acpmux runs a prompt id at most once (a send it already has answers `duplicate`), so a resend
 // after a drop never runs twice. Once the chat's client sends one it owns the stored copy (it puts
 // the same prompt id again and forgets it at acpmux's acknowledgement).
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 import { onDraftActionsChanged } from "./composerDraft";
 import { sentRowContent } from "./direct";
-import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 import type { UnsentPromptRecord, UnsentPromptStore } from "./unsentPrompts";
 
 export type OfflineSend = {

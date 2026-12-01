@@ -6,14 +6,14 @@
 // partly settled one whose write failed, a new file's single fact, and a settled card's note.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { MemoryOfferCard, type MemoryCardLook } from "./MemoryOfferCard";
+import { MemoryOfferCard, type MemoryCardLook } from "../../../chat/transcript/conversation/MemoryOfferCard";
 import {
   memoryOfferFromRecord,
   memoryRequestFailed,
   memoryRequestStarted,
   settleMemoryOffer,
   type MemoryOffer,
-} from "./memoryInbox";
+} from "../../../chat/transcript/conversation/memoryInbox";
 
 const offer = (data: Record<string, unknown>) => memoryOfferFromRecord(data)!;
 
@@ -93,7 +93,7 @@ export default componentEntry<{ look: MemoryCardLook }>({
   widths: { narrow: 420, normal: 640, wide: 820 },
   covers: ["agent-session/acpmux/conversation/MemoryOfferCard.tsx"],
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./MemoryOfferCard.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./MemoryOfferCard.gallery.css")]),
   load: async () => MemoryLooks,
   variants: {
     diff: {

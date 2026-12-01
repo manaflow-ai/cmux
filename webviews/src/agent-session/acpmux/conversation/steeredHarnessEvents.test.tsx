@@ -7,10 +7,10 @@
 // Gallery: agent-pane.steered-harness-events.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { BackgroundTurnLine } from "./BackgroundTurnLine";
-import { backgroundRunRowId } from "./backgroundRuns";
-import { turnView, WORKED } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BackgroundTurnLine } from "../../../chat/transcript/conversation/BackgroundTurnLine";
+import { backgroundRunRowId } from "../../../chat/transcript/conversation/backgroundRuns";
+import { turnView, WORKED } from "../../../chat/transcript/conversation/turns";
 
 // Put back exactly what was there: the key itself, when the file found none (test/support/leakDetector.ts).
 const hadExperiments = "cmuxExperiments" in globalThis;

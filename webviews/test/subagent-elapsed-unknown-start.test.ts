@@ -3,8 +3,8 @@
 // or one first met through a record with no `startedAt` or `elapsedMs`) took the moment the page
 // first read it as its start. Its time is unknown: no line, group, card or panel shows one.
 import { describe, expect, test } from "bun:test";
-import { SubagentFold, type Event } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { groupElapsed, knownElapsed, subagentTime } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
+import { SubagentFold, type Event } from "../src/chat/transcript/subagents/subagentFold";
+import { groupElapsed, knownElapsed, subagentTime } from "../src/chat/transcript/subagents/subagentGroupModel";
 import { itemStart } from "../src/agent-session/acpmux/subagents/runningTray";
 
 let seq = 0;

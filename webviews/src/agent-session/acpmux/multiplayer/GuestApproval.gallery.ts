@@ -8,8 +8,8 @@
 // the message; C (`menu`) keeps the label and puts them in a ⋯ menu, Approve first.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, row, summary, user } from "../../../gallery/fixtures/acpmux";
-import { QUEUED_MESSAGE, type AcpmuxRow, type AcpmuxSnapshot, type QueuedPrompt } from "../model";
-import type { Participant } from "./participants";
+import { QUEUED_MESSAGE, type AcpmuxRow, type AcpmuxSnapshot, type QueuedPrompt } from "../../../chat/transcript/model";
+import type { Participant } from "../../../chat/transcript/multiplayer/participants";
 import { ANA } from "./people.fixtures";
 
 const CY: Participant = { id: "guest:sh-7k2m.g-1", name: "Cy Park" };

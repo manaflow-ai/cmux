@@ -1,8 +1,8 @@
 // The chat menu's one ladder: Messages, Normal, Thinking, Verbose, then Make … the default.
 import { afterEach, expect, test } from "bun:test";
-import { chatDisplayValues, resetChatDisplayForTests } from "../chatDisplay";
-import { chatDetailOf, resetChatDetails } from "../conversation/chatDetailChoice";
-import { translate } from "../i18n";
+import { chatDisplayValues, resetChatDisplayForTests } from "../../../chat/transcript/chatDisplay";
+import { chatDetailOf, resetChatDetails } from "../../../chat/transcript/conversation/chatDetailChoice";
+import { translate } from "../../../chat/transcript/i18n";
 import { chatDetailRow } from "./chatDetailRow";
 
 afterEach(() => {

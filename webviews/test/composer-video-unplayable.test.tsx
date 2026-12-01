@@ -42,7 +42,7 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+const { setChipHost } = await import("../src/chat/transcript/chips/host");
 const { useAttachedVideoPlayer } = await import("../src/agent-session/acpmux/composer/videoAttachmentTileModel");
 const { VideoAttachmentTile } = await import("../src/agent-session/acpmux/composer/VideoAttachmentTile");
 

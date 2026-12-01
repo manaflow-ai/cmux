@@ -1,5 +1,5 @@
-import type { AcpmuxSnapshot } from "./model";
-import { picksOwnModel } from "./agents";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { picksOwnModel } from "../../chat/transcript/agents";
 import type { PickerCatalog } from "./modelCatalogData";
 import { pickerFaceHarness } from "./modelPickerModel";
 import type { ModelPickerProps } from "./modelPickerLayout";

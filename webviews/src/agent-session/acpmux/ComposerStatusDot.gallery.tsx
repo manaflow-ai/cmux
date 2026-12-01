@@ -7,7 +7,7 @@
 // `dot-count` (a count beside the dot) and `glyph` (a warning glyph on a problem).
 import { componentEntry } from "../../gallery/format";
 import { ComposerStatusDot, type ComposerStatusDotProps } from "./ComposerStatusDot";
-import type { FooterFact, StatusItem } from "./composerStatusModel";
+import type { FooterFact, StatusItem } from "../../chat/transcript/composerStatusModel";
 import { ConnectionChip } from "./HostError";
 import { MachineLinkStatus } from "./MachineLinkStatus";
 

@@ -1,7 +1,7 @@
 // l10n-allow-file: synthetic chat and context readings for the parity workbench.
 import { agentPaneEntry } from "../format";
 import { assistant, chat, summary, user } from "../fixtures/acpmux";
-import type { SessionUsageStats } from "../../agent-session/acpmux/usageStats";
+import type { SessionUsageStats } from "../../chat/transcript/usageStats";
 
 const saved: SessionUsageStats = {
   autocompact: "capped",

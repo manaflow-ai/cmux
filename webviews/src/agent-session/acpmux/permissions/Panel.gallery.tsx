@@ -3,7 +3,7 @@ import { useState, type ComponentProps } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { PermissionPanel } from "./Panel";
-import type { PermissionClientState, PermissionGroup } from "./protocol";
+import type { PermissionClientState, PermissionGroup } from "../../../chat/transcript/permissions/protocol";
 
 // askStyle: answer-button layouts for a design comparison (cx-ncc.92), drawn by gallery-only rules
 // over the shipped row; "current" is the shipped one.
@@ -241,7 +241,7 @@ export default componentEntry<Props>({
       import("../styles.css"),
       import("../composerStates.css"),
       import("../composerLocation.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
     ]),
   widths: { narrow: 360, normal: 540, wide: 760 },
   height: 420,

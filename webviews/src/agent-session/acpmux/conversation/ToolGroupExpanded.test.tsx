@@ -3,16 +3,16 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
 import { appendThought, mergeToolItem } from "../direct";
-import { SubagentFold } from "../subagents/subagentFold";
-import { ToolGroupRow } from "./ToolGroupRow";
-import { FindReveal, type FindRevealTarget } from "./chatFind";
-import { ToolRows } from "./TurnRows";
-import * as toolFailure from "./toolFailure";
-import * as thoughts from "./thoughts";
-import { thoughtLayout } from "./thoughtRowModel";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import { FindReveal, type FindRevealTarget } from "../../../chat/transcript/conversation/chatFind";
+import { ToolRows } from "../../../chat/transcript/conversation/TurnRows";
+import * as toolFailure from "../../../chat/transcript/conversation/toolFailure";
+import * as thoughts from "../../../chat/transcript/conversation/thoughts";
+import { thoughtLayout } from "../../../chat/transcript/conversation/thoughtRowModel";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -419,7 +419,7 @@ async function underLiveTurnArm<T>(arm: "line" | "runs", body: () => Promise<T>)
 for (const agentFamily of ["claude", "codex"])
   test(`${agentFamily} live turn under the one-line arm draws its finished mixed calls as no row`, async () => {
     const { mixedToolTurnFixture } = await import("./mixedToolRunFixture");
-    const { turnView } = await import("./turns");
+    const { turnView } = await import("../../../chat/transcript/conversation/turns");
     const projected = await underLiveTurnArm("line", async () =>
       turnView(mixedToolTurnFixture(true), new Set(["worked-mixed-prompt"]), {
         agentFamily,
@@ -440,7 +440,7 @@ for (const agentFamily of ["claude", "codex"])
         : "finished turn projects mixed calls into one folded run"
     }`, async () => {
       const { mixedToolTurnFixture } = await import("./mixedToolRunFixture");
-      const { turnView } = await import("./turns");
+      const { turnView } = await import("../../../chat/transcript/conversation/turns");
       const project = async () =>
         turnView(mixedToolTurnFixture(working), new Set(["worked-mixed-prompt"]), { agentFamily, working });
       // The live case covers the `runs` arm; the finished turn draws the same under either arm.
@@ -512,7 +512,7 @@ test("an opened mixed run keeps a command's returned image and printed screensho
 
 test("a finished turn whose only work is hidden discovery folds nothing under Worked for", async () => {
   const { mixedToolRunFixture } = await import("./mixedToolRunFixture");
-  const { turnView, WORKED } = await import("./turns");
+  const { turnView, WORKED } = await import("../../../chat/transcript/conversation/turns");
   const at = Date.UTC(2026, 10, 4, 0, 0);
   const discovery = mixedToolRunFixture()[2]!;
   const turn: AcpmuxRow[] = [

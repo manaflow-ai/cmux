@@ -3,9 +3,9 @@
 // this your sub-agent, or is this literally just a duplicate of you?"). The records are shaped as
 // acpmux logged a real Claude Code background Agent and a real Codex spawn_agent on 2026-11-07.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { foldOwnLog, needsOwnLog, subagentPaneView, type OwnLogRecord } from "./subagentOwnLog";
-import { SUBAGENT_EMPTY } from "./subagentRows";
+import { SUBAGENT_EMPTY } from "../../../chat/transcript/subagents/subagentRows";
 import { shownSubagentFacts } from "./subagentShown";
 
 const update = (seq: number, sessionId: string, mux: Record<string, unknown>, body: Record<string, unknown>) =>

@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { componentEntry } from "../../../gallery/format";
 import type { AutoSizeLook } from "./AutoSizeRow";
-import type { AutoSizeRow } from "./autosizeModel";
+import type { AutoSizeRow } from "../../../chat/transcript/autosize/autosizeModel";
 import {
   GREW_FOR_MEMORY,
   HELD_AT_PLAN_LIMIT,

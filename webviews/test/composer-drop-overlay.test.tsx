@@ -10,13 +10,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { DropOverlayState } from "../src/agent-session/acpmux/composer/dropOverlayState";
+import type { DropOverlayState } from "../src/chat/transcript/composer/dropOverlayState";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { installFileDropLifecycle } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+const { installFileDropLifecycle } = await importWithDom(() => import("../src/chat/transcript/attachments"));
 const { DragMemo, HIDDEN_DROP, landDropOverlay, stepDropOverlay, summarizeDrag } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composer/dropOverlayState"),
+  () => import("../src/chat/transcript/composer/dropOverlayState"),
 );
 const { DropOverlay } = await importWithDom(() => import("../src/agent-session/acpmux/composer/DropOverlay"));
 

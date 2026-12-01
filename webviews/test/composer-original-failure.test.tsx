@@ -9,20 +9,20 @@ import { JSDOM } from "jsdom";
 import { act, useImperativeHandle, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { UploadResult } from "../src/agent-session/acpmux/cloudUploads";
-import type { AttachmentIntakeOptions } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
-import type { IntakeEvents } from "../src/agent-session/acpmux/composer/intakeFiles";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { UploadResult } from "../src/chat/transcript/cloudUploads";
+import type { AttachmentIntakeOptions } from "../src/chat/transcript/composer/attachmentIntakeModel";
+import type { IntakeEvents } from "../src/chat/transcript/composer/intakeFiles";
 import { LASTING_MS, setLastingGrace } from "../src/ui/lasting";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { promptBlocks } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+const { promptBlocks } = await importWithDom(() => import("../src/chat/transcript/attachments"));
 const { AttachmentStrip } = await importWithDom(() => import("../src/agent-session/acpmux/composer/attachmentIntake"));
 const { useAttachmentIntake } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composer/attachmentIntakeModel"),
+  () => import("../src/chat/transcript/composer/attachmentIntakeModel"),
 );
-const { intakeFiles } = await importWithDom(() => import("../src/agent-session/acpmux/composer/intakeFiles"));
+const { intakeFiles } = await importWithDom(() => import("../src/chat/transcript/composer/intakeFiles"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

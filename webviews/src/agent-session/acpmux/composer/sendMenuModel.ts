@@ -7,9 +7,9 @@
 // The menu draws its keys from this table and the composer's key handler reads the same table,
 // so a key drawn on a row is the key that runs it.
 
-import { CMUX_COMMANDS } from "../cmuxCommands";
-import type { StringKey } from "../i18n";
-import { FORK_ICON } from "../icons/forkIcon";
+import { CMUX_COMMANDS } from "../../../chat/transcript/cmuxCommands";
+import type { StringKey } from "../../../chat/transcript/i18n";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
 
 export type SendChoice = "send" | "queue" | "side";
 

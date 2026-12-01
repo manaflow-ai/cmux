@@ -1,14 +1,14 @@
 // l10n-allow-file: synthetic geometry fixtures, never user data.
 import { componentEntry } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { AgentMessageRow } from "./AgentMessageRow";
-import { AgentCard } from "../subagents/AgentCard";
-import { DisclosureRow } from "../subagents/DisclosureRow";
-import { ToolVerbColumn } from "./ToolVerb";
-import { ToolGroupRow } from "./ToolGroupRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { OpenBook } from "./icons";
-import "./SubsessionCallCard.css";
+import { AgentMessageRow } from "../../../chat/transcript/conversation/AgentMessageRow";
+import { AgentCard } from "../../../chat/transcript/subagents/AgentCard";
+import { DisclosureRow } from "../../../chat/transcript/subagents/DisclosureRow";
+import { ToolVerbColumn } from "../../../chat/transcript/conversation/ToolVerb";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { OpenBook } from "../../../chat/transcript/conversation/icons";
+import "../../../chat/transcript/conversation/SubsessionCallCard.css";
 
 function TranscriptGridCards() {
   return (

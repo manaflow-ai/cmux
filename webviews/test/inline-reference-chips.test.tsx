@@ -3,10 +3,10 @@ import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium } from "playwright";
-import { PathChip, ElsewhereChip, UrlChip } from "../src/agent-session/acpmux/chips/LinkChips";
-import { resetLinkStore, seedLinkStore } from "../src/agent-session/acpmux/chips/linkStore";
+import { PathChip, ElsewhereChip, UrlChip } from "../src/chat/transcript/chips/LinkChips";
+import { resetLinkStore, seedLinkStore } from "../src/chat/transcript/chips/linkStore";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import strings from "../src/agent-session/acpmux/generated/strings.json";
+import strings from "../src/chat/transcript/generated/strings.json";
 
 await requireBrowserLane("inline-reference-chips.test.tsx", async () => {
   globalThis.__cmuxPaneStrings = strings;
@@ -15,7 +15,7 @@ await requireBrowserLane("inline-reference-chips.test.tsx", async () => {
     resetLinkStore();
     await browser.close();
   });
-  const css = readFileSync(new URL("../src/agent-session/acpmux/chips/chips.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/chat/transcript/chips/chips.css", import.meta.url), "utf8");
   const file = "/workspace/cmux.json";
   const outside = "/tmp/example/notes.md";
   resetLinkStore();

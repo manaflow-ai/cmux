@@ -1,6 +1,6 @@
 import { type ComposerWake } from "../Composer";
-import { type ComposerAttachment } from "../attachments";
-import { type ScrollAnchor } from "../VirtualTranscript";
+import { type ComposerAttachment } from "../../../chat/transcript/attachments";
+import { type ScrollAnchor } from "../../../chat/transcript/VirtualTranscript";
 
 /// The handshake's `wake` (AgentPaneWakeState.swift): what a released page held that acpmux does not.
 /// `scrollAnchor`: the transcript's place, null at its latest message, undefined when unknown.

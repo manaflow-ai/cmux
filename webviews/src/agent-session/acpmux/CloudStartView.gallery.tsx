@@ -6,10 +6,10 @@
 import type { ComponentProps } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import { cloudStartLook } from "./cloudStart.experiment";
+import { cloudStartLook } from "../../chat/transcript/cloudStart.experiment";
 import { CloudStartView } from "./CloudStartView";
-import type { CloudStartProgress } from "./cloudStartProgress";
-import { createGitHubPicker } from "./githubRepos";
+import type { CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
+import { createGitHubPicker } from "../../chat/transcript/githubRepos";
 
 const begun: CloudStartProgress = {
   key: "gallery",
@@ -61,7 +61,7 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
   pane: true,
   covers: ["agent-session/acpmux/CloudStartView.tsx"],
   keywords: ["cloud", "machine", "start", "progress", "secrets", "network"],
-  styles: () => Promise.all([import("./styles.css"), import("./conversation/conversation.css")]),
+  styles: () => Promise.all([import("./styles.css"), import("../../chat/transcript/conversation/conversation.css")]),
   load: () => import("./CloudStartView").then((module) => module.CloudStartView),
   widths: { narrow: 400, normal: 620, wide: 760 },
   height: 380,

@@ -10,19 +10,19 @@ import { importWithDom } from "./support/importWithDom";
 
 const { UiProvider } = await importWithDom(() => import("../src/ui/UiProvider"));
 const { VirtualTranscript } = await importWithDom(() => import("../src/agent-session/acpmux/App"));
-const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
-const { resetLinkStore } = await importWithDom(() => import("../src/agent-session/acpmux/chips/linkStore"));
+const { setChipHost } = await importWithDom(() => import("../src/chat/transcript/chips/host"));
+const { resetLinkStore } = await importWithDom(() => import("../src/chat/transcript/chips/linkStore"));
 const { resetPullRequestStore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/pullRequestStore"),
+  () => import("../src/chat/transcript/chips/pullRequestStore"),
 );
 const { resetReferenceExistence } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/referenceExistence"),
+  () => import("../src/chat/transcript/chips/referenceExistence"),
 );
 const { newReferenceScopeCache, referenceScopes } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/bareReferences"),
+  () => import("../src/chat/transcript/conversation/bareReferences"),
 );
 const { setMessageOpened } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/incomingOpened"),
+  () => import("../src/chat/transcript/conversation/incomingOpened"),
 );
 const { useDom } = await importWithDom(() => import("./support/unknownWrite"));
 
@@ -41,7 +41,7 @@ const CMUX = "manaflow-ai/cmux";
 const NUMBERS = [24175, 23959, 24197, 23880, 23027];
 const pr = (repo: string, number: number) => `https://github.com/${repo}/pull/${number}`;
 
-type Row = import("../src/agent-session/acpmux/model").AcpmuxRow;
+type Row = import("../src/chat/transcript/model").AcpmuxRow;
 let at = 0;
 const row = (kind: string, fields: Partial<Row> = {}): Row => ({ id: `r${++at}`, version: 1, at, kind, ...fields });
 const user = (text: string) => row("user", { text });

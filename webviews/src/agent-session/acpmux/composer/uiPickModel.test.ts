@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import type { Translate } from "../i18n";
-import { sentUIPickSegments } from "../conversation/sentUIPickModel";
-import { isUIPick, parseUIPick, pickSnippet, UI_PICK_COLLAPSE, UI_PICK_LABEL, uiPickRows } from "./uiPickModel";
+import type { Translate } from "../../../chat/transcript/i18n";
+import { sentUIPickSegments } from "../../../chat/transcript/conversation/sentUIPickModel";
+import { isUIPick, parseUIPick, pickSnippet, UI_PICK_COLLAPSE, UI_PICK_LABEL, uiPickRows } from "../../../chat/transcript/composer/uiPickModel";
 
 const REPORT = [
   "cmux NEXT app-owned webview selection",

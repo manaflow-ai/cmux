@@ -124,7 +124,7 @@ test("the measured pitch is a square tool's, never a text chip's ahead of it", a
 test("a narrow pane folds the trailing header buttons into the chat menu and a wide one shows them again", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   const runs: string[] = [];
   configureQuickActions({ quickActions: ["terminal", "browser", "splitDown"] });
@@ -194,7 +194,7 @@ test("a narrow pane folds the trailing header buttons into the chat menu and a w
 test("mounting reads no layout; the observer's first report folds before control returns", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   configureQuickActions({ quickActions: ["terminal", "browser", "splitDown"] });
   paneWidth = 120 + 3 * 26;
   const proto = doc.defaultView!.HTMLElement.prototype;

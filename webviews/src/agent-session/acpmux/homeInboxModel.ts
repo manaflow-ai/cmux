@@ -1,6 +1,6 @@
-import { NativeError } from "./nativeError";
-import type { NeedsYouAnswer, NeedsYouItem } from "./needsYou/model";
-import { reply, replyParams, selection, type QuestionReply } from "./question/model";
+import { NativeError } from "../../chat/transcript/nativeError";
+import type { NeedsYouAnswer, NeedsYouItem } from "../../chat/transcript/needsYou/model";
+import { reply, replyParams, selection, type QuestionReply } from "../../chat/transcript/question/model";
 
 /// What became of an answer given here: `answered` (the host answered it; the row hides until
 /// acpmux takes it off) or `opened` (the host can't answer it here and opened its chat, whose card

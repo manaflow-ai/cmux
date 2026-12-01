@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { TrustSource } from "../folderTrust";
-import { useFolderTrustAsk } from "../useFolderTrustAsk";
+import type { TrustSource } from "../../../chat/transcript/folderTrust";
+import { useFolderTrustAsk } from "../../../chat/transcript/useFolderTrustAsk";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 // SHORTCUT FRAMES F2 (review of #31624): a parked New Tab spare drew the tab's folder before Cmd-T, but its trust

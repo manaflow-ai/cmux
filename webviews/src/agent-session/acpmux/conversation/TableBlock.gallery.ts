@@ -5,7 +5,7 @@
 // that pair in the corner, above it or beside it; `corner` ships.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { tableActionsPlace } from "./tableActions.experiment";
+import { tableActionsPlace } from "../../../chat/transcript/conversation/tableActions.experiment";
 import { TABLE_AFTER_BOLD } from "./tableAfterParagraph.fixture";
 
 // The reply Leo saw (2026-10-20): its first column has no header, and the table spanned the column.

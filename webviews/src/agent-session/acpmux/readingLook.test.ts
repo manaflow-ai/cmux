@@ -7,8 +7,8 @@ import {
   chatMetrics,
   resolveChatDisplay,
   setChatDisplay,
-} from "./chatDisplay";
-import { readingLook, readingLookValues } from "./readingLook.experiment";
+} from "../../chat/transcript/chatDisplay";
+import { readingLook, readingLookValues } from "../../chat/transcript/readingLook.experiment";
 
 describe("reading layout experiment", () => {
   const previousOverrides = globalThis.cmuxExperiments;

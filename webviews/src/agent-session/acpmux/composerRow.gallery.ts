@@ -9,9 +9,9 @@
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, CATALOG, chat, summary, user } from "../../gallery/fixtures/acpmux";
 import type { Play, PlayContext } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { MODEL_PICKER } from "./composerSelectors";
-import { setComposerSettings } from "./composerSettings";
+import { setComposerSettings } from "../../chat/transcript/composerSettings";
 
 const finished = [
   user("Add retries with backoff to the fetch helper", 10),

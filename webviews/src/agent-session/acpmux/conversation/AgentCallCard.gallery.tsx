@@ -9,11 +9,11 @@ import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { AgentCallCard, type AgentCallLook } from "./AgentCallCard";
-import { agentCall } from "./agentCalls";
-import { ToolRow } from "./ToolRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { AgentCallCard, type AgentCallLook } from "../../../chat/transcript/conversation/AgentCallCard";
+import { agentCall } from "../../../chat/transcript/conversation/agentCalls";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 type Props = { look: AgentCallLook | "before"; state: "done" | "running" | "failed" };
 
@@ -100,7 +100,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/ToolRow.tsx",
   ],
   load: async () => Stage,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     "before-closed": variant(
       "before",

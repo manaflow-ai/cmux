@@ -15,7 +15,7 @@ import {
   wordEnd,
   type SavedPrompt,
 } from "./savedPrompts";
-import { returnPicks, slashMatches } from "./slashCommands";
+import { returnPicks, slashMatches } from "../../chat/transcript/slashCommands";
 
 afterEach(() => {
   setSavedPromptsTransport(undefined);

@@ -35,8 +35,8 @@ test("every header button but ⋯ has a tooltip, with its shortcut when it has o
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { HEADER_ACTIONS } = await import("../src/agent-session/acpmux/header/chatHeaderToolsModel");
-  const { ShortcutsContext } = await import("../src/agent-session/acpmux/shortcuts");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { ShortcutsContext } = await import("../src/chat/transcript/shortcuts");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   // [+] New tab folds into "..." by default; shown here to check its button.
   configureQuickActions({ quickActions: ["terminal", "browser", "newTab"] });
   const keycaps = { [HEADER_ACTIONS.terminal]: "⌘D", [HEADER_ACTIONS.browser]: "⇧⌘L" };

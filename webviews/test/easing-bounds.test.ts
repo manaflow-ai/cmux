@@ -7,7 +7,7 @@
 // and samples curves; it starts no browser.
 import { describe, expect, test } from "bun:test";
 import { MOTION_SPRINGS, springCurve, springStepResponse } from "../src/files-panel-motion";
-import { WAVE_IN_MS, waveAmplitude } from "../src/agent-session/acpmux/threadMinimap/model";
+import { WAVE_IN_MS, waveAmplitude } from "../src/chat/transcript/threadMinimap/model";
 import { MOTION_EASE_OUT, MOTION_SETTLE, MOTION_SPRING } from "../src/motion/scale.generated";
 import {
   BOUND_TOLERANCE,

@@ -7,11 +7,11 @@
 import { useLayoutEffect, useRef } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { sessionSummary } from "../summary/sessionSummary";
-import type { SummaryPullRequest } from "../summary/sessionSummary";
+import { sessionSummary } from "../../../chat/transcript/summary/sessionSummary";
+import type { SummaryPullRequest } from "../../../chat/transcript/summary/sessionSummary";
 import { PULL_REQUEST_ICONS, type PullRequestGlyphState } from "./pullRequestGlyphModel";
 import { SessionInfo, SessionInfoPanel } from "./SessionInfo";
-import { DEFAULT_SECTIONS } from "./sessionInfoState";
+import { DEFAULT_SECTIONS } from "../../../chat/transcript/session-info/sessionInfoState";
 
 type Glyphs = "pack" | "hand-drawn" | "pack-solid";
 

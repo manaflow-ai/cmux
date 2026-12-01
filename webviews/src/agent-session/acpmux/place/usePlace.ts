@@ -1,9 +1,9 @@
 import { useMemo } from "react";
-import { callNative } from "../callNative";
-import { sayActionRefusal } from "../actionRefusal";
-import { useHeaderState } from "../header/headerState";
-import { translate } from "../i18n";
-import type { PlaceMode } from "./placeModel";
+import { callNative } from "../../../chat/transcript/callNative";
+import { sayActionRefusal } from "../../../chat/transcript/actionRefusal";
+import { useHeaderState } from "../../../chat/transcript/header/headerState";
+import { translate } from "../../../chat/transcript/i18n";
+import type { PlaceMode } from "../../../chat/transcript/place/placeModel";
 
 /// What the place controls ask of the app. Drawing only: the app decides (chatPlace.set moves a local
 /// chat to its Cloud VM, brings a Cloud one back, or sets Auto; the refusal's reason comes back as

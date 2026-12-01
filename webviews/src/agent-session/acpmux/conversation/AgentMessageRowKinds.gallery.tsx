@@ -17,9 +17,9 @@
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import type { MessageRowLook } from "./messageRowLook";
-import type { GroupHoverLook } from "./messageGroupHoverModel";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import type { MessageRowLook } from "../../../chat/transcript/conversation/messageRowLook";
+import type { GroupHoverLook } from "../../../chat/transcript/conversation/messageGroupHoverModel";
 
 type Props = { look: MessageRowLook; hover?: GroupHoverLook };
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -98,18 +98,18 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/MessageGroupHover.tsx",
   ],
   load: async () => {
-    const { MessageRowLookContext } = await import("./messageRowLook");
-    const { IncomingMessageLine } = await import("./IncomingMessageCard");
-    const { InboxNoticeCard } = await import("./InboxNoticeCard");
-    const { AcpmuxSendLine } = await import("./SentMessageLine");
-    const { acpmuxSendCall } = await import("./acpmuxSends");
-    const { incomingPrompt } = await import("./incomingMessage");
-    const { inboxNotice } = await import("./inboxNotice");
-    const { MessageGroupHover } = await import("./MessageGroupHover");
-    const { GroupHoverLookContext, hoverMessages } = await import("./messageGroupHoverModel");
-    const { SubagentDoneLine } = await import("../subagents/SubagentDoneLine");
-    const { DoneReportLookContext } = await import("../subagents/subagentDoneLineModel");
-    const { SubagentNavContext } = await import("../subagents/subagentGroupModel");
+    const { MessageRowLookContext } = await import("../../../chat/transcript/conversation/messageRowLook");
+    const { IncomingMessageLine } = await import("../../../chat/transcript/conversation/IncomingMessageCard");
+    const { InboxNoticeCard } = await import("../../../chat/transcript/conversation/InboxNoticeCard");
+    const { AcpmuxSendLine } = await import("../../../chat/transcript/conversation/SentMessageLine");
+    const { acpmuxSendCall } = await import("../../../chat/transcript/conversation/acpmuxSends");
+    const { incomingPrompt } = await import("../../../chat/transcript/conversation/incomingMessage");
+    const { inboxNotice } = await import("../../../chat/transcript/conversation/inboxNotice");
+    const { MessageGroupHover } = await import("../../../chat/transcript/conversation/MessageGroupHover");
+    const { GroupHoverLookContext, hoverMessages } = await import("../../../chat/transcript/conversation/messageGroupHoverModel");
+    const { SubagentDoneLine } = await import("../../../chat/transcript/subagents/SubagentDoneLine");
+    const { DoneReportLookContext } = await import("../../../chat/transcript/subagents/subagentDoneLineModel");
+    const { SubagentNavContext } = await import("../../../chat/transcript/subagents/subagentGroupModel");
     // A relayed message from a sender acpmux verified: its record names its family and the relay.
     const verified = incomingPrompt(relayed(REPORT, "7f70dca3", "build-box-2/lock-proof-routes"), {
       client: "acpmux-cli#1@build-box-2",
@@ -246,9 +246,9 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../subagents/subagents.css"),
-      import("./MessageGroupHover.css"),
+      import("../../../chat/transcript/conversation/MessageGroupHover.css"),
       import("./AgentMessageRowKinds.gallery.css"),
     ]),
   variants: {

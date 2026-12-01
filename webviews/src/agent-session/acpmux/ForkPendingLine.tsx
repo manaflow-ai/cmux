@@ -1,7 +1,7 @@
-import { WaitSpinner } from "./conversation/WaitSpinner";
+import { WaitSpinner } from "../../chat/transcript/conversation/WaitSpinner";
 import { waitedText } from "./hostErrorModel";
-import { useT } from "./i18n";
-import { useNow } from "./subagents/subagentGroupModel";
+import { useT } from "../../chat/transcript/i18n";
+import { useNow } from "../../chat/transcript/subagents/subagentGroupModel";
 
 /// How long a fork runs before the line counts its time: a fork that answers sooner shows the
 /// line only, no number that changes once and is gone.

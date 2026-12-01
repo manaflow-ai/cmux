@@ -9,10 +9,10 @@
 // (a row's status is quiet dim text, never a card).
 import { useMemo } from "react";
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxActivity } from "../model";
-import { CommandRow } from "./CommandRow";
-import { afterPlan, afterPlanError } from "./runElsewherePlan";
-import { ToolRow } from "./ToolRow";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
+import { afterPlan, afterPlanError } from "../../../chat/transcript/conversation/runElsewherePlan";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
 import {
   RunElsewhereContext,
   RunElsewhereStore,
@@ -20,8 +20,8 @@ import {
   type RunElsewhere,
   type RunPlan,
   type RunState,
-} from "./runElsewhereModel";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
+} from "../../../chat/transcript/conversation/runElsewhereModel";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
 
 type Look = "text" | "icon" | "accent";
 type Shown = "chip" | "panel" | "refused" | "host-refused" | "no-machine" | "running" | "finished" | "failed";
@@ -154,7 +154,7 @@ export default componentEntry<Props>({
     Promise.all([
       import("../styles.css"),
       import("../../../ui/controls.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./RunElsewhere.gallery.css"),
     ]),
   height: 420,

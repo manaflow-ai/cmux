@@ -14,7 +14,7 @@ import {
   refreshCloudMachines,
   resetPlanRereadForTest,
   setCloudPlanForTest,
-} from "./cloudMachines";
+} from "../../chat/transcript/cloudMachines";
 import {
   CLOUD_PLAN_IDS,
   CLOUD_PLANS,
@@ -24,9 +24,9 @@ import {
   cloudPlansNamed,
   cloudSizeLocked,
   type CloudPlanView,
-} from "./cloudPlans";
+} from "../../chat/transcript/cloudPlans";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
-import { cloudStartEnded, cloudStartPlanHeld, type CloudStartProgress } from "./cloudStartProgress";
+import { cloudStartEnded, cloudStartPlanHeld, type CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

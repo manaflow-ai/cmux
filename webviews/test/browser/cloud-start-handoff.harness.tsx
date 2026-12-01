@@ -8,14 +8,14 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
 import { CloudStartView } from "../../src/agent-session/acpmux/CloudStartView";
-import type { CloudStartProgress } from "../../src/agent-session/acpmux/cloudStartProgress";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import { turnViewFrom } from "../../src/agent-session/acpmux/conversation/turns";
+import type { CloudStartProgress } from "../../src/chat/transcript/cloudStartProgress";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
+import { turnViewFrom } from "../../src/chat/transcript/conversation/turns";
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/bottomStack.css";
@@ -89,8 +89,8 @@ const draw = () =>
     flushSync(draw);
   },
   async loadStrings() {
-    globalThis.__cmuxPaneStrings ??= (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
-    const { setPaneLanguage } = await import("../../src/agent-session/acpmux/i18n");
+    globalThis.__cmuxPaneStrings ??= (await import("../../src/chat/transcript/generated/strings.json")).default;
+    const { setPaneLanguage } = await import("../../src/chat/transcript/i18n");
     setPaneLanguage("en");
   },
 };

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
 import { importWithDom } from "../../../test/support/importWithDom";
-const { AUTO_RETRY_MAX_MS, AutoRetryLoop, useAutoRetry } = await importWithDom(() => import("./autoRetry"));
+const { AUTO_RETRY_MAX_MS, AutoRetryLoop, useAutoRetry } = await importWithDom(() => import("../../chat/transcript/autoRetry"));
 const { LASTING_MS } = await importWithDom(() => import("../../ui/lasting"));
 
 // `random` 1 makes jitteredDelay return the full step: 1 s, 2 s, 4 s, ...

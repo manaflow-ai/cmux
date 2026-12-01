@@ -1,8 +1,8 @@
 // The flicker log's `first-load` record (firstLoadWatch.ts): a chat page's first load judged in the field
 // as the first-load bench judges it, with no row id or chat text in what it sends.
 import { describe, expect, test } from "bun:test";
-import type { FrameRecord, FrameRow } from "./firstLoadFrames";
-import { firstLoadFields, watchFirstLoad } from "./firstLoadWatch";
+import type { FrameRecord, FrameRow } from "../../chat/transcript/firstLoadFrames";
+import { firstLoadFields, watchFirstLoad } from "../../chat/transcript/firstLoadWatch";
 
 const ROWS: FrameRow[] = [
   { id: "user-117", top: 120 },

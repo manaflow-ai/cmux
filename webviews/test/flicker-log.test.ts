@@ -11,7 +11,7 @@ import {
   frameStats,
   type FlickerEvent,
   type FrameStats,
-} from "../src/agent-session/acpmux/flickerLog";
+} from "../src/chat/transcript/flickerLog";
 
 test("events go out in one batch with their time, and mounts count", () => {
   const sent: FlickerEvent[][] = [];

@@ -8,7 +8,7 @@
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 type Props = { failed?: boolean };
 
@@ -43,8 +43,8 @@ export default componentEntry<Props>({
   anchors: [{ selector: ".cv-turn-actions" }],
   covers: ["agent-session/acpmux/conversation/TurnRows.tsx", "agent-session/acpmux/conversation/conversation.css"],
   load: async () => {
-    const { TurnFooter } = await import("./TurnRows");
-    const { TurnActionsContext } = await import("./turnActions");
+    const { TurnFooter } = await import("../../../chat/transcript/conversation/TurnRows");
+    const { TurnActionsContext } = await import("../../../chat/transcript/conversation/turnActions");
     const actions = { retry: () => {}, fork: () => {}, forkSeq: 2 };
     return function GalleryTurnActionsHoverReveal({ failed }: Props) {
       const row = failed ? { ...footer, status: "failed" as const, error: "The request failed." } : footer;
@@ -59,7 +59,7 @@ export default componentEntry<Props>({
       );
     };
   },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     "at-rest": {
       note: "No pointer on the turn: the row is hidden, its line kept so nothing moves when it shows.",

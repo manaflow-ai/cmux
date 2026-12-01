@@ -11,10 +11,10 @@
 // the echo replaces it.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { ComposerAttachment, PromptBlock } from "../src/agent-session/acpmux/attachments";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { ComposerAttachment, PromptBlock } from "../src/chat/transcript/attachments";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=composer></div><div id=transcript></div>", {
@@ -52,7 +52,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { inlineTokenIds, withoutInlineTokens } = await import("../src/agent-session/acpmux/attachments");
+const { inlineTokenIds, withoutInlineTokens } = await import("../src/chat/transcript/attachments");
 // jsdom lays nothing out and its Range has no rects; ProseMirror and the bubble's measure ask one.
 const box = () => ({ left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) });
 Object.assign(dom.window.Range.prototype, {
@@ -64,11 +64,11 @@ const { act, createRef } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { Composer } = await import("../src/agent-session/acpmux/Composer");
 const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
 const { resetTranscriptDisclosure } =
-  await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+  await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
 const { noChat } = await import("../src/gallery/fixtures/acpmux");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { translate } = await import("../src/chat/transcript/i18n");
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f5";
 const START = Date.UTC(2026, 9, 21, 9, 0, 0);

@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { LONE_LINE } from "../src/agent-session/acpmux/conversation/LoneSystemRows.gallery";
-import { LONE_SYSTEM_ROWS } from "../src/agent-session/acpmux/transcriptSpacing";
+import { LONE_SYSTEM_ROWS } from "../src/chat/transcript/transcriptSpacing";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

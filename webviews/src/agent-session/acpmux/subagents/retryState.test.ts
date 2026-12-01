@@ -1,10 +1,10 @@
 // l10n-allow-file: test fixture subagent names and tasks, not shipped UI.
 import { describe, expect, test, jest } from "bun:test";
-import { translate } from "../i18n";
-import { sessionEntry } from "../sessionList";
-import { SubagentFold } from "./subagentFold";
-import { subsessionInfo } from "./subsessions";
-import { sessionStateText, sessionStatus } from "../session-info/childSessionRowsModel";
+import { translate } from "../../../chat/transcript/i18n";
+import { sessionEntry } from "../../../chat/transcript/sessionList";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
+import { subsessionInfo } from "../../../chat/transcript/subagents/subsessions";
+import { sessionStateText, sessionStatus } from "../../../chat/transcript/session-info/childSessionRowsModel";
 import {
   SUBAGENT_RETRY,
   sessionRetry,
@@ -19,7 +19,7 @@ import {
   type RetryTarget,
   untilNotBusy,
   type RetryNote,
-} from "./retryState";
+} from "../../../chat/transcript/subagents/retryState";
 
 // The daemon's shapes (hb-acpmux, 2026-10-26): a subagent of `_meta.acpmux.subagents` carries
 // `retry: {attempt, of, reason, nextAt}` while a retry waits and `retryable: true` when acpmux can

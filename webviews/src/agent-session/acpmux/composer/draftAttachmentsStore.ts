@@ -1,4 +1,4 @@
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 import type { KeptAttachments } from "./keptAttachments";
 
 /// acpmux's draft chips (`_acpmux/draft_get {attachments: true}` / `_acpmux/draft_set {attachments}`),

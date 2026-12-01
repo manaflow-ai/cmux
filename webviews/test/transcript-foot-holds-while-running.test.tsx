@@ -8,7 +8,7 @@
 // A followed chat taller than the view keeps the same rule (conversation/roomUnder.ts `tailHoldFor`).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { importWithDom } from "./support/importWithDom";
 const { TRANSCRIPT_ROW } = await importWithDom(() => import("../src/agent-session/acpmux/transcriptSelectors"));
 import { teardownDom } from "./support/domTeardown";

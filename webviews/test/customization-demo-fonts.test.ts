@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { chatDisplayVariables, chatMetrics, resolveChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
+import { chatDisplayVariables, chatMetrics, resolveChatDisplay } from "../src/chat/transcript/chatDisplay";
 
 const demo = new URL("../../examples/customize-demo/", import.meta.url);
 const profiles = ["looks", "last-demo", "glass", "widgets"].flatMap((group) =>

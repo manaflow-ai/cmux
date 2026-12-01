@@ -2,9 +2,9 @@
 // bun webviews/scripts/agent-pane/older-reserve.harness.ts
 // Counts arrive after the first frame, then the same rows lay out again.
 // Reports geometry changes, not browser frame time.
-import { minimapScale } from "../../src/agent-session/acpmux/chatMinimap/paint";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import { olderReserve } from "../../src/agent-session/acpmux/conversation/olderReserve";
+import { minimapScale } from "../../src/chat/transcript/chatMinimap/paint";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
+import { olderReserve } from "../../src/chat/transcript/conversation/olderReserve";
 
 for (const [name, loaded, total] of [
   ["light", 10, 50],

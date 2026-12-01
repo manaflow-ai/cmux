@@ -12,10 +12,10 @@
 // The `runs` arm (each finished run folded mid-turn) is transcript-live-runs.test.tsx's.
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MESSAGE_RUN, type AcpmuxActivity, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { ToolRows } from "../src/agent-session/acpmux/conversation/TurnRows";
-import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
-import { liveTurnWork } from "../src/agent-session/acpmux/conversation/liveTurnWork.experiment";
+import { MESSAGE_RUN, type AcpmuxActivity, type AcpmuxRow } from "../src/chat/transcript/model";
+import { ToolRows } from "../src/chat/transcript/conversation/TurnRows";
+import { turnView, WORKED } from "../src/chat/transcript/conversation/turns";
+import { liveTurnWork } from "../src/chat/transcript/conversation/liveTurnWork.experiment";
 import { experimentArm } from "../src/experiments/experiment";
 
 const armsBefore = globalThis.cmuxExperiments;

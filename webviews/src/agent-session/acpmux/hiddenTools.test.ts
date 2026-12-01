@@ -5,10 +5,10 @@
 // and its group row's current action (subagents/subagentFold.ts) all apply the same rule.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { childRows } from "./subagents/childRows";
-import { SubagentFold } from "./subagents/subagentFold";
-import { visibleToolItems } from "./conversation/mcpPresentation";
-import { isCompletedPlumbingTool } from "./hiddenTools";
+import { childRows } from "../../chat/transcript/subagents/childRows";
+import { SubagentFold } from "../../chat/transcript/subagents/subagentFold";
+import { visibleToolItems } from "../../chat/transcript/conversation/mcpPresentation";
+import { isCompletedPlumbingTool } from "../../chat/transcript/hiddenTools";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

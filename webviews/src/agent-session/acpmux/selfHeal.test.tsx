@@ -9,8 +9,8 @@ import { afterAll, afterEach, beforeAll, expect, jest, setSystemTime, test } fro
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { HostRecoveringLine } from "./HostError";
-import { hostRecoveryLine, readHostRestoring, hostPlannedRestart } from "./hostRetry";
-import type { AcpmuxSnapshot } from "./model";
+import { hostRecoveryLine, readHostRestoring, hostPlannedRestart } from "../../chat/transcript/hostRetry";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { stallTiming } from "./stallLog";
 import { settleReact } from "../../../test/support/domTeardown";
 // Loaded before the file starts, as the app loads it: the module installs the old host's
@@ -90,7 +90,7 @@ function clock(start: number) {
 async function harness(options: { slowHandshakeMs: number }) {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   const target = mockHost.sessionId!;
   forgetTail(target);
   const store: Store = { events: [], sessions: [], seq: 0, failLagReads: 0, dropLagReads: 0 };
@@ -384,7 +384,7 @@ test("a tab shown again while its lag read still retries keeps its connection an
   // records older than its grace and rebuilt the whole chat over a hole the read was filling.
   jest.useFakeTimers();
   const time = clock(Date.UTC(2026, 10, 12, 18, 0, 0));
-  const { acpWire } = await import("./wire");
+  const { acpWire } = await import("../../chat/transcript/wire");
   const run = await harness({ slowHandshakeMs: 0 });
   const lostBefore = acpWire.stats().reconnects;
   try {

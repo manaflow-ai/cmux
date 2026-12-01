@@ -6,11 +6,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { HostError, HostUnavailableLine } from "./HostError";
-import { type FlickerEvent, resetFlickerLogForTests, startFlickerLog } from "./flickerLog";
+import { type FlickerEvent, resetFlickerLogForTests, startFlickerLog } from "../../chat/transcript/flickerLog";
 import { waitedText } from "./hostErrorModel";
-import { hostLineText } from "./hostLine";
-import { hostErrorShows } from "./hostRetry";
-import { translate } from "./i18n";
+import { hostLineText } from "../../chat/transcript/hostLine";
+import { hostErrorShows } from "../../chat/transcript/hostRetry";
+import { translate } from "../../chat/transcript/i18n";
 import { Notice, NoticeSlot } from "./NoticeSlot";
 import { settleReact } from "../../../test/support/domTeardown";
 

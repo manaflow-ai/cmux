@@ -7,8 +7,8 @@
 // when the pane learns that thread only after it folded the records.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { SUBAGENTS } from "../src/agent-session/acpmux/subagents/subagentFold";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { SUBAGENTS } from "../src/chat/transcript/subagents/subagentFold";
 
 const CHAT = "01a1658b-c23e-7bc1-b98e-c27c7ff0eace";
 const THREAD = "01a1658b-c32f-72b1-ab04-d5444235a91c";

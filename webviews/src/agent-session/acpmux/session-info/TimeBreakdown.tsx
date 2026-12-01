@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from "react";
-import { useT } from "../i18n";
-import type { AcpmuxTimeBreakdown, AcpmuxTimeSpan } from "../model";
+import { useT } from "../../../chat/transcript/i18n";
+import type { AcpmuxTimeBreakdown, AcpmuxTimeSpan } from "../../../chat/transcript/model";
 import "./TimeBreakdown.css";
 import {
   hasUnknownCategoryTokens,

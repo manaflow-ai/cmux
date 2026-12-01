@@ -12,8 +12,8 @@ import {
   parseProbes,
   pickFrameTimes,
   type VideoProbe,
-} from "../src/agent-session/acpmux/composer/videoFramePick";
-import { withPickedFrames } from "../src/agent-session/acpmux/composer/videoAttachments";
+} from "../src/chat/transcript/composer/videoFramePick";
+import { withPickedFrames } from "../src/chat/transcript/composer/videoAttachments";
 
 const CELLS = 24 * 24;
 const flat = (gray: number) => new Uint8Array(CELLS).fill(gray);

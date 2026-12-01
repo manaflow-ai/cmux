@@ -1,6 +1,6 @@
 // l10n-allow-file: synthetic peer transcript prompts, not shipped UI.
 import { expect, test } from "bun:test";
-import { peerCopyTail } from "../src/agent-session/acpmux/peerCopy";
+import { peerCopyTail } from "../src/chat/transcript/peerCopy";
 
 const prompt = {
   sessionId: "chat",

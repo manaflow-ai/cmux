@@ -5,14 +5,14 @@
 // these pin the words each surface says.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createNoticeQueue } from "../../ui/NoticeStack";
-import { HandoffClient } from "./handoff/client";
-import { HANDOFF_OPS } from "./handoff/protocol";
-import { translate } from "./i18n";
+import { HandoffClient } from "../../chat/transcript/handoff/client";
+import { HANDOFF_OPS } from "../../chat/transcript/handoff/protocol";
+import { translate } from "../../chat/transcript/i18n";
 import { paneNotices } from "./paneToasts";
 import { shareFailureText } from "./share/shareNotices";
-import { NativeError } from "./nativeError";
-import { knownRefusalText, switchFailedText } from "./transportErrors";
-import { failedAsk } from "./useFolderTrustAsk";
+import { NativeError } from "../../chat/transcript/nativeError";
+import { knownRefusalText, switchFailedText } from "../../chat/transcript/transportErrors";
+import { failedAsk } from "../../chat/transcript/useFolderTrustAsk";
 
 const RAW = "peer_unreachable: box (reconnecting, last seen 10s ago: WebSocket protocol error)";
 

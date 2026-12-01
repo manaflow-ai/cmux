@@ -8,9 +8,9 @@ import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { Select } from "../../../ui/Select";
-import { useT } from "../i18n";
-import { Face } from "../multiplayer/Faces";
-import { Icon } from "../icons/Icon";
+import { useT } from "../../../chat/transcript/i18n";
+import { Face } from "../../../chat/transcript/multiplayer/Faces";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import {
   isAccount,
   type GeneralAccess,

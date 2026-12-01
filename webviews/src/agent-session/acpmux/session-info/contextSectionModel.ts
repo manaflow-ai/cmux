@@ -1,4 +1,4 @@
-import type { AcpmuxContextBreakdown } from "../model";
+import type { AcpmuxContextBreakdown } from "../../../chat/transcript/model";
 
 /// One part of the context window: its tokens and its share of the window (0 to 1).
 export type ContextPart = { readonly id: "used" | "free"; readonly tokens: number; readonly share: number };

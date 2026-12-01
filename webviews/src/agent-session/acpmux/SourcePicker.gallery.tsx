@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import type { ComposerContext } from "./ComposerContext";
-import type { GitHubPicker, GitHubPickerState } from "./githubRepos";
+import type { GitHubPicker, GitHubPickerState } from "../../chat/transcript/githubRepos";
 
 type Props = ComponentProps<typeof ComposerContext>;
 

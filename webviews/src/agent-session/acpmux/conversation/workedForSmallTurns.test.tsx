@@ -7,10 +7,10 @@
 // "what do we do here? math.ceil 1 second? did it even help?", "another worked for 0s" and "well no it
 // rounds down apparently. so it's just about what kind of behaviour we want".
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { translate, type Translate } from "../i18n";
-import { setCompactShortTurns } from "./compactShortTurns";
-import { footerLabel, turnView, worthFolding, workedLabel, WORKED } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { translate, type Translate } from "../../../chat/transcript/i18n";
+import { setCompactShortTurns } from "../../../chat/transcript/conversation/compactShortTurns";
+import { footerLabel, turnView, worthFolding, workedLabel, WORKED } from "../../../chat/transcript/conversation/turns";
 
 const t: Translate = (key, values) => translate(key, values, "en");
 const START = Date.UTC(2026, 10, 24, 7, 0, 0);

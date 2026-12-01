@@ -10,7 +10,7 @@
 import { agentPaneEntry } from "../gallery/format";
 import { activity, assistant, chat, noChat, summary, tool, user } from "../gallery/fixtures/acpmux";
 import type { PlayContext } from "../gallery/play";
-import type { AcpmuxRow } from "../agent-session/acpmux/model";
+import type { AcpmuxRow } from "../chat/transcript/model";
 import type { LoadToolsOptions } from "../agent-session/acpmux/loadDebug";
 
 function turn(index: number, minutes: number): AcpmuxRow[] {

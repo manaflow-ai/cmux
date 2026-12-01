@@ -23,15 +23,15 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import { useT } from "../i18n";
-import { tooltipProps } from "../shortcuts";
+import { useT } from "../../../chat/transcript/i18n";
+import { tooltipProps } from "../../../chat/transcript/shortcuts";
 import { focusRoute } from "../../../ui/focusRoute";
 import { KeyHint } from "../../../ui/KeyHint";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { HeaderIcon } from "./HeaderIcon";
-import type { HeaderQuickTool } from "./headerQuickTools";
-import type { QuickActionId } from "./quickActions";
+import type { HeaderQuickTool } from "../../../chat/transcript/header/headerQuickTools";
+import type { QuickActionId } from "../../../chat/transcript/header/quickActions";
 import {
   dockSections,
   morphFace,
@@ -40,7 +40,7 @@ import {
   recentPanes,
   subscribeRecentPanes,
   type TopRightLayout,
-} from "./topRightLayout";
+} from "../../../chat/transcript/header/topRightLayout";
 import "./topRight.css";
 
 const GLYPH = 16;

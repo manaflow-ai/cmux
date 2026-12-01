@@ -2,18 +2,18 @@
 // over every row gives (bench/transcript-replay.bench.ts long log: each token and each tool output
 // update cost more as the transcript grew, 1.9x and 2.9x from 50 to 5,000 rows).
 import { expect, test } from "bun:test";
-import { LayeredMap } from "../src/agent-session/acpmux/conversation/layeredMap";
-import { keptPrefix, PrefixFlatCache, prefixFlatMap } from "../src/agent-session/acpmux/conversation/prefixFlatMap";
-import { rowPresence, type RowPresenceHints } from "../src/agent-session/acpmux/conversation/rowPresence";
-import { withoutQuietThoughts } from "../src/agent-session/acpmux/conversation/thoughts";
+import { LayeredMap } from "../src/chat/transcript/conversation/layeredMap";
+import { keptPrefix, PrefixFlatCache, prefixFlatMap } from "../src/chat/transcript/conversation/prefixFlatMap";
+import { rowPresence, type RowPresenceHints } from "../src/chat/transcript/conversation/rowPresence";
+import { withoutQuietThoughts } from "../src/chat/transcript/conversation/thoughts";
 import {
   transcriptRepositories,
   transcriptRepositoriesFrom,
   type RepositoryCache,
   type RepositoryReading,
-} from "../src/agent-session/acpmux/conversation/transcriptRepositories";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { transcriptBackground } from "../src/agent-session/acpmux/summary/sessionSummary";
+} from "../src/chat/transcript/conversation/transcriptRepositories";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { transcriptBackground } from "../src/chat/transcript/summary/sessionSummary";
 
 const row = (id: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>
   ({ id, version: 1, at: 0, kind: "assistant", text: id, ...extra }) as AcpmuxRow;
@@ -289,13 +289,13 @@ function readsOnlyTheTail<T>(
 
 test("the pane's per-snapshot passes read only the rows an update changed", async () => {
   const { composerRows } = await import("../src/agent-session/acpmux/composer/composerView");
-  const { subagentsIn, withSubagentRows } = await import("../src/agent-session/acpmux/subagents/subagentRows");
+  const { subagentsIn, withSubagentRows } = await import("../src/chat/transcript/subagents/subagentRows");
   const { withSubagentLines } = await import("../src/agent-session/acpmux/subagents/runningTray");
-  const { pendingToolCalls } = await import("../src/agent-session/acpmux/summary/subagentStatusListModel");
-  const { heldPairs } = await import("../src/agent-session/acpmux/needsYou/model");
-  const { failedRuns } = await import("../src/agent-session/acpmux/sendFailure");
-  const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
-  const { searchablePendingRows } = await import("../src/agent-session/acpmux/conversation/pendingMessages");
+  const { pendingToolCalls } = await import("../src/chat/transcript/summary/subagentStatusListModel");
+  const { heldPairs } = await import("../src/chat/transcript/needsYou/model");
+  const { failedRuns } = await import("../src/chat/transcript/sendFailure");
+  const { flattenInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
+  const { searchablePendingRows } = await import("../src/chat/transcript/conversation/pendingMessages");
   const { firstReplyCompleted } = await import("../src/agent-session/acpmux/share/shareNudgeModel");
   const ids = (rows: readonly AcpmuxRow[]) => rows.map((each) => each.id);
   // The chat's start (its first row after the session start) is read once per update.
@@ -342,7 +342,7 @@ test("the prefix passes hold no rows of a chat that closed", async () => {
   // The passes are module state shared by every chat; holding a closed 35,000-row chat's arrays
   // there kept it in memory until newer passes pushed it out (review of #40592).
   const { composerRows } = await import("../src/agent-session/acpmux/composer/composerView");
-  const { subagentsIn } = await import("../src/agent-session/acpmux/subagents/subagentRows");
+  const { subagentsIn } = await import("../src/chat/transcript/subagents/subagentRows");
   const cache = new PrefixFlatCache<AcpmuxRow, string>((each) => [each.id]);
   const open = (): WeakRef<readonly AcpmuxRow[]>[] => {
     const first = mixedHistory(2000);

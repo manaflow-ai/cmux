@@ -3,15 +3,15 @@
 // tickWindow.ts. Mounted inside the chat's transcript, as the pane mounts it (thread-minimap.harness).
 import { useEffect, useMemo } from "react";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import { turnView } from "../../src/agent-session/acpmux/conversation/turns";
-import strings from "../../src/agent-session/acpmux/generated/strings.json";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
+import { turnView } from "../../src/chat/transcript/conversation/turns";
+import strings from "../../src/chat/transcript/generated/strings.json";
 // desktop.css holds the layers: without it the transcript paints over the rail and takes its hover.
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/ui.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 import "../../src/agent-session/acpmux/threadMinimap/threadMinimap.css";
 import { listFixture } from "./listFixture";
 

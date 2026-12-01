@@ -83,7 +83,7 @@ const MODELS = {
 } as const;
 type ModelId = keyof typeof MODELS;
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 
 /// A Codex-like agent: a model switch lands only when `deliver()` runs, and resets the effort to the
 /// new model's default (codex-acp reports the new option list after the switch).

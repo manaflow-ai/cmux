@@ -4,7 +4,7 @@
 // summary's `turn.startedAt` when that record is outside the attached page (direct.ts).
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { sessionTitle } from "../src/agent-session/acpmux/sessionList";
+import { sessionTitle } from "../src/chat/transcript/sessionList";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f1";
 const START = Date.UTC(2026, 9, 21, 9, 0, 0);

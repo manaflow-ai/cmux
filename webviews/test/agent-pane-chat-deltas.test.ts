@@ -8,8 +8,8 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { AcpmuxDirectClient, initializeParams } from "../src/agent-session/acpmux/direct";
-import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import { resetKeptTailsForTests } from "../src/chat/transcript/tailCache";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 
 const START = Date.UTC(2026, 10, 22, 14, 0, 0);

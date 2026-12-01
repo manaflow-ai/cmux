@@ -17,10 +17,10 @@
 // (`TURN_LIVE`) and, in a chat that has started, holds its `sessions` while only another chat's live
 // fields moved (`sameSessions`).
 import { useRef } from "react";
-import { PrefixFilter } from "../conversation/prefixFlatMap";
-import { linkUp, type AcpmuxRow, type AcpmuxSnapshot } from "../model";
+import { PrefixFilter } from "../../../chat/transcript/conversation/prefixFlatMap";
+import { linkUp, type AcpmuxRow, type AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { sameValue } from "../session-info/sameValue";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 
 /// What a running turn changes on each tool step that nothing in the composer reads (Composer.tsx,
 /// ComposerPickers.tsx, ComposerContext.tsx and the chips: none of them names these): its token counts,

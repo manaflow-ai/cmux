@@ -4,7 +4,7 @@
 // rest on a thumbnail while the transcript scrolls under it (Leo, 2026-11-08: "when I was hovering
 // over a preview of a screenshot or whatever and then scrolling, I was getting these rapid flickers,
 // re-renders of the composer area"). The pictures are drawn here: no file, no acpmux read.
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 import { syntheticRows } from "./synthetic";
 
 const WIDTH = 1440;

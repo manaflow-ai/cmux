@@ -36,7 +36,7 @@ test("the header strip has no separators and every icon button draws the same gl
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { HEADER_GLYPH } = await import("../src/agent-session/acpmux/header/chatHeaderToolsModel");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   const { NeedsYouButton } = await import("../src/agent-session/acpmux/needsYou/NeedsYou");
   const { SummaryButton } = await import("../src/agent-session/acpmux/summary/SummaryButton");
   // Every quick action as a button, so each one's glyph is measured.
@@ -105,7 +105,7 @@ test("the compact chat tools use host SF Symbols, with overflow last and no dupl
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { PanelToggle } = await import("../src/agent-session/acpmux/header/PanelToggle");
-  const { setHarnessSymbolHost } = await import("../src/agent-session/shared/harnessIcons");
+  const { setHarnessSymbolHost } = await import("../src/chat/shared/harnessIcons");
   const requested: string[] = [];
   const template = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
   root ??= createRoot(host);

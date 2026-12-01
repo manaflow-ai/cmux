@@ -9,11 +9,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import { translate } from "../i18n";
-import { IncomingMessageLine } from "./IncomingMessageCard";
-import { incomingPrompt } from "./incomingMessage";
-import { UnverifiedMark } from "./UnverifiedMark";
-import { programMarkText } from "./programMarkText";
+import { translate } from "../../../chat/transcript/i18n";
+import { IncomingMessageLine } from "../../../chat/transcript/conversation/IncomingMessageCard";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { UnverifiedMark } from "../../../chat/transcript/conversation/UnverifiedMark";
+import { programMarkText } from "../../../chat/transcript/conversation/programMarkText";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

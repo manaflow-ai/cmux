@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ShellRuns, composerShell } from "./shellRuns";
+import { ShellRuns, composerShell } from "../../../chat/transcript/shell/shellRuns";
 
 /// A Cloud chat's composer has shell mode, as a local chat's does (Leo, cmuxterm-hq#7856:
 /// "whatever works on a local chat should work on a Cloud chat"). Its command goes to the host with

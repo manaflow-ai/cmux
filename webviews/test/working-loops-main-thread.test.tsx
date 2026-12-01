@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, type Browser } from "playwright";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("working-loops-main-thread.test.tsx", async () => {

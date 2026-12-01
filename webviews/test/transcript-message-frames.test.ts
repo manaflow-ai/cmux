@@ -10,7 +10,7 @@
 // Replies stream Claude-like, a few words a chunk; seeded loss rates and a reconnect in the middle.
 import { afterEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient, OrderedRows, type EventRecord } from "../src/agent-session/acpmux/direct";
-import { rowFrameKey, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { rowFrameKey, type AcpmuxRow } from "../src/chat/transcript/model";
 import { prng } from "../bench/godFixture";
 import { FakeDaemon, logFor, VirtualClock } from "../bench/stateGrowth";
 

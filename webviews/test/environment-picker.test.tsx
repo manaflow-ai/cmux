@@ -14,7 +14,7 @@ import { importWithDom } from "./support/importWithDom";
 import { labelExposure } from "./support/labelExposure";
 import { factsCardText } from "./support/factsCard";
 
-const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate: t } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
@@ -99,7 +99,7 @@ beforeAll(() => {
 // These pickers are a signed-in account's: the signed-out Sign in for Cloud row is
 // environment-picker-cloud-machines.test.tsx's.
 beforeEach(async () => {
-  (await import("../src/agent-session/acpmux/cloudMachines")).setCloudMachinesForTestAccount(true);
+  (await import("../src/chat/transcript/cloudMachines")).setCloudMachinesForTestAccount(true);
 });
 
 afterEach(() => {
@@ -109,7 +109,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  (await import("../src/agent-session/acpmux/cloudMachines")).setCloudMachinesForTestAccount(undefined);
+  (await import("../src/chat/transcript/cloudMachines")).setCloudMachinesForTestAccount(undefined);
   await teardownDom(saved, { window: dom.window, scope });
 });
 
@@ -134,7 +134,7 @@ const relayedStatus = {
 async function mount(environments: boolean, extra: Record<string, unknown> = {}) {
   const { createRoot } = await import("react-dom/client");
   const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
-  const { peerKindsFromStatus, peerConnectedFromStatus } = await import("../src/agent-session/acpmux/environments");
+  const { peerKindsFromStatus, peerConnectedFromStatus } = await import("../src/chat/transcript/environments");
   const calls: unknown[][] = [];
   refreshes = 0;
   const props = {
@@ -257,7 +257,7 @@ async function press(target: Element, init: KeyboardEventInit) {
 const choiceLabel = (button: Element) => button.querySelector(".acpmux-menu-label")?.textContent ?? button.textContent;
 
 test("a peer's transport reads the same from the relayed reply and the daemon's own", async () => {
-  const { peerKindsFromStatus } = await import("../src/agent-session/acpmux/environments");
+  const { peerKindsFromStatus } = await import("../src/chat/transcript/environments");
   const kinds: Record<string, "ssh" | "cloud"> = { "gpu-box": "ssh", "cloud-1": "cloud" };
   expect(peerKindsFromStatus(relayedStatus)).toEqual(kinds);
   expect(peerKindsFromStatus(status)).toEqual(kinds);
@@ -265,7 +265,7 @@ test("a peer's transport reads the same from the relayed reply and the daemon's 
 });
 
 test("a peer's connected flag reads the same from the relayed reply and the daemon's own", async () => {
-  const { peerConnectedFromStatus } = await import("../src/agent-session/acpmux/environments");
+  const { peerConnectedFromStatus } = await import("../src/chat/transcript/environments");
   const connected = { "gpu-box": true, "cloud-1": false };
   expect(peerConnectedFromStatus(relayedStatus)).toEqual(connected);
   expect(
@@ -441,7 +441,7 @@ test("Machines…: every machine, This Mac first, numbered ⌥⌘1–9, defaulti
 // The host's `machineName` named the Cloud machine (`kind-aqua-sandpiper`), the page titled This Mac
 // with it, and this Mac (cosmic-gray) was listed nowhere. This Mac is always this Mac's own name.
 test("a Cloud machine is never This Mac's row, and This Mac keeps this Mac's name", async () => {
-  const { thisMacName } = await import("../src/agent-session/acpmux/environments");
+  const { thisMacName } = await import("../src/chat/transcript/environments");
   const cloudChat = { sessionId: "", harness: "claude", host: "kind-aqua-sandpiper", hostKind: "cloud" };
   for (const [host, localMachineName, tooltip] of [
     ["current", "cosmic-gray", "cosmic-gray"],
@@ -471,7 +471,7 @@ test("a Cloud machine is never This Mac's row, and This Mac keeps this Mac's nam
 });
 
 test("This Mac's name is the host's own name, never the machine a seeded chat runs on", async () => {
-  const { thisMacName } = await import("../src/agent-session/acpmux/environments");
+  const { thisMacName } = await import("../src/chat/transcript/environments");
   expect(thisMacName("cosmic-gray", "kind-aqua-sandpiper", { peer: "kind-aqua-sandpiper" })).toBe("cosmic-gray");
   // An older host: `machineName` is the chat's peer or Cloud host, so it is not this Mac's.
   expect(thisMacName(undefined, "kind-aqua-sandpiper", { peer: "kind-aqua-sandpiper" })).toBeUndefined();
@@ -534,7 +534,7 @@ test("⌥⌘ digits do nothing while focus is outside the composer", async () =>
 });
 
 test("each connect choice runs its own host action", async () => {
-  const { CONNECT_ACTIONS } = await import("../src/agent-session/acpmux/environments");
+  const { CONNECT_ACTIONS } = await import("../src/chat/transcript/environments");
   // Open Cloud… opens the Cloud page, whose Sizes and Plans view lists the plan's sizes.
   expect(CONNECT_ACTIONS).toEqual({
     ssh: "remote.connect",
@@ -725,7 +725,7 @@ test("Move to…: a chat that started on a Cloud machine gets the row with no ot
 });
 
 test("a started Cloud chat's machine card shows its machine's load", async () => {
-  const { setComposerSettings, DEFAULT_COMPOSER } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings, DEFAULT_COMPOSER } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings(DEFAULT_COMPOSER);
   await mount(true, {
     ...startedOn("cloud"),
@@ -965,7 +965,7 @@ test("New Tab, previews on: a worktree reply after a machine pick doesn't take t
 });
 
 test("Cloud picked: the chip and the menu's Cloud row say only Cloud for every team (https://github.com/manaflow-ai/cmux/issues/45695)", async () => {
-  const cloud = await import("../src/agent-session/acpmux/cloudMachines");
+  const cloud = await import("../src/chat/transcript/cloudMachines");
   for (const stripLayout of ["combined", "where-machine"] as const)
     for (const team of [
       { name: "Austin Wang's Team", personal: false },
@@ -1037,7 +1037,7 @@ const daemonHosts = {
 };
 
 async function daemonMachines() {
-  const environments = await import("../src/agent-session/acpmux/environments");
+  const environments = await import("../src/chat/transcript/environments");
   const machines = environments.knownMachines(
     daemonHosts.peers.map((peer) => peer.name),
     [],
@@ -1080,7 +1080,7 @@ test("the daemon's host list maps to sections, connected first, in number order,
 });
 
 test("a peer's link state reads the same from the relayed reply and the daemon's own; an older daemon's none", async () => {
-  const { peerStatesFromStatus, environmentReady } = await import("../src/agent-session/acpmux/environments");
+  const { peerStatesFromStatus, environmentReady } = await import("../src/chat/transcript/environments");
   expect(peerStatesFromStatus({ peers: [{ name: "a", url: "ssh://a", state: "reconnecting" }] })).toEqual({
     a: "reconnecting",
   });
@@ -1096,7 +1096,7 @@ test("a peer's link state reads the same from the relayed reply and the daemon's
 
 const daemonProps = async (extra: Record<string, unknown> = {}) => {
   const { peerKindsFromStatus, peerConnectedFromStatus, peerStatesFromStatus } =
-    await import("../src/agent-session/acpmux/environments");
+    await import("../src/chat/transcript/environments");
   const computers: string[] = [];
   return {
     computers,
@@ -1265,7 +1265,7 @@ test("a warning is withheld while a machine is not ready", async () => {
 });
 
 test("turning the warning setting off updates an already-open menu", async () => {
-  const { setComposerSettings, DEFAULT_COMPOSER } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings, DEFAULT_COMPOSER } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings(DEFAULT_COMPOSER);
   await mount(false, {
     peerResources: {
@@ -1285,7 +1285,7 @@ test("turning the warning setting off updates an already-open menu", async () =>
 });
 
 test("the environment picker warns on a ready machine at its CPU budget, as the plain menu does", async () => {
-  const { setComposerSettings, DEFAULT_COMPOSER } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings, DEFAULT_COMPOSER } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings(DEFAULT_COMPOSER);
   await mount(true, {
     peerResources: {
@@ -1355,7 +1355,7 @@ test("an open machine list reads the machines again until it closes", async () =
 });
 
 test("a numbered pair is the person's own; three or more of one stem are a pool", async () => {
-  const { environmentSections } = await import("../src/agent-session/acpmux/environments");
+  const { environmentSections } = await import("../src/chat/transcript/environments");
   const ssh = (name: string) => ({
     id: name,
     label: name,
@@ -1377,7 +1377,7 @@ test("a numbered pair is the person's own; three or more of one stem are a pool"
 });
 
 test("a chat's machine the daemon no longer lists is shown not connected, and is no pick", async () => {
-  const { knownMachines, environmentReady } = await import("../src/agent-session/acpmux/environments");
+  const { knownMachines, environmentReady } = await import("../src/chat/transcript/environments");
   const machines = knownMachines(
     ["listed"],
     [
@@ -1656,7 +1656,7 @@ test("Leo's menu: the setup actions are the Where control's right-click menu, ea
 
 test("Leo's menu: the moved actions keep their homes in the app (palette, File menu, Settings, Cloud page)", async () => {
   const { readFileSync } = await import("node:fs");
-  const { CONNECT_ACTIONS } = await import("../src/agent-session/acpmux/environments");
+  const { CONNECT_ACTIONS } = await import("../src/chat/transcript/environments");
   // The app's catalog (cmux-action-catalog in Rust), as its dump: the Rust and Swift tests both check
   // that this file is what the app reads.
   const actions: { id: string; surfaces: string[]; mainMenu: string | null }[] = JSON.parse(
@@ -1885,7 +1885,7 @@ test("a started chat keeps the one control, whatever the strip's layout", async 
 // s***ty ways to deal with remote stuff. chatgpt's is better." Claude's menu listed one machine
 // twice (two "cmux16" rows) and named rows after folders that never said which machine they were on.
 test("one machine is one row: a chat's old peer on a listed machine's host is told apart by its peer", async () => {
-  const { knownMachines } = await import("../src/agent-session/acpmux/environments");
+  const { knownMachines } = await import("../src/chat/transcript/environments");
   const machines = knownMachines(
     ["cmux16"],
     [
@@ -2021,7 +2021,7 @@ test("three pickers: Where's machine list holds machines only, never a saved env
 // being retired; drop retired and unreachable machines from the list, or group them at the bottom." acpmux
 // keeps no retired flag on a peer, so a machine it has not reached for UNAVAILABLE_AFTER_MS is grouped.
 test("the machine list groups machines acpmux has not reached for a while under a collapsed Unavailable row", async () => {
-  const { UNAVAILABLE_AFTER_MS } = await import("../src/agent-session/acpmux/environments");
+  const { UNAVAILABLE_AFTER_MS } = await import("../src/chat/transcript/environments");
   const now = Date.now();
   const peers = ["gpu-box", "lane-1", "lane-2", "lane-3", "lane-4", "lane-5"];
   await mount(true, {
@@ -2136,7 +2136,7 @@ test("a search lists an unavailable machine in place, so a machine is always fou
 });
 
 test("a machine is unavailable once acpmux has not reached it for a while; one on its way up, asleep or this Mac never", async () => {
-  const { environmentUnavailable, UNAVAILABLE_AFTER_MS } = await import("../src/agent-session/acpmux/environments");
+  const { environmentUnavailable, UNAVAILABLE_AFTER_MS } = await import("../src/chat/transcript/environments");
   const now = 10 * UNAVAILABLE_AFTER_MS;
   const machine = (extra: Record<string, unknown>) => ({ id: "m", label: "m", kind: "ssh" as const, ...extra });
   expect(environmentUnavailable(machine({ state: "reconnecting", downSince: now - UNAVAILABLE_AFTER_MS }), now)).toBe(
@@ -2157,7 +2157,7 @@ test("a machine is unavailable once acpmux has not reached it for a while; one o
 });
 
 test("a machine that crosses the unavailable time while the list is closed is grouped in the frame the list opens", async () => {
-  const { UNAVAILABLE_AFTER_MS } = await import("../src/agent-session/acpmux/environments");
+  const { UNAVAILABLE_AFTER_MS } = await import("../src/chat/transcript/environments");
   const realNow = Date.now;
   const start = realNow();
   let now = start;

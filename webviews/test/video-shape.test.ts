@@ -8,7 +8,7 @@ import {
   videoHeaderSize,
   videoRatio,
   videoShapeOf,
-} from "../src/agent-session/acpmux/composer/videoShape";
+} from "../src/chat/transcript/composer/videoShape";
 
 function box(type: string, ...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
   const size = 8 + parts.reduce((sum, part) => sum + part.length, 0);

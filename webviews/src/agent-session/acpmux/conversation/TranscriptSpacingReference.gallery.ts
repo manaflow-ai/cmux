@@ -9,8 +9,8 @@
 import answered from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/answered-collapsed.json";
 import { activity, assistant, chat, row, tool, user } from "../../../gallery/fixtures/acpmux";
 import { agentPaneEntry } from "../../../gallery/format";
-import type { AgentQuestion } from "../question/model";
-import { QUESTION_RECORD } from "../question/record";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
+import { QUESTION_RECORD } from "../../../chat/transcript/question/record";
 
 const command = (line: string) => tool(line, "execute", "completed", { command: line });
 const send = (target: string, text: string) =>

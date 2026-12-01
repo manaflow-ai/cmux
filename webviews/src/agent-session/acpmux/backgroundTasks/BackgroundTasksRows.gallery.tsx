@@ -8,10 +8,10 @@ import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { activity, row, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "../conversation/backgroundTaskOutput";
-import type { AcpmuxRow } from "../model";
-import type { BackgroundCommand } from "../session-info/processes";
-import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
+import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "../../../chat/transcript/conversation/backgroundTaskOutput";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 import { backgroundGroups } from "./backgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
 

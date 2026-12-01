@@ -3,10 +3,10 @@
 // pin; Why is one sentence. Presentation only: every choice is a callback, none decides anything.
 import "./computerAuto.css";
 import type { ReactNode } from "react";
-import { useT } from "../i18n";
-import { sizeRow, sleepRow, whyRow, type ComputerStatus } from "./computerStatus";
+import { useT } from "../../../chat/transcript/i18n";
+import { sizeRow, sleepRow, whyRow, type ComputerStatus } from "../../../chat/transcript/auto/computerStatus";
 import { Button } from "../../../ui/Button";
-import { Icon } from "../icons/Icon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 
 export type SleepChoice = { mode: "auto" } | { mode: "keep_awake"; hours: 1 | 4 };
 

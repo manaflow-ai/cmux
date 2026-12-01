@@ -3,9 +3,9 @@
 // "1 waiting · 4 running · 1 faile…": the failure, the one other thing that needs the person, was the
 // part the ellipsis cut (cmuxterm-hq#19495).
 import { expect, test } from "bun:test";
-import { translate } from "../i18n";
-import { SUBAGENT_COUNT_ORDER, orderedCountParts, orderedCountWords, subagentCounts } from "./subagentsSectionModel";
-import type { Subagent } from "../subagents/subagentFold";
+import { translate } from "../../../chat/transcript/i18n";
+import { SUBAGENT_COUNT_ORDER, orderedCountParts, orderedCountWords, subagentCounts } from "../../../chat/transcript/session-info/subagentsSectionModel";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 test("the order: waiting, failed, running, queued, idle, stopped, done", () => {
   expect(SUBAGENT_COUNT_ORDER).toEqual(["waiting", "failed", "running", "queued", "idle", "stopped", "done"]);

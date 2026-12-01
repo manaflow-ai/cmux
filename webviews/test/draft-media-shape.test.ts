@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { draftShapeOf } from "../src/agent-session/acpmux/composer/draftMediaShape";
+import { draftShapeOf } from "../src/chat/transcript/composer/draftMediaShape";
 
 test("a format without a header reader has its box at once, without opening the file", () => {
   const file = new File([], "capture.heic", { type: "image/heic" });

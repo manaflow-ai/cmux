@@ -71,7 +71,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  (await import("../src/agent-session/acpmux/native")).setNativeHost(undefined);
+  (await import("../src/chat/transcript/native")).setNativeHost(undefined);
   // The page-wide setup a pick started goes with the test.
   (await import("../src/agent-session/acpmux/harnessSetup").catch(() => undefined))?.resetHarnessSetupForTests();
   act(() => root?.unmount());
@@ -92,7 +92,7 @@ afterAll(async () => {
   }
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 type Call = { method: string; params: Record<string, unknown> };
 
 /// This Mac's acpmux: Claude Code and Codex only. Gemini CLI and OpenCode are not installed.
@@ -133,7 +133,7 @@ async function mount(answer: (call: Call, relist: (next: Snapshot["catalog"]) =>
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { setNativeHost } = await import("../src/agent-session/acpmux/native");
+  const { setNativeHost } = await import("../src/chat/transcript/native");
   const { useState } = await import("react");
   const calls: Call[] = [];
   const switched: { harness: string; model?: string }[] = [];

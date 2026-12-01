@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RETRY_METHOD } from "./retryState";
+import { RETRY_METHOD } from "../../../chat/transcript/subagents/retryState";
 import {
   applyResume,
   canResume,
@@ -11,8 +11,8 @@ import {
   shownResume,
   SUBSESSION_RESUME_CAPABILITY,
   subsessionResumeRow,
-} from "./resumeState";
-import type { Subagent } from "./subagentFold";
+} from "../../../chat/transcript/subagents/resumeState";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 type Agent = Pick<Subagent, "id" | "state" | "parent" | "resumable" | "resumes" | "resumedBy" | "harness" | "child">;
 const stopped = (over: Partial<Agent> = {}): Agent => ({ id: "s/t1", state: "cancelled", parent: null, ...over });

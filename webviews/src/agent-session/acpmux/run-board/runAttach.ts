@@ -1,5 +1,5 @@
-import { translate } from "../i18n";
-import { postNative } from "../native";
+import { translate } from "../../../chat/transcript/i18n";
+import { postNative } from "../../../chat/transcript/native";
 import { RunApiHttpError, type RunAttachTicket } from "./runApi";
 
 type RunEndpoint = {

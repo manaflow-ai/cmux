@@ -1,9 +1,9 @@
 import React from "react";
-import { useT } from "../i18n";
-import type { SummarySubagent } from "./sessionSummary";
-import { STATE_LABEL } from "../subagents/subagentGroupModel";
-import { orderedCountParts } from "../session-info/subagentsSectionModel";
-import { CountLine } from "./LiveCount";
+import { useT } from "../../../chat/transcript/i18n";
+import type { SummarySubagent } from "../../../chat/transcript/summary/sessionSummary";
+import { STATE_LABEL } from "../../../chat/transcript/subagents/subagentGroupModel";
+import { orderedCountParts } from "../../../chat/transcript/session-info/subagentsSectionModel";
+import { CountLine } from "../../../chat/transcript/summary/LiveCount";
 
 /// Dots shown before the counts; the rest are counted, not drawn.
 const STACK = 4;

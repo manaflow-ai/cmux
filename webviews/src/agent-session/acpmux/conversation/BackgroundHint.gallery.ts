@@ -8,7 +8,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { backgroundHintRoom } from "./backgroundHintRoom.experiment";
+import { backgroundHintRoom } from "../../../chat/transcript/conversation/backgroundHintRoom.experiment";
 
 const suite = tool("cargo test --workspace", "execute", "in_progress", {
   command: "cargo test --workspace",

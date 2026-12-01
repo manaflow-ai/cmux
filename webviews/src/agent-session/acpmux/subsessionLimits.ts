@@ -2,8 +2,8 @@
 // at once: acpmux's `subsessionLimits.maxRunning`, read from the attach reply's session detail and its `limits`
 // records, set with `_acpmux/subsession/limits` (session-info/SubagentLimitStepper.tsx). Leo, 2026-10-21:
 // "increase or decrease subagent amounts ad hoc".
-import type { SubsessionLimits, SubsessionLimitSource } from "./model";
-import type { StartedSession } from "./started/startedSessions";
+import type { SubsessionLimits, SubsessionLimitSource } from "../../chat/transcript/model";
+import type { StartedSession } from "../../chat/transcript/started/startedSessions";
 
 /// The range acpmux takes for `maxRunning`.
 export const MAX_RUNNING = { min: 1, max: 1000 } as const;

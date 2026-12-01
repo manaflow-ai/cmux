@@ -7,9 +7,9 @@
 // between. References: cmux/live/status-working-timer-and-token-count,
 // claude/live/status-thinking-line-token-counts, claude/live/transcript-tool-rows-and-task-list.
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
-import { Thinking } from "./Thinking";
-import { WorkingCountsContext } from "./workingForModel";
-import { type WorkingCounts } from "./workingForModel";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { WorkingCountsContext } from "../../../chat/transcript/conversation/workingForModel";
+import { type WorkingCounts } from "../../../chat/transcript/conversation/workingForModel";
 
 type Look = "muted" | "ink" | "weight" | "soft";
 type Props = { look: Look };
@@ -48,7 +48,7 @@ export default componentEntry<Props>({
   widths: { narrow: 320, normal: 640 },
   covers: ["agent-session/acpmux/conversation/Thinking.tsx", "agent-session/acpmux/conversation/conversation.css"],
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./LiveLeadTone.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./LiveLeadTone.gallery.css")]),
   load: async () => LiveLeadTone,
   keywords: ["live", "lead", "verb", "muted", "white", "ink", "shimmer", "writing", "running"],
   variants: {

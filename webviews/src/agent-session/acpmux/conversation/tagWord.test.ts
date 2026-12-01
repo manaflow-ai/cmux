@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { tagWord } from "./tagWord";
+import { tagWord } from "../../../chat/transcript/conversation/tagWord";
 
 describe("tagWord", () => {
   test("upper-cases only the first letter", () => {

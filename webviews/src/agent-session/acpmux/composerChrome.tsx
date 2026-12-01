@@ -10,8 +10,8 @@
 import { type ReactNode } from "react";
 import { ContextMenu } from "../../ui/ContextMenu";
 
-import { setComposerRing, showComposerControl, useComposerSettings } from "./composerSettings";
-import { useT } from "./i18n";
+import { setComposerRing, showComposerControl, useComposerSettings } from "../../chat/transcript/composerSettings";
+import { useT } from "../../chat/transcript/i18n";
 /// The usage ring's right-click: what it shows (the context or the plan usage, a checked pick that
 /// every composer follows) and Hide Usage Ring. The button row's right-click shows it again
 /// (ChromeArea, the `usage-ring` item above).

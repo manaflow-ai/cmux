@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLinkDownSaid } from "./afterDelay";
 import { useLinkRedial } from "./useLinkRedial";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { linkWords } from "./linkWords";
 import type { PeerLink } from "./peerLink";
 import "./machineLinkStatus.css";

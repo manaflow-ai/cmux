@@ -8,7 +8,7 @@
 // only once the person's own prompt has been let go as often as it may be.
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 const NOTICE =
   "[inbox] New messages from other agents in 3 threads. Read one whole with inbox_read (its thread id), answer in it with inbox_reply, or leave it for later.";

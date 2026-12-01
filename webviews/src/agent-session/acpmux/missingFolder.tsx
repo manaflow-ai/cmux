@@ -1,4 +1,4 @@
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 /// The line above the composer: why the chat has no folder, acpmux's reason, Choose Folder.
 export function MissingFolder({ reason, error, onChoose }: { reason: string; error?: string; onChoose(): void }) {
   const t = useT();

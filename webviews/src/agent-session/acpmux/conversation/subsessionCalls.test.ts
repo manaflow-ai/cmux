@@ -2,9 +2,9 @@
 // Calls to the cmux-subsessions tools as the transcript's sub-session cards (subsessionCalls.ts),
 // read from either result a harness hands the pane: Claude Code's text, or Codex's whole MCP result.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../model";
-import { subsessionCall } from "./subsessionCalls";
-import { toolGroups } from "./toolGroups";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { subsessionCall } from "../../../chat/transcript/conversation/subsessionCalls";
+import { toolGroups } from "../../../chat/transcript/conversation/toolGroups";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

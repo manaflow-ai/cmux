@@ -5,8 +5,8 @@
 // VideoViewer); any other file is a row with its type, size and a download link. The composer shows each file it uploads as a tile
 // with its progress where the work is (board principle 6) and a remove button on hover or focus.
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { VideoThumbnail } from "../../agent-session/acpmux/chips/ReplyMedia";
-import "../../agent-session/acpmux/chips/chips.css";
+import { VideoThumbnail } from "../../chat/transcript/chips/ReplyMedia";
+import "../../chat/transcript/chips/chips.css";
 import { Dialog } from "../../ui/Dialog";
 import { DialogButton, keyedIconProps } from "../../ui/DialogButton";
 import { KeyboardScope } from "../../ui/KeyboardScope";

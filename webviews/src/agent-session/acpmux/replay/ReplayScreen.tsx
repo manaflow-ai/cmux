@@ -1,9 +1,9 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { KeyboardScope } from "../../../ui/KeyboardScope";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import type { AcpmuxSnapshot } from "../model";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import {
   clockLabel,
   continueSeq,

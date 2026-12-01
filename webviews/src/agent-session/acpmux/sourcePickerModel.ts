@@ -1,8 +1,8 @@
-import { isCloudChatFolder } from "./folderlessCloud";
-import { githubFolder, githubFolderRepo, githubFullName, gitURLFolder, isGitURLFolder, type GitHubPickerState } from "./githubRepos";
-import { githubRepository } from "./githubRepository";
-import type { StringKey } from "./i18n";
-import { isAgentHome, projectLabel } from "./sessionList";
+import { isCloudChatFolder } from "../../chat/transcript/folderlessCloud";
+import { githubFolder, githubFolderRepo, githubFullName, gitURLFolder, isGitURLFolder, type GitHubPickerState } from "../../chat/transcript/githubRepos";
+import { githubRepository } from "../../chat/transcript/githubRepository";
+import type { StringKey } from "../../chat/transcript/i18n";
+import { isAgentHome, projectLabel } from "../../chat/transcript/sessionList";
 
 type GitHubAction = "connect" | "refresh" | "retry";
 

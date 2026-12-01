@@ -7,7 +7,7 @@
 // - chip: the name as a small pill over the card, and no Open (the tray opens it).
 // - foot: the card first, then the line with Open under it.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxPermission } from "../model";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
 import { ChildAsk } from "./ChildAsk";
 import type { ChildAsk as ChildAskModel } from "./childAsks";
 

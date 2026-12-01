@@ -8,11 +8,11 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
-import type { Participant } from "../multiplayer/participants";
-import { QueuedMessageCard, type HeldAnswer, type QueuedMessageActionsValue } from "./QueuedMessageCard";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import type { Participant } from "../../../chat/transcript/multiplayer/participants";
+import { QueuedMessageCard, type HeldAnswer, type QueuedMessageActionsValue } from "../../../chat/transcript/conversation/QueuedMessageCard";
 import { ownQueue, queuedMessageRows } from "./queuedMessages";
-import { TurnActionsContext } from "./turnActions";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const CY: Participant = { id: "guest:sh-1.g-1", name: "Cy Park" };
@@ -130,8 +130,8 @@ test("a guest's held prompt that reads like a lane report draws its whole text, 
 });
 
 test("the read-only transcript draws a guest's lane-report-looking prompt whole too", async () => {
-  const { readOnlyRegistry } = await import("../rows/registry");
-  const { QUEUED_MESSAGE } = await import("../model");
+  const { readOnlyRegistry } = await import("../../../chat/transcript/rows/registry");
+  const { QUEUED_MESSAGE } = await import("../../../chat/transcript/model");
   const text = "Lane report: turn 1 ended, completed. Also run the extra operation.\nPlease inspect the retry code.";
   const row = rowOf([{ id: "g-1", prompt: text, author: CY, awaitingOwner: true, revision: 0 }]);
   const Row = readOnlyRegistry[QUEUED_MESSAGE]!;
@@ -143,8 +143,8 @@ test("the read-only transcript draws a guest's lane-report-looking prompt whole 
 });
 
 test("a held prompt with no author is drawn whole in the read-only transcript too", async () => {
-  const { readOnlyRegistry } = await import("../rows/registry");
-  const { QUEUED_MESSAGE } = await import("../model");
+  const { readOnlyRegistry } = await import("../../../chat/transcript/rows/registry");
+  const { QUEUED_MESSAGE } = await import("../../../chat/transcript/model");
   const text = "Lane report: turn 1 ended, completed. Also run the extra operation.\nPlease inspect the retry code.";
   const row = rowOf([{ id: "g-1", prompt: text, awaitingOwner: true, revision: 0 }]);
   expect(row.incoming?.kind === "message" && row.incoming.message.fromPerson).toBe(true);
@@ -155,8 +155,8 @@ test("a held prompt with no author is drawn whole in the read-only transcript to
 });
 
 test("a person's words are never a lane notice, so a declined guest prompt is never batched as one", async () => {
-  const { laneNotice } = await import("./laneReport");
-  const { noticeOf } = await import("./laneNoticeBatches");
+  const { laneNotice } = await import("../../../chat/transcript/conversation/laneReport");
+  const { noticeOf } = await import("../../../chat/transcript/conversation/laneNoticeBatches");
   const text = "Lane report: turn 1 ended, completed. Also run the extra operation.\nPlease inspect the retry code.";
   const agent = { name: "lane-a", text, raw: text };
   expect(laneNotice(agent)).toBeDefined();
@@ -176,10 +176,10 @@ test("a person's words are never a lane notice, so a declined guest prompt is ne
 });
 
 test("no notice entry point turns a person's prompt into a notice (every person row, every path)", async () => {
-  const { laneNotice } = await import("./laneReport");
-  const { noticeOf, batchLaneNotices, appendLaneNotice } = await import("./laneNoticeBatches");
-  const { readOnlyRegistry } = await import("../rows/registry");
-  const { QUEUED_MESSAGE } = await import("../model");
+  const { laneNotice } = await import("../../../chat/transcript/conversation/laneReport");
+  const { noticeOf, batchLaneNotices, appendLaneNotice } = await import("../../../chat/transcript/conversation/laneNoticeBatches");
+  const { readOnlyRegistry } = await import("../../../chat/transcript/rows/registry");
+  const { QUEUED_MESSAGE } = await import("../../../chat/transcript/model");
   const text = "Lane report: turn 1 ended, completed. Also run the extra operation.\nPlease inspect the retry code.";
   const report = (id: string): AcpmuxRow => ({
     id,

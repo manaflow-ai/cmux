@@ -1,6 +1,6 @@
-import type { TrustSource } from "../folderTrust";
-import { type HarnessHealth } from "../harnessHealthNoticeModel";
-import { callNative } from "../callNative";
+import type { TrustSource } from "../../../chat/transcript/folderTrust";
+import { type HarnessHealth } from "../../../chat/transcript/harnessHealthNoticeModel";
+import { callNative } from "../../../chat/transcript/callNative";
 
 /// Folder trust lives with acpmux (or the mock daemon), else the native host.
 /// Each harness's last health answer on this page (signed out, outdated, fine), drawn at once for

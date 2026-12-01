@@ -6,13 +6,13 @@
 // "⌃B to run in background" beside it, and the line at the bottom read "Thinking".
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { CommandRow } from "../src/agent-session/acpmux/conversation/CommandRow";
-import { ToolRow } from "../src/agent-session/acpmux/conversation/ToolRow";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { WorkingFor } from "../src/agent-session/acpmux/conversation/WorkingFor";
-import { RunInBackgroundContext } from "../src/agent-session/acpmux/conversation/runInBackground";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { CommandRow } from "../src/chat/transcript/conversation/CommandRow";
+import { ToolRow } from "../src/chat/transcript/conversation/ToolRow";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { WorkingFor } from "../src/chat/transcript/conversation/WorkingFor";
+import { RunInBackgroundContext } from "../src/chat/transcript/conversation/runInBackground";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
 import { callsToHold, linedCallOf, withoutHeldCalls } from "../src/agent-session/acpmux/conversation/turnEndHold";
 
 // This file covers the `runs` arm of liveTurnWork.experiment.ts: a running turn keeps its finished

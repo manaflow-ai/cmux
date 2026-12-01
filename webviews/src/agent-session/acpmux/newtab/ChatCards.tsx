@@ -1,18 +1,18 @@
 import React, { useRef, useState, type CSSProperties } from "react";
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { pressToOpen } from "../../../ui/pressToOpen";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { EvacuateControl } from "../place/EvacuateControl";
-import type { EvacuateState } from "../place/placeModel";
+import type { EvacuateState } from "../../../chat/transcript/place/placeModel";
 import { useExperimentSwitch } from "../../../experiments/switches";
-import { CLOUD_TOGGLE_SWITCH } from "../hybrid/hybridModel";
+import { CLOUD_TOGGLE_SWITCH } from "../../../chat/transcript/hybrid/hybridModel";
 import { ShortcutKeycaps } from "../ButtonKeycaps";
-import { SHORTCUT_ACTIONS, useShortcut } from "../shortcuts";
+import { SHORTCUT_ACTIONS, useShortcut } from "../../../chat/transcript/shortcuts";
 import { AgentMark } from "../tabMarks";
-import { homeCardGlowArm, homeCardTint, type HomeCardGlowArm } from "./homeCardGlow.experiment";
+import { homeCardGlowArm, homeCardTint, type HomeCardGlowArm } from "../../../chat/transcript/newtab/homeCardGlow.experiment";
 import { useListMotion } from "./listMotion";
-import type { ChatCard } from "./screenModel";
-import { useNt } from "./strings";
+import type { ChatCard } from "../../../chat/transcript/newtab/screenModel";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 import "./chatCardsLoading.css";
 
 /// "Chats" with "All Chats >" and the recent chats as cards: age, title and the last reply, or

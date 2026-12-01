@@ -5,13 +5,13 @@
 // brings it in.
 import { useState } from "react";
 import { Button } from "../../ui/Button";
-import { Icon } from "./icons/Icon";
+import { Icon } from "../../chat/transcript/icons/Icon";
 import { Tooltip } from "../../ui/Tooltip";
 import { pressToOpen } from "../../ui/pressToOpen";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { age } from "./homeListsModel";
 import { settleReasonText } from "./settledChats";
-import { activityTime, type AcpmuxSessionEntry } from "./sessionList";
+import { activityTime, type AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 
 export function SettledShelf({
   rows,

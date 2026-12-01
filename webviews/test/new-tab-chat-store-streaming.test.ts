@@ -7,7 +7,7 @@
 // half second, the newest list last, and a page that hears a list it already holds skips the parse.
 import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;

@@ -24,7 +24,7 @@ beforeAll(() => {
 });
 afterAll(async () => {
   delete scope.cmuxAcpmuxMockCapabilities;
-  (await import("./native")).setNativeHost(undefined);
+  (await import("../../chat/transcript/native")).setNativeHost(undefined);
   await settleReact();
   for (const key of ["window", "document"] as const)
     if (had[key]) scope[key] = before[key];
@@ -76,7 +76,7 @@ test("a chat on the store: switch first, the hold, its rows, and its kept window
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const { mockSessions } = await import("./mockFixture");
-  const { setNativeHost } = await import("./native");
+  const { setNativeHost } = await import("../../chat/transcript/native");
   const [a, b] = mockSessions.map((session) => session.sessionId);
   // A page a host already opened a chat on: its open guesses the switch and asks it before any attach.
   (await import("./rows/chatSource")).resetChatRowsState("on");
@@ -202,7 +202,7 @@ async function listOut(open: (params: any) => Promise<unknown>, list?: Promise<v
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const { mockSessions } = await import("./mockFixture");
-  const { setNativeHost } = await import("./native");
+  const { setNativeHost } = await import("../../chat/transcript/native");
   const { resetChatRowsState } = await import("./rows/chatSource");
   resetChatRowsState(said);
   const a = mockSessions[0]!.sessionId;
@@ -419,7 +419,7 @@ test("a new chat whose sub is refused while its hold is out: the open resolves t
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const { mockSessions } = await import("./mockFixture");
-  const { setNativeHost } = await import("./native");
+  const { setNativeHost } = await import("../../chat/transcript/native");
   const { resetChatRowsState } = await import("./rows/chatSource");
   resetChatRowsState();
   const a = mockSessions[0]!.sessionId;
@@ -504,7 +504,7 @@ test("a new chat whose sub is refused before its open is answered: it draws as v
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const { mockSessions } = await import("./mockFixture");
-  const { setNativeHost } = await import("./native");
+  const { setNativeHost } = await import("../../chat/transcript/native");
   const { resetChatRowsState } = await import("./rows/chatSource");
   resetChatRowsState();
   const a = mockSessions[0]!.sessionId;
@@ -575,7 +575,7 @@ test("a switch's start survives a selection that moved while session/new was out
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const { mockSessions } = await import("./mockFixture");
-  const { setNativeHost } = await import("./native");
+  const { setNativeHost } = await import("../../chat/transcript/native");
   const { resetChatRowsState } = await import("./rows/chatSource");
   resetChatRowsState();
   const [a, b] = mockSessions.map((session) => session.sessionId);

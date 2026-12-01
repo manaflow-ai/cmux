@@ -1,13 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
 import { JSDOM } from "jsdom";
-import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
+import { setComposerSettings } from "../src/chat/transcript/composerSettings";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import { ComposerBox } from "../src/agent-session/acpmux/ComposerBox";
-import { inlineToken, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import { setNativeHost } from "../src/agent-session/acpmux/native";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import { inlineToken, type ComposerAttachment } from "../src/chat/transcript/attachments";
+import { setNativeHost } from "../src/chat/transcript/native";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

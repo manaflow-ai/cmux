@@ -1,6 +1,6 @@
 // Browser navigation is a view of the existing chat route. Resolution and authorization stay
 // with acpmux; a link never supplies a transport endpoint or a device credential.
-import { cmuxLinkTarget } from "../acpmux/conversation/cmuxLinks";
+import { cmuxLinkTarget } from "../../chat/transcript/conversation/cmuxLinks";
 
 export type BrowserChatRoute = { session: string; message?: string; turn?: string };
 

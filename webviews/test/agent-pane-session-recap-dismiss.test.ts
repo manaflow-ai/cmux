@@ -3,8 +3,8 @@
 // in the transcript, and the recap stays dismissed on this device when the chat attaches again.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient, rebuildCut, REBUILD_WINDOW } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { SINCE_DIVIDER } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../src/chat/transcript/model";
+import { SINCE_DIVIDER } from "../src/chat/transcript/model";
 
 // The page's localStorage, which bun has none of.
 const realStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");

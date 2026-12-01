@@ -14,12 +14,12 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { CloudMachine } from "../src/agent-session/acpmux/cloudMachines";
+import type { CloudMachine } from "../src/chat/transcript/cloudMachines";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 import { actTurn, until } from "./support/until";
 
-const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate: t } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -59,7 +59,7 @@ afterEach(async () => {
   root = undefined;
   host.replaceChildren();
   delete globalThis.cmuxExperiments;
-  (await import("../src/agent-session/acpmux/cloudMachines")).setCloudMachinesForTest([]);
+  (await import("../src/chat/transcript/cloudMachines")).setCloudMachinesForTest([]);
 });
 
 afterAll(async () => {
@@ -270,7 +270,7 @@ test("a machine the account does not list, or one that is ready, reads offline a
     expect(reads(app.calls)).toBe(1);
     act(() => root?.unmount());
     root = undefined;
-    (await import("../src/agent-session/acpmux/cloudMachines")).setCloudMachinesForTest([]);
+    (await import("../src/chat/transcript/cloudMachines")).setCloudMachinesForTest([]);
   }
 });
 
@@ -288,6 +288,6 @@ test("each arm of paused-machine-resume puts Resume where it says", async () => 
     expect(resumeButton()?.className).toBe(className);
     act(() => root?.unmount());
     root = undefined;
-    (await import("../src/agent-session/acpmux/cloudMachines")).setCloudMachinesForTest([]);
+    (await import("../src/chat/transcript/cloudMachines")).setCloudMachinesForTest([]);
   }
 });

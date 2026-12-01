@@ -8,7 +8,7 @@ import { afterEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { ownQueue, queuedMessageRowId, queuedMessageRows, useShownQueue } from "./queuedMessages";
 import { settleReact } from "../../../../test/support/domTeardown";
 

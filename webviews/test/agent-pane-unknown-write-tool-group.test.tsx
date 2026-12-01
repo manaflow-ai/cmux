@@ -15,7 +15,7 @@ const { CARGO, NOTES, PLAN, SETUP, editWithDiff, translatorWrite, useDom } = awa
 const dom = useDom();
 
 async function renderGroup(items: Awaited<ReturnType<typeof translatorWrite>>[]) {
-  const { ToolGroupRow } = await import("../src/agent-session/acpmux/conversation/ToolGroupRow");
+  const { ToolGroupRow } = await import("../src/chat/transcript/conversation/ToolGroupRow");
   await dom.render(<ToolGroupRow kind="edits" disclosureKey={`group:edits:${items[0]!.tool!.id}`} items={items} />);
 }
 

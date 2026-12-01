@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures and developer descriptions.
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import { startRecoveryLook } from "./startRecovery.experiment";
+import { startRecoveryLook } from "../../chat/transcript/startRecovery.experiment";
 import type { StartRecoveryScene } from "./StartRecovery.galleryScene";
 import type { ComponentProps } from "react";
 

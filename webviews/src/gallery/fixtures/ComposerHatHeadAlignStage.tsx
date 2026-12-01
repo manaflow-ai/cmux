@@ -10,7 +10,7 @@
 import { useMemo, useState, type CSSProperties } from "react";
 import { finishedTrayItems, trayItems } from "../../agent-session/acpmux/subagents/runningTray";
 import { SubagentTray } from "../../agent-session/acpmux/subagents/SubagentTray";
-import type { Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
+import type { Subagent } from "../../chat/transcript/subagents/subagentFold";
 
 const NO_WAITING: ReadonlySet<string> = new Set();
 const shown = { current: "gallery-head-align" as string | undefined };

@@ -6,20 +6,20 @@
 // the glyph's shape and color alone (PullRequestGlyph), never a word. A click opens it beside the
 // chat; its ⋯ menu also opens its diff (View diff), or copies the link or the reference. Five rows
 // show, then Show more.
-import { Counts } from "../changes/Counts";
-import { copyText } from "../conversation/clipboard";
+import { Counts } from "../../../chat/transcript/changes/Counts";
+import { copyText } from "../../../chat/transcript/conversation/clipboard";
 
 import { useId, useState } from "react";
-import { useT, type StringKey } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
+import { useT, type StringKey } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { Tooltip } from "../../../ui/Tooltip";
-import { GitHubMark } from "../conversation/icons";
-import { LinkHoverCard } from "../chips/LinkHoverCard";
-import { useSiteInfo } from "../chips/linkStore";
-import { useHoverCard } from "../chips/useHoverCard";
-import type { SummaryPullRequest } from "../summary/sessionSummary";
+import { GitHubMark } from "../../../chat/transcript/conversation/icons";
+import { LinkHoverCard } from "../../../chat/transcript/chips/LinkHoverCard";
+import { useSiteInfo } from "../../../chat/transcript/chips/linkStore";
+import { useHoverCard } from "../../../chat/transcript/chips/useHoverCard";
+import type { SummaryPullRequest } from "../../../chat/transcript/summary/sessionSummary";
 import { PullRequestGlyph } from "./PullRequestGlyph";
 import type { PullRequestGlyphState } from "./pullRequestGlyphModel";
 import { openPullRequestDiff, pullRequestDiffUrl } from "./pullRequestDiff";

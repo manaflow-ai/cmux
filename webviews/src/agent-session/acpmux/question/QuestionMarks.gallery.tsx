@@ -3,8 +3,8 @@
 // **bold**, *italic*, ~~struck~~, a link): drawn as marks (inlineText.tsx), never as backticks and
 // asterisks. Three looks of inline code: tint (shipped), mono (no tint) and ring (a hairline).
 import { componentEntry } from "../../../gallery/format";
-import type { AgentQuestion } from "./model";
-import { QuestionCard } from "./QuestionCard";
+import type { AgentQuestion } from "../../../chat/transcript/question/model";
+import { QuestionCard } from "../../../chat/transcript/question/QuestionCard";
 
 type Look = "tint" | "mono" | "ring";
 type Props = { question: AgentQuestion; look: Look };

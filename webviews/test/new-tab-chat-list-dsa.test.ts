@@ -5,9 +5,9 @@
 // Speed: old against new on one list, interleaved in one process, and new at 10x.
 import { describe, expect, test } from "bun:test";
 import { session } from "../src/gallery/fixtures/acpmux";
-import { RecentChats, recentSessions, recentTop, recentTopBySort } from "../src/agent-session/acpmux/newTabModel";
+import { RecentChats, recentSessions, recentTop, recentTopBySort } from "../src/chat/transcript/newTabModel";
 import { leaders, leadersUncached } from "../src/agent-session/acpmux/leads";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { expectGrowth, expectSpeedup, forSeeds, type Gen } from "./support/dsaBench";
 
 function chat(g: Gen, i: number): AcpmuxSessionEntry {

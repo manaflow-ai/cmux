@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { spacedAfterDeeplink } from "./deeplinks";
+import { spacedAfterDeeplink } from "../../../chat/transcript/composer/deeplinks";
 
 const WORKSPACE = "cmux-nightly://workspace/ws_81e941825bd898c341c7809813e9c17f";
 

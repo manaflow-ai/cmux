@@ -6,8 +6,8 @@
 // `alone` is the same chat with nobody else: it draws as every chat did before.
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, row, summary, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
-import type { ChatPresence } from "./participants";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import type { ChatPresence } from "../../../chat/transcript/multiplayer/participants";
 import { ANA, GUEST_INITIALS, GUEST_WITH_AVATAR, JORDAN, MEI, SAM } from "./people.fixtures";
 
 const rows = (shared: boolean): AcpmuxRow[] => [

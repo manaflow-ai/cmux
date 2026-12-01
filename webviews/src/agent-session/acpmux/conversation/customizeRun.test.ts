@@ -9,7 +9,7 @@ import {
   setCustomizeRunner,
   shareLine,
   shareTarget,
-} from "./customizeRun";
+} from "../../../chat/transcript/conversation/customizeRun";
 
 afterEach(() => setCustomizeRunner(undefined));
 

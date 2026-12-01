@@ -15,7 +15,7 @@ import {
   type SignInStartWire,
 } from "../../pages/shared/signIn/accountSignIn";
 import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
-import { autoSignIn } from "./cloudAgentLogin";
+import { autoSignIn } from "../../chat/transcript/cloudAgentLogin";
 
 /// The families this Mac's daemon adds an account of by signing it in (account_sign_in.rs `agent_of`).
 export const IN_PLACE_FAMILIES = ["claude", "codex"] as const;

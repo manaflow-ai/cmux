@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { environmentReady } from "./environments";
+import { environmentReady } from "../../chat/transcript/environments";
 import { PeerStateEvents } from "./peerStateEvents";
 
 const initialized = (origin = "local", features = ["peerStateEvents"]) => ({ _meta: { acpmux: { origin, features } } });

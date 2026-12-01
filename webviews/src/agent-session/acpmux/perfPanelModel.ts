@@ -1,7 +1,7 @@
 // What the Inspector's Perf tab draws from the perf watch's event stream (acpmux perf_watch.rs,
 // `_acpmux/perf {op:"read"}`): notes newest first, spans as a waterfall and the data meter's hot
 // zones. Pure, so the tab and its tests share it.
-import type { Translate } from "./i18n";
+import type { Translate } from "../../chat/transcript/i18n";
 
 /** Events the tab keeps at most; the oldest go first. */
 export const EVENTS_KEPT = 500;

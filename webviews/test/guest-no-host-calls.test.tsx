@@ -8,7 +8,7 @@
 // right-clicked; then a frame and the stores' batching timers pass. The spies must see nothing.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -119,21 +119,21 @@ const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { GuestPage, loadGuestTranscript } = await import("../src/agent-session/guest/GuestPage");
 // The transcript is its own chunk (GuestTranscript.tsx); load it once so the room's frames draw at once.
 await loadGuestTranscript();
-const { installGuestHost } = await import("../src/agent-session/guest/guestHost");
-const { setChipHost, callChipHost } = await import("../src/agent-session/acpmux/chips/host");
-const { setNativeHost, postNative } = await import("../src/agent-session/acpmux/native");
+const { installGuestHost } = await import("../src/chat/guest/guestHost");
+const { setChipHost, callChipHost } = await import("../src/chat/transcript/chips/host");
+const { setNativeHost, postNative } = await import("../src/chat/transcript/native");
 const { setMessageMenuSource, installMessageMenuReporter } =
-  await import("../src/agent-session/acpmux/conversation/messageMenu");
-const { setBookmarkTransport } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { ShellActionsContext } = await import("../src/agent-session/acpmux/shell/shellRowModel");
+  await import("../src/chat/transcript/conversation/messageMenu");
+const { setBookmarkTransport } = await import("../src/chat/transcript/threadMinimap/bookmarks");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { ShellActionsContext } = await import("../src/chat/transcript/shell/shellRowModel");
 const { SubagentNavContext, SubagentPaneContext, SubagentStopContext } =
-  await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
-const { ImageViewerContext } = await import("../src/agent-session/acpmux/conversation/imageViewerContext");
-const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
-const { RunInBackgroundContext } = await import("../src/agent-session/acpmux/conversation/runInBackground");
-const { SignInContext } = await import("../src/agent-session/acpmux/signIn");
-const { StartedMentionsContext } = await import("../src/agent-session/acpmux/started/startedSessionCardModel");
+  await import("../src/chat/transcript/subagents/subagentGroupModel");
+const { ImageViewerContext } = await import("../src/chat/transcript/conversation/imageViewerContext");
+const { ArtifactContext } = await import("../src/chat/transcript/conversation/artifactPreview");
+const { RunInBackgroundContext } = await import("../src/chat/transcript/conversation/runInBackground");
+const { SignInContext } = await import("../src/chat/transcript/signIn");
+const { StartedMentionsContext } = await import("../src/chat/transcript/started/startedSessionCardModel");
 const { AvatarContext } = await import("../src/pages/home-channels/avatars");
 const { askingRecords, fakeRoom, joinFrames, memoryStorage } =
   await import("../src/agent-session/guest/fixtures/liveChat");

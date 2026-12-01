@@ -1,9 +1,9 @@
 // A document's versions (cx-ncc.64, Claude parity): a reply that rewrites a document the chat already
 // has (same kind, same title) is its next version, and the side panel steps between them. Read with
 // the transcript's own block parser (Markdown.tsx), so a version is a fence the chat drew with Open.
-import { artifactKind, documentName, type Artifact } from "./artifactPreview";
-import { parseMarkdown, type MdBlock } from "./markdownModel";
-import { PrefixFlatCache } from "./prefixFlatMap";
+import { artifactKind, documentName, type Artifact } from "../../../chat/transcript/conversation/artifactPreview";
+import { parseMarkdown, type MdBlock } from "../../../chat/transcript/conversation/markdownModel";
+import { PrefixFlatCache } from "../../../chat/transcript/conversation/prefixFlatMap";
 
 export type ArtifactSourceRow = {
   id: string;

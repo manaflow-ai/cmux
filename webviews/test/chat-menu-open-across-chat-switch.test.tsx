@@ -12,14 +12,14 @@ import type { ChatMenuItem } from "../src/agent-session/acpmux/header/chatHeader
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { setChatDisplay } = await importWithDom(() => import("../src/agent-session/acpmux/chatDisplay"));
+const { setChatDisplay } = await importWithDom(() => import("../src/chat/transcript/chatDisplay"));
 const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/ChatHeaderTools"));
 const { guardedChatMenu } = await importWithDom(
   () => import("../src/agent-session/acpmux/header/chatHeaderToolsModel"),
 );
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
+const { setHeaderState } = await importWithDom(() => import("../src/chat/transcript/header/headerState"));
 const { resetSessionInfoState } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 
 let dom: JSDOM | undefined;

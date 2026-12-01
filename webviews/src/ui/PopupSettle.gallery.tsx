@@ -9,7 +9,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { componentEntry } from "../gallery/format";
 import type { Play } from "../gallery/play";
 import { FolderPopover, type FolderChoice } from "../agent-session/acpmux/FolderPopover";
-import type { ProjectRepo } from "../agent-session/acpmux/projectRepos";
+import type { ProjectRepo } from "../chat/transcript/projectRepos";
 import { Combobox } from "./Combobox";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { Menu, MenuButton, MenuItem, MenuPopup, Submenu } from "./Menu";

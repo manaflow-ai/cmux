@@ -1,6 +1,6 @@
 // Test helpers for the composer's Milkdown prompt (MarkdownField): read and drive it as the
 // textarea it replaced. Tests only.
-import type { MarkdownFieldElement } from "./MarkdownField";
+import type { MarkdownFieldElement } from "../../chat/transcript/MarkdownField";
 
 /// The prompt in `document`: its markdown, its caret in the first paragraph, its editable element.
 export function promptField(document: Document) {

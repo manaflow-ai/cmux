@@ -8,8 +8,8 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, type Browser, type Page } from "playwright";
-import { Markdown } from "../src/agent-session/acpmux/conversation/Markdown";
-import { codeCardHeight } from "../src/agent-session/acpmux/model";
+import { Markdown } from "../src/chat/transcript/conversation/Markdown";
+import { codeCardHeight } from "../src/chat/transcript/model";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("code-block-diagram-browser.test.tsx", async () => {

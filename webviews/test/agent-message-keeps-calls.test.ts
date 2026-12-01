@@ -19,8 +19,8 @@
 // The events follow a real acpmux log (a Claude chat, 2026-11-07), with names and text replaced.
 import { expect, test, afterAll, beforeAll } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { LANE_NOTICE_BATCH, MESSAGE_RUN, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
+import { LANE_NOTICE_BATCH, MESSAGE_RUN, type AcpmuxRow } from "../src/chat/transcript/model";
+import { turnViewFrom } from "../src/chat/transcript/conversation/turns";
 
 // The closed fold keeps the replies beside it (turnFoldReplies.experiment.ts `replies`); the shipped
 // `answer` keeps substantive replies and the final answer while short narration folds with the work.

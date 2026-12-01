@@ -6,8 +6,8 @@
 // at 528px the chat has no room for the bar beside the panel, so the panel steps aside when Find opens
 // (findBarCramped).
 import type { Play } from "../../../gallery/play";
-import { setHeaderState } from "../header/headerState";
-import { setSessionInfoOpen } from "./sessionInfoState";
+import { setHeaderState } from "../../../chat/transcript/header/headerState";
+import { setSessionInfoOpen } from "../../../chat/transcript/session-info/sessionInfoState";
 import { GalleryPane } from "./SessionInfoSurfaces.gallery";
 
 export type FindBarProps = { surface: "transcript"; find: true };
@@ -46,4 +46,4 @@ export const findBarLoad = async () => {
   setSessionInfoOpen(true);
   return GalleryPane;
 };
-export const findBarStyles = () => Promise.all([import("../styles.css"), import("../conversation/conversation.css")]);
+export const findBarStyles = () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]);

@@ -20,8 +20,8 @@
 // which holds it here. One page holds one pick, as cloudModePick.ts holds the mode.
 import { useSyncExternalStore } from "react";
 import { CLOUD_DEFAULT_AGENT, cloudStartAgent } from "./harnessModes";
-import { isDefaultChoice } from "./defaultChoice";
-import { clearCloudLastPick, cloudLastPick, rememberCloudPick, useCloudLastPick } from "./cloudLastPick";
+import { isDefaultChoice } from "../../chat/transcript/defaultChoice";
+import { clearCloudLastPick, cloudLastPick, rememberCloudPick, useCloudLastPick } from "../../chat/transcript/cloudLastPick";
 
 /// `effort`: the level picked for it (cmux#59716), which the Cloud send carries; it stays with the
 /// agent across a model pick, and a pick of another agent drops it.

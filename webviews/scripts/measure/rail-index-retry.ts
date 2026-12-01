@@ -1,7 +1,7 @@
 // RFD 0199 §5 harness: an index that fails N times, then answers. Before: the client read it at most 3 times on
 // its own, and an open card asked once, so the card stayed pending past 3 failures. After: the open card retries
 // with capped backoff (indexRetry.ts) until it fills. Virtual time, one harness for both.
-import { INDEX_RETRY, retryIndexWhileOpen } from "../../src/agent-session/acpmux/threadMinimap/indexRetry";
+import { INDEX_RETRY, retryIndexWhileOpen } from "../../src/chat/transcript/threadMinimap/indexRetry";
 
 async function after(failures: number, openMs: number) {
   let now = 0;

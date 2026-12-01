@@ -2,7 +2,7 @@ import type { TipAnchor } from "../../ui/featureTips/controller";
 import type { FeatureTipEntry, TipRecords, TipState } from "../../ui/featureTips/policy";
 import type { TipHost } from "../../ui/featureTips/store";
 import catalog from "../../ui/featureTips/tips.generated.json";
-import { postNative } from "./native";
+import { postNative } from "../../chat/transcript/native";
 
 /** The controls of the chat a highlight's `tip:` line may name. */
 export const PANE_TIP_ANCHORS: Readonly<Record<string, TipAnchor>> = {

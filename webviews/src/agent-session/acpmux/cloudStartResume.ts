@@ -1,6 +1,6 @@
-import type { CloudStartAnswer } from "./cloudRun";
-import { cloudStartBegun, cloudStartEnded, cloudStartPushed, type CloudStartProgress } from "./cloudStartProgress";
-import { harnessLabel } from "./subagents/agentRuns";
+import type { CloudStartAnswer } from "../../chat/transcript/cloudRun";
+import { cloudStartBegun, cloudStartEnded, cloudStartPushed, type CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
+import { harnessLabel } from "../../chat/transcript/subagents/agentRuns";
 
 /// A Cloud start an earlier page of this pane sent, as the host kept it (AgentPaneCloudStartResume.swift): a page
 /// built again while the start ran (the health check's reload of a page that stopped answering, a hibernated page

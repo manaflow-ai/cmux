@@ -29,18 +29,18 @@
 // read. Screen readers still hear "Running". A line with no time, a retry and a waiting line keep
 // their words.
 import type { CSSProperties, ReactNode } from "react";
-import { AgentMark, knownMark } from "../../shared/AgentMark";
+import { AgentMark, knownMark } from "../../../chat/shared/AgentMark";
 import { Tooltip } from "../../../ui/Tooltip";
 import { waveProps } from "../../../ui/wave";
-import { Spinner } from "../conversation/icons";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import type { SubagentStatus } from "../summary/subagentStatusListModel";
-import type { Subagent } from "./subagentFold";
-import { TonedIcon } from "./TonedIcon";
-import { SenderIcon } from "./SenderIcon";
-import { useAgentProgress } from "./agentProgressStore";
-import { Tick } from "./trayMotion";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import type { SubagentStatus } from "../../../chat/transcript/summary/subagentStatusListModel";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { TonedIcon } from "../../../chat/transcript/subagents/TonedIcon";
+import { SenderIcon } from "../../../chat/transcript/subagents/SenderIcon";
+import { useAgentProgress } from "../../../chat/transcript/subagents/agentProgressStore";
+import { Tick } from "../../../chat/transcript/subagents/trayMotion";
 import { DoneCheck, DoneMark, type DoneLook } from "./DoneMark";
 
 const ROW_ICON = rowIconSize(12);

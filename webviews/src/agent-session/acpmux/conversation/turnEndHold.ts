@@ -12,12 +12,12 @@
 // 2026-11-11), as the Codex app's does. Over rows the reader has in view it closes when they are back
 // at the latest row, where the view follows and nothing moves under them (`worked` below; the perf
 // cron's ui.transcript.turn_end rows, cmux#24569): it never becomes the reader's own open fold.
-import { isLineRow, MESSAGE_RUN, type AcpmuxRow } from "../model";
-import { messageRunRowId } from "./messageRuns";
-import { isRunning } from "./toolGroups";
-import { hiddenRowFolds, WORKED } from "./turns";
-import { opensTurn } from "../turnStart";
-import type { Folds } from "./viewFolds";
+import { isLineRow, MESSAGE_RUN, type AcpmuxRow } from "../../../chat/transcript/model";
+import { messageRunRowId } from "../../../chat/transcript/conversation/messageRuns";
+import { isRunning } from "../../../chat/transcript/conversation/toolGroups";
+import { hiddenRowFolds, WORKED } from "../../../chat/transcript/conversation/turns";
+import { opensTurn } from "../../../chat/transcript/turnStart";
+import type { Folds } from "../../../chat/transcript/conversation/viewFolds";
 
 /// The folds to open so every row in `inView` that `rows` holds stays drawn in `drawn`, the view
 /// after an update; `before` is the view before it, and the first `reused` rows of the two are the

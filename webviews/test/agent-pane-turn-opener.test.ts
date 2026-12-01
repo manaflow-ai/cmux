@@ -6,8 +6,8 @@
 // skipping the history between it and the page, and say when the Chief sent it.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../src/chat/transcript/model";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000c3";
 const START = Date.UTC(2026, 9, 19, 9, 0, 0);

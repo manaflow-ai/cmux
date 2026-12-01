@@ -10,32 +10,32 @@ import { useKeyStyleSettings, useListKeys } from "../../ui/useListKeys";
 // AgentMark and KindIcon live in tabMarks.tsx: chat lists draw them, and importing them from here
 // would pull this New Tab screen into the chat page's first script.
 import { KindIcon, StrokeIcon as Icon, AgentMark } from "./tabMarks";
-import { agentDisplayName } from "./agents";
-import { useLastPick } from "./lastPick";
+import { agentDisplayName } from "../../chat/transcript/agents";
+import { useLastPick } from "../../chat/transcript/lastPick";
 import { ArrowUpIcon } from "./ComposerPickers";
 import { ComposerFoot } from "./ComposerFoot";
 import { useRowFit } from "./composerRowFit";
-import { MarkdownField, type MarkdownFieldHandle } from "./MarkdownField";
-import { useComposerSettings } from "./composerSettings";
-import type { AcpmuxSnapshot } from "./model";
+import { MarkdownField, type MarkdownFieldHandle } from "../../chat/transcript/MarkdownField";
+import { useComposerSettings } from "../../chat/transcript/composerSettings";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { ProjectChooser, type Project } from "./ProjectChooser";
 import { BROWSE_BUSY, type BrowseRequest, type BrowseResult } from "./browseProject";
 import { BrowseFailure } from "./BrowseFailure";
-import { ErrorDetails } from "./conversation/ErrorDetails";
+import { ErrorDetails } from "../../chat/transcript/conversation/ErrorDetails";
 import { browseFailureMessage } from "./browseFailureModel";
-import { defaultRow, stepSelection, EMPTY_OMNIBAR, omnibarRows, type OmnibarContext, type OmnibarRow } from "./omnibar";
-import { firstProject, FolderRecency, homePath, projectLabel, isTemporaryFolder } from "./sessionList";
-import { useT } from "./i18n";
+import { defaultRow, stepSelection, EMPTY_OMNIBAR, omnibarRows, type OmnibarContext, type OmnibarRow } from "../../chat/transcript/omnibar";
+import { firstProject, FolderRecency, homePath, projectLabel, isTemporaryFolder } from "../../chat/transcript/sessionList";
+import { useT } from "../../chat/transcript/i18n";
 import { ShortcutKeycaps } from "./ButtonKeycaps";
-import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import { isStartableProject, rememberStartedProject, startedProjectChoices } from "./newtab/startedProject";
-import { callNative } from "./callNative";
+import { SHORTCUT_ACTIONS, useShortcut } from "../../chat/transcript/shortcuts";
+import { isStartableProject, rememberStartedProject, startedProjectChoices } from "../../chat/transcript/newtab/startedProject";
+import { callNative } from "../../chat/transcript/callNative";
 import { useNoEntryMotion } from "./newtab/noEntryMotion";
 import { usePasteAnywhere } from "./composer/pasteAnywhere";
 import { newTabStart, useNewTabChipPick } from "./newtab/chipDefaults";
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 import { AttachmentStrip } from "./composer/attachmentIntake";
-import { useAttachmentIntake, useSendWhenAttached } from "./composer/attachmentIntakeModel";
+import { useAttachmentIntake, useSendWhenAttached } from "../../chat/transcript/composer/attachmentIntakeModel";
 import { reordered } from "./composer/stripReorder";
 import { DropOverlay } from "./composer/DropOverlay";
 import { useHarnessesListed } from "./catalog";
@@ -51,7 +51,7 @@ import {
   prefixedEdit,
   cycleKind,
   RecentChats,
-} from "./newTabModel";
+} from "../../chat/transcript/newTabModel";
 import { focusRoute } from "../../ui/focusRoute";
 
 function escapedLiteral(value: string): string {

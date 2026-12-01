@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { settleReact } from "../../../test/support/domTeardown";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { finishedPromptUpload, receivePromptUploadState, type PromptUploadState } from "./promptUploadState";
 
 const finished = (token: string): PromptUploadState => ({ token, uploadId: "daemon-id", state: "finished", size: 3 });

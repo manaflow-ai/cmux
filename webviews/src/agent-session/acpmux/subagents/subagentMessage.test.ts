@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture subagent names, ids and messages, not shipped UI.
 import { expect, test } from "bun:test";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import { subagentRelayPrompt, subagentRelaySteers, subagentTarget, workflowAgentTarget } from "./subagentMessage";
 
 const claude = { id: "s1/toolu_01", name: "Reviewer", agentId: "a39e817af38ddf5e7" };

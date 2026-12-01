@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { BUCKETS, FLUSH_MS, FrameTally } from "./frameTally";
+import { BUCKETS, FLUSH_MS, FrameTally } from "../../../chat/transcript/conversation/frameTally";
 
 function harness() {
   const timers: { callback: () => void; ms: number }[] = [];

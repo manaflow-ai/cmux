@@ -2,12 +2,12 @@
 // row starts the chat in this page; everything else asks the host to replace the tab.
 import type { AllChatsPage } from "./allChatsListModel";
 import type { NewTabOpenHow, NewTabScreenActions } from "./NewTabScreen";
-import { savedEnvironmentHost } from "../environments";
-import { cloudMachineForRegistry } from "../cloudMachines";
-import { rememberStartedProject } from "./startedProject";
-import { rememberPick } from "../lastPick";
-import { translate } from "../i18n";
-import { isStartCancelled, startCancelled } from "../transportErrors";
+import { savedEnvironmentHost } from "../../../chat/transcript/environments";
+import { cloudMachineForRegistry } from "../../../chat/transcript/cloudMachines";
+import { rememberStartedProject } from "../../../chat/transcript/newtab/startedProject";
+import { rememberPick } from "../../../chat/transcript/lastPick";
+import { translate } from "../../../chat/transcript/i18n";
+import { isStartCancelled, startCancelled } from "../../../chat/transcript/transportErrors";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 

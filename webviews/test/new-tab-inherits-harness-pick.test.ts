@@ -4,10 +4,10 @@
 // agent row was never remembered, so the next New Tab went back to an older harness and model
 // picked before it (a subrouter Claude profile came back as plain Claude Code).
 import { beforeEach, expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { importWithDom } from "./support/importWithDom";
 
-const { lastModel, lastPick, rememberPick } = await importWithDom(() => import("../src/agent-session/acpmux/lastPick"));
+const { lastModel, lastPick, rememberPick } = await importWithDom(() => import("../src/chat/transcript/lastPick"));
 const { newTabStart } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/chipDefaults"));
 const { newTabScreenActions } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/screenActions"));
 

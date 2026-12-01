@@ -6,8 +6,8 @@
 import { setExperimentSwitches } from "../../../experiments/switches";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxSessionOffer } from "../model";
-import { SuggestedTasks } from "./SuggestedTasks";
+import type { AcpmuxSessionOffer } from "../../../chat/transcript/model";
+import { SuggestedTasks } from "../../../chat/transcript/offer/SuggestedTasks";
 
 type Props = { offers: AcpmuxSessionOffer[] };
 

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { agentHomeTrust, type TrustSource } from "../folderTrust";
-import { useFolderTrustAsk } from "../useFolderTrustAsk";
+import { agentHomeTrust, type TrustSource } from "../../../chat/transcript/folderTrust";
+import { useFolderTrustAsk } from "../../../chat/transcript/useFolderTrustAsk";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 // Leo 2026-11-03: "why does it even take time to read settings? you know what things are. the read

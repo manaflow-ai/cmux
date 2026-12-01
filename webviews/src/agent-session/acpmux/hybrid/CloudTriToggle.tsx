@@ -5,7 +5,7 @@
 // chosen glyph and steps to the next on a click.
 import { DisclosureFace } from "../DisclosureFace";
 import { useId, useState } from "react";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { Tooltip } from "../../../ui/Tooltip";
 import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup } from "../../../ui/Menu";
 import type {
@@ -16,7 +16,7 @@ import type {
   SlotHolder,
   HybridStart,
   HybridStartState,
-} from "./hybridModel";
+} from "../../../chat/transcript/hybrid/hybridModel";
 import "./cloudToggle.css";
 import { cssEscape } from "../../../cssEscape";
 

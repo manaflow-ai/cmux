@@ -12,9 +12,9 @@ import { registerPicker, ChatViewParked } from "./pickerOpeners";
 import { KeyHint } from "../../ui/KeyHint";
 import { hintIsKey } from "./composerPickerModel";
 
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { scrollActiveMenuRow } from "./scrollActiveMenuRow";
-import { useScrollEdges } from "./summary/scrollEdges";
+import { useScrollEdges } from "../../chat/transcript/summary/scrollEdges";
 import {
   type PaletteSection,
   filterPaletteSections,

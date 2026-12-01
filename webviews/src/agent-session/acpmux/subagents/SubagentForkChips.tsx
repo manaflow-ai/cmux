@@ -10,9 +10,9 @@ import {
   MenuSeparator,
 } from "../../../ui/Menu";
 import { ChevronIcon, ModeIcon } from "../ComposerPickers";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { experimentArm } from "../../../experiments/experiment";
-import { subagentForkChipsLook } from "./subagentForkChips.experiment";
+import { subagentForkChipsLook } from "../../../chat/transcript/subagents/subagentForkChips.experiment";
 import type { SubagentChipFacts } from "./subagentForkChipsModel";
 import "./subagentForkChips.css";
 

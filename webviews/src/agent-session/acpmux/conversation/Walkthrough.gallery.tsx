@@ -3,9 +3,9 @@
 // pass/fail strip of screenshots.
 import { componentEntry } from "../../../gallery/format";
 import { BUILD_TIMES_PNG, LOGIN_SCREENSHOT_PNG } from "../../../gallery/fixtures/toolImages";
-import { ImageViewerContext } from "./imageViewerContext";
-import { parseWalkthrough } from "./walkthroughModel";
-import type { Walkthrough as WalkthroughComponent } from "./Walkthrough";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import { parseWalkthrough } from "../../../chat/transcript/conversation/walkthroughModel";
+import type { Walkthrough as WalkthroughComponent } from "../../../chat/transcript/conversation/Walkthrough";
 
 type Props = { report: string };
 
@@ -101,13 +101,13 @@ export default componentEntry<Props>({
   pane: true,
   height: 280,
   covers: ["agent-session/acpmux/conversation/Walkthrough.tsx#Walkthrough"],
-  load: async () => galleryWalkthrough((await import("./Walkthrough")).Walkthrough),
+  load: async () => galleryWalkthrough((await import("../../../chat/transcript/conversation/Walkthrough")).Walkthrough),
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
-      import("../chips/chips.css"),
-      import("./Walkthrough.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
+      import("../../../chat/transcript/chips/chips.css"),
+      import("../../../chat/transcript/conversation/Walkthrough.css"),
     ]),
   widths: { narrow: 420, normal: 720 },
   variants: {

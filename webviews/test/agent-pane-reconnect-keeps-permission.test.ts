@@ -14,8 +14,8 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
 import { JSDOM } from "jsdom";
 import { AcpmuxDirectClient, type CarriedChat } from "../src/agent-session/acpmux/direct";
-import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import { resetKeptTailsForTests } from "../src/chat/transcript/tailCache";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 
 const START = Date.UTC(2026, 10, 22, 15, 0, 0);
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

@@ -1,4 +1,4 @@
-import { githubFolderRepo } from "./githubRepos";
+import { githubFolderRepo } from "../../chat/transcript/githubRepos";
 
 /// A run of the list's rows that stays together: a repository's rows, an added repository, a machine folder. `ids`:
 /// the folders it stands for (a repository's every member, shown or folded), which name it across a late change of

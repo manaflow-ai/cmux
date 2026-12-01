@@ -8,8 +8,8 @@ import type { IMessageData, IMessageView } from "../src/agent-session/acpmux/ses
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
+const { setNativeHost } = await importWithDom(() => import("../src/chat/transcript/native"));
 const { IMESSAGE_INITIAL, useIMessage } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/imessage"),
 );
@@ -18,7 +18,7 @@ const { IMessageConnector } = await importWithDom(
 );
 const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
 const { resetSessionInfoState } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { connectorsSection } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/native/connectors"),
@@ -358,7 +358,7 @@ test("native rows retain Connect without MCP and connected contacts in reader or
 // The rows' stylesheet loads with the module the Connectors section imports: a component moved
 // away from its `imessage.css` import draws its rows unstyled (Codex review of #36824).
 test("the Connectors section's iMessage module loads imessage.css", () => {
-  const dir = new URL("../src/agent-session/acpmux/session-info/", import.meta.url);
+  const dir = new URL("../src/chat/transcript/session-info", import.meta.url);
   const section = readFileSync(new URL("ConnectorsSection.tsx", dir), "utf8");
   const from = /import \{[^}]*\bIMessageConnector\b[^}]*\} from "\.\/([^"]+)"/.exec(section)?.[1];
   expect(from).toBeDefined();

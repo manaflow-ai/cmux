@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { withSendPromptAgain } from "../src/agent-session/acpmux/conversation/messageMenu";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { translatorFor } from "../src/chat/transcript/i18n";
+import { turnView } from "../src/chat/transcript/conversation/turns";
+import { withSendPromptAgain } from "../src/chat/transcript/conversation/messageMenu";
 import {
   sendPromptAgain,
   sendPromptAgainMenu,
   sendPromptAgainTarget,
   type SendPromptAgainState,
-} from "../src/agent-session/acpmux/conversation/sendPromptAgain";
+} from "../src/chat/transcript/conversation/sendPromptAgain";
 
 const t = translatorFor("en");
 const row = (id: string, kind: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

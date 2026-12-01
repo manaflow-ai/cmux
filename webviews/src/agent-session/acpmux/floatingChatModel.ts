@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { FloatingState } from "./floatingState";
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 
 /// What the compact bar shows of the chat: working, waiting on the user, or quiet.
 export type FloatingStatus = "streaming" | "attention" | "idle";

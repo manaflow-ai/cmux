@@ -11,7 +11,7 @@
 // The same chat runs live in the mock daemon: `?mock&session=mock-model-retry`.
 import { agentPaneEntry } from "../../../gallery/format";
 import { chat, row, summary, user } from "../../../gallery/fixtures/acpmux";
-import { TURN_RETRY, type AcpmuxTurnRetry } from "../model";
+import { TURN_RETRY, type AcpmuxTurnRetry } from "../../../chat/transcript/model";
 
 const prompt = "Fix the flaky upload test";
 

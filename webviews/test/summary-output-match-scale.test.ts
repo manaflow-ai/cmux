@@ -1,8 +1,8 @@
 // l10n-allow-file: filenames are synthetic test fixtures, not product copy.
 import { expect, test } from "bun:test";
-import { changedByTools } from "../src/agent-session/acpmux/changes/turnCheckpoint";
+import { changedByTools } from "../src/chat/transcript/changes/turnCheckpoint";
 import { summaryOutputLookup } from "../src/agent-session/acpmux/summary/summaryOutputLookup";
-import type { TurnFile } from "../src/agent-session/acpmux/diff";
+import type { TurnFile } from "../src/chat/transcript/diff";
 
 type Output = Pick<TurnFile, "path" | "canonical">;
 type Checkpoint = Pick<TurnFile, "path" | "displayPath" | "canonical">;

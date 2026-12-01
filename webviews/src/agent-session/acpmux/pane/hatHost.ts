@@ -1,6 +1,6 @@
-import { type AcpmuxPermission } from "../model";
-import { callNative } from "../callNative";
-import { declineReply, isPending, replyParams } from "../question/model";
+import { type AcpmuxPermission } from "../../../chat/transcript/model";
+import { callNative } from "../../../chat/transcript/callNative";
+import { declineReply, isPending, replyParams } from "../../../chat/transcript/question/model";
 
 /// Declines the chat's own waiting question for a reply the person typed instead (the composer's
 /// send), then sends the reply; with no question waiting it sends at once. A decline that failed

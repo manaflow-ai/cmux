@@ -10,7 +10,7 @@
 // the read behind a cold open's first slice entered row by row as if it were live.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -61,7 +61,7 @@ const fades: Element[] = [];
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
+const { defaultRegistry } = await import("../src/chat/transcript/rows/registry");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -194,7 +194,7 @@ test("a refill of the running turn does not play its live line's entrance again;
 });
 
 test("each chat remembers a bounded number of rows, the newest drawn kept", async () => {
-  const { ChatDrawn } = await import("../src/agent-session/acpmux/conversation/openBreakpoint");
+  const { ChatDrawn } = await import("../src/chat/transcript/conversation/openBreakpoint");
   const page = new ChatDrawn(2, 3);
   const a = page.open("a");
   for (const id of ["1", "2", "3", "4"]) a.add(id);
@@ -206,7 +206,7 @@ test("each chat remembers a bounded number of rows, the newest drawn kept", asyn
 });
 
 test("a row's host time is read on this computer's clock: a skewed host neither replays history nor holds back a new row", async () => {
-  const { happenedAfterOpen } = await import("../src/agent-session/acpmux/conversation/openBreakpoint");
+  const { happenedAfterOpen } = await import("../src/chat/transcript/conversation/openBreakpoint");
   const openedAt = 1_000_000;
   // The host's clock runs 5 minutes behind this computer's: a row it sent just now reads as old.
   expect(happenedAfterOpen({ id: "r", at: openedAt - 300_000 + 10 }, openedAt, 300_000)).toBe(true);

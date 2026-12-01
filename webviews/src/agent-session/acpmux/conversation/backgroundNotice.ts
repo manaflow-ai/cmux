@@ -7,7 +7,7 @@
 // worked"). One short line above the composer, in the pane's notice slot (NoticeSlot.tsx), leaves
 // on the next key or click, after a few seconds, with a newer request, or when the chat changes.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StringKey } from "../i18n";
+import type { StringKey } from "../../../chat/transcript/i18n";
 
 export type BackgroundNotice = "moved" | "kept" | "nothing" | "refused" | "timedOut" | "disconnected";
 

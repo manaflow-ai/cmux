@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { cloudStartFolder } from "./cloudRun";
-import { isAgentHome } from "./sessionList";
+import { cloudStartFolder } from "../../chat/transcript/cloudRun";
+import { isAgentHome } from "../../chat/transcript/sessionList";
 import {
   chatFolderChoices,
   chatFolderFace,
@@ -9,7 +9,7 @@ import {
   folderMenu,
   isCloudChatFolder,
   startedCloudFolderName,
-} from "./folderlessCloud";
+} from "../../chat/transcript/folderlessCloud";
 
 test("the folderless rule: a Cloud start with no project folder copies nothing and starts fresh", () => {
   for (const none of [undefined, "", "/", "/Users", "/Users/you", "/home/cmux"])

@@ -12,7 +12,7 @@ import {
   sectionOrder,
   setSectionOrder,
   tuckedSections,
-} from "./sectionOrder";
+} from "../../../chat/transcript/session-info/sectionOrder";
 
 const prs = "app:local/customize#prs" as const;
 const session = "app:session-tools#summary" as const;

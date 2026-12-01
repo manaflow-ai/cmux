@@ -3,8 +3,8 @@
 // question for (cmux-tui/crates/acpmux/src/hub/trust_wait.rs): a choice question from cmux, answered
 // by the picked permission option, and the sidebar tag that says the chat is waiting on it.
 import { describe, expect, test } from "bun:test";
-import { sessionEntry } from "../sessionList";
-import { declineReply, questionFromPermission, reply } from "./model";
+import { sessionEntry } from "../../../chat/transcript/sessionList";
+import { declineReply, questionFromPermission, reply } from "../../../chat/transcript/question/model";
 
 const request = {
   toolCall: {

@@ -1,7 +1,7 @@
 import { useEffect, useInsertionEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { EmojiMenu } from "../EmojiMenu";
-import { emojiShortcodeLook } from "../emojiShortcodeLook.experiment";
+import { emojiShortcodeLook } from "../../../chat/transcript/emojiShortcodeLook.experiment";
 import {
   closingShortcode,
   emojiMatches,
@@ -12,8 +12,8 @@ import {
   type EmojiMatch,
   type EmojiShortcodes,
   type EmojiTrigger,
-} from "../emojiShortcodes";
-import type { MarkdownFieldHandle } from "../MarkdownField";
+} from "../../../chat/transcript/emojiShortcodes";
+import type { MarkdownFieldHandle } from "../../../chat/transcript/MarkdownField";
 
 // The `:` emoji list of every prompt that takes a draft (the chat composer, New Tab), one lifecycle:
 // `:` and two letters at a word start, on any line, list emoji by shortcode, and a text emoticon

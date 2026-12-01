@@ -11,8 +11,8 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import { backgroundRunRowId } from "./backgroundRuns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { backgroundRunRowId } from "../../../chat/transcript/conversation/backgroundRuns";
 
 const LANES = [
   "Land the composer geometry lane",

@@ -4,7 +4,7 @@
 // The column's class is not used: its `max-width: 620px` rule hides the tree in a frame as narrow
 // as the column itself.
 import { useState } from "react";
-import type { TurnFile } from "../../agent-session/acpmux/diff";
+import type { TurnFile } from "../../chat/transcript/diff";
 import { ChangedFilesTree } from "../../agent-session/acpmux/changes/ChangedFilesTree";
 
 export function ChangedFilesTreeStage({ files }: { files: TurnFile[] }) {

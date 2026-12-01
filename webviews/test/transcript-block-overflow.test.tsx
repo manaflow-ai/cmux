@@ -86,7 +86,7 @@ async function render(node: React.ReactNode) {
   // Each mount starts from no reader choices: a call's open state is kept by its id past an unmount
   // (transcriptDisclosureModel.ts useRowDisclosure), and these fixtures reuse their call ids.
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   root = createRoot(host);
   await act(async () => root!.render(node));
@@ -109,7 +109,7 @@ const lines = (count: number, make = (index: number) => `line ${index + 1}`) =>
 
 /// A file the agent wrote whole (a new file), as the transcript diffs it.
 async function newFile(filePath: string, text: string) {
-  const { toolFiles } = await import("../src/agent-session/acpmux/diff");
+  const { toolFiles } = await import("../src/chat/transcript/diff");
   return toolFiles([
     {
       id: `edit-${filePath}`,
@@ -122,7 +122,7 @@ async function newFile(filePath: string, text: string) {
 }
 
 async function renderDiffs(...files: Awaited<ReturnType<typeof newFile>>[]) {
-  const { EditDiff } = await import("../src/agent-session/acpmux/conversation/EditDiff");
+  const { EditDiff } = await import("../src/chat/transcript/conversation/EditDiff");
   await render(
     <>
       {files.map((file) => (
@@ -157,7 +157,7 @@ test("a prose file wraps by default and code does not; Wrap lines sits beside Co
     expect(wrap?.hasAttribute("title")).toBe(false);
     // It changes its block's height, so the transcript holds it in place while it lays out
     // (foldAnchor.ts), unlike a reply's Pin or Read aloud.
-    const { FOLD_TOGGLE } = await import("../src/agent-session/acpmux/conversation/foldAnchor");
+    const { FOLD_TOGGLE } = await import("../src/chat/transcript/conversation/foldAnchor");
     expect(wrap?.matches(FOLD_TOGGLE)).toBe(true);
   }
 });
@@ -198,7 +198,7 @@ const call = (kind: string, output: string, command?: string) =>
   }) as never;
 
 async function openRow(kind: string, output: string, command?: string) {
-  const { ToolRow } = await import("../src/agent-session/acpmux/conversation/ToolRow");
+  const { ToolRow } = await import("../src/chat/transcript/conversation/ToolRow");
   await render(<ToolRow item={call(kind, output, command)} />);
   await click(host.querySelector("button.cv-tool"));
 }
@@ -260,7 +260,7 @@ test("a long output scrolls through its last 400 lines, and Show all output draw
 });
 
 test("a live output opened with Show all output mounts every line, not the 400-line window", async () => {
-  const { ToolRow } = await import("../src/agent-session/acpmux/conversation/ToolRow");
+  const { ToolRow } = await import("../src/chat/transcript/conversation/ToolRow");
   const running = (output: string) =>
     ({
       kind: "activity",
@@ -275,7 +275,7 @@ test("a live output opened with Show all output mounts every line, not the 400-l
 });
 
 test("an output that streams past the tail draws its end, with Show all output for the rest", async () => {
-  const { ToolRow } = await import("../src/agent-session/acpmux/conversation/ToolRow");
+  const { ToolRow } = await import("../src/chat/transcript/conversation/ToolRow");
   await render(<ToolRow item={call("execute", lines(20), "bun test")} />);
   await click(host.querySelector("button.cv-tool"));
   // The stream goes on past the 400 lines a closed output draws the end of.
@@ -299,8 +299,8 @@ test("Find does not count Show all output and Show less", async () => {
 });
 
 test("Find in Chat opens a cut diff whose match lies past its first lines", async () => {
-  const { FindReveal } = await import("../src/agent-session/acpmux/conversation/chatFind");
-  const { EditDiff } = await import("../src/agent-session/acpmux/conversation/EditDiff");
+  const { FindReveal } = await import("../src/chat/transcript/conversation/chatFind");
+  const { EditDiff } = await import("../src/chat/transcript/conversation/EditDiff");
   const file = await newFile("/w/notes.md", lines(21));
   const reveal = (needle: string) => ({ rowId: "row-1", card: false, needle, repaint: () => {} });
   await render(
@@ -320,7 +320,7 @@ test("Find in Chat opens a cut diff whose match lies past its first lines", asyn
 });
 
 test("a diff Find reveals through its row opens past the cut too", async () => {
-  const { EditDiff } = await import("../src/agent-session/acpmux/conversation/EditDiff");
+  const { EditDiff } = await import("../src/chat/transcript/conversation/EditDiff");
   const file = await newFile("/w/notes.md", lines(21));
   // As ToolRow passes it: bumped each time Find reveals the row.
   const closed = { file, reveal: 0 };
@@ -341,7 +341,7 @@ test("a call's output has Wrap lines and the same preview", async () => {
 });
 
 test("a box wider than its content area marks its right edge until scrolled to the end, inside shadow roots too", async () => {
-  const { watchSideways, MORE_RIGHT } = await import("../src/agent-session/acpmux/conversation/sideways");
+  const { watchSideways, MORE_RIGHT } = await import("../src/chat/transcript/conversation/sideways");
   const { SIDEWAYS_ATTRIBUTE } = await import("../src/scrollers");
   const box = window.document.createElement("pre");
   host.append(box);
@@ -386,7 +386,7 @@ test("a box wider than its content area marks its right edge until scrolled to t
 });
 
 test("a token streamed into one block of a long transcript measures that block once a frame, never the others", async () => {
-  const { watchSideways } = await import("../src/agent-session/acpmux/conversation/sideways");
+  const { watchSideways } = await import("../src/chat/transcript/conversation/sideways");
   const document = window.document;
   // A transcript of many blocks of many lines, each watched as BlockParts.tsx does, one of them
   // with Pierre's shadow root (a diff), counting every width read and every element walked.
@@ -472,7 +472,7 @@ test("a token streamed into one block of a long transcript measures that block o
 });
 
 test("a Pierre host removed from a block takes its shadow root's watching with it, and stop ends the rest", async () => {
-  const { watchSideways } = await import("../src/agent-session/acpmux/conversation/sideways");
+  const { watchSideways } = await import("../src/chat/transcript/conversation/sideways");
   const document = window.document;
   const page = window as unknown as Record<string, unknown>;
   // What the watcher holds, counted: scroll listeners, boxes the size observer watches, roots the
@@ -628,7 +628,7 @@ test("the cuts are fades, a wrapped line hangs, and Pierre's rows get both", asy
   expect(css).toMatch(/linear-gradient\(to left[^;]*var\(--cv-fade-right/);
   // A wrapped line hangs: its second row starts further in than its first.
   expect(rule(/\[data-wrap="true"\] \.cv-line/)).toMatch(/text-indent:\s*-/);
-  const { PIERRE_BLOCK_CSS } = await import("../src/agent-session/acpmux/conversation/sideways");
+  const { PIERRE_BLOCK_CSS } = await import("../src/chat/transcript/conversation/sideways");
   expect(PIERRE_BLOCK_CSS).toMatch(/\[data-overflow="?wrap"?\] \[data-line\][^{]*\{[^}]*text-indent:\s*-/);
   expect(PIERRE_BLOCK_CSS).toMatch(/\[data-more-right\][^{]*\{[^}]*mask-image/);
 });

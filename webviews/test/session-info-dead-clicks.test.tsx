@@ -62,17 +62,17 @@ setSystemTime(new Date("2026-10-21T12:00:00Z"));
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { setPaneLanguage, translatorFor } = await import("../src/agent-session/acpmux/i18n");
+const { setPaneLanguage, translatorFor } = await import("../src/chat/transcript/i18n");
 const { SessionInfo } = await import("../src/agent-session/acpmux/session-info/SessionInfo");
 const { resetSessionInfoState, setSessionInfoMore } =
-  await import("../src/agent-session/acpmux/session-info/sessionInfoState");
+  await import("../src/chat/transcript/session-info/sessionInfoState");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
-const { openCommand } = await import("../src/agent-session/acpmux/processTerminal");
+const { openCommand } = await import("../src/chat/transcript/processTerminal");
 const gallery = (await import("../src/agent-session/acpmux/session-info/SessionInfo.gallery")).default;
 type SessionInfoProps = import("react").ComponentProps<typeof SessionInfo>;
 type TrayItem = import("../src/agent-session/acpmux/subagents/runningTray").TrayItem;
-type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
-type AcpmuxRow = import("../src/agent-session/acpmux/model").AcpmuxRow;
+type Subagent = import("../src/chat/transcript/subagents/subagentFold").Subagent;
+type AcpmuxRow = import("../src/chat/transcript/model").AcpmuxRow;
 
 afterAll(async () => {
   setSystemTime();

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { askOwnerRequest, machineShareOutcome, offersMachineShare, shareMachineWithMe } from "./machineShare";
-import { NativeError } from "./nativeError";
+import { NativeError } from "../../chat/transcript/nativeError";
 
 describe("offersMachineShare", () => {
   test("only a teammate's machine offers Share with Me", () => {

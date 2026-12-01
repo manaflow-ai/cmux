@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { shownChrome } from "./shownChrome";
 import { emptySnapshot } from "./snapshotCache";
 

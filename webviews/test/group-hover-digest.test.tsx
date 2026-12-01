@@ -8,16 +8,16 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { GroupHoverList } from "../src/agent-session/acpmux/conversation/messageGroupHoverModel";
-import type { IncomingMessage } from "../src/agent-session/acpmux/conversation/incomingMessage";
+import type { GroupHoverList } from "../src/chat/transcript/conversation/messageGroupHoverModel";
+import type { IncomingMessage } from "../src/chat/transcript/conversation/incomingMessage";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { MessageGroupHover } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/MessageGroupHover"),
+  () => import("../src/chat/transcript/conversation/MessageGroupHover"),
 );
 const { GroupHoverLookContext, hoverMessages, inboxHover } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/messageGroupHoverModel"),
+  () => import("../src/chat/transcript/conversation/messageGroupHoverModel"),
 );
 
 let dom: JSDOM | undefined;

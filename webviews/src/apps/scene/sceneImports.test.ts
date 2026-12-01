@@ -31,6 +31,6 @@ test("the agent pane and the app scenes never import the kit entry or its sheet"
 test("the check sees a kit entry import", () => {
   expect(KIT_ENTRY.test('import { Icon } from "../../kit";')).toBe(true);
   expect(KIT_ENTRY.test('import "../../kit/kit.css";')).toBe(true);
-  expect(KIT_ENTRY.test('import { Icon } from "../../agent-session/acpmux/icons/Icon";')).toBe(false);
+  expect(KIT_ENTRY.test('import { Icon } from "../../chat/transcript/icons/Icon";')).toBe(false);
   expect(KIT_ENTRY.test('import { Row } from "../../kit/Row";')).toBe(false);
 });

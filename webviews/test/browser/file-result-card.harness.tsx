@@ -4,13 +4,13 @@
 // header's height (file-result-card-browser.test.ts reads it).
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { FileResultCard } from "../../src/agent-session/acpmux/conversation/FileResultCard";
-import { setChatDisplay } from "../../src/agent-session/acpmux/chatDisplay";
+import { FileResultCard } from "../../src/chat/transcript/conversation/FileResultCard";
+import { setChatDisplay } from "../../src/chat/transcript/chatDisplay";
 // The pane's styles, as its dev entry loads them (acpmux/dev.tsx).
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 
 const root = document.getElementById("root")!;
 root.style.width = "720px";

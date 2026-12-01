@@ -2,8 +2,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "../conversation/incomingMessage";
-import { threadMinimapIncoming } from "./incoming.experiment";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { threadMinimapIncoming } from "../../../chat/transcript/threadMinimap/incoming.experiment";
 
 // Runs of messages from other chats on the compact rail, compared arm by arm (incoming.experiment.ts;
 // Leo, 2026-11-03: "i've always been on the fence about messages from other chats showing up in that

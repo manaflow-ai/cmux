@@ -45,20 +45,20 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { formatDuration, spanDuration } from "../conversation/turns";
-import { Bot, Check, ChevronLeft, Close, Copy, Expand, TerminalSquare } from "../conversation/icons";
-import { copyTextResult } from "../conversation/clipboard";
-import { COPIED_MS } from "../conversation/copyButtonModel";
-import { useLiveBackgroundTaskOutput } from "../conversation/backgroundTaskOutput";
-import { ShellBlock, ShellCommand } from "../conversation/ShellBlock";
-import { useFold } from "../conversation/fold";
-import { stripAnsi } from "../conversation/toolOutputModel";
-import { useT, type Translate } from "../i18n";
-import { Icon } from "../icons/Icon";
-import type { AcpmuxRow } from "../model";
-import { useNow } from "../subagents/subagentGroupModel";
+import { formatDuration, spanDuration } from "../../../chat/transcript/conversation/turns";
+import { Bot, Check, ChevronLeft, Close, Copy, Expand, TerminalSquare } from "../../../chat/transcript/conversation/icons";
+import { copyTextResult } from "../../../chat/transcript/conversation/clipboard";
+import { COPIED_MS } from "../../../chat/transcript/conversation/copyButtonModel";
+import { useLiveBackgroundTaskOutput } from "../../../chat/transcript/conversation/backgroundTaskOutput";
+import { ShellBlock, ShellCommand } from "../../../chat/transcript/conversation/ShellBlock";
+import { useFold } from "../../../chat/transcript/conversation/fold";
+import { stripAnsi } from "../../../chat/transcript/conversation/toolOutputModel";
+import { useT, type Translate } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { useNow } from "../../../chat/transcript/subagents/subagentGroupModel";
 import { useOwnLog, type OwnLogChat, type ReadOwnLog } from "../subagents/subagentOwnLog";
-import type { WorkflowAgent } from "../summary/workflow";
+import type { WorkflowAgent } from "../../../chat/transcript/summary/workflow";
 import type { TranscriptRead } from "../summary/workflowTranscript";
 import { useWorkflowTranscript } from "../summary/useWorkflowTranscript";
 import {

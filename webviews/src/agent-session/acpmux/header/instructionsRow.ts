@@ -3,8 +3,8 @@
 // none (`project.instructions`). Claude reads CLAUDE.md; Codex and the other harnesses read AGENTS.md.
 // Add Files to Project (cx-ncc.67, Claude desktop's project knowledge): the app copies the files the
 // user picks into the folder's .cmux/context/ and names them in that file (`project.addFiles`).
-import { type Translate, translate } from "../i18n";
-import { isAgentHome } from "../sessionList";
+import { type Translate, translate } from "../../../chat/transcript/i18n";
+import { isAgentHome } from "../../../chat/transcript/sessionList";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 
 export function instructionsRow(

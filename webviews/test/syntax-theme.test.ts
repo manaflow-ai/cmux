@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
-const { syntaxThemes } = await importWithDom(() => import("../src/agent-session/acpmux/diffTheme"));
+const { syntaxThemes } = await importWithDom(() => import("../src/chat/transcript/diffTheme"));
 const appearanceModule = await importWithDom(() => import("../src/appearance"));
 const { contrastBetween, SYNTAX_MIN_CONTRAST } = await importWithDom(() => import("../src/syntax-colors"));
 const { shikiThemeFromGhostty } = await importWithDom(() => import("../src/pierre-options"));

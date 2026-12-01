@@ -8,9 +8,9 @@ import { useEffect, useRef, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { history, REPLY, schedule, type Cadence } from "./streamingTextFixture";
-import { turnView } from "./turns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 import { JUMP_LATEST, JUMP_LATEST_SHOWN } from "../transcriptSelectors";
 
 const PROMPT: AcpmuxRow = {
@@ -148,7 +148,7 @@ export default componentEntry<{ cadence: Cadence }>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
       import("../bottomStack.css"),
     ]),

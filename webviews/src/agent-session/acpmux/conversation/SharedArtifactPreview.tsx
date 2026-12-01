@@ -3,8 +3,8 @@
 // ArtifactFrame: inert passive markup in the native artifact frame, an explicit Run gate for script),
 // behind the same capability check the panel makes, so a consumer cannot bypass the source-only fallback.
 import { ArtifactFrame } from "./ArtifactPanel";
-import { artifactCanRender, artifactGallery } from "./artifactSandbox";
-import { canRender } from "./renderCardModel";
+import { artifactCanRender, artifactGallery } from "../../../chat/transcript/conversation/artifactSandbox";
+import { canRender } from "../../../chat/transcript/conversation/renderCardModel";
 
 export type ArtifactPreviewProps = {
   html: string;

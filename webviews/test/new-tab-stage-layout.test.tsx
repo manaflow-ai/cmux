@@ -181,8 +181,8 @@ test("the other templates keep the composer at the top of the page", async () =>
 // Review (PR 22119, Greptile): the needs-you rows were picked from the five recent cards, so an
 // older failed chat behind five newer idle ones showed nowhere. They come from every chat now.
 test("an older failed chat behind newer idle ones still shows as needing you", async () => {
-  const { needsYouCards } = await import("../src/agent-session/acpmux/newtab/screenModel");
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
+  const { needsYouCards } = await import("../src/chat/transcript/newtab/screenModel");
+  const { translate } = await import("../src/chat/transcript/i18n");
   const now = Date.now();
   const idle = Array.from({ length: 6 }, (_, index) =>
     session({ sessionId: `s-idle-${index}`, title: `Idle ${index}`, updatedAt: now - (index + 1) * 60_000 }),
@@ -200,8 +200,8 @@ test("an older failed chat behind newer idle ones still shows as needing you", a
 // Review (PR 22119, Greptile P0): the needs-you rows come from one pass that keeps three, in
 // recentSessions' order (asking first, then newest), never from a sort of every chat.
 test("the needs-you rows keep the first three: chats asking first, then the newest failures", async () => {
-  const { needsYouCards } = await import("../src/agent-session/acpmux/newtab/screenModel");
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
+  const { needsYouCards } = await import("../src/chat/transcript/newtab/screenModel");
+  const { translate } = await import("../src/chat/transcript/i18n");
   const now = Date.now();
   const make = (id: string, indicator: "input" | "failed" | "lost" | "done", minutes: number) =>
     session({ sessionId: id, title: id, indicator, updatedAt: now - minutes * 60_000 });

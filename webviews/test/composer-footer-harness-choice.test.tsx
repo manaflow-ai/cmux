@@ -83,7 +83,7 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 
 /// The quiet row for a new chat that names no harness, once acpmux listed `installed` (undefined:
 /// it has not answered yet), over the bundled model catalog.

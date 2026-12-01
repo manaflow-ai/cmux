@@ -7,7 +7,7 @@ import { MockAppPanelsClient } from "../../../apps/scene/panelsMock";
 import { appSceneIcon } from "../../../apps/scene/SceneSymbol";
 import { SessionInfoPanel } from "./SessionInfo";
 import { SessionInfoSectionList } from "./SessionInfoGroup";
-import { SessionInfoFold, SessionInfoSection } from "./SessionInfoSection";
+import { SessionInfoFold, SessionInfoSection } from "../../../chat/transcript/session-info/SessionInfoSection";
 import "./AppSections.gallery.css";
 
 type Look = "plain" | "tag" | "compact";

@@ -16,17 +16,17 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxAgentPair, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxAgentPair, AcpmuxRow } from "../src/chat/transcript/model";
 import type { Step } from "./support/agentPairDaemon";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { AgentPairNote } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/AgentPairNote"));
+const { AgentPairNote } = await importWithDom(() => import("../src/chat/transcript/conversation/AgentPairNote"));
 const { spelledWindow } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/agentPairNoteModel"),
+  () => import("../src/chat/transcript/conversation/agentPairNoteModel"),
 );
 const { reduceAgentPair } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/agentPairs"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { CHAT, OTHER_CHAT, PEER, START, connect, dropped, fakeDaemon, held, paused, pairs, record, released, resumed } =
   await importWithDom(() => import("./support/agentPairDaemon"));
 

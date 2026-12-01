@@ -14,19 +14,19 @@ import type { ComponentProps } from "react";
 import { useEffect, useState } from "react";
 import { Tabs, TabsList, TabsTrigger } from "../../../ui/Tabs";
 import { experimentArm } from "../../../experiments/experiment";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { LedgerScreen } from "../ledger/LedgerScreen";
 import { QueueScreen } from "../queue/QueueScreen";
 import { createQueueCache } from "../queue/useQueue";
 import { createLedgerCache } from "../ledger/ledgerCache";
-import { teamAudit } from "../teamAudit/teamAudit.experiment";
+import { teamAudit } from "../../../chat/transcript/teamAudit/teamAudit.experiment";
 import { TeamAuditScreen } from "../teamAudit/TeamAuditScreen";
-import { teamDirectory } from "../teamDirectory/teamDirectory.experiment";
+import { teamDirectory } from "../../../chat/transcript/teamDirectory/teamDirectory.experiment";
 import { TeamDirectoryScreen } from "../teamDirectory/TeamDirectoryScreen";
 import { AllChatsList } from "./AllChatsList";
 import { type LoadChatsPage } from "./allChatsListModel";
 import { useNoEntryMotion } from "./noEntryMotion";
-import { useNt } from "./strings";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 
 export type HistoryTab = "history" | "queue" | "ledger" | "team" | "people";
 

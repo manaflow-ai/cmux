@@ -1,7 +1,7 @@
-import { stricterTrust, type HarnessTrust, type TrustLevel } from "./folderTrust";
+import { stricterTrust, type HarnessTrust, type TrustLevel } from "../../chat/transcript/folderTrust";
 import type { AcpmuxHostConfig, EventRecord } from "./direct";
-import { FORK_OP } from "./operations";
-import { HANDOFF_OPS } from "./handoff/protocol";
+import { FORK_OP } from "../../chat/transcript/operations";
+import { HANDOFF_OPS } from "../../chat/transcript/handoff/protocol";
 import { MockHandoffs } from "./handoff/mock";
 import {
   claudeModels,
@@ -18,8 +18,8 @@ import {
   fleetListedSession,
 } from "./mockFixture";
 import { mockGitCommit, mockGitDiff, mockGitPush, mockGitStatus } from "./mockGit";
-import { mockFileSearch } from "./mockFiles";
-import { dataUrlImageSize } from "./conversation/imageEntries";
+import { mockFileSearch } from "../../chat/transcript/mockFiles";
+import { dataUrlImageSize } from "../../chat/transcript/conversation/imageEntries";
 import { lightTurn, loadTurn, streamedReply, streamedTool } from "./loadFixture";
 import {
   journeyCell,
@@ -28,7 +28,7 @@ import {
   journeyStartError,
   journeyTurnFailure,
   type JourneyCell,
-} from "./journeyFixture";
+} from "../../chat/transcript/journeyFixture";
 
 /** Gallery-only auth data. The mock daemon consumes this; production direct clients do not. */
 export type MockSessionAuth = {

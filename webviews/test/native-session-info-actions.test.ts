@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { panelAction } from "../src/agent-session/acpmux/session-info/native/panelActions";
 import type { NativeInfoSection } from "../src/agent-session/acpmux/session-info/native/model";
-import { resetSectionOrderForTests, sectionOrder } from "../src/agent-session/acpmux/session-info/sectionOrder";
-import { resetSessionInfoState, sessionInfoState } from "../src/agent-session/acpmux/session-info/sessionInfoState";
+import { resetSectionOrderForTests, sectionOrder } from "../src/chat/transcript/session-info/sectionOrder";
+import { resetSessionInfoState, sessionInfoState } from "../src/chat/transcript/session-info/sessionInfoState";
 
 afterEach(() => {
   resetSessionInfoState();

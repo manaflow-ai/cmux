@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery-only synthetic session and native model readout.
 import { useEffect, useState } from "react";
 import { componentEntry } from "../../../../gallery/format";
-import { setNativeHost } from "../../native";
+import { setNativeHost } from "../../../../chat/transcript/native";
 import { NativeSessionInfo, type NativeSessionInfoProps } from "./NativeSessionInfo";
 import type { NativeSessionInfo as NativeSessionInfoModel } from "./model";
 

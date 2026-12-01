@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { signsInByPage, type LoginAgent, type LoginStart } from "../agent-session/acpmux/cloudAgentLogin";
-import { Spinner } from "../agent-session/acpmux/conversation/icons";
-import { useT } from "../agent-session/acpmux/i18n";
-import { useAutoRetry } from "../agent-session/acpmux/autoRetry";
+import { signsInByPage, type LoginAgent, type LoginStart } from "../chat/transcript/cloudAgentLogin";
+import { Spinner } from "../chat/transcript/conversation/icons";
+import { useT } from "../chat/transcript/i18n";
+import { useAutoRetry } from "../chat/transcript/autoRetry";
 import { MachineLoginError, type MachineLoginApi, type MachineLoginStatus } from "./machineLogin";
 import { ExpiredSession } from "./wire";
 

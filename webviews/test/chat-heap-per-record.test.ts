@@ -13,7 +13,7 @@ import {
   thinStreamedOutputs,
   type EventRecord,
 } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 
 const SESSION = "heap-chat";
 const UPDATES = 60;

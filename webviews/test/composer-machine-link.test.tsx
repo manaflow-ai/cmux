@@ -16,9 +16,9 @@ import { afterAll, afterEach, beforeAll, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import type { PeerLink } from "../src/agent-session/acpmux/peerLink";
-import { AUTO_RETRY_FIRST_MS, AUTO_RETRY_MAX_MS } from "../src/agent-session/acpmux/autoRetry";
+import { AUTO_RETRY_FIRST_MS, AUTO_RETRY_MAX_MS } from "../src/chat/transcript/autoRetry";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -238,7 +238,7 @@ test("a Cloud peer whose sign-in or build needs a person still says so", async (
 });
 
 test("the model chip no longer reads Unavailable for a machine that is down", async () => {
-  const { authChipText, readSessionAuth } = await import("../src/agent-session/acpmux/sessionAuth");
+  const { authChipText, readSessionAuth } = await import("../src/chat/transcript/sessionAuth");
   expect(
     authChipText(readSessionAuth({ state: "peerUnreachable", source: "peerLink", evidenceAt: 1, host: "walk-remote" })),
   ).toBeUndefined();

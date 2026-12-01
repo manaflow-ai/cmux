@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PlanBuildCard } from "./PlanBuildCard";
-import type { PlanBuild, PlanBuildReply } from "./planBuild";
+import { PlanBuildCard } from "../../../chat/transcript/planBuild/PlanBuildCard";
+import type { PlanBuild, PlanBuildReply } from "../../../chat/transcript/planBuild/planBuild";
 
 const build: PlanBuild = {
   buildId: "b1",

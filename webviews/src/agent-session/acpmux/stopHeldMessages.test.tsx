@@ -8,9 +8,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { translate } from "./i18n";
-import type { QueuedPrompt } from "./model";
-import { QueuedMessageCard } from "./conversation/QueuedMessageCard";
+import { translate } from "../../chat/transcript/i18n";
+import type { QueuedPrompt } from "../../chat/transcript/model";
+import { QueuedMessageCard } from "../../chat/transcript/conversation/QueuedMessageCard";
 import { queuedMessageRows } from "./conversation/queuedMessages";
 import { settleReact } from "../../../test/support/domTeardown";
 

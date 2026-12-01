@@ -4,9 +4,9 @@ import {
   nextReplyTime,
   relativeTime,
   replyTime,
-} from "../src/agent-session/acpmux/conversation/relativeTime";
+} from "../src/chat/transcript/conversation/relativeTime";
 
-import { nextTimestampHover, timestampHoverLabel } from "../src/agent-session/acpmux/conversation/timeHoverModel";
+import { nextTimestampHover, timestampHoverLabel } from "../src/chat/transcript/conversation/timeHoverModel";
 
 const minute = 60_000;
 const at = Date.UTC(2026, 9, 19, 9, 0, 23, 813);

@@ -3,8 +3,8 @@
 // renders it with `window.__card(props)`, the same component instance each time, and reads where it
 // sits against where it should (`window.__expected()`, model.ts cardOffset).
 import { createRoot } from "react-dom/client";
-import { PreviewCard } from "../../src/agent-session/acpmux/threadMinimap/PreviewCard";
-import { cardOffset, replyPreview } from "../../src/agent-session/acpmux/threadMinimap/model";
+import { PreviewCard } from "../../src/chat/transcript/threadMinimap/PreviewCard";
+import { cardOffset, replyPreview } from "../../src/chat/transcript/threadMinimap/model";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";

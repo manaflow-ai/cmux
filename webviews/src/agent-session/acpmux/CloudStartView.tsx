@@ -1,7 +1,7 @@
 import { useEffect, useId, useState, useRef } from "react";
 import { experimentArm } from "../../experiments/experiment";
 import { usePageNow } from "../../ui/pageClock";
-import { cloudStartLook, cloudStartQuietLook } from "./cloudStart.experiment";
+import { cloudStartLook, cloudStartQuietLook } from "../../chat/transcript/cloudStart.experiment";
 import { CloudStartAsk } from "./CloudStartAsk";
 import {
   CLOUD_START_STALL_MS,
@@ -12,21 +12,21 @@ import {
   type CloudFolderTooBig,
   type CloudStartAsk as Ask,
   type CloudStartProgress,
-} from "./cloudStartProgress";
-import { AlertCircle, Check, ChevronDown, ChevronRight, Folder } from "./conversation/icons";
+} from "../../chat/transcript/cloudStartProgress";
+import { AlertCircle, Check, ChevronDown, ChevronRight, Folder } from "../../chat/transcript/conversation/icons";
 
 import { DelayedSpinner } from "./conversation/DelayedSpinner";
-import { SPINNER_DELAY_MS } from "./conversation/useDelayedVisible";
-import { ShimmerText } from "./conversation/ShimmerText";
-import { cloudStartGoes } from "./cloudStartJustGo.experiment";
-import { Thinking } from "./conversation/Thinking";
+import { SPINNER_DELAY_MS } from "../../chat/transcript/conversation/useDelayedVisible";
+import { ShimmerText } from "../../chat/transcript/conversation/ShimmerText";
+import { cloudStartGoes } from "../../chat/transcript/cloudStartJustGo.experiment";
+import { Thinking } from "../../chat/transcript/conversation/Thinking";
 import { CloudSetupCard } from "./conversation/CloudSetupCard";
 import { CloudSetupSteps } from "./conversation/CloudSetupSteps";
 import { cloudSetupStep, type CloudSetupStepsLook } from "./conversation/cloudSetupStep";
-import type { CloudSetupAction } from "./cloudSetup";
-import { usePaneLanguage, useT, type Translate } from "./i18n";
+import type { CloudSetupAction } from "../../chat/transcript/cloudSetup";
+import { usePaneLanguage, useT, type Translate } from "../../chat/transcript/i18n";
 import { cloudPlanRecoveryLabels } from "./cloudPlanRecoveryLabels";
-import type { CloudPlanTeam, CloudPlanTeamRefusal } from "./cloudPlanTeams";
+import type { CloudPlanTeam, CloudPlanTeamRefusal } from "../../chat/transcript/cloudPlanTeams";
 import {
   CLOUD_PLAN_IDS,
   CLOUD_PLANS,
@@ -35,13 +35,13 @@ import {
   type CloudPlanId,
   type CloudPlanView,
   type CloudSizeLocked,
-} from "./cloudPlans";
+} from "../../chat/transcript/cloudPlans";
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
-import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
-import "./cloudStart.css";
-import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
-import { CLOUD_SIGN_IN_ANSWERS } from "./cloudSignIn";
-import { WithFacts } from "./chips/FactsHoverCard";
+import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "../../chat/transcript/githubRepos";
+import "../../chat/transcript/cloudStart.css";
+import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "../../chat/transcript/cloudStartViewModel";
+import { CLOUD_SIGN_IN_ANSWERS } from "../../chat/transcript/cloudSignIn";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 
 type QuietLook = "inline" | "stacked" | "hint" | "thinking";
 

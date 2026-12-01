@@ -5,11 +5,11 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldHandle, MarkdownFieldProps } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldHandle, MarkdownFieldProps } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { inlineToken, linkAttachment } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
+const { inlineToken, linkAttachment } = await importWithDom(() => import("../src/chat/transcript/attachments"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const scope = globalThis as Record<string, unknown>;
@@ -81,7 +81,7 @@ async function render(
   props: Partial<MarkdownFieldProps> = {},
 ) {
   const { createRoot } = await import("react-dom/client");
-  const { MarkdownField } = await import("../src/agent-session/acpmux/MarkdownField");
+  const { MarkdownField } = await import("../src/chat/transcript/MarkdownField");
   root ??= createRoot(host);
   await act(async () =>
     root!.render(
@@ -302,7 +302,7 @@ test("pasted text shaped like an attachment's token stays text", async () => {
 // was never applied), so the editor came up with the old draft and `onReady` read it.
 test("a value cleared before the editor is made is the editor's document", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { MarkdownField } = await import("../src/agent-session/acpmux/MarkdownField");
+  const { MarkdownField } = await import("../src/chat/transcript/MarkdownField");
   root ??= createRoot(host);
   const ready: string[] = [];
   const changes: string[] = [];

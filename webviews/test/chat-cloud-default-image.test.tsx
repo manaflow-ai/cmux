@@ -14,7 +14,7 @@ import {
   defaultCloudImage,
   resetChatDisplayForTests,
   setChatDisplay,
-} from "../src/agent-session/acpmux/chatDisplay";
+} from "../src/chat/transcript/chatDisplay";
 import { AUTO_ENVIRONMENT, cloudStartEnvironment } from "../src/agent-session/acpmux/cloudEnvironmentChoice";
 
 afterEach(() => {

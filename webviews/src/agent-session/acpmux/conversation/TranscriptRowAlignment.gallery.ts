@@ -13,7 +13,7 @@ import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { minutesAgo } from "../../../gallery/clock";
 import { activity, assistant, chat, row, session, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 const reviewer: Subagent = {
   id: "agent-docs-check",

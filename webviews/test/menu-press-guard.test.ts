@@ -3,7 +3,7 @@ import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
 const { installMenuPressGuard, swallowsPress } = await importWithDom(
-  () => import("../src/agent-session/acpmux/menuPressGuard"),
+  () => import("../src/chat/transcript/menuPressGuard"),
 );
 
 let dom: JSDOM | undefined;

@@ -10,8 +10,8 @@ import { useMemo, useState } from "react";
 import { GALLERY_NOW, minutesAgo } from "../../../gallery/clock";
 import { componentEntry } from "../../../gallery/format";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow, PromptImage } from "../model";
-import { THINKING } from "./turns";
+import type { AcpmuxRow, PromptImage } from "../../../chat/transcript/model";
+import { THINKING } from "../../../chat/transcript/conversation/turns";
 
 type Variant = "claude" | "claude-fade" | "spring" | "none";
 
@@ -102,7 +102,7 @@ export default componentEntry<{ variant: Variant; attachment?: boolean }>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerAttachments.css"),
       import("./MessageEntrance.gallery.css"),
     ]),

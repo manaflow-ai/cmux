@@ -6,8 +6,8 @@
 // provenance makes it one: the person's own prompt in the same words stays theirs.
 import { expect, test } from "bun:test";
 import { mergeQueue } from "../direct";
-import { translate } from "../i18n";
-import { subagentRetryNotice } from "./retryState";
+import { translate } from "../../../chat/transcript/i18n";
+import { subagentRetryNotice } from "../../../chat/transcript/subagents/retryState";
 
 /// The `queued` record's provenance acpmux puts on the resume (subagent_retry.rs).
 const marked = {

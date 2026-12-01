@@ -8,8 +8,8 @@
 // liveTurnWork.experiment.ts and pins it; the shipped `runs` arm keeps each finished run in sight as
 // its folded line (transcript-live-runs.test.tsx).
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

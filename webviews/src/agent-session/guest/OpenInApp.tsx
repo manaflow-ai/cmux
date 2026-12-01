@@ -3,9 +3,9 @@
 // floats over the guest page, which mounts at once beneath it (its join card and whoami never wait on the
 // attempt, and nothing shifts when the banner goes); when the app takes the link it stays with "Continue in
 // browser", and with no app it goes by itself.
-import "./guest.css";
+import "../../chat/guest/guest.css";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useT } from "../acpmux/i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { APP_OPEN_WAIT_MS, type AppOpenWindow, tryOpenApp } from "./appLink";
 
 export type OpenInAppProps = {

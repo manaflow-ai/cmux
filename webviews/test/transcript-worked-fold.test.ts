@@ -5,10 +5,10 @@
 // interim notes the turn worked on after are status, and fold: a turn whose only text was such
 // notes (or that stopped mid-tool) has no answer.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView, turnViewFrom, toggleTurnFold } from "../src/agent-session/acpmux/conversation/turns";
-import { isVisiblyEmptyMessage } from "../src/agent-session/acpmux/conversation/visibleMessage";
-import { layoutConversation } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnView, turnViewFrom, toggleTurnFold } from "../src/chat/transcript/conversation/turns";
+import { isVisiblyEmptyMessage } from "../src/chat/transcript/conversation/visibleMessage";
+import { layoutConversation } from "../src/chat/transcript/model";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

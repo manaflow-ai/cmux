@@ -4,8 +4,8 @@
 /// chat through the machine the chat is on. Leo, 2026-10-31: he "picked zesty-indigo-lemur in the
 /// machine picker, but the chat stayed on sr2-tunnel-probe (the location menu's top row and the tab
 /// title still show sr2-tunnel-probe) and failed again".
-import type { Environment } from "./environments";
-import type { CloudMachine } from "./cloudMachines";
+import type { Environment } from "../../chat/transcript/environments";
+import type { CloudMachine } from "../../chat/transcript/cloudMachines";
 
 /// The picked machine as the app finds it: an account Cloud machine's id (a row acpmux does not list),
 /// else the name acpmux lists it under.

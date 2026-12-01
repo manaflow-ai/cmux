@@ -2,7 +2,7 @@
 // `archived` tag) over its own connection, then asks the app to close the tab; an archived chat
 // opened from search offers Unarchive, and a chat acpmux settled (archived with a reason,
 // hub/auto_settle.rs) offers the same row as Unsettle, which drops the reason too.
-import { type Translate, translate } from "../i18n";
+import { type Translate, translate } from "../../../chat/transcript/i18n";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 
 export function archiveRow(

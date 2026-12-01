@@ -7,7 +7,7 @@
 // send_prompt wait for the chat before their accept window, so a chat that never connects is an error.
 import { expect, test } from "bun:test";
 import { newChat, pageAction, sendPrompt, type AutomationHost } from "../src/agent-session/acpmux/automation";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 
 type Action = (params: Record<string, unknown>) => Promise<unknown>;
 

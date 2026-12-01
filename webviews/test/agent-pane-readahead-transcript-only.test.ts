@@ -11,7 +11,7 @@
 // minute with 12 chats whose rows move every 10 s, for the PR's Performance table.
 import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { keptTail } from "../src/agent-session/acpmux/tailCache";
+import { keptTail } from "../src/chat/transcript/tailCache";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 

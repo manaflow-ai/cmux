@@ -2,7 +2,7 @@
 // let go while hidden (agents.hiddenChats.discard, browser.hibernation) is built again with the chat's
 // tool cards, thoughts, "Worked for" and subagent groups open or closed as the reader left them
 // (Leo, 2026-11-07: "if it really isn't being used after a while, can't things be more aggressive?").
-import { isTranscriptView, type TranscriptView } from "./transcriptView";
+import { isTranscriptView, type TranscriptView } from "../../../chat/transcript/conversation/transcriptView";
 
 /// The most fold ids each list keeps: the newest ones (a Set keeps insertion order), so a long chat's
 /// wake state stays small while the folds the reader touched last come back.

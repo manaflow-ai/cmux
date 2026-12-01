@@ -7,11 +7,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { RevealedMarkdown } from "./RevealedMarkdown";
-import { revealFrames } from "./revealedMarkdownModel";
-import { configureStreamingStyle, lineEdge, resolveStreamingStyle, STREAMING_STYLE_KEY } from "./streamingStyle";
-import { wordEdge } from "../streamReveal";
-import { acpmuxPerf } from "../perf";
+import { RevealedMarkdown } from "../../../chat/transcript/conversation/RevealedMarkdown";
+import { revealFrames } from "../../../chat/transcript/conversation/revealedMarkdownModel";
+import { configureStreamingStyle, lineEdge, resolveStreamingStyle, STREAMING_STYLE_KEY } from "../../../chat/transcript/conversation/streamingStyle";
+import { wordEdge } from "../../../chat/transcript/streamReveal";
+import { acpmuxPerf } from "../../../chat/transcript/perf";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
-import type { EvacuateState, MoveView, PlaceState } from "./placeModel";
+import type { EvacuateState, MoveView, PlaceState } from "../../../chat/transcript/place/placeModel";
 
 const STARTED = Date.UTC(2026, 9, 6, 9, 41, 0);
 

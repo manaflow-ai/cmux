@@ -22,7 +22,7 @@ import {
   type Center,
   type ComposerAlignment,
 } from "./support/composerAlignment";
-import { gridLength } from "../src/agent-session/acpmux/transcriptGrid";
+import { gridLength } from "../src/chat/transcript/transcriptGrid";
 
 await requireBrowserLane("composer-alignment-centers.test.ts", async () => {
   /** Half a pixel: the subpixel rounding a centered 28 px control and its 16 px glyph can show. */

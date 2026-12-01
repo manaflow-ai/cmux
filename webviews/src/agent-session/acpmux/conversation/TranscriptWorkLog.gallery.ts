@@ -7,7 +7,7 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { PromptContentPart } from "../model";
+import type { PromptContentPart } from "../../../chat/transcript/model";
 
 /// Turns the switch on as the app's push does (`cmuxAcpmuxBridge.applyExperiments`), then waits for
 /// the card to draw its work-log head.

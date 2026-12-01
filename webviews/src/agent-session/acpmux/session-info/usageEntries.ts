@@ -4,7 +4,7 @@
 // such change while a scroll ran, though Usage shows none of those fields (Leo, 2026-11-06, of the
 // transcript's scroll redraws: "I think we should have it be, like, the same for the session info").
 // SessionInfo.tsx keeps this projection's identity while it holds the same values (sameValue.ts).
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 
 /// The fields of a listed chat that Usage reads.
 export type UsageEntry = Pick<

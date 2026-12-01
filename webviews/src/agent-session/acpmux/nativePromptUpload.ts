@@ -1,4 +1,4 @@
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { pageHostClient, startHostEvents } from "./pageHost";
 import { finishedPromptUpload, type PromptUploadState } from "./promptUploadState";
 

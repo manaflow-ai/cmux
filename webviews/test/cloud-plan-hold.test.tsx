@@ -188,7 +188,7 @@ async function settle() {
 
 let uninstallKey: (() => void) | undefined;
 async function installKey() {
-  const { installPageKey } = await import("../src/agent-session/acpmux/pageKey");
+  const { installPageKey } = await import("../src/chat/transcript/pageKey");
   uninstallKey = installPageKey(dom.window.document);
 }
 
@@ -199,7 +199,7 @@ afterEach(async () => {
   root = undefined;
   host.replaceChildren();
   dom.window.localStorage.clear();
-  (await import("../src/agent-session/acpmux/cloudMachines")).setCloudPlanForTest();
+  (await import("../src/chat/transcript/cloudMachines")).setCloudPlanForTest();
 });
 
 afterAll(async () => {
@@ -246,7 +246,7 @@ test("held, then a Send that goes: coming back starts nothing more and the progr
   await holdAndSubscribe(pane);
   // A later read says the plan is on (the page's copy follows it); the person presses Send and the start goes.
   pane.setPlan(PRO);
-  (await import("../src/agent-session/acpmux/cloudMachines")).setCloudPlanForTest({
+  (await import("../src/chat/transcript/cloudMachines")).setCloudPlanForTest({
     state: "active",
     id: "pro",
     maxSize: "lg",
@@ -278,7 +278,7 @@ test("a plan bought within the minute the app keeps a read: Send and the return 
   // Held again (no plan now), Subscribe, and a return within the old 60 s: a fresh read, and the retry goes.
   pane.setPlan(NONE);
   await until(() => startCard()?.dataset.state === "failed", "the failed start shows");
-  (await import("../src/agent-session/acpmux/cloudMachines")).setCloudPlanForTest({
+  (await import("../src/chat/transcript/cloudMachines")).setCloudPlanForTest({
     state: "none",
     id: null,
     maxSize: null,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { commandWorkLabel } from "./commandWorkLabel";
+import { commandWorkLabel } from "../../../chat/transcript/session-info/commandWorkLabel";
 
 describe("commandWorkLabel", () => {
   test("names a setup substitution, then the program that does the work", () => {

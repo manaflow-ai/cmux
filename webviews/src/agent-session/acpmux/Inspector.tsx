@@ -7,13 +7,13 @@
 // A message that carries a Point at Element pick names the element on its row,
 // and Pointed shows only those rows (inspectorModel.ts pointedElements).
 import { useEffect, useRef, useState } from "react";
-import type { EventRecord } from "./eventRecord";
-import { useT } from "./i18n";
-import type { AcpmuxSnapshot } from "./model";
-import { acpWire, type AcpWireLog, type WireEntry } from "./wire";
+import type { EventRecord } from "../../chat/transcript/eventRecord";
+import { useT } from "../../chat/transcript/i18n";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { acpWire, type AcpWireLog, type WireEntry } from "../../chat/transcript/wire";
 import { PerfPanel } from "./PerfPanel";
 import { InspectorTiming, type ReadInspectorHistory } from "./InspectorTiming";
-import type { PerfSend } from "./perfReporter";
+import type { PerfSend } from "../../chat/transcript/perfReporter";
 import { SlidingIndicator } from "../../ui/motion/SlidingIndicator";
 import "./Inspector.css";
 import { exportFileName, clockTime, wireRow, sessionRow, visibleRows } from "./inspectorModel";

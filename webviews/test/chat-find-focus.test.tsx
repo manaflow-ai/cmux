@@ -34,8 +34,8 @@ afterAll(async () => {
 
 test("Escape closes Find and puts focus back where it was", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { ChatFindBar } = await import("../src/agent-session/acpmux/conversation/ChatFindBar");
-  const { useChatFind } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { ChatFindBar } = await import("../src/chat/transcript/conversation/ChatFindBar");
+  const { useChatFind } = await import("../src/chat/transcript/conversation/chatFind");
   const { user } = await import("../src/gallery/fixtures/acpmux");
   const rows = [user("retry retry", 1)];
   const opener = dom.window.document.getElementById("opener")!;

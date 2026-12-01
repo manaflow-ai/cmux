@@ -5,7 +5,7 @@
 // A refused answer keeps the card open with the daemon's message.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { PresetApproval } from "./conversation/presetApproval";
+import type { PresetApproval } from "../../chat/transcript/conversation/presetApproval";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

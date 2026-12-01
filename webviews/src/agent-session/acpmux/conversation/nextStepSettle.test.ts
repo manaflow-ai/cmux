@@ -7,8 +7,8 @@
 // Before: the first prompt after the card folded it, its first line read as the answer, and the
 // buttons went away.
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { NEXT_STEP, turnView, turnViewFrom } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { NEXT_STEP, turnView, turnViewFrom } from "../../../chat/transcript/conversation/turns";
 
 let at = 0;
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>

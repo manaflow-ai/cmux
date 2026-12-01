@@ -17,9 +17,9 @@ import {
   dissipateUnread,
   noteUnreadNews,
   unreadShows,
-} from "./conversation/unreadState";
-import { jumpUpShown, jumpUpTarget, placeOffScreen, placeOffView, pressJumpUp, type ManualMark } from "./jumpUp";
-import { TRANSCRIPT_OVERLAYS, ZONE_KIND, topZoneOffset } from "./overlayLayout";
+} from "../../chat/transcript/conversation/unreadState";
+import { jumpUpShown, jumpUpTarget, placeOffScreen, placeOffView, pressJumpUp, type ManualMark } from "../../chat/transcript/jumpUp";
+import { TRANSCRIPT_OVERLAYS, ZONE_KIND, topZoneOffset } from "../../chat/transcript/overlayLayout";
 
 beforeEach(() => resetUnreadForTest());
 

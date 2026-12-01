@@ -1,11 +1,11 @@
-import { acpmuxPerf } from "./perf";
+import { acpmuxPerf } from "../../chat/transcript/perf";
 import { withoutHandedBack } from "./handedBack";
 import { sentWords } from "./computerUse/computerUseState";
 import { runResumed, submitResumed } from "./composer/resumedSend";
-import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
-import { useStableHandlers, usePropChurn } from "./stableHandlers";
+import { holdFlag, resumeOrFail, setRef } from "../../chat/transcript/heldFlag";
+import { useStableHandlers, usePropChurn } from "../../chat/transcript/stableHandlers";
 import { useStableProps } from "./stableProps";
-import { chatPlace } from "./chatMachine";
+import { chatPlace } from "../../chat/transcript/chatMachine";
 import React, {
   useCallback,
   useEffect,
@@ -22,10 +22,10 @@ import type { ExtraFolderControl } from "./extraFolders";
 import { createPortal, flushSync } from "react-dom";
 // iMessage colors (--cmux-messages-blue); build-agent-pane-web.sh inlines the sheet.
 import "../../theme/messages.css";
-import type { ConnectKind, OffloadKind, OffloadReasons } from "./environments";
+import type { ConnectKind, OffloadKind, OffloadReasons } from "../../chat/transcript/environments";
 import type { RunModeRows } from "./sandboxRun";
 import { ComposerListLayer } from "./backdropLayer";
-import type { AcpmuxSnapshot, QueueEdit } from "./model";
+import type { AcpmuxSnapshot, QueueEdit } from "../../chat/transcript/model";
 import {
   bindMarks,
   MAX_IMAGE_BYTES,
@@ -35,20 +35,20 @@ import {
   type DroppedKind,
   type KnownPaths,
   inlineTokenSpans,
-} from "./attachments";
+} from "../../chat/transcript/attachments";
 import { useReleasedPicks } from "./designSelection";
 import type { SendGesture } from "./heldPrompt";
 import { canResumeFromComposer } from "./composer/resumeControl";
-import { useTranscriptReadOnly } from "./conversation/readOnly";
+import { useTranscriptReadOnly } from "../../chat/transcript/conversation/readOnly";
 import { useTurnHandover } from "./composer/turnHandover";
 import { glideComposerFromHeld } from "./composer/composerHandover";
 import { awaitsOriginals } from "./promptBudget";
-import type { UploadProgressReport, UploadResult } from "./cloudUploads";
-import { cappedShellChips, shellAttachment, type ShellRun } from "./shell/shellRuns";
-import { chatProcessesHere } from "./processTerminal";
+import type { UploadProgressReport, UploadResult } from "../../chat/transcript/cloudUploads";
+import { cappedShellChips, shellAttachment, type ShellRun } from "../../chat/transcript/shell/shellRuns";
+import { chatProcessesHere } from "../../chat/transcript/processTerminal";
 import type { Project } from "./ProjectChooser";
 import { ComposerContext, ComposerBranch } from "./ComposerContext";
-import type { CloudMachine } from "./cloudMachines";
+import type { CloudMachine } from "../../chat/transcript/cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
 import { ComposerQueue } from "./ComposerQueue";
@@ -63,7 +63,7 @@ import { newSlotMemory, type SlotMemory } from "./composer/sendSlotGlyphModel";
 import { isActive, type Dictation } from "./dictation";
 import { DictationStrip } from "./DictationListening";
 import { FileSearch } from "./FileSearch";
-import { PromptFocusProvider } from "./promptFocus";
+import { PromptFocusProvider } from "../../chat/transcript/promptFocus";
 import { ComposerBox, type ComposerBoxHandle } from "./ComposerBox";
 import { handleVimKey, VIM_INITIAL, type VimMode, type VimState } from "./composer/vimKeys";
 import { MentionMenu } from "./MentionMenu";
@@ -84,7 +84,7 @@ import {
 } from "./mentionItems";
 import type { ContextMenuItem } from "../../ui/ContextMenu";
 import { openChipMenu } from "./composerChipMenu";
-import type { FileSearchSource } from "./fileSearchModel";
+import type { FileSearchSource } from "../../chat/transcript/fileSearchModel";
 import {
   CMUX_PASS_THROUGH,
   CmuxCommandRefused,
@@ -92,7 +92,7 @@ import {
   harnessTakesToo,
   type CmuxCommand,
   type CmuxCommandResult,
-} from "./cmuxCommands";
+} from "../../chat/transcript/cmuxCommands";
 import { customizeMessage } from "./customizeCommand";
 import {
   applyCommand,
@@ -107,12 +107,12 @@ import {
   withoutSkillDollars,
   type SlashCommand,
   type SlashTrigger,
-} from "./slashCommands";
-import { commandWaitsForTurn } from "./cliOnlyCommands";
+} from "../../chat/transcript/slashCommands";
+import { commandWaitsForTurn } from "../../chat/transcript/cliOnlyCommands";
 import { localCommand, type LocalCommand } from "./localCommands";
 import { HelpSheet } from "./HelpSheet";
 import { SlashMenu } from "./SlashMenu";
-import { slashMenuCommands } from "./toolMentions";
+import { slashMenuCommands } from "../../chat/transcript/toolMentions";
 import {
   cachePersistedDraft,
   draftHistory,
@@ -140,16 +140,16 @@ import {
   restoredDraft,
   restoredStripSlot,
 } from "./chatSnapshot/restoredDraft";
-import type { MarkdownFieldHandle, MarkdownFieldProps } from "./MarkdownField";
-import { useT } from "./i18n";
-import { sendsHeldForHost } from "./sendWhenReady";
+import type { MarkdownFieldHandle, MarkdownFieldProps } from "../../chat/transcript/MarkdownField";
+import { useT } from "../../chat/transcript/i18n";
+import { sendsHeldForHost } from "../../chat/transcript/sendWhenReady";
 import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
-import { followUpSteers, returnQueues } from "./followUpMode";
-import { useMenuPressGuard } from "./menuPressGuard";
-import { setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
+import { followUpSteers, returnQueues } from "../../chat/transcript/followUpMode";
+import { useMenuPressGuard } from "../../chat/transcript/menuPressGuard";
+import { setScrollToBottomOnSend, useComposerSettings } from "../../chat/transcript/composerSettings";
 import { lookRowInBox } from "./composerLook";
 import { useComposerLookWithV2 } from "./composerV2";
 import { useEscapeStop } from "./escapeStop";
@@ -160,15 +160,15 @@ import {
   useAttachmentIntake,
   useSendWhenAttached,
   useSendWhenOriginals,
-} from "./composer/attachmentIntakeModel";
+} from "../../chat/transcript/composer/attachmentIntakeModel";
 import { keepElsewhere, type KeptAttachments, useKeptAttachments } from "./composer/keptAttachments";
 import { holdWebSwap, takeWebSwapFocus, WEB_SWAP_FOCUS, WEB_SWAP_KEPT_TEXT } from "../../pages/shared/webSwap";
 import { usePasteAnywhere } from "./composer/pasteAnywhere";
-import { markPastes, unmarkPastes } from "./composer/pasteMarks";
+import { markPastes, unmarkPastes } from "../../chat/transcript/composer/pasteMarks";
 import { DropOverlay } from "./composer/DropOverlay";
-import type { SendBlock } from "./useFolderTrustAsk";
+import type { SendBlock } from "../../chat/transcript/useFolderTrustAsk";
 import { folder, promptSuggestion, type LivePullRequest, type PromptSuggestion } from "./promptSuggestion";
-import { useHeaderState } from "./header/headerState";
+import { useHeaderState } from "../../chat/transcript/header/headerState";
 import { queuePauseReason, resumePausedQueue } from "./queuePause";
 import { stopTurnFromAction } from "./stopTurnAction";
 import {
@@ -183,22 +183,22 @@ import { openPicker } from "./pickerOpeners";
 import type { RepickMachine } from "./cloudRepick";
 import { useExperimentSwitch } from "../../experiments/switches";
 import { experimentArm } from "../../experiments/experiment";
-import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
-import { cloudStartComposerLook } from "./cloudStartComposer.experiment";
-import { composerShellLook } from "./composer/shellLook.experiment";
-import { composerFooterControls } from "./composer/footerControls.experiment";
-import { composerEmptyHeight } from "./composer/emptyHeight.experiment";
+import { promptSuggestionLook } from "../../chat/transcript/promptSuggestionLook.experiment";
+import { cloudStartComposerLook } from "../../chat/transcript/cloudStartComposer.experiment";
+import { composerShellLook } from "../../chat/transcript/composer/shellLook.experiment";
+import { composerFooterControls } from "../../chat/transcript/composer/footerControls.experiment";
+import { composerEmptyHeight } from "../../chat/transcript/composer/emptyHeight.experiment";
 // Composer look climbs' arms (composer/*.experiment.ts): gallery-only; default arms add nothing.
 import "./composerClimbs.css";
-import { keepSendOrigins, noteSendOrigins } from "./conversation/sendMorph";
+import { keepSendOrigins, noteSendOrigins } from "../../chat/transcript/conversation/sendMorph";
 import { playUnpop } from "./conversation/unpopMorph";
 import { sendTucks, tuckContent, tuckSent } from "./conversation/sendTuck";
 import { shouldScrollToBottomAfterSend } from "./sendScrollSetting";
 import { ComposerStatusFoot } from "./ComposerStatusDot";
 import { dotSaysQueuePaused, statusDotMounts } from "./composerStatusDotModel";
 import { peerLink, type PeerLink } from "./peerLink";
-import type { EmojiTrigger } from "./emojiShortcodes";
-import type { MentionTrigger } from "./composer/emojiTokens";
+import type { EmojiTrigger } from "../../chat/transcript/emojiShortcodes";
+import type { MentionTrigger } from "../../chat/transcript/composer/emojiTokens";
 import { useEmojiCompletion, type EmojiCompletion } from "./composer/useEmojiCompletion";
 import { COMPOSER_LABELS } from "./composerModel";
 import { moveStash, stashMoves, useNewChatStash } from "./composer/draftStash";
@@ -207,9 +207,9 @@ import { StashedChip } from "./composer/StashedChip";
 import { fillPrompt, refreshSavedPrompts, savedPromptCommands, useSavedPrompts, wordEnd } from "./savedPrompts";
 import { attachmentViewMenu } from "./composer/attachmentViewMenu";
 import { focusRoute } from "../../ui/focusRoute";
-import { outcomeAsk } from "./outcomeAsk.experiment";
+import { outcomeAsk } from "../../chat/transcript/outcomeAsk.experiment";
 import { withOutcomeAsk } from "./outcomeAsk";
-import type { ComposerEditCommand } from "./composerEditCommand";
+import type { ComposerEditCommand } from "../../chat/transcript/composerEditCommand";
 import { ComposerCustomizer } from "./ComposerCustomizer";
 
 /// Composer copy: English defaults until the host passes localized labels.

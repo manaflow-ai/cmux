@@ -10,11 +10,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ComposerQueue } from "../ComposerQueue";
 import { shownText } from "../composerQueueModel";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { askText } from "../needsYou/needsYouModel";
-import type { NeedsYouItem } from "../needsYou/model";
-import { minimapTurns } from "../threadMinimap/model";
-import { answerPrompt } from "./nextStepAsk";
+import type { NeedsYouItem } from "../../../chat/transcript/needsYou/model";
+import { minimapTurns } from "../../../chat/transcript/threadMinimap/model";
+import { answerPrompt } from "../../../chat/transcript/conversation/nextStepAsk";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const QUESTION = "[trust] Let our pool's results count for the required clippy and React Doctor checks?";

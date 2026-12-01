@@ -4,7 +4,7 @@
 // while a session reattaches; the input-block report (check-connection-notices.py --input-block)
 // lists the Resume button's `disabled={resuming}`, which guards only its own request.
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "../model";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { canResumeFromComposer } from "./resumeControl";
 
 const stopped = {

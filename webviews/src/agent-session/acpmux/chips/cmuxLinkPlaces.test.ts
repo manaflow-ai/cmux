@@ -2,7 +2,7 @@
 // spinner, several a second) updates only the places it names (Lawrence 2026-11-19: the whole list on
 // every rename kept the New Tab page's frames at 100-977 ms with ~1,000 workspaces).
 import { expect, test } from "bun:test";
-import { linkPlace, linkPlacesVersion, setLinkPlaces, subscribeLinkPlaces, updateLinkPlaces } from "./cmuxLinkPlaces";
+import { linkPlace, linkPlacesVersion, setLinkPlaces, subscribeLinkPlaces, updateLinkPlaces } from "../../../chat/transcript/chips/cmuxLinkPlaces";
 
 const id = (kind: string, n: number) => `${kind}_${n.toString(16).padStart(32, "0")}`;
 const whole = (count: number) =>

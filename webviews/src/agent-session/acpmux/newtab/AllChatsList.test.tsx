@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { resetSettledChatsForTests } from "./settledCache";
-import { resetDeviceChatsForTests, setDeviceChats } from "./deviceChats";
+import { resetDeviceChatsForTests, setDeviceChats } from "../../../chat/transcript/newtab/deviceChats";
 import { useChatPages, type AllChatsPage, type LoadChatsPage } from "./allChatsListModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 

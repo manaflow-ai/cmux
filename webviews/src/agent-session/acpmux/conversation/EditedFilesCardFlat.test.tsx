@@ -6,9 +6,9 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { setChipHost } from "../chips/host";
-import { EditedFilesCard } from "./EditedFilesCard";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { setChipHost } from "../../../chat/transcript/chips/host";
+import { EditedFilesCard } from "../../../chat/transcript/conversation/EditedFilesCard";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

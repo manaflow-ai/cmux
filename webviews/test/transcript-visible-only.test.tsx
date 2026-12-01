@@ -52,7 +52,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 const { assistant, summary, user } = await import("../src/gallery/fixtures/acpmux");
 const { TRANSCRIPT_ROW } = await import("../src/agent-session/acpmux/transcriptSelectors");
 

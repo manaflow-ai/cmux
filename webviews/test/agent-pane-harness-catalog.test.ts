@@ -10,8 +10,8 @@ import { chromium, type Browser, type Page } from "playwright";
 import { COMPACT_MODEL_MENU } from "./support/compactModelMenu";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { inlineToken, type ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import { inlineToken, type ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { MODEL_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("agent-pane-harness-catalog.test.ts", async () => {

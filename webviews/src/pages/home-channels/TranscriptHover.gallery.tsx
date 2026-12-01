@@ -112,7 +112,7 @@ export default componentEntry<{ surface: Surface }>({
   ],
   styles: () =>
     Promise.all([
-      import("../../agent-session/acpmux/conversation/conversation.css"),
+      import("../../chat/transcript/conversation/conversation.css"),
       import("./styles.css"),
       import("./ledger.css"),
       import("./transcript/transcript.css"),

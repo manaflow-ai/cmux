@@ -1,5 +1,5 @@
-import type { Translate } from "../i18n";
-import type { PlaceState } from "../place/placeModel";
+import type { Translate } from "../../../chat/transcript/i18n";
+import type { PlaceState } from "../../../chat/transcript/place/placeModel";
 import { placeName } from "../place/placeText";
 
 /// Where the chat runs now, in the place lane's own words: the move in flight, else the place the

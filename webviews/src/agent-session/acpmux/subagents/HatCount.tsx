@@ -11,7 +11,7 @@
 // - instant: the text swaps in one frame (before).
 // Reduce Motion and motion off land every change at once (subagents.css).
 import { useState, type CSSProperties } from "react";
-import type { HatCountMotion } from "./hatCount.experiment";
+import type { HatCountMotion } from "../../../chat/transcript/subagents/hatCount.experiment";
 
 const DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 

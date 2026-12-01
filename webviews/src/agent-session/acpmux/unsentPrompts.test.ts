@@ -4,10 +4,10 @@
 // start draws every one again at once as a Not sent row with Retry, Edit and Remove.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { resetKeptTailsForTests } from "./tailCache";
+import { resetKeptTailsForTests } from "../../chat/transcript/tailCache";
 import { unanswered, type UnsentPromptRecord, type UnsentPromptStore } from "./unsentPrompts";
 import { deliveryTiming } from "./direct/queue";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { teardownDom } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

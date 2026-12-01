@@ -6,7 +6,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 import { installPaintedFrames } from "./support/paintedFrames";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { UI_ANCHOR_GAP } from "../src/ui/anchor";
 import { SUGGESTIONS_GAP } from "../src/agent-session/acpmux/newtab/suggestionsAnchor";
 

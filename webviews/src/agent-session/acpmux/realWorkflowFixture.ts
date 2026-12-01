@@ -4,7 +4,7 @@
 // `_meta.acpmux.subagents` exactly as sent. Only identifying values are replaced (session, tool-call,
 // run and agent ids; paths become /workspace/...), and epoch times become milliseconds since the
 // workflow's first event. Nothing is added, merged or carried forward between events.
-import { SubagentFold, type Subagent } from "./subagents/subagentFold";
+import { SubagentFold, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 
 export type WorkflowReplayEvent = {
   at: number;

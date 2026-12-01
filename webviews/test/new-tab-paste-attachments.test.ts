@@ -13,8 +13,8 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { PASTE_FILE_CHARS } from "../src/agent-session/acpmux/pastedText";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
+import { PASTE_FILE_CHARS } from "../src/chat/transcript/pastedText";
 
 await requireBrowserLane("new-tab-paste-attachments.test.ts", async () => {
   setDefaultTimeout(240_000);

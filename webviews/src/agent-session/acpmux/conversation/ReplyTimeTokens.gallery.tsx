@@ -6,7 +6,7 @@
 // codex/live/sidebar-context-window-usage-card, claude/live/status-context-window-usage-popover,
 // cmux/live/status-context-wheel-tooltip.
 import { componentEntry } from "../../../gallery/format";
-import type { TurnTokenSplit } from "../model";
+import type { TurnTokenSplit } from "../../../chat/transcript/model";
 
 type Look = "rows" | "one-line" | "context-first";
 type Props = { look: Look; turns: readonly { words: string; split: TurnTokenSplit }[] };
@@ -41,8 +41,8 @@ export default componentEntry<Props>({
   // A narrow pane too: each row stays one count, its longest (the input) wrapping in the tooltip.
   widths: { narrow: 320, normal: 760 },
   load: async () => {
-    const { compactTokens, replyTimeDetail, tokenRows } = await import("./turnTokensModel");
-    const { useT, usePaneLanguage } = await import("../i18n");
+    const { compactTokens, replyTimeDetail, tokenRows } = await import("../../../chat/transcript/conversation/turnTokensModel");
+    const { useT, usePaneLanguage } = await import("../../../chat/transcript/i18n");
     return function ReplyTimeTokens({ look, turns }: Props) {
       const t = useT();
       const language = usePaneLanguage();

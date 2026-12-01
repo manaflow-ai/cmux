@@ -9,7 +9,7 @@ const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[k
 Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const settings = await import("../src/agent-session/acpmux/composerSettings");
+const settings = await import("../src/chat/transcript/composerSettings");
 
 afterAll(async () => {
   await settleReact();

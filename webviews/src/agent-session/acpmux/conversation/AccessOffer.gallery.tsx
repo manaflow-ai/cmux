@@ -45,7 +45,7 @@ export default componentEntry<Props>({
   covers: ["agent-session/acpmux/accessOffer.ts", "agent-session/acpmux/conversation/TurnRows.tsx#TurnFooter"],
   keywords: ["credits", "paywall", "upgrade", "model router", "402"],
   load: async () => {
-    const [{ TurnFooter }, { TurnActionsContext }] = await Promise.all([import("./TurnRows"), import("./turnActions")]);
+    const [{ TurnFooter }, { TurnActionsContext }] = await Promise.all([import("../../../chat/transcript/conversation/TurnRows"), import("../../../chat/transcript/conversation/turnActions")]);
     return function GalleryAccessOffer({ access: offered, error }: Props) {
       const actions = {
         retry: noop,
@@ -62,7 +62,7 @@ export default componentEntry<Props>({
       );
     };
   },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     "turn-no-credits": {
       note: "The router refused the turn (no plan, no credits): Add Credits… leads, Retry and Switch model after.",

@@ -1,12 +1,12 @@
 // The chat's gallery: reply images, tool media and render calls, in transcript order. The summary's Outputs section opens it (GalleryDialog.tsx).
 import { chatImages, type ChatImage } from "../conversation/chatImages";
-import { renderCall, type RenderCall } from "../conversation/renderCall";
-import { toolImages } from "../toolImages";
-import { loadedImageSrc } from "../chips/replyImageModel";
-import { mediaKind } from "../chips/mediaKind";
-import type { AcpmuxRow } from "../model";
-import { PrefixFold } from "../conversation/prefixFlatMap";
-import { RowMemo } from "../../shared/rowMemo";
+import { renderCall, type RenderCall } from "../../../chat/transcript/conversation/renderCall";
+import { toolImages } from "../../../chat/transcript/toolImages";
+import { loadedImageSrc } from "../../../chat/transcript/chips/replyImageModel";
+import { mediaKind } from "../../../chat/transcript/chips/mediaKind";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { PrefixFold } from "../../../chat/transcript/conversation/prefixFlatMap";
+import { RowMemo } from "../../../chat/shared/rowMemo";
 
 export type GalleryItem =
   | { kind: "image"; key: string; src: string; alt: string }

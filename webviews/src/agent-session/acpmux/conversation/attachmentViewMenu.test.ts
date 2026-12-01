@@ -3,9 +3,9 @@
 // `agentPane.attachmentView` (Leo, 2026-11-27: "it should be toggleable one or the other"): the
 // report says which one is in use, only for a prompt that carries attachments.
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "../model";
-import { setComposerSettings } from "../composerSettings";
-import { messageMenuTarget } from "./messageMenu";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { setComposerSettings } from "../../../chat/transcript/composerSettings";
+import { messageMenuTarget } from "../../../chat/transcript/conversation/messageMenu";
 
 const image = { id: "img-1", name: "shot.png", mimeType: "image/png", src: "cmux-image://img-1" };
 const rows = [

@@ -7,12 +7,12 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity } from "../model";
-import { agentMessage } from "./agentMessages";
-import { AgentNamesContext, AgentOpenContext, agentViews } from "./agentNames";
-import { MessageCard } from "./MessageCard";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import type { Subagent } from "../subagents/subagentFold";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { agentMessage } from "../../../chat/transcript/conversation/agentMessages";
+import { AgentNamesContext, AgentOpenContext, agentViews } from "../../../chat/transcript/conversation/agentNames";
+import { MessageCard } from "../../../chat/transcript/conversation/MessageCard";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

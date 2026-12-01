@@ -7,7 +7,7 @@
 // its preview card opening on its left.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame } from "./support/railFrame";
 // The compact rail; the full-height map reads the same side (ScrollMap.tsx).
@@ -50,7 +50,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -74,7 +74,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { chatDisplay, registerChatDisplayHost, setChatDisplay, RAIL_SIDE_KEY } =
-  await import("../src/agent-session/acpmux/chatDisplay");
+  await import("../src/chat/transcript/chatDisplay");
 
 afterAll(async () => {
   registerChatDisplayHost(undefined);
@@ -176,7 +176,7 @@ test.each(["compact", "full"])(
 // element's AXDOMIdentifier, the one handle a capture of a release build has to measure the rail's
 // rect. It is API: a rename breaks those captures, so the literal is pinned here.
 test.each(["compact", "full"])("the %s rail's container carries the cmux.agent.threadMap identifier", async (arm) => {
-  const { RAIL_ACCESSIBILITY_ID } = await import("../src/agent-session/acpmux/threadMinimap/railSide");
+  const { RAIL_ACCESSIBILITY_ID } = await import("../src/chat/transcript/threadMinimap/railSide");
   expect(RAIL_ACCESSIBILITY_ID).toBe("cmux.agent.threadMap");
   setChatDisplay({ "agentPane.display.minimap": arm });
   const root = createRoot(document.getElementById("root")!);

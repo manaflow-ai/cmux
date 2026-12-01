@@ -12,8 +12,8 @@
 // hub/peers.rs `remote_summary`) and its count, but its asks are that computer's: it is never read
 // (acpmux forwards a read of a peer's chat to the peer daemon, server/peer_forward.rs) and no ask
 // of it is held, so it stays one `input` item (model.ts).
-import type { AcpmuxPermission } from "../model";
-import type { WatchedAsk } from "./model";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import type { WatchedAsk } from "../../../chat/transcript/needsYou/model";
 
 /// A session as the watch reports it: its id, how many requests it holds open, when it last
 /// changed, and the peer daemon it lives on when that is another computer.

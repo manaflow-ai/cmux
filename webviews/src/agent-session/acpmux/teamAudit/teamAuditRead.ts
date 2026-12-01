@@ -2,8 +2,8 @@
 // read of `_acpmux/team_audit` (or the export stub, usageExport.ts) per params, the status under it,
 // a row's name and its agent time.
 import { useEffect, useRef, useState } from "react";
-import { useAutoRetry } from "../autoRetry";
-import type { StringKey, Translate } from "../i18n";
+import { useAutoRetry } from "../../../chat/transcript/autoRetry";
+import type { StringKey, Translate } from "../../../chat/transcript/i18n";
 import { isOlderDaemon } from "../queue/queueModel";
 import {
   auditHasRows,

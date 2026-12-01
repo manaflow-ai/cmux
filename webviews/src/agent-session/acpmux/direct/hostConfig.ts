@@ -1,4 +1,4 @@
-import type { ComposerAttachment } from "../attachments";
+import type { ComposerAttachment } from "../../../chat/transcript/attachments";
 
 export type AcpmuxHostConfig = {
   protocolVersion: number;

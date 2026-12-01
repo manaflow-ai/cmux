@@ -9,7 +9,7 @@ import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { WatchedWorker } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/highlightWatchdog"),
+  () => import("../src/chat/transcript/conversation/highlightWatchdog"),
 );
 
 let creates = 0;
@@ -122,7 +122,7 @@ async function failWorker() {
 }
 
 test("a mounted highlighted card drops Pierre on worker failure and can recover on ready", async () => {
-  const { HighlightedCode } = await import("../src/agent-session/acpmux/conversation/HighlightedCode");
+  const { HighlightedCode } = await import("../src/chat/transcript/conversation/HighlightedCode");
   await draw(<HighlightedCode code="const first = 1;" lang="ts" />);
   expect(creates).toBe(1);
   expect(renders).toBe(1);
@@ -148,8 +148,8 @@ test("a mounted highlighted card drops Pierre on worker failure and can recover 
 });
 
 test("a streaming handoff stays readable when its eager worker fails after mount", async () => {
-  const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
-  const { loadHighlightedCode } = await import("../src/agent-session/acpmux/conversation/codeBlockModel");
+  const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
+  const { loadHighlightedCode } = await import("../src/chat/transcript/conversation/codeBlockModel");
   await loadHighlightedCode();
   document.documentElement.dataset.agentMotion = "off";
   await draw(<Markdown streaming>{"```ts\nconst value = 3;\n```\n\nStill arriving"}</Markdown>);
@@ -163,7 +163,7 @@ test("a streaming handoff stays readable when its eager worker fails after mount
 });
 
 test("another worker's ready marker never reuses a failed pool", async () => {
-  const { HighlightedCode } = await import("../src/agent-session/acpmux/conversation/HighlightedCode");
+  const { HighlightedCode } = await import("../src/chat/transcript/conversation/HighlightedCode");
   await draw(<HighlightedCode code="const value = 4;" lang="ts" />);
   poolWorks = false;
   await failWorker();

@@ -37,7 +37,7 @@ export default componentEntry<Record<string, never>>({
     "agent-session/acpmux/conversation/CopyButton.tsx",
   ],
   load: async () => CopyControls,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     output: {
       props: {},

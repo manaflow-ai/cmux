@@ -6,10 +6,10 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { activity, assistant, summary, tool, user } from "../src/gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { NEXT_STEP, WALKTHROUGH, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { parseWalkthrough, toolWalkthrough } from "../src/agent-session/acpmux/conversation/walkthroughModel";
-import { Walkthrough } from "../src/agent-session/acpmux/conversation/Walkthrough";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { NEXT_STEP, WALKTHROUGH, turnView } from "../src/chat/transcript/conversation/turns";
+import { parseWalkthrough, toolWalkthrough } from "../src/chat/transcript/conversation/walkthroughModel";
+import { Walkthrough } from "../src/chat/transcript/conversation/Walkthrough";
 
 const shot = (n: number) => `[Image 1280x800 jpeg: /tmp/cmux-browser-host/1-x/walkthrough/r-${n}.jpg]`;
 const report = (value: object) => JSON.stringify({ walkthrough: 1, url: "http://127.0.0.1:5173/", ...value });

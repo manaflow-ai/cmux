@@ -5,11 +5,11 @@
 // them grey until hover. Every look sits at the edge a running row leaves empty, so the row's height
 // and words never move when the chip arrives.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxActivity, AcpmuxBackgroundState } from "../model";
-import { CommandRow } from "./CommandRow";
-import { PreviewChipsContext, type PreviewChips } from "./previewChipModel";
-import { ToolRow } from "./ToolRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
+import type { AcpmuxActivity, AcpmuxBackgroundState } from "../../../chat/transcript/model";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
+import { PreviewChipsContext, type PreviewChips } from "../../../chat/transcript/conversation/previewChipModel";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
 
 type Look = "accent" | "pill" | "quiet";
 type Props = { look: Look; url: string; state: AcpmuxBackgroundState["state"] };
@@ -66,7 +66,7 @@ export default componentEntry<Props>({
   covers: ["agent-session/acpmux/conversation/PreviewChip.tsx#PreviewChip"],
   load: async () => Stage,
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./PreviewChip.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./PreviewChip.gallery.css")]),
   height: 160,
   widths: { narrow: 360, normal: 640 },
   anchors: [{ selector: ".cv-preview-chip" }],

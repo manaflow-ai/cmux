@@ -1,4 +1,4 @@
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 
 /// Why the chat menu's Edit CLAUDE.md (or AGENTS.md) did not open: `file`, and the app's refusal code.
 export type InstructionsFailure = { file: string; code?: string };

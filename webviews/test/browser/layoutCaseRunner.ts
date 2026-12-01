@@ -13,7 +13,7 @@
 //   - provoked acts (resize, zoom, a font change) may move each box once, to its new place
 //     (`firstMoveFree`); a second move is a bounce and flags.
 // Leo, 2026-11-22: "EVERY POSSIBLE CASE, NO MATTER HOW WILD".
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
 import type { createSimulation } from "../../src/agent-session/acpmux/sim/run";
 import {
   FLAG_PX,

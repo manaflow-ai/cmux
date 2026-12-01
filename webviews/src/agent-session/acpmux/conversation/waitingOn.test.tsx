@@ -4,12 +4,12 @@
 // the person, the running turn's line says so: never "Thinking", never a ticking "Working for".
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { translate } from "../i18n";
-import type { AcpmuxRow } from "../model";
-import { questionFromPermission } from "../question/model";
-import { Thinking } from "./Thinking";
-import { chatWaitsOn, WaitingOnContext, type WaitingOn, waitingOn } from "./waitingOn";
-import { WorkingFor } from "./WorkingFor";
+import { translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { questionFromPermission } from "../../../chat/transcript/question/model";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { chatWaitsOn, WaitingOnContext, type WaitingOn, waitingOn } from "../../../chat/transcript/conversation/waitingOn";
+import { WorkingFor } from "../../../chat/transcript/conversation/WorkingFor";
 
 const cwd = "/Users/you/Projects/demo-app";
 const none = { permission: false, secret: false, question: false };

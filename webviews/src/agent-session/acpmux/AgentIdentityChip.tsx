@@ -8,10 +8,10 @@
 // nothing: "fka" is the newest former name that is not the name shown now, and the tooltip lists
 // them all, newest first.
 import type { ReactNode } from "react";
-import { SessionMark } from "../shared/AgentMark";
-import type { HarnessIconSpec } from "../shared/harnessIcons";
-import { newestFormerName } from "./formerNames";
-import { useT } from "./i18n";
+import { SessionMark } from "../../chat/shared/AgentMark";
+import type { HarnessIconSpec } from "../../chat/shared/harnessIcons";
+import { newestFormerName } from "../../chat/transcript/formerNames";
+import { useT } from "../../chat/transcript/i18n";
 import "./AgentIdentityChip.css";
 
 /** Where the former name shows: only in the tooltip, after the name in muted ink, or under it. */

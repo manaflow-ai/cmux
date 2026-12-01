@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnViewFrom } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnViewFrom } from "../../../chat/transcript/conversation/turns";
 
 // CMUX-571 god-chat-ratios: a streamed token into the last reply of a long chat must not copy a
 // set of every reply id the chat holds. Each token copied all of them (`visibleReplyIds`), so a god

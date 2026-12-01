@@ -5,11 +5,11 @@
 // folder or back in time, a child waiting on the person, chats added and removed.
 import { expect, test } from "bun:test";
 import { session } from "../src/gallery/fixtures/acpmux";
-import { FolderRecency, recentFolders, recentLocalFolders } from "../src/agent-session/acpmux/sessionList";
-import { omnibarFolder, omnibarFolders } from "../src/agent-session/acpmux/newtab/launchRows";
-import { RecentChats, recentSessions } from "../src/agent-session/acpmux/newTabModel";
-import { noteReplaced } from "../src/agent-session/acpmux/sessionIndex";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import { FolderRecency, recentFolders, recentLocalFolders } from "../src/chat/transcript/sessionList";
+import { omnibarFolder, omnibarFolders } from "../src/chat/transcript/newtab/launchRows";
+import { RecentChats, recentSessions } from "../src/chat/transcript/newTabModel";
+import { noteReplaced } from "../src/chat/transcript/sessionIndex";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 
 /// A small seeded generator, so a failure names the run that found it.
 function random(seed: number) {

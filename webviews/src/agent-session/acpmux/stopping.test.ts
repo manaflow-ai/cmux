@@ -179,7 +179,7 @@ async function stoppingClient() {
       sent.push(request);
     } else if (!control.intercept(raw)) send(raw);
   };
-  let shown: import("./model").AcpmuxSnapshot;
+  let shown: import("../../chat/transcript/model").AcpmuxSnapshot;
   const wakes: Array<() => void> = [];
   const until = async (check: () => boolean) => {
     while (!check()) await new Promise<void>((resolve) => wakes.push(resolve));
@@ -240,7 +240,7 @@ test("cancel resolution and the old grace deadline do not end Stopping", () =>
 // `_acpmux/cancel_refused`: the turn runs on, so it no longer reads as stopping, and the chat says why.
 test("a refused Stop stops reading as stopping and says why", () =>
   withStoppingClient(async (f) => {
-    const { translate } = await import("./i18n");
+    const { translate } = await import("../../chat/transcript/i18n");
     await f.start();
     const notes = () =>
       f
@@ -305,7 +305,7 @@ test("only the refusal of the Stop still waiting counts", () =>
     await f.until(() => f.shown().stopping === undefined);
     expect(notes().slice(before)).toHaveLength(1);
     // A reason the pane does not word: the plain line, never acpmux's text.
-    const { translate } = await import("./i18n");
+    const { translate } = await import("../../chat/transcript/i18n");
     expect(notes().at(-1)).toBe(translate("queue.stopRefusedPlain"));
     expect(notes().at(-1)).not.toContain(message);
   }));
@@ -369,7 +369,7 @@ test("Stop during a held session switch targets the drawn chat and leaves the ne
     await f.start();
     await f.client.cancel();
     const other = f.shown().sessions.find((session) => session.sessionId !== f.id)!.sessionId;
-    const { forgetTail } = await import("./tailCache");
+    const { forgetTail } = await import("../../chat/transcript/tailCache");
     forgetTail(other);
     let held = "";
     let attached = () => {};

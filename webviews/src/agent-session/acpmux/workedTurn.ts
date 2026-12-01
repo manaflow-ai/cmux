@@ -1,9 +1,9 @@
 // A worked turn that edits three files: the prompt, the agent's edits (each a real before and
 // after), and its summary. The preview's "Worked turn" fixture and `debug.agent_pane seed_rows`
 // with `fixture: "worked-turn"` show it, for the changes view and its captures.
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
-const clientBefore = `import { parseError } from "./errors";
+const clientBefore = `import { parseError } from "../../chat/transcript/errors";
 
 export type FetchOptions = {
   method?: "GET" | "POST";
@@ -31,8 +31,8 @@ export function postJSON<T>(url: string, body: unknown): Promise<T> {
 }
 `;
 
-const clientAfter = `import { parseError } from "./errors";
-import { withRetry, type RetryPolicy } from "./retry";
+const clientAfter = `import { parseError } from "../../chat/transcript/errors";
+import { withRetry, type RetryPolicy } from "../../chat/transcript/retry";
 
 export type FetchOptions = {
   method?: "GET" | "POST";
@@ -109,7 +109,7 @@ export async function withRetry<T>(task: () => Promise<T>, policy: RetryPolicy =
 `;
 
 const testBefore = `import { describe, expect, test } from "bun:test";
-import { getJSON } from "./client";
+import { getJSON } from "../../chat/transcript/client";
 
 describe("getJSON", () => {
   test("returns the parsed body", async () => {
@@ -120,7 +120,7 @@ describe("getJSON", () => {
 `;
 
 const testAfter = `import { describe, expect, test } from "bun:test";
-import { getJSON, postJSON } from "./client";
+import { getJSON, postJSON } from "../../chat/transcript/client";
 
 describe("getJSON", () => {
   test("returns the parsed body", async () => {

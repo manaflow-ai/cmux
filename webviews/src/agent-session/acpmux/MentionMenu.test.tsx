@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { bundledIconPack, resolveIcon } from "./icons/iconPack";
+import { bundledIconPack, resolveIcon } from "../../chat/transcript/icons/iconPack";
 import { MentionMenu } from "./MentionMenu";
 import { type MentionState } from "./mentionMenuModel";
 import {

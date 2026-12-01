@@ -3,7 +3,7 @@
 /// <reference types="bun" />
 import { expect, test } from "bun:test";
 import { heapStats } from "bun:jsc";
-import { AcpWireLog, MAX_PAYLOAD_CHARS } from "../src/agent-session/acpmux/wire";
+import { AcpWireLog, MAX_PAYLOAD_CHARS } from "../src/chat/transcript/wire";
 
 test("a cut message keeps its cut, not the whole frame", () => {
   const log = new AcpWireLog();

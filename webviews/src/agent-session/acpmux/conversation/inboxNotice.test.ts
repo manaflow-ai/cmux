@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 // acpmux's inbox notices next to each other draw as one (inboxNotice.ts `mergeInboxNotices`).
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import {
   inboxMessages,
   inboxNotice,
@@ -10,7 +10,7 @@ import {
   threadLabel,
   type InboxNotice,
   type InboxThread,
-} from "./inboxNotice";
+} from "../../../chat/transcript/conversation/inboxNotice";
 
 const thread = (threadId: string, from: string, count = 1, fields: Partial<InboxThread> = {}): InboxThread => ({
   threadId,

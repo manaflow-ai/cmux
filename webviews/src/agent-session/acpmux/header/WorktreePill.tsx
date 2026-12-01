@@ -5,8 +5,8 @@
 // opens them, with Apply for a chat that has work to bring back (WorktreeApply.tsx, cx-lyqio.4) and
 // Remove to clean the worktree up (WorktreeRemove.tsx, cx-lyqio.5).
 import { useRef, useState } from "react";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { Popover } from "../../../ui/Popover";
 import { usePopoverTrigger } from "../../../ui/popoverTrigger";
 import { WorktreeApply } from "./WorktreeApply";

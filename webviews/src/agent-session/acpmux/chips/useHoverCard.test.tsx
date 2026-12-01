@@ -6,7 +6,7 @@ import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { useHoverCard } from "./useHoverCard";
+import { useHoverCard } from "../../../chat/transcript/chips/useHoverCard";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

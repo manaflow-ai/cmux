@@ -2,8 +2,8 @@
 // A reply or another agent's message that says only "." draws nothing (Leo, 2026-11-02, on a lone
 // "." under a received line: "these are all so stupid looking"); a person's own "." still draws.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { isBareAgentText, isVisiblyEmptyMessage } from "./visibleMessage";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { isBareAgentText, isVisiblyEmptyMessage } from "../../../chat/transcript/conversation/visibleMessage";
 
 const row = (kind: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id: "r",

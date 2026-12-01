@@ -9,16 +9,16 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { Thinking } from "./Thinking";
-import { JumpToLatest } from "../VirtualTranscript";
-import { setChatDisplay } from "../chatDisplay";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { JumpToLatest } from "../../../chat/transcript/VirtualTranscript";
+import { setChatDisplay } from "../../../chat/transcript/chatDisplay";
 import {
   resolveThinkingLook,
   THINKING_GLYPH_KEY,
   THINKING_GLYPH_SIZE_KEY,
   THINKING_JUMP_BUTTON_KEY,
-} from "./thinkingLook";
-import { glyphExtent, glyphTrigger, setLiveGlyphTrigger } from "./thinkingGlyphModel";
+} from "../../../chat/transcript/conversation/thinkingLook";
+import { glyphExtent, glyphTrigger, setLiveGlyphTrigger } from "../../../chat/transcript/conversation/thinkingGlyphModel";
 import { orbitGlyph, tradeGlyph, waveGlyph } from "./thinkingGlyphSamples";
 import { parseChoreography } from "../../../apps/scene/choreography";
 import { JUMP_LATEST } from "../transcriptSelectors";

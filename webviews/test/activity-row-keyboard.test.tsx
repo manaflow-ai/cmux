@@ -47,7 +47,7 @@ const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
 const { createRoot } = await import("react-dom/client");
-const { DisclosureRow } = await import("../src/agent-session/acpmux/subagents/DisclosureRow");
+const { DisclosureRow } = await import("../src/chat/transcript/subagents/DisclosureRow");
 
 afterEach(() => {
   act(() => root?.unmount());

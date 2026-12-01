@@ -9,9 +9,9 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { trayItems, finishedTrayItems } from "../../agent-session/acpmux/subagents/runningTray";
 import { SubagentTray } from "../../agent-session/acpmux/subagents/SubagentTray";
-import type { Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
-import { Thinking } from "../../agent-session/acpmux/conversation/Thinking";
-import { WorkingCountsContext, type WorkingCounts } from "../../agent-session/acpmux/conversation/workingForModel";
+import type { Subagent } from "../../chat/transcript/subagents/subagentFold";
+import { Thinking } from "../../chat/transcript/conversation/Thinking";
+import { WorkingCountsContext, type WorkingCounts } from "../../chat/transcript/conversation/workingForModel";
 import { Button } from "../../ui/Button";
 
 /// The hat's subagent steps, and the live line's: Thinking (no call), a call, Thinking, a command.

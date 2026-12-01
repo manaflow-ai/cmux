@@ -15,7 +15,7 @@ import { FRESH_REPLY_MINUTES, minutesAgo } from "../../../gallery/clock";
 import { activity, assistant, chat, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { arms, showArm, type Arm } from "./arm";
 
 const THOUGHT =

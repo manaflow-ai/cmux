@@ -2,7 +2,7 @@
 // search text, the inline OneTab paste box, and the intents. The page keeps no optimistic copy: a
 // change re-reads after its owner confirms, and every stash change anywhere (`stash-changed`)
 // re-reads. Only a delete hides its members at once, while the app's Undo toast is up.
-import { AutoRetryLoop } from "../../agent-session/acpmux/autoRetry";
+import { AutoRetryLoop } from "../../chat/transcript/autoRetry";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";

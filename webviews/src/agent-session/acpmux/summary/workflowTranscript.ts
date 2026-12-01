@@ -1,6 +1,6 @@
-import type { AcpmuxRow } from "../model";
-import { childRows, type ChildEntry } from "../subagents/childRows";
-import type { WorkflowDetailRequest } from "./foldWorkflows";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { childRows, type ChildEntry } from "../../../chat/transcript/subagents/childRows";
+import type { WorkflowDetailRequest } from "../../../chat/transcript/summary/foldWorkflows";
 
 /// Transport identity inside the existing subagent pane reveal. UI keys stay node/index keys.
 const PREFIX = "workflow:";

@@ -14,7 +14,7 @@ import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/composerLocation.css";
 import "../../src/agent-session/acpmux/composerLook.css";
 import "../../src/agent-session/acpmux/composerAttachments.css";
-import "../../src/agent-session/acpmux/markdownField.css";
+import "../../src/chat/transcript/markdownField.css";
 
 type State = { working: boolean; sessionId: string; look: ComposerLook };
 let state: State = { working: false, sessionId: "chat-a", look: "claude" };

@@ -2,16 +2,16 @@
 // and the transcript's Needs your input pill, which share one list and one way to answer.
 import { useMemo, useRef } from "react";
 import { answerFromHome, replyElsewhere } from "../homeInboxModel";
-import { revealTurnWhenShown } from "../links";
-import type { AcpmuxSnapshot } from "../model";
-import { reply, replyParams, selection, type QuestionReply } from "../question/model";
-import { ATTENTION_OPEN_OP, useAttentionTabs } from "./attentionTabs";
-import type { AttentionTab } from "./attentionTabs";
+import { revealTurnWhenShown } from "../../../chat/transcript/links";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { reply, replyParams, selection, type QuestionReply } from "../../../chat/transcript/question/model";
+import { ATTENTION_OPEN_OP, useAttentionTabs } from "../../../chat/transcript/needsYou/attentionTabs";
+import type { AttentionTab } from "../../../chat/transcript/needsYou/attentionTabs";
 import { askContext } from "./context";
-import { type TranscriptNeedsYou } from "./JumpPill";
-import { nextAsk, needsYouPillOn, pillAsks } from "./jumpPillModel";
-import { needsYouItems, type NeedsYouAnswer, type NeedsYouItem } from "./model";
-import { findSession } from "../sessionIndex";
+import { type TranscriptNeedsYou } from "../../../chat/transcript/needsYou/JumpPill";
+import { nextAsk, needsYouPillOn, pillAsks } from "../../../chat/transcript/needsYou/jumpPillModel";
+import { needsYouItems, type NeedsYouAnswer, type NeedsYouItem } from "../../../chat/transcript/needsYou/model";
+import { findSession } from "../../../chat/transcript/sessionIndex";
 import { needsYouMode, type NeedsYouActions, type NeedsYouMode, type NeedsYouPlace } from "./needsYouModel";
 import { focusRoute } from "../../../ui/focusRoute";
 

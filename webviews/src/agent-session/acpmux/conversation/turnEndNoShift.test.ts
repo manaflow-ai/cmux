@@ -20,8 +20,8 @@
 // the card is drawn live. Note 3 holds on either side here -- `layoutConversation` lays rows from the
 // top, so an append at the bottom moves no top -- which is why 1 and 2 are the gates.
 import { expect, test } from "bun:test";
-import { layoutConversation, type AcpmuxRow } from "../model";
-import { turnView } from "./turns";
+import { layoutConversation, type AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const row = (id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

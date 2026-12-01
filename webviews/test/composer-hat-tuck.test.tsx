@@ -42,7 +42,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
 const { trayItems } = await import("../src/agent-session/acpmux/subagents/runningTray");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
 const { TrayPullTab } = await import("../src/agent-session/acpmux/subagents/TrayPullTab");
@@ -59,9 +59,9 @@ const {
   useTrayTucked,
   TRAY_HANDLE_KEY,
   TRAY_TUCKED_KEY,
-} = await import("../src/agent-session/acpmux/chatDisplay");
-type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
-type BackgroundCommand = import("../src/agent-session/acpmux/session-info/processes").BackgroundCommand;
+} = await import("../src/chat/transcript/chatDisplay");
+type Subagent = import("../src/chat/transcript/subagents/subagentFold").Subagent;
+type BackgroundCommand = import("../src/chat/transcript/session-info/processes").BackgroundCommand;
 
 // The composer hat tucks away (Leo, 2026-11-04: "what if you wanted to collapse that one line?"):
 // a chevron at the hat's top middle tucks it, `agentPane.display.trayTucked` holds it, and tucked

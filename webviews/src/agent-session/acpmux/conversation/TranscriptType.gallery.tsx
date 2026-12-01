@@ -2,20 +2,20 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import { toolFiles } from "../diff";
-import { ShellRow } from "../shell/ShellRow";
-import { PlainCode } from "./StreamingCode";
-import { ShellBlock } from "./ShellBlock";
-import { EditDiff } from "./EditDiff";
-import { Markdown } from "./Markdown";
-import { DiagramBlock } from "./DiagramBlock";
-import { RenderCard } from "./RenderCard";
+import { toolFiles } from "../../../chat/transcript/diff";
+import { ShellRow } from "../../../chat/transcript/shell/ShellRow";
+import { PlainCode } from "../../../chat/transcript/conversation/StreamingCode";
+import { ShellBlock } from "../../../chat/transcript/conversation/ShellBlock";
+import { EditDiff } from "../../../chat/transcript/conversation/EditDiff";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
+import { DiagramBlock } from "../../../chat/transcript/conversation/DiagramBlock";
+import { RenderCard } from "../../../chat/transcript/conversation/RenderCard";
 import { ImageViewer } from "./ImageViewer";
-import { TurnFooter } from "./TurnRows";
-import { TurnActionsContext } from "./turnActions";
-import { ToolRow } from "./ToolRow";
-import { CommandRow } from "./CommandRow";
-import { LoginStepError, type CloudSignIn, type LoginAgent, type LoginFailure } from "../cloudAgentLogin";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
+import { LoginStepError, type CloudSignIn, type LoginAgent, type LoginFailure } from "../../../chat/transcript/cloudAgentLogin";
 import { cloudGitHubSignIn, GITHUB_DEVICE_PAGE, type GitHubSignInClient } from "../cloudGitHubSignIn";
 
 const output = Array.from({ length: 14 }, (_, index) => `step ${index + 1}: completed`).join("\n");
@@ -272,7 +272,7 @@ export default componentEntry({
     "agent-session/acpmux/conversation/CommandRow.tsx",
   ],
   load: async () => TranscriptType,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     reading: {
       props: {},

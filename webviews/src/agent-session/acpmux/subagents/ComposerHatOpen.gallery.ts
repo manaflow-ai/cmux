@@ -11,8 +11,8 @@ import { pinKindsHead } from "../../../gallery/fixtures/kindsHead";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
-import { hatOpenLook } from "./hatOpen.experiment";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { hatOpenLook } from "../../../chat/transcript/subagents/hatOpen.experiment";
 import { RUNNING_TRAY_LIST_LINE } from "./subagentSelectors";
 
 const running = (task: string, minutes: number, action: string, harness?: string): Subagent => ({

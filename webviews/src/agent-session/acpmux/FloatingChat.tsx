@@ -1,6 +1,6 @@
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
-import { useT, type Translate } from "./i18n";
-import { Icon } from "./icons/Icon";
+import { useT, type Translate } from "../../chat/transcript/i18n";
+import { Icon } from "../../chat/transcript/icons/Icon";
 import { type FloatingStatus, type QuickFloating } from "./floatingChatModel";
 function StatusMark({ status }: { status: FloatingStatus }) {
   const t = useT();

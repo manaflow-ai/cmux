@@ -1,14 +1,14 @@
 // The Labs-only full-height workflow view opened from a transcript card's side-tab action.
 // It stays in the chat webview so it can consume the same folded workflow snapshot as Session Info.
-import { formatDuration } from "../conversation/turns";
-import { Spinner } from "../conversation/icons";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { StateMark } from "./StateMark";
-import { rowIconSize } from "../icons/iconSize";
-import { phaseAgents, tally } from "./foldWorkflows";
-import type { WorkflowAgent, WorkflowPhase, WorkflowSummary } from "./workflow";
-import { useNow } from "../subagents/subagentGroupModel";
+import { formatDuration } from "../../../chat/transcript/conversation/turns";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { StateMark } from "../../../chat/transcript/summary/StateMark";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { phaseAgents, tally } from "../../../chat/transcript/summary/foldWorkflows";
+import type { WorkflowAgent, WorkflowPhase, WorkflowSummary } from "../../../chat/transcript/summary/workflow";
+import { useNow } from "../../../chat/transcript/subagents/subagentGroupModel";
 import { WorkflowAgentRow } from "../session-info/WorkflowTasks";
 import { StopButton } from "../session-info/TasksSection";
 import "./WorkflowSideTab.css";

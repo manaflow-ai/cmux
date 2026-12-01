@@ -3,13 +3,13 @@
 // (`window.__showRows`); thread-minimap-motion.test.ts measures the rail's motion here.
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import { PromptHeads } from "../../src/agent-session/acpmux/promptHeads";
-import { turnView } from "../../src/agent-session/acpmux/conversation/turns";
-import { messagesRows } from "../../src/agent-session/acpmux/conversation/messagesRows";
-import { PresentationContext } from "../../src/agent-session/acpmux/conversation/presentationContextModel";
-import { TurnActionsContext } from "../../src/agent-session/acpmux/conversation/turnActions";
-import { setBookmarkTransport } from "../../src/agent-session/acpmux/threadMinimap/bookmarks";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
+import { PromptHeads } from "../../src/chat/transcript/promptHeads";
+import { turnView } from "../../src/chat/transcript/conversation/turns";
+import { messagesRows } from "../../src/chat/transcript/conversation/messagesRows";
+import { PresentationContext } from "../../src/chat/transcript/conversation/presentationContextModel";
+import { TurnActionsContext } from "../../src/chat/transcript/conversation/turnActions";
+import { setBookmarkTransport } from "../../src/chat/transcript/threadMinimap/bookmarks";
 // The pane's styles, as its dev entry loads them (acpmux/dev.tsx).
 import "../../src/pages/shared/desktop.css";
 // The liquid glass next, as dev.tsx and the bundle load it: the user bubble is `.ui-glass`.
@@ -18,9 +18,9 @@ import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
 import "katex/dist/katex.min.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import "../../src/agent-session/acpmux/chips/chips.css";
-import "../../src/agent-session/acpmux/previewCard/previewCard.css";
+import "../../src/chat/transcript/conversation/conversation.css";
+import "../../src/chat/transcript/chips/chips.css";
+import "../../src/chat/transcript/previewCard/previewCard.css";
 import "../../src/agent-session/acpmux/changes/changes.css";
 import "../../src/agent-session/acpmux/turnChanges/turnChanges.css";
 import "../../src/agent-session/acpmux/summary/summary.css";
@@ -30,7 +30,7 @@ import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/composerLocation.css";
 import "../../src/agent-session/acpmux/composerAttachments.css";
-import "../../src/agent-session/acpmux/markdownField.css";
+import "../../src/chat/transcript/markdownField.css";
 import "../../src/agent-session/acpmux/modelPicker.css";
 import "../../src/agent-session/acpmux/newtab/screen.css";
 import "../../src/agent-session/acpmux/newtab/history.css";

@@ -9,10 +9,10 @@ import {
   autoUnsupported,
   heldInCloud,
   type AutoSession,
-} from "./autoSession";
+} from "../../../chat/transcript/autoSession/autoSession";
 import { leftoverShown } from "./leftover";
-import { translate } from "../i18n";
-import { sessionEntry, sessionPlace } from "../sessionList";
+import { translate } from "../../../chat/transcript/i18n";
+import { sessionEntry, sessionPlace } from "../../../chat/transcript/sessionList";
 
 const auto = (over: Partial<AutoSession> = {}): AutoSession => ({
   auto: true,

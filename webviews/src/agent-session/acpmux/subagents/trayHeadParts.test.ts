@@ -3,10 +3,10 @@
 // tray that read "pgrep · head · ps" folded and "1 message · 1 wait" open: the open header "almost
 // makes more sense to have at baseline", each kind with its icon to hover across.
 import { expect, test } from "bun:test";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import { trayHead, trayHeadParts, trayHeadForms, trayHeadGroups } from "./trayHeadKinds";
 import { trayItems, finishedTrayItems } from "./runningTray";
-import type { BackgroundCommand } from "../session-info/processes";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 
 const command = (id: string, line: string): BackgroundCommand => ({
   id,

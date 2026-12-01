@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { TEXT_ROLL_WIDTH } from "../../../ui/motion/TextRoll";
-import { cssTimeMs } from "../conversation/fold";
-import { motionAllowed } from "./trayMotionModel";
+import { cssTimeMs } from "../../../chat/transcript/conversation/fold";
+import { motionAllowed } from "../../../chat/transcript/subagents/trayMotionModel";
 
 /// The glides `useGlide` starts, told apart from a node's other animations.
 const GLIDE = "acpmux-glide";

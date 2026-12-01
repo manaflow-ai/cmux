@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { questionFromPermission, reply, replyParams, selection, type AgentQuestion } from "./model";
+import { questionFromPermission, reply, replyParams, selection, type AgentQuestion } from "../../../chat/transcript/question/model";
 
 // The fixtures the Swift package tests read (Packages/Shared/CmuxAgentQuestion): one contract,
 // two ports. `<name>.request.json` is the acpmux permission record, `<name>.json` the question.

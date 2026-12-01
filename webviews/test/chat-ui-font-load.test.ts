@@ -8,7 +8,7 @@ import { settleReact } from "./support/domTeardown";
 
 let finishLoad = () => {};
 const installed: string[] = [];
-await mock.module("../src/agent-session/acpmux/chatFonts/faces", () => ({
+await mock.module("../src/chat/transcript/chatFonts/faces", () => ({
   installChatFontFace: (font: string) => {
     installed.push(font);
     return new Promise<void>((resolve) => {
@@ -30,8 +30,8 @@ afterAll(async () => {
 });
 
 const { chatDisplay, currentChatMetrics, resetChatDisplay, setChatDisplay } =
-  await import("../src/agent-session/acpmux/chatDisplay");
-const { CHAT_UI_FONT_KEY } = await import("../src/agent-session/acpmux/chatUiFont");
+  await import("../src/chat/transcript/chatDisplay");
+const { CHAT_UI_FONT_KEY } = await import("../src/chat/transcript/chatUiFont");
 /// Lets the face's dynamic import and load chain settle (promise turns only, no clock).
 const settle = async () => {
   for (let turn = 0; turn < 20; turn++) await Promise.resolve();

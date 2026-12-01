@@ -7,17 +7,17 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../src/chat/transcript/model";
 import { activity, assistant, chat, CWD, tool, user } from "../../src/gallery/fixtures/acpmux";
-import { setHeaderState } from "../../src/agent-session/acpmux/header/headerState";
+import { setHeaderState } from "../../src/chat/transcript/header/headerState";
 import { ChatHeaderTools } from "../../src/agent-session/acpmux/header/ChatHeaderTools";
 import { useSessionInfo } from "../../src/agent-session/acpmux/session-info/useSessionInfo";
-import { setSessionInfoOpen } from "../../src/agent-session/acpmux/session-info/sessionInfoState";
+import { setSessionInfoOpen } from "../../src/chat/transcript/session-info/sessionInfoState";
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 import "../../src/agent-session/acpmux/header/header.css";
 import "../../src/agent-session/acpmux/bottomStack.css";
 

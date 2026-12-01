@@ -6,13 +6,13 @@
 // pushes them (applyShortcuts), so the rebound variant shows a rebind with no other change.
 import type React from "react";
 import { componentEntry } from "../../gallery/format";
-import { HEADER_ACTIONS } from "./header/headerActions";
+import { HEADER_ACTIONS } from "../../chat/transcript/header/headerActions";
 import { HeaderNewButton } from "./header/HeaderNewButton";
 import { ChatCards } from "./newtab/ChatCards";
-import type { ChatCard } from "./newtab/screenModel";
+import type { ChatCard } from "../../chat/transcript/newtab/screenModel";
 import { ShortcutKeycapLookContext } from "./shortcutKeycaps";
-import type { ShortcutKeycapLook } from "./shortcutKeycaps.experiment";
-import { SHORTCUT_ACTIONS, ShortcutsContext, type ShortcutLabels } from "./shortcuts";
+import type { ShortcutKeycapLook } from "../../chat/transcript/shortcutKeycaps.experiment";
+import { SHORTCUT_ACTIONS, ShortcutsContext, type ShortcutLabels } from "../../chat/transcript/shortcuts";
 
 type Palette = "light" | "dark";
 type Props = { look: ShortcutKeycapLook; palette: Palette; labels?: ShortcutLabels };

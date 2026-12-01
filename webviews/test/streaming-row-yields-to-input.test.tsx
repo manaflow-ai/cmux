@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { Root } from "react-dom/client";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -50,7 +50,7 @@ const microtasks = async () => {
 
 test("a streamed frame's draw of the reply's row runs in a task a key can go before, not in a microtask", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { streamingRow, useStreamingRow } = await import("../src/agent-session/acpmux/streamingRow");
+  const { streamingRow, useStreamingRow } = await import("../src/chat/transcript/streamingRow");
   const drawn: (string | undefined)[] = [];
   function Transcript() {
     const live = useStreamingRow(true);

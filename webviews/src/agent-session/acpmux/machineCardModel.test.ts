@@ -1,7 +1,7 @@
 // The machine card's model (machineCardModel.ts): it says only what the page has, never a zero for
 // a number it does not have, and shows no usage for a machine that is not awake.
 import { describe, expect, test } from "bun:test";
-import { cloudMachinesFromReply, cloudMachineSize } from "./cloudMachines";
+import { cloudMachinesFromReply, cloudMachineSize } from "../../chat/transcript/cloudMachines";
 import { machineCard, machineCardDot, machineCardSpecs, machineCardStatus } from "./machineCardModel";
 
 const size = { cpu: 4, memoryMb: 16384, diskMb: 65536 };

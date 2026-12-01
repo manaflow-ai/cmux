@@ -4,7 +4,7 @@
 // Review of #26545: counted per character, a caret after an attachment fell inside its id, so a
 // mention read the id and an insert wrote into the token.
 import { expect, test } from "bun:test";
-import { inlineToken } from "./attachments";
+import { inlineToken } from "../../chat/transcript/attachments";
 import { markdownOffset, mentionQuery } from "./mentionMenuModel";
 
 test("a caret beyond plain markdown maps directly to the end", () => {

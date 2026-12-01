@@ -11,7 +11,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, CATALOG, chat, user } from "../../gallery/fixtures/acpmux";
 import type { Play, PlayContext } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 const finished = [user("Add retries with backoff to the fetch helper", 10), assistant("Done.", 9)];
 const working = [user("Add retries with backoff to the fetch helper", 10)];

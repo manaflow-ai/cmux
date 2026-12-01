@@ -6,7 +6,7 @@
 // (agent-pane.forum-call).
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, user } from "../../../gallery/fixtures/acpmux";
-import { forumCallLook } from "./forumCall.experiment";
+import { forumCallLook } from "../../../chat/transcript/conversation/forumCall.experiment";
 import { chainedCall, postCall, searchCall, showCall } from "./forumShellCalls.fixtures";
 
 const snapshot = () =>

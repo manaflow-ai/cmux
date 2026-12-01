@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { drewThoughts, liveThought, thoughtOnly } from "./liveThought";
-import { markOneRowChange } from "./rowChanges";
-import { WORKED, turnHeaderId, turnView } from "./conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
+import { drewThoughts, liveThought, thoughtOnly } from "../../chat/transcript/liveThought";
+import { markOneRowChange } from "../../chat/transcript/rowChanges";
+import { WORKED, turnHeaderId, turnView } from "../../chat/transcript/conversation/turns";
 
 const snapshot = (rows: AcpmuxRow[]): AcpmuxSnapshot => ({ rows }) as AcpmuxSnapshot;
 

@@ -9,7 +9,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import type { Play, PlayContext } from "../../gallery/play";
 import { assistant, chat, CWD, user } from "../../gallery/fixtures/acpmux";
-import { composerV2Look } from "./composerV2.experiment";
+import { composerV2Look } from "../../chat/transcript/composerV2.experiment";
 import { COMPOSER_EDITOR } from "./composerSelectors";
 
 const BOX = ".acpmux-composer-box";

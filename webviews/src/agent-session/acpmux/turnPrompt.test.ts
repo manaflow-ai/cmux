@@ -22,7 +22,7 @@ afterAll(async () => {
 test("the snapshot names the running turn's prompt, its continuation's as the cut turn's", async () => {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
-  const { forgetTail } = await import("./tailCache");
+  const { forgetTail } = await import("../../chat/transcript/tailCache");
   // A fresh mock daemon numbers its records from 1: a tail an earlier test's client kept for this
   // chat (higher numbers) would read them as seen.
   forgetTail(mockHost.sessionId!);

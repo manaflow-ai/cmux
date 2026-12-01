@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { replyHeight } from "./replyHeight";
+import { replyHeight } from "../../chat/transcript/replyHeight";
 
 // The whole-reply count it replaced: every line split out and summed.
 const bySplit = (reply: string) => {

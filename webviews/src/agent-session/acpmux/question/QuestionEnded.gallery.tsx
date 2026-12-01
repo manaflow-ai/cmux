@@ -5,8 +5,8 @@
 // and rule (no card, a hairline at its start).
 import cancelled from "../../../../../Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/cancelled.json";
 import { componentEntry } from "../../../gallery/format";
-import type { AgentQuestion, CancelReason } from "./model";
-import { QuestionCard } from "./QuestionCard";
+import type { AgentQuestion, CancelReason } from "../../../chat/transcript/question/model";
+import { QuestionCard } from "../../../chat/transcript/question/QuestionCard";
 
 type Look = "card" | "pill" | "rule";
 type Props = { reason?: CancelReason; look: Look };

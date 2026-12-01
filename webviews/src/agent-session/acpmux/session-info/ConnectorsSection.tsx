@@ -5,10 +5,10 @@
 // is not.
 import { useState } from "react";
 import { useConnectionQuiet } from "../../../ui/lasting";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import type { AcpmuxSnapshot } from "../model";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { IMessageConnector } from "./IMessageConnector";
 import type { IMessageView } from "./imessage";
 

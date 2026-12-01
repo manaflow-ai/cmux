@@ -1,4 +1,4 @@
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 // What each harness's sessions last reported about themselves (model, permission modes, config
 // options), kept per viewer. A harness switch draws the target harness's composer from it in the

@@ -3,10 +3,10 @@
 // the same results as a scan of its whole text. The reveal draws the reply again on every display
 // frame; reading its whole text each time made a frame cost more the longer the reply grew.
 import { expect, test } from "bun:test";
-import { IncrementalMarkdown } from "./incrementalMarkdown";
-import { footnoteOrder } from "./markdownModel";
-import { replyFolders } from "../chips/replyFolders";
-import { ReplyScan } from "./replyScan";
+import { IncrementalMarkdown } from "../../../chat/transcript/conversation/incrementalMarkdown";
+import { footnoteOrder } from "../../../chat/transcript/conversation/markdownModel";
+import { replyFolders } from "../../../chat/transcript/chips/replyFolders";
+import { ReplyScan } from "../../../chat/transcript/conversation/replyScan";
 import { streamedReply } from "../loadFixture";
 
 /// Streams `text` in `step`-character deltas through the parser and the scan, checking each read

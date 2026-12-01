@@ -2,9 +2,9 @@
 // as acpmux events and reduced by the real client; each periodic tick only asks the client for a
 // snapshot and lets the real turn view consume it. The harness records frame/task numbers without
 // walking the transcript itself.
-import { turnViewFrom, type TurnView } from "../../src/agent-session/acpmux/conversation/turns";
+import { turnViewFrom, type TurnView } from "../../src/chat/transcript/conversation/turns";
 import { AcpmuxDirectClient, type EventRecord } from "../../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
 
 const EVENT_COUNT = 192_000;
 const TICK_COUNT = 12;

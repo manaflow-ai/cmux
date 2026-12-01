@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { autoCloudOn } from "../autoCloud";
-import { useAutoCloudKey } from "../chatDisplay";
-import { useCloudPlan } from "../cloudMachines";
-import { useHeaderState } from "../header/headerState";
+import { useAutoCloudKey } from "../../../chat/transcript/chatDisplay";
+import { useCloudPlan } from "../../../chat/transcript/cloudMachines";
+import { useHeaderState } from "../../../chat/transcript/header/headerState";
 import { placeActions } from "../place/usePlace";
-import { CLOUD_TOGGLE_SWITCH } from "./hybridModel";
+import { CLOUD_TOGGLE_SWITCH } from "../../../chat/transcript/hybrid/hybridModel";
 import type { SessionInfoCloudControl } from "./SessionInfoCloud";
 
 /// Session Info's cloud control for the tab's own chat: where it may run, and Keep Running with the plan's slots when the

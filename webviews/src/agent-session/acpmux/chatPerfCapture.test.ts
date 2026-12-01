@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AcpmuxPerf } from "./perf";
+import { AcpmuxPerf } from "../../chat/transcript/perf";
 import {
   ChatPerfCapture,
   type CaptureEnv,

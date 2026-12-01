@@ -59,7 +59,7 @@ export default componentEntry<Props>({
   ],
   load: async () => {
     const [{ useState }, { OutputsSection, ProducedRow }, { SessionInfoSection }, { FileKindIcon }] = await Promise.all(
-      [import("react"), import("./OutputsSection"), import("./SessionInfoSection"), import("../chips/FileKindIcon")],
+      [import("react"), import("./OutputsSection"), import("../../../chat/transcript/session-info/SessionInfoSection"), import("../../../chat/transcript/chips/FileKindIcon")],
     );
     return function ProducedOutputs({ layout, produced = PRODUCED.length, files = FILES.length, repository }: Props) {
       const [open, setOpen] = useState(true);

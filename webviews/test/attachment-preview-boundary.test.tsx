@@ -10,7 +10,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { settleReact } from "./support/domTeardown";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -49,9 +49,9 @@ Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { AttachmentStrip } = await import("../src/agent-session/acpmux/composer/attachmentIntake");
-const { SentVideoTile } = await import("../src/agent-session/acpmux/conversation/SentVideoTile");
-const { linkAttachment } = await import("../src/agent-session/acpmux/attachments");
-const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+const { SentVideoTile } = await import("../src/chat/transcript/conversation/SentVideoTile");
+const { linkAttachment } = await import("../src/chat/transcript/attachments");
+const { setChipHost } = await import("../src/chat/transcript/chips/host");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
@@ -184,7 +184,7 @@ try {
 
   test("a sent video tile draws inside the boundary: one that throws is its file chip, and the message stays", async () => {
     const { AttachmentPreviewBoundary } =
-      await import("../src/agent-session/acpmux/composer/AttachmentPreviewBoundary");
+      await import("../src/chat/transcript/composer/AttachmentPreviewBoundary");
     const name = VIDEOS[0]!.name;
     function Throws(): never {
       throw new Error("preview failed");

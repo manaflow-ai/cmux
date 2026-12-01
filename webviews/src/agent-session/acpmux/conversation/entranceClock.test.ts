@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { holdEntranceForFirstFrame } from "./entranceClock";
+import { holdEntranceForFirstFrame } from "../../../chat/transcript/conversation/entranceClock";
 
 type Fake = {
   animationName?: string;

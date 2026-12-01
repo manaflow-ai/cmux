@@ -1,5 +1,5 @@
 // l10n-allow-file: public gallery and browser-test fixture, not shipped UI.
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 export const GAP_KINDS = ["tool", "prompt", "agent"] as const;
 export type GapKind = (typeof GAP_KINDS)[number];

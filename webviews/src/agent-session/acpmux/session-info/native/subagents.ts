@@ -4,22 +4,22 @@
 // subagents and started chats (a nested subagent under its parent), past five a "Show more" row, then
 // the ended ones' row ("94 done · 1 failed"), which opens into their lines. The lists, their order and
 // their words come from the page's own helpers, so both panels say the same thing.
-import type { PaneLanguage, Translate } from "../../i18n";
-import { isRepeatedAgentKind } from "../../subagents/agentIdentityModel";
-import { agentTone } from "../../subagents/agentTones";
+import type { PaneLanguage, Translate } from "../../../../chat/transcript/i18n";
+import { isRepeatedAgentKind } from "../../../../chat/transcript/subagents/agentIdentityModel";
+import { agentTone } from "../../../../chat/transcript/subagents/agentTones";
 import { nestAgents } from "../../subagents/agentsPillModel";
-import { subagentTime } from "../../subagents/subagentGroupModel";
-import { subagentProgress } from "../../subagents/subagentProgress";
-import { namedAction } from "../../subagents/trayDetail";
-import { retrying, type RetryQuiet } from "../../subagents/retryState";
-import { canResume, subsessionResumeRow, type ResumeRun } from "../../subagents/resumeState";
-import { subagentStateText, subagentStatus, type SubagentStatus } from "../../summary/subagentStatusListModel";
-import { orderedSessions, sessionStatus, sessionStateText } from "../childSessionRowsModel";
-import type { SubsessionLimits } from "../../model";
-import type { StartedSession } from "../../started/startedSessions";
-import type { Subagent } from "../../subagents/subagentFold";
+import { subagentTime } from "../../../../chat/transcript/subagents/subagentGroupModel";
+import { subagentProgress } from "../../../../chat/transcript/subagents/subagentProgress";
+import { namedAction } from "../../../../chat/transcript/subagents/trayDetail";
+import { retrying, type RetryQuiet } from "../../../../chat/transcript/subagents/retryState";
+import { canResume, subsessionResumeRow, type ResumeRun } from "../../../../chat/transcript/subagents/resumeState";
+import { subagentStateText, subagentStatus, type SubagentStatus } from "../../../../chat/transcript/summary/subagentStatusListModel";
+import { orderedSessions, sessionStatus, sessionStateText } from "../../../../chat/transcript/session-info/childSessionRowsModel";
+import type { SubsessionLimits } from "../../../../chat/transcript/model";
+import type { StartedSession } from "../../../../chat/transcript/started/startedSessions";
+import type { Subagent } from "../../../../chat/transcript/subagents/subagentFold";
 import { clampRunning, MAX_RUNNING, slotCounts } from "../../subsessionLimits";
-import { SUBAGENTS_SHOWN, subagentCounts } from "../subagentsSectionModel";
+import { SUBAGENTS_SHOWN, subagentCounts } from "../../../../chat/transcript/session-info/subagentsSectionModel";
 import type { NativeInfoActions, NativeInfoButton, NativeInfoRow, NativeInfoSection, NativeInfoTone } from "./model";
 import { nativeInfoWave } from "./wave";
 

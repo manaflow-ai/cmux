@@ -9,8 +9,8 @@ const restore = installDom();
 afterAll(() => restore());
 const { createRoot } = await import("react-dom/client");
 const { ConnectPill } = await import("./ConnectPill");
-const { ConnectCard } = await import("../../../agent-session/acpmux/ConnectCard");
-const { CONNECT_IDLE } = await import("../../../agent-session/acpmux/claudeConnect");
+const { ConnectCard } = await import("../../../chat/transcript/ConnectCard");
+const { CONNECT_IDLE } = await import("../../../chat/transcript/claudeConnect");
 const { CONNECT_STATUS_KEY, CONNECT_TONE, EXPIRING_WITHIN_MS, expiryStatus } = await import("./connectStatus");
 const { connectStrings } = await import("./strings");
 

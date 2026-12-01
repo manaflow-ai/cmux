@@ -9,7 +9,7 @@ import { JSDOM } from "jsdom";
 import { ComposerQueue } from "./ComposerQueue";
 import { shownText } from "./composerQueueModel";
 import { queuedRowsState } from "./queuedRowsState";
-import type { QueueEdit } from "./model";
+import type { QueueEdit } from "../../chat/transcript/model";
 import { queueingOn, setQueueing } from "./queueing";
 import { settleReact } from "../../../test/support/domTeardown";
 import { actTurn, until } from "../../../test/support/until";
@@ -397,7 +397,7 @@ const pictured = [
 
 async function renderPictured(onChange: (id: string, edit: QueueEdit) => Promise<boolean>, opened: string[][]) {
   const container = installDom();
-  const { ImageViewerContext } = await import("./conversation/imageViewerContext");
+  const { ImageViewerContext } = await import("../../chat/transcript/conversation/imageViewerContext");
   await act(async () => {
     root = createRoot(container);
     root.render(

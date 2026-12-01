@@ -6,8 +6,8 @@
 // fades in: only one appearing in a chat already drawn without it does.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
 import { withRail } from "./support/railFrame";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
@@ -110,9 +110,9 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { PromptHeads } = await import("../src/agent-session/acpmux/promptHeads");
+const { PromptHeads } = await import("../src/chat/transcript/promptHeads");
 const { resetPromptCountSeedsForTests, seededPromptCount } =
-  await import("../src/agent-session/acpmux/threadMinimap/railCountSeed");
+  await import("../src/chat/transcript/threadMinimap/railCountSeed");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

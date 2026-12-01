@@ -99,7 +99,7 @@ afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
 });
 
-const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView, WORKED } = await import("../src/chat/transcript/conversation/turns");
 const source = [
   { id: "u1", version: 1, at: 0, kind: "user", text: "Check the change." },
   { id: "a1", version: 1, at: 1_000, kind: "assistant", text: "Checking now." },

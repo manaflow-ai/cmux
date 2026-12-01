@@ -1,4 +1,4 @@
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 /// A new chat in a workspace without a folder starts in the workspace's private agent-home folder
 /// (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE). The folder chip's menu says so, and its Choose folder… is
 /// the host's native folder sheet (`workspace.chooseFolder`), which the host opens only after a real

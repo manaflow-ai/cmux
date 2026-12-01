@@ -1,4 +1,4 @@
-import type { ExternalAccess } from "../model";
+import type { ExternalAccess } from "../../../chat/transcript/model";
 
 /** Strictly decode the typed daemon marker; arbitrary tool error text never creates an ask. */
 export function externalAccessFromRequest(request: unknown): ExternalAccess | undefined {

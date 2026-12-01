@@ -1,6 +1,6 @@
 import { agentKey } from "../shared/agentKey";
 import { type ChatPlace, chatMachine } from "./chatMachine";
-import type { AcpmuxDirectClient } from "./direct";
+import type { ComposerAttachment } from "./attachments";
 import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
 
 // A Cloud chat's turn that failed because its machine's agent is not signed in runs that agent's own
@@ -198,16 +198,24 @@ function startOf(reply: unknown): LoginStart | undefined {
   };
 }
 
-type LoginClient = Pick<
-  AcpmuxDirectClient,
-  | "selectedSession"
-  | "resendPrompt"
-  | "send"
-  | "agentLoginStart"
-  | "agentLoginFinish"
-  | "agentLoginApiKey"
-  | "agentLoginCancel"
->;
+/// The agent connection a machine sign-in drives. It was the acpmux pane client; the pane is gone.
+// TODO(engine): implement this on the cmux engine connection (lane E). Until then no caller supplies
+// one, so `currentClient()` answers undefined and the card offers no machine sign-in.
+export type LoginClient = {
+  readonly selectedSession: string | undefined;
+  resendPrompt(rowId: string, text: string): Promise<{ input: string; attachments: ComposerAttachment[] }>;
+  send(
+    input: string,
+    attachments?: ComposerAttachment[],
+    promptId?: string,
+    accepted?: () => void,
+    ticket?: string | Promise<string | undefined>,
+  ): Promise<string | undefined>;
+  agentLoginStart(agent: string, sessionId: string | undefined): Promise<unknown>;
+  agentLoginFinish(loginId: string, sessionId: string | undefined, code?: string): Promise<unknown>;
+  agentLoginApiKey(agent: string, sessionId: string | undefined, key: string): Promise<unknown>;
+  agentLoginCancel(loginId: string, sessionId: string | undefined): Promise<unknown>;
+};
 
 /// What the card calls. Every step that resends the failed prompt takes the click's gesture first
 /// (`reserve`, in the click handler); none sends without one.

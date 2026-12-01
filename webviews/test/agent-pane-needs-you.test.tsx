@@ -11,22 +11,22 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import type { AcpmuxPermission, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { AgentQuestion } from "../src/agent-session/acpmux/question/model";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
-import type { NeedsYouItem, WatchedAsk } from "../src/agent-session/acpmux/needsYou/model";
-import type { TranscriptNeedsYou } from "../src/agent-session/acpmux/needsYou/JumpPill";
+import type { AcpmuxPermission, AcpmuxRow } from "../src/chat/transcript/model";
+import type { AgentQuestion } from "../src/chat/transcript/question/model";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
+import type { NeedsYouItem, WatchedAsk } from "../src/chat/transcript/needsYou/model";
+import type { TranscriptNeedsYou } from "../src/chat/transcript/needsYou/JumpPill";
 import type { NeedsYouActions } from "../src/agent-session/acpmux/needsYou/NeedsYou";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { needsYouItems } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/model"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
+const { needsYouItems } = await importWithDom(() => import("../src/chat/transcript/needsYou/model"));
 const { needsYouLink, needsYouTarget, onOpenNeedsYou, openNeedsYou } = await importWithDom(
-  () => import("../src/agent-session/acpmux/needsYou/links"),
+  () => import("../src/chat/transcript/needsYou/links"),
 );
-const { NeedsYouPill } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/JumpPill"));
-const { nextAsk, pillAsks } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/jumpPillModel"));
+const { NeedsYouPill } = await importWithDom(() => import("../src/chat/transcript/needsYou/JumpPill"));
+const { nextAsk, pillAsks } = await importWithDom(() => import("../src/chat/transcript/needsYou/jumpPillModel"));
 const { answerParams, useNeedsYou } = await importWithDom(
   () => import("../src/agent-session/acpmux/needsYou/useNeedsYou"),
 );
@@ -37,7 +37,7 @@ const { needsYouMode, sideQuestionPrompt } = await importWithDom(
 const { askContext, CONTEXT_TURNS, turnsBefore } = await importWithDom(
   () => import("../src/agent-session/acpmux/needsYou/context"),
 );
-const { NativeError } = await importWithDom(() => import("../src/agent-session/acpmux/nativeError"));
+const { NativeError } = await importWithDom(() => import("../src/chat/transcript/nativeError"));
 
 const options: AcpmuxPermission["options"] = [
   { id: "allow", name: "Allow", kind: "allow_once", allow: true },

@@ -4,9 +4,9 @@
 // it, the prompt said only "via CLI on <host>"; after, it names where it came from, marked
 // self-reported unless acpmux found the app itself.
 import { componentEntry } from "../../../gallery/format";
-import type { AcpmuxRow } from "../model";
-import type { SentFrom } from "../conversation/sentFromHarness";
-import { MessageRow } from "./MessageRow";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { SentFrom } from "../../../chat/transcript/conversation/sentFromHarness";
+import { MessageRow } from "../../../chat/transcript/rows/MessageRow";
 
 type State = "before" | "selfReported" | "confirmed";
 
@@ -55,7 +55,7 @@ export default componentEntry<{ state: State }>({
   height: 200,
   widths: { narrow: 420, normal: 760 },
   covers: ["agent-session/acpmux/conversation/SentFromLine.tsx#SentFromLine"],
-  styles: () => Promise.all([import("../styles.css"), import("../conversation/conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => SentFromChipGallery,
   variants: {
     before: {

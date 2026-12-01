@@ -2,8 +2,8 @@
 // Bash command text never establishes a session. Explicit acpmux child records may associate a
 // parent call with the child; the protocol supplies its identity and reply.
 import { expect, test } from "bun:test";
-import { SubagentFold } from "./subagentFold";
-import { subagentRetry } from "./retryState";
+import { SubagentFold } from "../../../chat/transcript/subagents/subagentFold";
+import { subagentRetry } from "../../../chat/transcript/subagents/retryState";
 
 const REVIEW = `codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort=xhigh "Re-review hq#4038"`;
 const text = (said: string) => [{ type: "content", content: { type: "text", text: said } }];

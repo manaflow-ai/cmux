@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { AGENT, OWN_REPLIES } from "../src/agent-session/acpmux/conversation/TurnAfterSubagent.gallery";
-import { TRANSCRIPT_TURN_GAP } from "../src/agent-session/acpmux/transcriptGrid";
+import { TRANSCRIPT_TURN_GAP } from "../src/chat/transcript/transcriptGrid";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { pinArms } from "./support/pinArms";
 import { requireBrowserLane } from "./support/requireBrowserLane";

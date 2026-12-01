@@ -2,8 +2,8 @@
 // draws teammates' prompts and the live faces for the chat on screen.
 import { afterEach, expect, test } from "bun:test";
 import { createAcpmuxDebug } from "../debug";
-import type { AcpmuxRow } from "../model";
-import { acpmuxPerf } from "../perf";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { acpmuxPerf } from "../../../chat/transcript/perf";
 import { shownPresence } from "./livePresenceModel";
 import { PresenceClient } from "./presenceClient";
 

@@ -1,7 +1,7 @@
 // l10n-allow-file: regression fixture text, not shipped UI.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -47,10 +47,10 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
-const { SUBAGENTS } = await import("../src/agent-session/acpmux/subagents/subagentFold");
-const { childView } = await import("../src/agent-session/acpmux/subagents/subagentRows");
-const { SubagentNavContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
+const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
+const { SUBAGENTS } = await import("../src/chat/transcript/subagents/subagentFold");
+const { childView } = await import("../src/chat/transcript/subagents/subagentRows");
+const { SubagentNavContext } = await import("../src/chat/transcript/subagents/subagentGroupModel");
 
 afterAll(async () => {
   setPaneLanguage("en");

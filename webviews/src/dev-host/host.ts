@@ -1,7 +1,7 @@
 // Browser-only host for the cmux-next web development loop. This file is imported by the Vite
 // dev entry, never by the shipped pane entry. It keeps the native bridge shape while letting the
 // real pane transport use the local acpmux WebSocket directly.
-import { noteChatTheme } from "../agent-session/acpmux/chatSnapshot/live";
+import { noteChatTheme } from "../chat/transcript/chatSnapshot/live";
 
 export type DevHostParams = {
   endpoint: string;

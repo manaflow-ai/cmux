@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type AcpmuxSnapshot } from "../model";
+import { type AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { newTabChipSnapshot } from "../newtab/chipDefaults";
 import { useHarnessesPage } from "../harnesses/harnessesPage";
 import { holdCloudModePick } from "../cloudModePick";
@@ -16,14 +16,14 @@ import {
   useCloudAgentPicked,
 } from "../cloudAgentPick";
 import { HELD_EFFORT_ID, HELD_FAST_ID, isEffortOption, isFastModeOption } from "../heldOptions";
-import { isDefaultChoice } from "../defaultChoice";
+import { isDefaultChoice } from "../../../chat/transcript/defaultChoice";
 import { useDraftActionsVersion } from "../composerDraft";
 import { useHarnessesListed } from "../catalog";
 import { usePickerCatalog } from "../modelCatalogHost";
 import { ComposerPickers } from "../ComposerPickers";
-import { switchForks } from "../conversation/messageMenu";
-import { useSignIn } from "../signIn";
-import { callNative } from "../callNative";
+import { switchForks } from "../../../chat/transcript/conversation/messageMenu";
+import { useSignIn } from "../../../chat/transcript/signIn";
+import { callNative } from "../../../chat/transcript/callNative";
 import { holdModePick } from "../heldModePick";
 import { TerminalPickersNote } from "../TerminalPickersNote";
 

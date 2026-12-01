@@ -22,16 +22,16 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef, useLayoutEffect, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { PendingAttachment } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
-import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { PendingAttachment } from "../src/chat/transcript/composer/attachmentIntakeModel";
+import type { MarkdownFieldHandle } from "../src/chat/transcript/MarkdownField";
 import { LASTING_MS, setLastingGrace } from "../src/ui/lasting";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { inlineToken } = await importWithDom(() => import("../src/agent-session/acpmux/attachments"));
-const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { inlineToken } = await importWithDom(() => import("../src/chat/transcript/attachments"));
+const { setChipHost } = await importWithDom(() => import("../src/chat/transcript/chips/host"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const scope = globalThis as Record<string, unknown>;
@@ -144,9 +144,9 @@ async function render(initial: {
 }) {
   const { createRoot } = await import("react-dom/client");
   const { AttachmentStrip } = await import("../src/agent-session/acpmux/composer/attachmentIntake");
-  const { MarkdownField } = await import("../src/agent-session/acpmux/MarkdownField");
+  const { MarkdownField } = await import("../src/chat/transcript/MarkdownField");
   const { useInlineAttachments } = await import("../src/agent-session/acpmux/composer/inlineAttachments");
-  const { usePastedChips } = await import("../src/agent-session/acpmux/composer/pastedChips");
+  const { usePastedChips } = await import("../src/chat/transcript/composer/pastedChips");
   const field = createRef<MarkdownFieldHandle>();
   const controls = createRef<Controls>() as { current: Controls | null };
   function Harness() {

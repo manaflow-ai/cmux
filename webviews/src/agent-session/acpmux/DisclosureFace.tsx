@@ -3,7 +3,7 @@
 // spacing step after them. The words ellipsize before the chevron is ever cut or drawn over them.
 import type { ReactNode } from "react";
 import { cx } from "../../ui/cx";
-import { Icon } from "./icons/Icon";
+import { Icon } from "../../chat/transcript/icons/Icon";
 
 /** The pair's chevron (it sits --ui-disclosure-gap after the label). */
 function FaceChevron({ className }: { className?: string }) {

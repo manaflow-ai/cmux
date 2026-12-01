@@ -24,8 +24,8 @@ export default componentEntry<{ look: RunRefLook }>({
     Promise.all([
       import("../../shared/styles.css"),
       import("../styles.css"),
-      import("./conversation.css"),
-      import("../chips/chips.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
+      import("../../../chat/transcript/chips/chips.css"),
       import("../../../gallery/fixtures/runRefLinks.gallery.css"),
     ]),
   variants: {

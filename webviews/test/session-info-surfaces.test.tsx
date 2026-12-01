@@ -15,20 +15,20 @@ import { loadNativeSessionInfo } from "../src/agent-session/acpmux/session-info/
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { setChatDisplay } = await importWithDom(() => import("../src/agent-session/acpmux/chatDisplay"));
-const { transcriptColumn } = await importWithDom(() => import("../src/agent-session/acpmux/model"));
+const { setChatDisplay } = await importWithDom(() => import("../src/chat/transcript/chatDisplay"));
+const { transcriptColumn } = await importWithDom(() => import("../src/chat/transcript/model"));
 const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/ChatHeaderTools"));
-const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
+const { setHeaderState } = await importWithDom(() => import("../src/chat/transcript/header/headerState"));
 const { SessionInfoPanel } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
 const { FLOAT_MARGIN, pushedWidth, pushedRoom, sessionInfoFits, sessionInfoShown, sessionInfoStage, paneRoom } =
-  await importWithDom(() => import("../src/agent-session/acpmux/session-info/sessionInfoModel"));
+  await importWithDom(() => import("../src/chat/transcript/session-info/sessionInfoModel"));
 const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
-const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
+const { setNativeHost } = await importWithDom(() => import("../src/chat/transcript/native"));
 const { setNativeSessionInfoHost } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/native/host"),
 );
 const { sessionInfoState, resetSessionInfoState, setSessionInfoOpen } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { openPicker } = await importWithDom(() => import("../src/agent-session/acpmux/pickerOpeners"));
 const { ARTIFACT_COVERS_PANE, useArtifactCoversPane } = await importWithDom(
@@ -263,7 +263,7 @@ test("floating beside a side panel, the card's right edge is the chat's", async 
 
 test("in a narrow pane the side panel covers the whole pane: the query is the stylesheet's", () => {
   const css = readFileSync(
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
     "utf8",
   );
   const rule = css.match(/@media ([^{]+)\{\s*\.acpmux-artifact \{[^}]*position: absolute;[^}]*inset: 0;/);

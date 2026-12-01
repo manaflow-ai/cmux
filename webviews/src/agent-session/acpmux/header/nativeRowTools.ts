@@ -5,11 +5,11 @@ import {
   type NeedsYouActions,
   type NeedsYouMode,
 } from "../needsYou/needsYouModel";
-import type { NeedsYouItem } from "../needsYou/model";
-import { translate, type Translate } from "../i18n";
+import type { NeedsYouItem } from "../../../chat/transcript/needsYou/model";
+import { translate, type Translate } from "../../../chat/transcript/i18n";
 import { HEADER_SYMBOLS } from "./headerSymbols";
-import type { HeaderQuickTool } from "./headerQuickTools";
-import type { HeaderPullRequest } from "./headerState";
+import type { HeaderQuickTool } from "../../../chat/transcript/header/headerQuickTools";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 import type { PullRequestOps, HeaderOperationAction } from "./pullRequestOps";
 import type { WorktreeOps } from "./worktreeOps";
 import { pullRequestStatus, checkPresentation } from "./pullRequestOps";

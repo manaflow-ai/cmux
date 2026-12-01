@@ -10,7 +10,7 @@
 // that sets its own send clock (a gallery) still plays, on the 180 ms it had.
 import { afterAll, expect, mock, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { settleReact } from "./support/domTeardown";
 
@@ -52,7 +52,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { broughtSentPrompt } = await import("../src/agent-session/acpmux/transcript/arrivals");
+const { broughtSentPrompt } = await import("../src/chat/transcript/transcript/arrivals");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
@@ -80,7 +80,7 @@ const FOLLOW_CHASE = "../src/agent-session/acpmux/conversation/followChase";
 // Copied out first: the module's namespace is live, and the mock replaces its bindings.
 const realChase = { ...(await import(FOLLOW_CHASE)) };
 const realCreate =
-  realChase.createFollowChase as typeof import("../src/agent-session/acpmux/conversation/followChase").createFollowChase;
+  realChase.createFollowChase as typeof import("../src/chat/transcript/conversation/followChase").createFollowChase;
 await mock.module(FOLLOW_CHASE, () => ({
   ...realChase,
   createFollowChase: (...args: Parameters<typeof realCreate>) => {

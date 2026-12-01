@@ -2,9 +2,9 @@
 // folder no chat has used yet (tourModel.ts offersTour). Never run by itself: Take the tour sends
 // the tour prompt; the dim × closes it for this folder. It hangs below the question, out of the hero's
 // flow, so its arrival never moves the question, and it fades in (none under Reduce Motion).
-import { useT } from "../i18n";
-import { TourGlyph } from "./TourCard";
-import "./tour.css";
+import { useT } from "../../../chat/transcript/i18n";
+import { TourGlyph } from "../../../chat/transcript/repoTour/TourCard";
+import "../../../chat/transcript/repoTour/tour.css";
 
 export type TourOfferActions = { onTake(): void; onDismiss(): void };
 

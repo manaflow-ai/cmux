@@ -3,7 +3,7 @@
 // ("Editing src/app.ts · 12s", the time counted here). A tap opens the run sheet. A reply that
 // already shows as a draft row in the timeline is not repeated here.
 import { useSyncExternalStore } from "react";
-import { formatDuration } from "../../agent-session/acpmux/conversation/turns";
+import { formatDuration } from "../../chat/transcript/conversation/turns";
 import type { Strings } from "../shared/i18n";
 import { liveReply, tail, useLiveInConversation, type LiveBook, type LiveRun } from "./live";
 import type { RunBook } from "./runs";

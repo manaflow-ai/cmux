@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 // The held surge's one row (surgeHold.ts): the newest snapshot by seq, the panel's threads and search.
 import { expect, test } from "bun:test";
-import { heldNotice, heldThreads, newerSurge, searchThreads, surgeCounts, surgeOfEvent, surgeShows } from "./surgeHold";
+import { heldNotice, heldThreads, newerSurge, searchThreads, surgeCounts, surgeOfEvent, surgeShows } from "../../../chat/transcript/conversation/surgeHold";
 
 test("a held inbox event carries the cumulative snapshot; an ordinary inbox event carries none", () => {
   const msg = { surgeHeld: true, surge: { held: 12, needYou: 2 }, threadId: "from:lane", promptId: "p1" };

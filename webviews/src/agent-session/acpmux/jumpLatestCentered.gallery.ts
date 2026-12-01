@@ -39,9 +39,9 @@ const park =
   ({ info, computerUse, anchor }: { info: Info; computerUse?: boolean; anchor?: keyof typeof ANCHORS }): Play =>
   async (ctx) => {
     if (info !== "closed") {
-      const { setHeaderState } = await import("./header/headerState");
-      const { setChatDisplay } = await import("./chatDisplay");
-      const { setSessionInfoOpen } = await import("./session-info/sessionInfoState");
+      const { setHeaderState } = await import("../../chat/transcript/header/headerState");
+      const { setChatDisplay } = await import("../../chat/transcript/chatDisplay");
+      const { setSessionInfoOpen } = await import("../../chat/transcript/session-info/sessionInfoState");
       setHeaderState({ inspector: true });
       setChatDisplay({ "agentPane.display.sessionInfo.placement": info });
       setSessionInfoOpen(true);

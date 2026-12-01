@@ -5,9 +5,9 @@
 // A chat with summary content shows the inline card when there is room; an empty chat stays quiet
 // until the user explicitly opens the summary button. Any hide choice is stored for this pane.
 import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
-import { chatColumnOf, uiScale, useChatSizing, type ChatColumn } from "../chatWidth";
-import { useChatDisplay } from "../chatDisplay";
-import { transcriptColumn } from "../model";
+import { chatColumnOf, uiScale, useChatSizing, type ChatColumn } from "../../../chat/transcript/chatWidth";
+import { useChatDisplay } from "../../../chat/transcript/chatDisplay";
+import { transcriptColumn } from "../../../chat/transcript/model";
 
 /// The inline summary column is only useful when the chat keeps a readable width beside it.
 export const SUMMARY_COLUMN_WIDTH = 300;

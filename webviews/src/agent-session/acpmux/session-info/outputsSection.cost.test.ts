@@ -8,16 +8,16 @@
 // A chat of N finished replies, each drawing a titled HTML document, then updates: the streaming reply
 // grows, then it finishes. Parses per update stay the same at N = 10 as at N = 1,000.
 import { afterAll, expect, mock, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import * as markdown from "../conversation/markdownModel";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import * as markdown from "../../../chat/transcript/conversation/markdownModel";
 
 // mock.module replaces a module for the rest of the bun process: the real one goes back after this file.
 const realMarkdown = { ...markdown };
 afterAll(async () => {
-  await mock.module("../conversation/markdownModel", () => realMarkdown);
+  await mock.module("../../../chat/transcript/conversation/markdownModel", () => realMarkdown);
 });
 const parses = { count: 0 };
-await mock.module("../conversation/markdownModel", () => ({
+await mock.module("../../../chat/transcript/conversation/markdownModel", () => ({
   ...realMarkdown,
   parseMarkdown: (...args: Parameters<typeof markdown.parseMarkdown>) => {
     parses.count += 1;

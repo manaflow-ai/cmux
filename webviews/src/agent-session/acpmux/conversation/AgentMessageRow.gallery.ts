@@ -8,7 +8,7 @@
 import { minutesAgo } from "../../../gallery/clock";
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import { SUBAGENTS } from "../subagents/subagentFold";
+import { SUBAGENTS } from "../../../chat/transcript/subagents/subagentFold";
 
 const RELEASE_NOTE = [
   "#23377: go. Add risk:human-ok at dce64b66 and merge it now.",

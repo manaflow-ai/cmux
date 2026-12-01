@@ -17,7 +17,7 @@ Object.assign(scope, replacements);
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useShownSubagent } = await import("../src/agent-session/acpmux/subagents/subagentShown");
-const { agentTone } = await import("../src/agent-session/acpmux/subagents/agentTones");
+const { agentTone } = await import("../src/chat/transcript/subagents/agentTones");
 const { workflowPaneId } = await import("../src/agent-session/acpmux/summary/workflowTranscript");
 const { BACKGROUND_PANE } = await import("../src/agent-session/acpmux/backgroundTasks/backgroundPane");
 

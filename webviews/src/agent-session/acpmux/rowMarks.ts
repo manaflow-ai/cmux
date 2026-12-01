@@ -2,9 +2,9 @@
 // read the whole chat (the folder-trust ask's prompt count, the ended edit turn). Kept across
 // snapshots: only the rows after the first that differs from the previous snapshot's (by object)
 // are read again, so a long chat's stream reads its last rows alone.
-import { keptPrefix } from "./conversation/prefixFlatMap";
-import { endsTurn } from "./diff";
-import type { AcpmuxRow } from "./model";
+import { keptPrefix } from "../../chat/transcript/conversation/prefixFlatMap";
+import { endsTurn } from "../../chat/transcript/diff";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 export type RowMarks = {
   rows: readonly AcpmuxRow[];

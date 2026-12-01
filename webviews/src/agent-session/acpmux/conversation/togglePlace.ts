@@ -1,4 +1,4 @@
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 /// What Toggle Terminal and Chat reads of the chat before a swap (cmux-window-rules `tabs::place`):
 /// the person's prompts, oldest first, and `at`, the prompt whose turn the reader has in view

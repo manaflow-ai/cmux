@@ -1,4 +1,4 @@
-import { sameJson } from "../sameJson";
+import { sameJson } from "../../../chat/transcript/sameJson";
 
 /// `memo`'s compare for a row that draws one Needs you item (NeedsYou.tsx, HomeInbox.tsx): the item
 /// by value, every other prop by identity. The items are rebuilt from each snapshot (needsYouItems),

@@ -6,7 +6,7 @@
 // than twice the rate the stream flowed at, within the catch-up bound, and a second stall gets its own
 // deadline.
 import { expect, test } from "bun:test";
-import { StreamReveal } from "./streamReveal";
+import { StreamReveal } from "../../chat/transcript/streamReveal";
 
 /// Streams 16 chars per 50 ms for 2 s, stalls `stallMs` (frames keep running, the stream does not
 /// end), then one delta of `late` characters lands. Returns the fastest chars/s drawn in any frame

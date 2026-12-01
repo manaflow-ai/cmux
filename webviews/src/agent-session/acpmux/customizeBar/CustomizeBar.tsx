@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from "react";
-import { ChevronDown } from "../conversation/icons";
-import { useT, type StringKey } from "../i18n";
+import { ChevronDown } from "../../../chat/transcript/conversation/icons";
+import { useT, type StringKey } from "../../../chat/transcript/i18n";
 import { Button } from "../../../ui/Button";
 import { profileName, type CustomizeBarState, type CustomizePart, type CustomizeVerb } from "./customizeBarModel";
 import { customizeBarShows } from "./customizeBarShows";

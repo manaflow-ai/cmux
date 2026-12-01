@@ -10,7 +10,7 @@ import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { experimentArm } from "../../../experiments/experiment";
-import { pastePlaceholderLook } from "./pastePlaceholder.experiment";
+import { pastePlaceholderLook } from "../../../chat/transcript/composer/pastePlaceholder.experiment";
 
 type Look = "glass-ring" | "glass-bar" | "glass-dim" | "solid";
 type Props = { look?: Look; ready?: boolean };
@@ -57,12 +57,12 @@ export default componentEntry<Props>({
   widths: { normal: 620, narrow: 340 },
   covers: ["agent-session/acpmux/composer/pasteLoading.tsx#PasteLoadingMark"],
   styles: () =>
-    Promise.all([import("../styles.css"), import("../markdownField.css"), import("../composerAttachments.css")]).then(
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/markdownField.css"), import("../composerAttachments.css")]).then(
       () => undefined,
     ),
   experiment: { definition: pastePlaceholderLook, script: pasteLoadingScript },
   load: () =>
-    Promise.all([import("./pasteLoading"), import("./pasteLoadingLook"), import("../conversation/icons")]).then(
+    Promise.all([import("./pasteLoading"), import("./pasteLoadingLook"), import("../../../chat/transcript/conversation/icons")]).then(
       ([{ PasteLoadingMark }, { PASTE_LOADING_CLASS }, { Spinner }]) =>
         function Gallery({ look: given, ready: readyAtFirst = false }: Props) {
           const look = given ?? experimentArm(pastePlaceholderLook);

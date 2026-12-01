@@ -6,7 +6,7 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -83,9 +83,9 @@ const button = (label: string) =>
 /// The transcript's render rows for `rows`, as the pane draws them.
 async function draw(rows: AcpmuxRow[], open?: (artifact: unknown) => void) {
   const { createRoot } = await import("react-dom/client");
-  const { RenderToolCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
-  const { RenderPages, renderPages } = await import("../src/agent-session/acpmux/conversation/renderCall");
-  const { ArtifactContext } = await import("../src/agent-session/acpmux/conversation/artifactPreview");
+  const { RenderToolCard } = await import("../src/chat/transcript/conversation/RenderCard");
+  const { RenderPages, renderPages } = await import("../src/chat/transcript/conversation/renderCall");
+  const { ArtifactContext } = await import("../src/chat/transcript/conversation/artifactPreview");
   root ??= createRoot(host);
   act(() =>
     root!.render(
@@ -151,7 +151,7 @@ test("the updated card opens its page in the side panel with the earlier page as
   // The card goes by the call that drew it.
   expect(opened).toEqual([{ kind: "html", lang: "html", code: SECOND, render: "toolu_1" }]);
 
-  const { renderPages, renderVersions } = await import("../src/agent-session/acpmux/conversation/renderCall");
+  const { renderPages, renderVersions } = await import("../src/chat/transcript/conversation/renderCall");
   const versions = renderVersions(renderPages([original, update]), opened[0]!);
   expect(versions?.map((version) => version.code)).toEqual([FIRST, SECOND]);
 
@@ -172,7 +172,7 @@ test("a chain of updates each naming the first page shows the last, with every p
   await draw([original, update, third], (artifact) => opened.push(artifact as (typeof opened)[number]));
   expect(titles()).toEqual(["Desk clamp, final"]);
   act(() => button("Open preview")!.click());
-  const { renderPages, renderVersions } = await import("../src/agent-session/acpmux/conversation/renderCall");
+  const { renderPages, renderVersions } = await import("../src/chat/transcript/conversation/renderCall");
   const versions = renderVersions(renderPages([original, update, third]), opened[0]!);
   expect(versions?.map((version) => version.code)).toEqual([FIRST, SECOND, THIRD]);
 });
@@ -194,7 +194,7 @@ test("a refused update draws nothing and leaves the card as it was", async () =>
 });
 
 test("a streaming delta reads no render input again and keeps the cards' pages", async () => {
-  const { renderPages } = await import("../src/agent-session/acpmux/conversation/renderCall");
+  const { renderPages } = await import("../src/chat/transcript/conversation/renderCall");
   const rows = [original, update];
   const pages = renderPages(rows);
   await draw(rows);

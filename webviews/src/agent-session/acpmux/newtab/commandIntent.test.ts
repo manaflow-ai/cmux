@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { EMPTY_OMNIBAR } from "../omnibar";
-import { commandLikeness } from "./commandIntent";
-import { screenRows } from "./screenModel";
+import { EMPTY_OMNIBAR } from "../../../chat/transcript/omnibar";
+import { commandLikeness } from "../../../chat/transcript/newtab/commandIntent";
+import { screenRows } from "../../../chat/transcript/newtab/screenModel";
 
 // The New Tab field reads a shell command without `!` (Lucas 2026-11-17): Run leads for a
 // command, comes second for a maybe, and many lines are a prompt with fewer rows.

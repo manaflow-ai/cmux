@@ -2,7 +2,7 @@
 // shared pane document each chat has its own context, known ports and cards, so one chat's app never
 // shows in another's. The null view is the page itself, which is every page today.
 import { useCallback, useSyncExternalStore } from "react";
-import { usePaneView } from "./paneViewStore";
+import { usePaneView } from "../../chat/transcript/paneViewStore";
 
 export type CloudPreviewPort = { port: number; process?: string };
 export type CloudPreviewContext = { machineID?: string; sessionId?: string; turnId?: string; active: boolean };

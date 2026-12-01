@@ -1,7 +1,7 @@
 // The edited-files card's file stack scrolls where the reader is looking (stackWheel.ts): the transcript
 // brings the card into view first, then the stack scrolls, then the rest goes on to the transcript.
 import { expect, test } from "bun:test";
-import { splitWheel } from "./stackWheel";
+import { splitWheel } from "../../../chat/transcript/conversation/stackWheel";
 
 // The transcript's view, above the composer, and the stack with room both ways.
 const VIEW = { top: 0, bottom: 600 };

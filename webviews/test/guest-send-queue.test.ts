@@ -1,7 +1,7 @@
 // The guest page's single paced outbox: offline backlog, online bursts, a transient room refusal,
 // stable ids through reconnect and no sends after revoke. The fake clock has zero wall-clock sleeps.
 import { expect, test } from "bun:test";
-import { GuestPrompts } from "../src/agent-session/guest/guestPrompts";
+import { GuestPrompts } from "../src/chat/guest/guestPrompts";
 import {
   GUEST_PROMPT_GAP_MS,
   GUEST_PROMPT_RETRY_MS,

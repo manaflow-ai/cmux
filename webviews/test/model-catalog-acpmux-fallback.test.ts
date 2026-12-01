@@ -4,8 +4,8 @@
 // carries the public feed's newer models. A model released today reaches the picker without a page
 // or app update (user 2026-11-19: "gemini neon didn't automatically appear in model picker for us").
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { setNativeHost } from "../src/agent-session/acpmux/native";
-import { NativeError } from "../src/agent-session/acpmux/nativeError";
+import { setNativeHost } from "../src/chat/transcript/native";
+import { NativeError } from "../src/chat/transcript/nativeError";
 import {
   loadModelCatalog,
   modelCatalogStateForTests,

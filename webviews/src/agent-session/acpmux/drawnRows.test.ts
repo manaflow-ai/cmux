@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { WORKED } from "./conversation/turns";
-import { changeHidden, drewRunningTurn, hiddenUnderFold } from "./drawnRows";
-import { sameButRows } from "./liveToolOutput";
-import { markOneRowChange } from "./rowChanges";
+import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
+import { WORKED } from "../../chat/transcript/conversation/turns";
+import { changeHidden, drewRunningTurn, hiddenUnderFold } from "../../chat/transcript/drawnRows";
+import { sameButRows } from "../../chat/transcript/liveToolOutput";
+import { markOneRowChange } from "../../chat/transcript/rowChanges";
 
 const user: AcpmuxRow = { id: "u1", version: 1, at: 1, kind: "user" };
 const call = (id: string, status: string): AcpmuxRow => ({

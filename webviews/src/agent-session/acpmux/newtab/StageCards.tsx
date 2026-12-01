@@ -4,15 +4,15 @@
 // text with an icon; only a hovered or focused row draws a wash, never a resting pill.
 import { useEffect, useState } from "react";
 import { Tooltip } from "../../../ui/Tooltip";
-import { Icon } from "../icons/Icon";
-import { useT } from "../i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { useT } from "../../../chat/transcript/i18n";
 import { ProjectBadge } from "../ProjectBadge";
 import { ProjectChooser, type Project } from "../ProjectChooser";
-import { inPlaces, projectRows, withPlaces } from "../projectRepos";
-import { isAgentHome } from "../sessionList";
-import type { ChatCard } from "./screenModel";
+import { inPlaces, projectRows, withPlaces } from "../../../chat/transcript/projectRepos";
+import { isAgentHome } from "../../../chat/transcript/sessionList";
+import type { ChatCard } from "../../../chat/transcript/newtab/screenModel";
 import { NEW_TAB_ADOPT_EVENT } from "./adoption";
-import { useNt } from "./strings";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 
 /// How many of this Mac's other projects the card lists before Choose environment.
 const OTHER_PROJECTS = 3;

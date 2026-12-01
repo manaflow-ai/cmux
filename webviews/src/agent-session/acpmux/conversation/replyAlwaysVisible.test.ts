@@ -9,8 +9,8 @@
 // work stay status and fold, as transcript-worked-fold.test.ts settles; they draw once opened.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient, type EventRecord } from "../direct";
-import type { AcpmuxRow } from "../model";
-import { SHORT_NOTE_CHARS, turnView, WORKED } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { SHORT_NOTE_CHARS, turnView, WORKED } from "../../../chat/transcript/conversation/turns";
 
 const ANSWER =
   "Sorry, that's frustrating. I did answer, but the chat drew the answer above your question, so it looked like I ignored you.\n\nMy answer was **no**, it shouldn't say cmux.";

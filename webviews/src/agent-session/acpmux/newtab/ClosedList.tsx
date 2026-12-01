@@ -7,7 +7,7 @@ import { pressToOpen } from "../../../ui/pressToOpen";
 import { useListMotion } from "./listMotion";
 import type { ClosedItem } from "./recentlyClosed";
 import { RowGlyph } from "./RowGlyph";
-import { useNt } from "./strings";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 
 /// The rows the section shows at most.
 const SHOWN = 5;

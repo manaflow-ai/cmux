@@ -168,7 +168,7 @@ test("a steer lost while its turn runs: one row, on its way, then sent once its 
 
 test("a lost prompt that never shows fails on its own row, and Retry sends it under the same prompt id", async () => {
   const { clientWaiter, keepLostPrompt } = await import("./lostPrompt");
-  const { translate } = await import("./i18n");
+  const { translate } = await import("../../chat/transcript/i18n");
   const { error, promptId, sessionId, one } = await loseSteer("ship it");
   const asked: string[] = [];
   const { two, view } = await nextConnection(sessionId, (params) => asked.push(params?._meta?.acpmux?.promptId));
@@ -275,7 +275,7 @@ for (const late of ["queued", "user_message"] as const)
 // bubble's text with its range, never the composer's raw token.
 test("a recovered prompt with a paste draws its paste, not the composer's token", async () => {
   const { clientWaiter, keepLostPrompt } = await import("./lostPrompt");
-  const { inlineToken } = await import("./attachments");
+  const { inlineToken } = await import("../../chat/transcript/attachments");
   const { error, sessionId, one } = await loseSteer("see below");
   const { two, view } = await nextConnection(sessionId);
   const clients = clientWaiter<typeof two>();

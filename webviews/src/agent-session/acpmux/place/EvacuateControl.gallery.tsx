@@ -2,7 +2,7 @@
 import { componentEntry } from "../../../gallery/format";
 import type { EvacuateControl } from "./EvacuateControl";
 import { EVACUATES, evacuateAt } from "./fixtures";
-import type { EvacuateState } from "./placeModel";
+import type { EvacuateState } from "../../../chat/transcript/place/placeModel";
 
 type Props = Parameters<typeof EvacuateControl>[0];
 

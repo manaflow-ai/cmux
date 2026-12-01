@@ -16,7 +16,7 @@
 
 import { declareMove } from "../../layout/motionContract";
 import { springEasing, motionMode } from "../../ui/motion/motionMode";
-import { holdForFirstFrame, type Frames, windowFrames } from "./conversation/entranceClock";
+import { holdForFirstFrame, type Frames, windowFrames } from "../../chat/transcript/conversation/entranceClock";
 
 export type NewChatEntrance = "rise" | "bloom" | "focus" | "off";
 

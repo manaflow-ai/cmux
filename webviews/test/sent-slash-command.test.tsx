@@ -61,8 +61,8 @@ const COMMANDS = [
 
 async function bubble(text: string) {
   const { createRoot } = await import("react-dom/client");
-  const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-  const { SkillWordsContext, skillWords } = await import("../src/agent-session/acpmux/conversation/skillWords");
+  const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+  const { SkillWordsContext, skillWords } = await import("../src/chat/transcript/conversation/skillWords");
   root ??= createRoot(host);
   const row = { id: "user-1", version: 1, at: 0, kind: "user" as const, seq: 1, text };
   act(() =>
@@ -99,7 +99,7 @@ test("a Markdown prompt led by a command lights it; a later built-in of another 
 });
 
 test("a prompt with an inspector pick still lights the command it starts with", async () => {
-  const { UI_PICK_HEADER } = await import("../src/agent-session/acpmux/composer/uiPickModel");
+  const { UI_PICK_HEADER } = await import("../src/chat/transcript/composer/uiPickModel");
   const pick = `UI: span\n\`\`\`\n${UI_PICK_HEADER}\nselector: span\n\`\`\``;
   expect(await bubble(`/goal fix this\n${pick}`)).toEqual(["/goal"]);
   expect(await bubble(`${pick}\n/goal fix this`)).toEqual(["/goal"]);
@@ -107,7 +107,7 @@ test("a prompt with an inspector pick still lights the command it starts with", 
 });
 
 test("the split reads the lead word against every command, later words against skills only", async () => {
-  const { splitSkillWords, skillWords } = await import("../src/agent-session/acpmux/conversation/skillWords");
+  const { splitSkillWords, skillWords } = await import("../src/chat/transcript/conversation/skillWords");
   const words = skillWords(COMMANDS);
   expect(splitSkillWords("/compact focus on tests /compact", words.words, words.leading)).toEqual([
     { word: "/compact", description: "" },

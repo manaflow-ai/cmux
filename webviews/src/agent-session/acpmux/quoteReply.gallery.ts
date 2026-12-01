@@ -3,7 +3,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import { chat } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
-import type { MarkdownFieldElement } from "./MarkdownField";
+import type { MarkdownFieldElement } from "../../chat/transcript/MarkdownField";
 
 const draft = "I already have a draft reply.";
 async function quote(ctx: PlayContext, focused = false, several = false) {

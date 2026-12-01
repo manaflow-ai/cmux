@@ -123,7 +123,7 @@ function sideBySide(clips: string[], target: string, width: number, height: numb
 }
 
 if (import.meta.main) {
-  const { TURN_END_LOOKS } = await import("../src/agent-session/acpmux/conversation/turnEndFold");
+  const { TURN_END_LOOKS } = await import("../src/chat/transcript/conversation/turnEndFold");
   // `--recaps a,b`: the columns are recap entrances (turnEndFold.ts TURN_END_RECAPS), on the first look.
   const recaps = value("--recaps")?.split(",");
   const lookList = value("--looks")?.split(",") ?? [...TURN_END_LOOKS];

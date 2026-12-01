@@ -12,7 +12,7 @@ import { assistant, chat, user } from "../../gallery/fixtures/acpmux";
 import { countMotionPhases, type MotionSample } from "../../gallery/motionPhases";
 import type { PlayContext } from "../../gallery/play";
 import { armIds } from "../../experiments/experiment";
-import { composerUnpop } from "./conversation/unpop.experiment";
+import { composerUnpop } from "../../chat/transcript/conversation/unpop.experiment";
 import { COMPOSER_EDITOR } from "./composerSelectors";
 
 /// The boxes an un-pop moves: the two rows above the taken-back one, the composer card, the restored

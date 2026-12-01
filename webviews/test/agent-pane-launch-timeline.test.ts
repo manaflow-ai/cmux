@@ -2,7 +2,7 @@
 // connect path on the wall clock: the first time of each mark, and the first event of the shown
 // chat that arrives live (within LIVE_EVENT_LAG_MS of when acpmux recorded it), past any backlog.
 import { expect, test } from "bun:test";
-import { AcpmuxPerf, LIVE_EVENT_LAG_MS } from "../src/agent-session/acpmux/perf";
+import { AcpmuxPerf, LIVE_EVENT_LAG_MS } from "../src/chat/transcript/perf";
 
 test("a page's launch marks keep their first time; a retried handshake counts but keeps the first start", () => {
   const perf = new AcpmuxPerf();

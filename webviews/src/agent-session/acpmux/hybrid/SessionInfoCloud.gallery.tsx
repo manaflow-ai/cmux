@@ -11,7 +11,7 @@ import { componentEntry } from "../../../gallery/format";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { SessionInfoPanel } from "../session-info/SessionInfo";
 import { CloudToggle } from "./CloudToggle";
-import { clicked, type HybridLook, type HybridView } from "./hybridModel";
+import { clicked, type HybridLook, type HybridView } from "../../../chat/transcript/hybrid/hybridModel";
 import type { MachinePlaceLook } from "./machinePlace";
 import type { SessionInfoCloudLook } from "./SessionInfoCloud";
 

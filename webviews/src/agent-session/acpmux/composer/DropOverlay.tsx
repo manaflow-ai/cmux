@@ -10,8 +10,8 @@
 import { useLayoutEffect, useRef } from "react";
 import "./dropOverlay.css";
 import { createPortal } from "react-dom";
-import { useT } from "../i18n";
-import { type DropOverlayState, landingDeadlineMs } from "./dropOverlayState";
+import { useT } from "../../../chat/transcript/i18n";
+import { type DropOverlayState, landingDeadlineMs } from "../../../chat/transcript/composer/dropOverlayState";
 import { DROP_LABELS, dropHint } from "./dropOverlayModel";
 /// The overlay for `state`. `container`: the chat column it draws in (the closest `.acpmux-main`);
 /// unset, it draws in place. `landingTarget`: the composer's box, which the ring goes around (with

@@ -1,8 +1,8 @@
 // Where the jump stack stands (jumpPlace.experiment.ts, jumpPlace.css): the arm, turned to the side
 // the tucked hat's handle leaves free, so the stack and the handle never share a column.
-import type { TrayHandleSide } from "./chatDisplay";
-import { hatPillInMiddle, type HatPillPlace } from "./hatPillPlace.experiment";
-import type { JumpLatestPlace } from "./jumpPlace.experiment";
+import type { TrayHandleSide } from "../../chat/transcript/chatDisplay";
+import { hatPillInMiddle, type HatPillPlace } from "../../chat/transcript/hatPillPlace.experiment";
+import type { JumpLatestPlace } from "../../chat/transcript/jumpPlace.experiment";
 
 export type JumpSide = "start" | "end";
 

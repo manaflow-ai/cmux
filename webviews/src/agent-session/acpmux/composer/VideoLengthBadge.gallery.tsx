@@ -14,13 +14,13 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { SCREEN_RECORDING_POSTER_JPEG } from "../../../gallery/fixtures/videoPoster";
-import { SentVideoTile } from "../conversation/SentVideoTile";
-import { SENT_IMAGE_HEIGHT } from "../conversation/userBubbleModel";
+import { SentVideoTile } from "../../../chat/transcript/conversation/SentVideoTile";
+import { SENT_IMAGE_HEIGHT } from "../../../chat/transcript/conversation/userBubbleModel";
 import { QueuedImages } from "../QueuedImages";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { VideoAttachmentTile } from "./VideoAttachmentTile";
-import { frameName } from "./videoPrompt";
-import { videoRatio } from "./videoShape";
+import { frameName } from "../../../chat/transcript/composer/videoPrompt";
+import { videoRatio } from "../../../chat/transcript/composer/videoShape";
 
 type Look = "corner-or-hidden" | "before" | "always" | "small-glyph";
 type Props = { look: Look };

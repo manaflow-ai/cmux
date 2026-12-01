@@ -8,7 +8,7 @@
 // Those rows now mount a frame later (conversation/enteringAbove.ts); they are there to scroll up into.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { actTurn, until } from "./support/until";
 
@@ -55,7 +55,7 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { defaultRegistry } = await import("../src/agent-session/acpmux/rows/registry");
+const { defaultRegistry } = await import("../src/chat/transcript/rows/registry");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

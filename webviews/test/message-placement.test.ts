@@ -1,7 +1,7 @@
 // l10n-allow-file: synthetic transcript placement fixtures.
 import { expect, test } from "bun:test";
-import { layoutConversation, type AcpmuxRow, type ConversationLayout } from "../src/agent-session/acpmux/model";
-import { latestMessageRow, MessagePlacement } from "../src/agent-session/acpmux/conversation/messagePlacement";
+import { layoutConversation, type AcpmuxRow, type ConversationLayout } from "../src/chat/transcript/model";
+import { latestMessageRow, MessagePlacement } from "../src/chat/transcript/conversation/messagePlacement";
 
 const row = (id: string, text = "", kind = "assistant"): AcpmuxRow => ({ id, text, kind, at: 0, version: 1 });
 const emptyLayout = (): ConversationLayout => ({

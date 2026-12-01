@@ -1,4 +1,4 @@
-import type { AcpmuxSnapshot } from "../model";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import type { ContextOverride } from "./ContextScreen";
 
 /// The client call a Context save goes through (`AcpmuxDirectClient.setContextOverride`).

@@ -5,11 +5,11 @@
 // Each prompt now leaves the composer at once and shows as a queued row; they go out one by one, in
 // the order they were sent, each once acpmux took the one before. A refused one comes back to the
 // composer with every prompt behind it, so nothing is lost and nothing goes out of order.
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 import { attachedImages, sentRowContent } from "./direct";
 import type { SendGesture } from "./heldPrompt";
-import { carryInline, inlinePlainText } from "./inlinePrompt";
-import type { AcpmuxRow, AcpmuxSnapshot, QueuedPrompt } from "./model";
+import { carryInline, inlinePlainText } from "../../chat/transcript/inlinePrompt";
+import type { AcpmuxRow, AcpmuxSnapshot, QueuedPrompt } from "../../chat/transcript/model";
 
 /// `at`: when it was sent (Date.now()). `sentIn`: the chat shown when it was sent (`StartingPlace`).
 export type StartingSend = {

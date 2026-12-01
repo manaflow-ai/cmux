@@ -5,8 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { badgeCut, badgeGeometry } from "./senderBadge";
-import { SenderIcon } from "./SenderIcon";
+import { badgeCut, badgeGeometry } from "../../../chat/transcript/subagents/senderBadge";
+import { SenderIcon } from "../../../chat/transcript/subagents/SenderIcon";
 import {
   configureSenderIconLook,
   DEFAULT_SENDER_ICON_LOOK,
@@ -14,11 +14,11 @@ import {
   SENDER_ICON_BADGE_KEY,
   SENDER_ICON_CORNER_KEY,
   SENDER_ICON_LEAD_KEY,
-} from "./senderIconLook";
-import { foreignHarness } from "./agentIdentityModel";
-import { rememberHarnessIcons } from "../../shared/harnessIcons";
+} from "../../../chat/transcript/subagents/senderIconLook";
+import { foreignHarness } from "../../../chat/transcript/subagents/agentIdentityModel";
+import { rememberHarnessIcons } from "../../../chat/shared/harnessIcons";
 import { SubagentsSection } from "../session-info/SubagentsSection";
-import type { Subagent } from "./subagentFold";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

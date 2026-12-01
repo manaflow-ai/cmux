@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { translate as t } from "../src/agent-session/acpmux/i18n";
+import { translate as t } from "../src/chat/transcript/i18n";
 import { settleReact } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -90,7 +90,7 @@ async function trustFolder() {
 
 afterEach(async () => {
   // A new launch: the page asks the app again.
-  (await import("../src/agent-session/acpmux/newtab/startedProject")).forgetAppCloudPickForTests();
+  (await import("../src/chat/transcript/newtab/startedProject")).forgetAppCloudPickForTests();
   restoreAnswer?.();
   restoreAnswer = undefined;
   daemonCalls = [];

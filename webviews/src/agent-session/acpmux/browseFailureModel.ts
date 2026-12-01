@@ -1,5 +1,5 @@
-import { translate } from "./i18n";
-import { errorMessage } from "./transportErrors";
+import { translate } from "../../chat/transcript/i18n";
+import { errorMessage } from "../../chat/transcript/transportErrors";
 
 /// Native folder chooser failures use a transport code when one is available. Keep the shared
 /// fallback localized and useful when a host gives us no displayable reason.

@@ -2,9 +2,9 @@
 // chat's name was its raw session id. A back button names what spawned the subagent only by a
 // readable name, else says "Back"; a chat named only by its raw id reads by its title.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { translate } from "../src/chat/transcript/i18n";
 import { subagentBackLabel } from "../src/agent-session/acpmux/session-info/subagentScope";
-import { isRawId, sessionTitle } from "../src/agent-session/acpmux/sessionList";
+import { isRawId, sessionTitle } from "../src/chat/transcript/sessionList";
 
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/iu;
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) =>

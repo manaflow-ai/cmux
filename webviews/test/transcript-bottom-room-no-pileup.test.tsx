@@ -10,7 +10,7 @@
 // Before the release, the first test read 84 px of room over a 24 px rest gap after each message taken.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { teardownDom } from "./support/domTeardown";
 import { installTranscriptScrollHeight } from "./support/transcriptScrollHeight";
@@ -80,7 +80,7 @@ dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLEle
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { HELD_ROOM_QUIET_MS } = await import("../src/agent-session/acpmux/conversation/roomUnder");
+const { HELD_ROOM_QUIET_MS } = await import("../src/chat/transcript/conversation/roomUnder");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

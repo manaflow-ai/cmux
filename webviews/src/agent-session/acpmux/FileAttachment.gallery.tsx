@@ -1,7 +1,7 @@
 // l10n-allow-file: public synthetic filenames and prompt in gallery fixtures.
 import React from "react";
 import { componentEntry } from "../../gallery/format";
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 
 type Props = { look: "balanced" | "compact" | "stacked" };
 const files: ComposerAttachment[] = [
@@ -43,7 +43,7 @@ export default componentEntry<Props>({
   covers: ["agent-session/acpmux/FileAttachment.tsx#FileAttachment"],
   styles: () => import("./styles.css"),
   load: () =>
-    Promise.all([import("./composer/attachmentIntake"), import("./conversation/UserBubble")]).then(
+    Promise.all([import("./composer/attachmentIntake"), import("../../chat/transcript/conversation/UserBubble")]).then(
       ([{ AttachmentStrip }, { UserBubble }]) =>
         function Files({ look }: Props) {
           return (

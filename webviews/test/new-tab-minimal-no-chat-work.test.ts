@@ -3,9 +3,9 @@
 // built a card for each of about 2,500 child chats, behind a Minimal page that draws no chats: "We
 // literally don't even have that as a visible option at all anymore".
 import { expect, test } from "bun:test";
-import * as screenModel from "../src/agent-session/acpmux/newtab/screenModel";
-import { screenSections } from "../src/agent-session/acpmux/newtab/templates";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import * as screenModel from "../src/chat/transcript/newtab/screenModel";
+import { screenSections } from "../src/chat/transcript/newtab/templates";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 
 const entry = (id: string, updatedAt: number, spawnedBy?: string): AcpmuxSessionEntry => ({
   sessionId: id,

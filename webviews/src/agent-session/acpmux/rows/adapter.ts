@@ -6,13 +6,13 @@
 // The started chats' cards (decision 241) are placed by the view over these rows from the chat list
 // (App.tsx `withStartedSessions`), as with v1.
 import { permissionFromMessage } from "../permissionMessage";
-import { mergeToolItem, textFromContent } from "../toolActivity";
+import { mergeToolItem, textFromContent } from "../../../chat/transcript/toolActivity";
 import { harnessModeName } from "../harnessModes";
-import { translate } from "../i18n";
-import type { AcpmuxRow, QueuedPrompt } from "../model";
-import { answeredBy } from "../multiplayer/participants";
-import { DECISION_TEXT, PERMISSION_RECORD, type PermissionDecision } from "../permissions/record";
-import type { IncomingContext } from "../conversation/incomingMessage";
+import { translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow, QueuedPrompt } from "../../../chat/transcript/model";
+import { answeredBy } from "../../../chat/transcript/multiplayer/participants";
+import { DECISION_TEXT, PERMISSION_RECORD, type PermissionDecision } from "../../../chat/transcript/permissions/record";
+import type { IncomingContext } from "../../../chat/transcript/conversation/incomingMessage";
 import { type UserBody, userPrompt } from "./incoming";
 import type { ChatRowEntry, ChatRowsSnapshot } from "./store";
 import type { ChatRow } from "./wire";

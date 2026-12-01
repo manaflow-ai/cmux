@@ -11,8 +11,8 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, assistant, chat, session, summary, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "./incomingMessage";
-import { noticeRowText } from "./agentNotice";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import { noticeRowText } from "../../../chat/transcript/conversation/agentNotice";
 
 type Page = {
   sender: string;

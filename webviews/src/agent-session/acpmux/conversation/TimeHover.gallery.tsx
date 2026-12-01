@@ -7,7 +7,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { assistant, chat, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import { timeHoverWording } from "./timeHoverWording.experiment";
+import { timeHoverWording } from "../../../chat/transcript/conversation/timeHoverWording.experiment";
 
 const reply = [
   "The first worker finished since about 04:50Z, and the follow-up landed at 04:38:12Z.",

@@ -3,10 +3,10 @@
 // cap while the header said "1 failed"). A line needs the person when it waits on them or failed;
 // the rest keep their order (runningTray.ts: what runs newest first, then what ended, latest first).
 // A nested subagent moves with the top-level line it sits under, so a tree never breaks apart.
-import { subagentStatus } from "../summary/subagentStatusListModel";
-import { sessionRetry } from "./retryState";
+import { subagentStatus } from "../../../chat/transcript/summary/subagentStatusListModel";
+import { sessionRetry } from "../../../chat/transcript/subagents/retryState";
 import type { TrayItem } from "./runningTray";
-import type { StartedSession } from "../started/startedSessions";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
 
 /// One line of the open list: the item, and whether it ended (its `data-finished` card).
 export type TrayCard = { readonly item: TrayItem; readonly finished: boolean };

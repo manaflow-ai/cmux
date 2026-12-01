@@ -3,7 +3,7 @@
 // a 47 px shift in every round past the 400-record page that no acpmux the pane talks to makes.
 import { describe, expect, test } from "bun:test";
 import { segmenter, type SegmentedEvent } from "../bench/replySegments";
-import { replySegment, type EventRecord } from "../src/agent-session/acpmux/direct/records";
+import { replySegment, type EventRecord } from "../src/chat/transcript/direct/records";
 
 const chunk = (text: string): SegmentedEvent => ({
   dir: "in",

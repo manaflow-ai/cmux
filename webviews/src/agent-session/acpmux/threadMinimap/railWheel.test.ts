@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { RAIL_SCROLLS_ATTRIBUTE, railOwnsWheel } from "./railWheel";
+import { RAIL_SCROLLS_ATTRIBUTE, railOwnsWheel } from "../../../chat/transcript/threadMinimap/railWheel";
 
 // A wheel over the rail's hover strip, or over a rail that fits its prompts, reaches the transcript:
 // the reveal-intent change (railIntent.ts) and the text-press guard add no wheel owner.

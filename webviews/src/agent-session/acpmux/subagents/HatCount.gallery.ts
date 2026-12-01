@@ -7,7 +7,7 @@
 // 9 -> 10, 99 -> 100 -> 99, 999 -> 1k, and back down. Light and dark: ?colorScheme=light / dark.
 import { componentEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
-import { hatCountMotion } from "./hatCount.experiment";
+import { hatCountMotion } from "../../../chat/transcript/subagents/hatCount.experiment";
 
 type Props = { start?: number; side?: "left" | "middle" | "right"; capped?: boolean };
 

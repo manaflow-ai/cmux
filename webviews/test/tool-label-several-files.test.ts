@@ -3,8 +3,8 @@
 // only the first file, but a title that is only a verb or a raw tool id ("Edit", "patch") still
 // names its first file, as it did before.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
-import { toolLabel } from "../src/agent-session/acpmux/toolPaths";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
+import { toolLabel } from "../src/chat/transcript/toolPaths";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const label = (tool: Partial<Tool>) => toolLabel(tool as Tool, "", (line) => line);

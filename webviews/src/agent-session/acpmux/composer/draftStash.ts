@@ -7,7 +7,7 @@
 // chips have no contents, and `readStashed` reads one draft whole. A draft leaves acpmux only once
 // the composer holds it again (`dropStashed` after the restore), so nothing is lost in between.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { withoutInlineTokens, type ComposerAttachment } from "../attachments";
+import { withoutInlineTokens, type ComposerAttachment } from "../../../chat/transcript/attachments";
 
 export type StashedDraft = {
   id: string;

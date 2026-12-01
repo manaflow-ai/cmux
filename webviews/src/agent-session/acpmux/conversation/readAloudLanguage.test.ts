@@ -2,7 +2,7 @@
 // Read aloud speaks in the message's script when it is not the pane's: a Japanese reply read by an
 // English voice is noise. Latin text keeps the pane's language, as its letters cannot name one.
 import { expect, test } from "bun:test";
-import { spokenLanguage } from "./readAloud";
+import { spokenLanguage } from "../../../chat/transcript/conversation/readAloud";
 
 test("Latin text keeps the pane's language", () => {
   expect(spokenLanguage("Hola, ¿cómo estás?", "en")).toBe("en");

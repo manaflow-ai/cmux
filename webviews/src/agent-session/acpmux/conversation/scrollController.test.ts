@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeScrollBy, writeScrollTop } from "./scrollController";
+import { writeScrollBy, writeScrollTop } from "../../../chat/transcript/conversation/scrollController";
 
 const scope = globalThis as { __cmuxScrollTrace?: unknown };
 afterEach(() => {

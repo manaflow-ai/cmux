@@ -6,7 +6,7 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { NeedsYouButton } from "../needsYou/NeedsYou";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
-import type { HeaderIconsStyle } from "./headerRelevance";
+import type { HeaderIconsStyle } from "../../../chat/transcript/header/headerRelevance";
 import { PanelToggle } from "./PanelToggle";
 
 type Props = {
@@ -59,7 +59,7 @@ const withPage: Props = { ...edited, previewUrl: "http://localhost:5173/" };
 const style =
   (headerIcons: HeaderIconsStyle, lit: string[] = [], then?: Play): Play =>
   async (ctx) => {
-    const { setHeaderState } = await import("./headerState");
+    const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
     setHeaderState({ headerIcons, lit });
     await ctx.waitFor(() =>
       headerIcons === "standard"

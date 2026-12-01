@@ -3,9 +3,9 @@ import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { currentLanguage, setPaneLanguage } from "../i18n";
-import { DateLine } from "./DateLine";
-import { timestampText } from "./timestamps";
+import { currentLanguage, setPaneLanguage } from "../../../chat/transcript/i18n";
+import { DateLine } from "../../../chat/transcript/conversation/DateLine";
+import { timestampText } from "../../../chat/transcript/conversation/timestamps";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const now = new Date(2026, 9, 29, 12).getTime();

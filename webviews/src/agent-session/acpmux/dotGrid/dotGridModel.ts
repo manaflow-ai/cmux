@@ -1,7 +1,7 @@
 // The agent dot grid's model: one dot per listed chat, its state from the same rule as the sidebar's
 // row mark (sessionMark, from acpmux's `indicator`, which the daemon decides). No state of its own.
-import { listed, sessionMark, sessionTitle, withoutChildren, type AcpmuxSessionEntry } from "../sessionList";
-import type { StringKey } from "../i18n";
+import { listed, sessionMark, sessionTitle, withoutChildren, type AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
+import type { StringKey } from "../../../chat/transcript/i18n";
 
 export type DotState = "running" | "approval" | "done" | "error" | "idle";
 

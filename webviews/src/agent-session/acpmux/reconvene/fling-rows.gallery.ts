@@ -17,8 +17,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../model";
-import { chatRenderPipeline } from "../chatRenderPipeline.experiment";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { chatRenderPipeline } from "../../../chat/transcript/chatRenderPipeline.experiment";
 import { arms, showArm, type Arm } from "./arm";
 
 const TURNS = 300;

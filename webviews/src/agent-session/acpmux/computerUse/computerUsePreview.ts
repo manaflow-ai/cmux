@@ -25,7 +25,7 @@
 // flag and age, metadata beside the frame, never drawn into it. Ported from Petal's telepointers
 // (kiruna-labs/petal @ 7ac436a, web-harness/src/telepointer.ts and telepointerDisplay.ts, Apache-2.0).
 import { useSyncExternalStore } from "react";
-import { usePaneView, viewStore } from "../paneViewStore";
+import { usePaneView, viewStore } from "../../../chat/transcript/paneViewStore";
 
 /// The card's room at the chat's right: 180px wide, 12px from the pane edge, 12px gap (computerUsePreview.css).
 export const COMPUTER_USE_PREVIEW_RESERVE = 204;

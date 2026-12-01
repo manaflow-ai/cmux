@@ -10,9 +10,9 @@
 // lower, so the checkpoint's row id is a mark between the turn it followed and the next prompt, not
 // always that prompt's own row id (a sent prompt keeps its `local-…` row; another event can come
 // between). `readyPromptRows` maps the marks to the prompt rows the page draws.
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { turnEndedBetween } from "../snapshotCache";
-import { latestForkSeq } from "./messageMenu";
+import { latestForkSeq } from "../../../chat/transcript/conversation/messageMenu";
 
 /// What the observer reads of each snapshot.
 export type CheckpointSnapshot = {

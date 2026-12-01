@@ -19,21 +19,21 @@
 //   the chain as one. "You stopped after" neither flashes between the cancel and the steer's
 //   record nor comes back when an older history page ends at the steer.
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { importWithDom } from "./support/importWithDom";
 
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { turnFoldFor, turnFooterFrom, turnView, SUPERSEDED, WORKED, THINKING, workedLabel } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/turns"),
+  () => import("../src/chat/transcript/conversation/turns"),
 );
-const { endsTurn, turnRows } = await importWithDom(() => import("../src/agent-session/acpmux/diff"));
+const { endsTurn, turnRows } = await importWithDom(() => import("../src/chat/transcript/diff"));
 const { readTurnFromRows } = await importWithDom(
-  () => import("../src/agent-session/acpmux/changes/turnCheckpointSource"),
+  () => import("../src/chat/transcript/changes/turnCheckpointSource"),
 );
-const { runningGroups } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentRows"));
-const { SUBAGENTS } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentFold"));
-const { minimapTurns } = await importWithDom(() => import("../src/agent-session/acpmux/threadMinimap/model"));
+const { runningGroups } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentRows"));
+const { SUBAGENTS } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentFold"));
+const { minimapTurns } = await importWithDom(() => import("../src/chat/transcript/threadMinimap/model"));
 const { endedEditRow, markRows } = await importWithDom(() => import("../src/agent-session/acpmux/rowMarks"));
 
 /// These cases read a steered turn as one fold (turnFoldSteered `nested-open`); its in-order default,

@@ -1,6 +1,6 @@
-import { PASTE_LINE_BREAK } from "../conversation/promptCollapse";
-import { LABEL_SEPARATOR, pastedSizeParts } from "./pastedTextChipModel";
-import type { Translate } from "../i18n";
+import { PASTE_LINE_BREAK } from "../../../chat/transcript/conversation/promptCollapse";
+import { LABEL_SEPARATOR, pastedSizeParts } from "../../../chat/transcript/composer/pastedTextChipModel";
+import type { Translate } from "../../../chat/transcript/i18n";
 
 /// The most lines a card can show (the strip's 64 px card shows three, the prompt's 48 px two).
 export const TEXT_CARD_LINES = 4;

@@ -24,15 +24,15 @@ import {
   type WidgetTilePlacement,
 } from "../../../apps/scene/widgetsClient";
 import type { PageClient } from "../../../pages/shared/pageClient";
-import { AttachmentPreviewBoundary } from "../composer/AttachmentPreviewBoundary";
-import { Icon } from "../icons/Icon";
+import { AttachmentPreviewBoundary } from "../../../chat/transcript/composer/AttachmentPreviewBoundary";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { AddWidgetGallery, type AddWidgetLook } from "./AddWidgetGallery";
-import { useNt } from "./strings";
+import { useNt } from "../../../chat/transcript/newtab/strings";
 import { GridWidgetFrame, type WidgetEditLook } from "./WidgetEditing";
 import { moveEdit, useWidgetEditing } from "./widgetEditingModel";
 import { useNewTabWidgets } from "./newTabWidgetsHost";
 import "./widgets.css";
-import { WithFacts } from "../chips/FactsHoverCard";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 
 /// The tile card: translucent material over the page (glass, macOS Sonoma's desktop widgets), an
 /// opaque card (solid, the iPad Home Screen), or the accent-tinted material (tinted, Sonoma's widgets

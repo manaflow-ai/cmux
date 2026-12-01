@@ -7,11 +7,11 @@
 // without a look, unchanged.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { JumpToLatest } from "../VirtualTranscript";
-import { setChatDisplay } from "../chatDisplay";
-import { Thinking } from "./Thinking";
-import { THINKING_GLYPH_KEY, THINKING_GLYPH_SIZE_KEY, THINKING_JUMP_BUTTON_KEY } from "./thinkingLook";
-import { setLiveGlyphTrigger } from "./thinkingGlyphModel";
+import { JumpToLatest } from "../../../chat/transcript/VirtualTranscript";
+import { setChatDisplay } from "../../../chat/transcript/chatDisplay";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
+import { THINKING_GLYPH_KEY, THINKING_GLYPH_SIZE_KEY, THINKING_JUMP_BUTTON_KEY } from "../../../chat/transcript/conversation/thinkingLook";
+import { setLiveGlyphTrigger } from "../../../chat/transcript/conversation/thinkingGlyphModel";
 import { SAMPLE_GLYPHS } from "./thinkingGlyphSamples";
 
 type Props = {
@@ -71,9 +71,9 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../../../ui/glass/glass.css"),
-      import("../jumpPair.css"),
+      import("../../../chat/transcript/jumpPair.css"),
     ]),
   covers: [
     "agent-session/acpmux/conversation/ThinkingGlyph.tsx",

@@ -97,7 +97,7 @@ afterAll(async () => {
   }
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 
 /// This Mac's acpmux: the bundled catalog's harnesses, and a second account of Claude Code and of
 /// Codex (their own profiles, as claude-sr2 is, drawing their brand's mark).
@@ -161,7 +161,7 @@ async function mount(
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
-  const { ChatAccountsContext } = await import("../src/agent-session/acpmux/chatAccounts");
+  const { ChatAccountsContext } = await import("../src/chat/transcript/chatAccounts");
   const catalog = suppliedCatalog ?? (await acpmuxCatalog());
   const switched: string[] = [];
   const picked: string[] = [];
@@ -701,7 +701,7 @@ test("when no other harness can take the chat, the composer offers no Fork to an
 });
 
 test("another profile of the chat's own family is no Fork to target (the daemon refuses same_harness)", async () => {
-  const { continueTargets } = await import("../src/agent-session/acpmux/cmuxCommands");
+  const { continueTargets } = await import("../src/chat/transcript/cmuxCommands");
   const catalog = [
     { id: "claude", name: "Claude Code", family: "claude" },
     { id: "cmux", name: "cmux router", family: "claude" },

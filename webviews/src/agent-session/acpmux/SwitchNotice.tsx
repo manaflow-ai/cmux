@@ -1,10 +1,10 @@
 import { StartRecovery } from "./StartRecovery";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { type MachineShareProps, useMachineShare } from "./MachineShareAction";
-import type { AcpmuxSnapshot } from "./model";
-import { CloudSignIn } from "./conversation/CloudSignIn";
-import { ErrorDetails } from "./conversation/ErrorDetails";
-import type { CloudSignIn as CloudSignInActions } from "./cloudAgentLogin";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { CloudSignIn } from "../../chat/transcript/conversation/CloudSignIn";
+import { ErrorDetails } from "../../chat/transcript/conversation/ErrorDetails";
+import type { CloudSignIn as CloudSignInActions } from "../../chat/transcript/cloudAgentLogin";
 import { startFailureView } from "./startFailure";
 import { signInRoute, startRefusalAction, type StartRefusalAction } from "./startRefusal";
 

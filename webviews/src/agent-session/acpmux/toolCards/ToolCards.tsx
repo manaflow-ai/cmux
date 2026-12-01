@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Notice, type NoticeAction } from "../../../ui/Notice";
-import { Spinner } from "../conversation/icons";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
 import type { ToolCard } from "./toolCardStore";
 import { toolCardKind } from "./toolCardsModel";
 

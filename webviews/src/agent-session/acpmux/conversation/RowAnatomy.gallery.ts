@@ -19,8 +19,8 @@ import {
   tool,
   user,
 } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
 
 const run = (description: string, command: string, output = "ok\n"): AcpmuxActivity =>
   tool(command, "execute", "completed", { description, command, output, exitCode: 0 });

@@ -3,12 +3,12 @@
 // Continue control; failed-turn recovery keeps its existing text fallback.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { translate } from "../i18n";
-import { layoutConversation, type AcpmuxRow } from "../model";
-import { CONTINUE_PROMPT, resumeThrough, RetryTargetContext, TurnActionsContext } from "./turnActions";
-import { TurnFooter } from "./TurnRows";
-import { PromptActions } from "./MessageActions";
-import { isEmptyFooter, turnView } from "./turns";
+import { translate } from "../../../chat/transcript/i18n";
+import { layoutConversation, type AcpmuxRow } from "../../../chat/transcript/model";
+import { CONTINUE_PROMPT, resumeThrough, RetryTargetContext, TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { PromptActions } from "../../../chat/transcript/conversation/MessageActions";
+import { isEmptyFooter, turnView } from "../../../chat/transcript/conversation/turns";
 
 const prompt = (id: string, at: number, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

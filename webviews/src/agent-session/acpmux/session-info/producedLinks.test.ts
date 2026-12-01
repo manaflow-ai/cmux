@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { producedLabel, producedLinks } from "./producedLinks";
 
 let ids = 0;

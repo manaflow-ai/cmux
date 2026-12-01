@@ -5,10 +5,10 @@
 // tool calls"). #42247 ended it at the first final answer, so a call that ran on past the answer
 // read "Worked for <1s" over a Timeline of "2 calls · 2.8s".
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { translate, type Translate } from "../i18n";
-import { turnClock, turnView, WORKED, workedLabel } from "./turns";
-import { turnWork, waterfall, wallSpan } from "./waterfallSpans";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { translate, type Translate } from "../../../chat/transcript/i18n";
+import { turnClock, turnView, WORKED, workedLabel } from "../../../chat/transcript/conversation/turns";
+import { turnWork, waterfall, wallSpan } from "../../../chat/transcript/conversation/waterfallSpans";
 
 const t: Translate = (key, values) => translate(key, values, "en");
 

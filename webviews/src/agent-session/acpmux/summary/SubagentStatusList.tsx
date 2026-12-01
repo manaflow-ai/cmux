@@ -10,35 +10,35 @@ import { useContext, memo } from "react";
 import { useConnectionQuietKeys } from "../../../ui/lasting";
 
 import { AgentLine } from "../subagents/AgentLine";
-import { ResumeControl, type ResumeActions } from "../subagents/ResumeControl";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import { SubagentHarnessContext, subagentTime, ticking, useNow } from "../subagents/subagentGroupModel";
-import { type Subagent } from "../subagents/subagentFold";
+import { ResumeControl, type ResumeActions } from "../../../chat/transcript/subagents/ResumeControl";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { SubagentHarnessContext, subagentTime, ticking, useNow } from "../../../chat/transcript/subagents/subagentGroupModel";
+import { type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
-import { retrying, retryLabel, sessionRetry, sessionRetryKey } from "../subagents/retryState";
-import { WaitSpinner } from "../conversation/WaitSpinner";
-import { Spinner } from "../conversation/Spinner";
+import { retrying, retryLabel, sessionRetry, sessionRetryKey } from "../../../chat/transcript/subagents/retryState";
+import { WaitSpinner } from "../../../chat/transcript/conversation/WaitSpinner";
+import { Spinner } from "../../../chat/transcript/conversation/Spinner";
 import {
   SUBSESSION_STATE_LABEL,
   subsessionDisplayName,
   type SubsessionRow,
   waitingLine,
-} from "../subagents/subsessions";
-import type { StartedSession } from "../started/startedSessions";
+} from "../../../chat/transcript/subagents/subsessions";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
 import { ChildSessionRows } from "../session-info/ChildSessionRows";
-import { sessionStatus } from "../session-info/childSessionRowsModel";
-import type { SummarySubagent } from "./sessionSummary";
+import { sessionStatus } from "../../../chat/transcript/session-info/childSessionRowsModel";
+import type { SummarySubagent } from "../../../chat/transcript/summary/sessionSummary";
 import { SubagentStack } from "./SubagentStack";
-import { CountLine } from "./LiveCount";
-import { live as liveCount, type CountPart } from "./countParts";
-import { AgentIdentity } from "../subagents/AgentIdentity";
-import { foreignHarness, isRepeatedAgentKind, SUBAGENT_FALLBACK } from "../subagents/agentIdentityModel";
-import { agentTone } from "../subagents/agentTones";
-import { useSenderIconLook } from "../subagents/senderIconLook";
+import { CountLine } from "../../../chat/transcript/summary/LiveCount";
+import { live as liveCount, type CountPart } from "../../../chat/transcript/summary/countParts";
+import { AgentIdentity } from "../../../chat/transcript/subagents/AgentIdentity";
+import { foreignHarness, isRepeatedAgentKind, SUBAGENT_FALLBACK } from "../../../chat/transcript/subagents/agentIdentityModel";
+import { agentTone } from "../../../chat/transcript/subagents/agentTones";
+import { useSenderIconLook } from "../../../chat/transcript/subagents/senderIconLook";
 import { orderedSubagents } from "./subagentOrder";
-import { subagentStatus, subagentStateText, SUBSESSION_STATUS } from "./subagentStatusListModel";
+import { subagentStatus, subagentStateText, SUBSESSION_STATUS } from "../../../chat/transcript/summary/subagentStatusListModel";
 import { WindowedRows } from "../session-info/WindowedRows";
 
 const ROW_ICON = rowIconSize(12);

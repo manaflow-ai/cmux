@@ -11,11 +11,11 @@
 // heading; with more, each row's Update shows on the row's hover or focus (data-reveal) beside Update
 // all; a failed row is one red line, its mark's space left empty, its Try Again on hover.
 import type { ComponentProps, KeyboardEvent, Ref } from "react";
-import { AgentMark } from "../shared/AgentMark";
-import { WaitSpinner } from "./conversation/WaitSpinner";
-import { useT } from "./i18n";
+import { AgentMark } from "../../chat/shared/AgentMark";
+import { WaitSpinner } from "../../chat/transcript/conversation/WaitSpinner";
+import { useT } from "../../chat/transcript/i18n";
 import { useOptionHeld } from "./useOptionHeld";
-import type { HarnessUpdateRow, HarnessUpdates } from "./harnessUpdateList";
+import type { HarnessUpdateRow, HarnessUpdates } from "../../chat/transcript/harnessUpdateList";
 import "./harnessUpdates.css";
 
 export function HarnessUpdateButton({

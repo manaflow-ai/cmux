@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixtures.
 import { expect, test } from "bun:test";
-import { mediaKind } from "./mediaKind";
+import { mediaKind } from "../../../chat/transcript/chips/mediaKind";
 
 test("classifies playable audio and video without loading a player", () => {
   for (const extension of ["mp3", "m4a", "aac", "wav", "flac"]) {

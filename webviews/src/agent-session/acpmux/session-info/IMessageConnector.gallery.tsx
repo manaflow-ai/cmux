@@ -1,11 +1,11 @@
 // l10n-allow-file: synthetic contact names, handles and state labels for gallery fixtures.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { IMessageConnector, type IMessageLook } from "./IMessageConnector";
 import { IMESSAGE_INITIAL, type IMessageData, type IMessageThread } from "./imessage";
 import { SessionInfoPanel } from "./SessionInfo";
-import { SessionInfoSection } from "./SessionInfoSection";
+import { SessionInfoSection } from "../../../chat/transcript/session-info/SessionInfoSection";
 
 const THREADS: IMessageThread[] = [
   { chat_id: 8, title: "Maya Chen", is_group: false, participants: ["maya@example.test"] },

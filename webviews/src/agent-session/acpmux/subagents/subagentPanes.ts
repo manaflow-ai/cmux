@@ -15,11 +15,11 @@
 // crowded the workspace. The subagents a chat already had when the pane first showed it open none:
 // they are history.
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import type { AcpmuxRow } from "../model";
-import type { Subagent } from "./subagentFold";
-import { foreignHarness } from "./agentIdentityModel";
-import { subagentsIn } from "./subagentRows";
-import type { SenderIconBadge } from "./senderIconLook";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { foreignHarness } from "../../../chat/transcript/subagents/agentIdentityModel";
+import { subagentsIn } from "../../../chat/transcript/subagents/subagentRows";
+import type { SenderIconBadge } from "../../../chat/transcript/subagents/senderIconLook";
 
 /// The `revealTurn` prefix that opens a pane on a subagent's view.
 export const SUBAGENT_REVEAL = "subagent:";

@@ -4,7 +4,7 @@
 // chat", cmuxterm-hq#7856).
 import { expect, test } from "bun:test";
 import { sideChatPlace, sideChatRefusal, sideChatRow } from "../src/agent-session/acpmux/header/sideChatRow";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 
 const finished = [{ kind: "turnSummary", seq: 4 }];
 const snapshot = (over: Partial<AcpmuxSnapshot>): AcpmuxSnapshot =>

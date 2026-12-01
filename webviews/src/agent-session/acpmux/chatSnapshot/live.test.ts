@@ -3,8 +3,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { RIDE_SLACK_MS } from "../../../pages/shared/slackTimers";
-import { chatSnapshotReport, noteChatTheme, watchChatSnapshot } from "./live";
-import { TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "./shared";
+import { chatSnapshotReport, noteChatTheme, watchChatSnapshot } from "../../../chat/transcript/chatSnapshot/live";
+import { TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "../../../chat/transcript/chatSnapshot/shared";
 
 let clock = 0;
 const now = spyOn(performance, "now").mockImplementation(() => clock);

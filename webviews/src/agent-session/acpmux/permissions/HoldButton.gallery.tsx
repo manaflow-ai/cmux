@@ -5,10 +5,10 @@
 // `hold` prop in place of the experiment; a play drives the real pointer handlers to the state named.
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxPermission } from "../model";
-import { PermissionCard } from "../PermissionCard";
-import { SHORTCUT_ACTIONS, ShortcutsContext } from "../shortcuts";
-import type { HoldScope } from "./holdToApprove.experiment";
+import type { AcpmuxPermission } from "../../../chat/transcript/model";
+import { PermissionCard } from "../../../chat/transcript/PermissionCard";
+import { SHORTCUT_ACTIONS, ShortcutsContext } from "../../../chat/transcript/shortcuts";
+import type { HoldScope } from "../../../chat/transcript/permissions/holdToApprove.experiment";
 
 type Props = {
   permission: AcpmuxPermission;
@@ -111,7 +111,7 @@ export default componentEntry<Props>({
     Promise.all([
       import("../../../ui/glass/glass.css"),
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
     ]),
   widths: { narrow: 360, normal: 540, wide: 760 },
   height: 260,

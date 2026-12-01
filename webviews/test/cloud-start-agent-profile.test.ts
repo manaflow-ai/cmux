@@ -81,7 +81,7 @@ test("the Cloud picker lists the machine's agents only, and its set-up row opens
 // cmux#51731: a started Cloud chat's pick of another agent goes to the New Cloud Chat tab it opens, by
 // its one-time token, so that tab starts on it whatever this Mac last picked in the folder.
 test("a Cloud chat's agent pick is handed to the new Cloud chat, once", async () => {
-  const { handCloudStart, receiveHandedCloudStart } = await import("../src/agent-session/acpmux/commandPlace");
+  const { handCloudStart, receiveHandedCloudStart } = await import("../src/chat/transcript/commandPlace");
   const kept = new Map<string, string>();
   const store = {
     getItem: (key: string) => kept.get(key) ?? null,

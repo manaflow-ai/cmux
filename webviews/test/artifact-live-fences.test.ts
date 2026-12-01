@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { OrderedRows } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { ArtifactLiveSource, mergeArtifactVersions } from "../src/agent-session/acpmux/conversation/artifactLive";
 import { artifactVersions, replyDocuments } from "../src/agent-session/acpmux/conversation/artifactVersions";
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { translatorFor } from "../i18n";
+import { translatorFor } from "../../../chat/transcript/i18n";
 import { cronWords, nextCronFire } from "./cronWords";
 
 const t = translatorFor("en");

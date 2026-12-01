@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { createElement as h, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium } from "./browsers";
-import { Spinner } from "../src/agent-session/acpmux/conversation/icons";
+import { Spinner } from "../src/chat/transcript/conversation/icons";
 
 const css = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const styles = [

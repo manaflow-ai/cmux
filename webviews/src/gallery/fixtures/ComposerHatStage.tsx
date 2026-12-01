@@ -6,7 +6,7 @@
 // is a number, it can, like, you know, grow into that." Arms: composerHat.experiment.ts (view Compare
 // arms); the arms that did not ship draw from composerHatArms.css.
 import { useState, type CSSProperties } from "react";
-import type { TrayHandleSide } from "../../agent-session/acpmux/chatDisplay";
+import type { TrayHandleSide } from "../../chat/transcript/chatDisplay";
 import { TrayPullTab } from "../../agent-session/acpmux/subagents/TrayPullTab";
 import "./composerHatArms.css";
 

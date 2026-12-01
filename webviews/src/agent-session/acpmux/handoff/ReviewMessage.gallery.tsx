@@ -7,10 +7,10 @@ import { useState, type ComponentProps } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { HandoffReviewMessage } from "./ReviewMessage";
-import { handoffStrings } from "./strings";
-import type { Handoff } from "./protocol";
-import type { HandoffClientState } from "./client";
-import type { HandoffStrings } from "./strings";
+import { handoffStrings } from "../../../chat/transcript/handoff/strings";
+import type { Handoff } from "../../../chat/transcript/handoff/protocol";
+import type { HandoffClientState } from "../../../chat/transcript/handoff/client";
+import type { HandoffStrings } from "../../../chat/transcript/handoff/strings";
 
 type Props = Omit<ComponentProps<typeof HandoffReviewMessage>, "strings"> & { strings?: HandoffStrings };
 

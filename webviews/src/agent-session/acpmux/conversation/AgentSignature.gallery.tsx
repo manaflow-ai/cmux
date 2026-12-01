@@ -5,8 +5,8 @@
 // Tests: webviews/test/agent-dot-signature.test.tsx.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { AgentSignatureContext, type AgentSignatureSource, configureAgentSignature } from "./agentSignatureModel";
-import { Thinking } from "./Thinking";
+import { AgentSignatureContext, type AgentSignatureSource, configureAgentSignature } from "../../../chat/transcript/conversation/agentSignatureModel";
+import { Thinking } from "../../../chat/transcript/conversation/Thinking";
 
 type Props = { on: boolean; glyph: "dust" | "ember" };
 
@@ -65,7 +65,7 @@ export default componentEntry<Props>({
   pane: true,
   height: 90,
   widths: { narrow: 360, normal: 560 },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   covers: ["agent-session/acpmux/conversation/AgentSignature.tsx#AgentSignature"],
   variants: {
     off: {

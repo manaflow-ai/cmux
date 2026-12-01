@@ -12,7 +12,7 @@ import type { CSSProperties } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { GALLERY_NOW, minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 /// `gap`: the chevron gap tried; `boxes`: outline each button box; `sentSeconds`: the prompt's age.
 type Props = { gap?: number; boxes?: boolean; sentSeconds?: number; failed?: boolean };
@@ -61,10 +61,10 @@ export default componentEntry<Props>({
   anchors: [{ selector: ".cv-user__actions" }, { selector: ".cv-turn-actions" }],
   covers: ["agent-session/acpmux/conversation/MessageActions.tsx"],
   load: async () => {
-    const { PromptActions } = await import("./MessageActions");
-    const { TurnFooter } = await import("./TurnRows");
-    const { PresentationContext } = await import("./presentationContextModel");
-    const { TurnActionsContext } = await import("./turnActions");
+    const { PromptActions } = await import("../../../chat/transcript/conversation/MessageActions");
+    const { TurnFooter } = await import("../../../chat/transcript/conversation/TurnRows");
+    const { PresentationContext } = await import("../../../chat/transcript/conversation/presentationContextModel");
+    const { TurnActionsContext } = await import("../../../chat/transcript/conversation/turnActions");
     const actions = {
       retry: () => {},
       retryWith: { models, current: "opus", harness: "Claude Code", retry: () => {} },
@@ -109,7 +109,7 @@ export default componentEntry<Props>({
       );
     };
   },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     tight: {
       note: "2px from Retry's glyph to its chevron, the reply footer's before: the chevron reads as part of Retry's glyph.",

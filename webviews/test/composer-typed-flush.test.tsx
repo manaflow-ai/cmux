@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
 import { noChat } from "../src/gallery/fixtures/acpmux";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import { readPersistedDraft } from "../src/agent-session/acpmux/composerDraft";
 import { teardownDom } from "./support/domTeardown";

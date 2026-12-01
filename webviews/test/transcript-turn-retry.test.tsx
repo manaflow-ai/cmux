@@ -4,13 +4,13 @@
 // no clock (Leo, 2026-11-03, on "Thinking 7m 49s" while Claude Code retried a gateway that was down).
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
-import { TURN_RETRY, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { TURN_RETRY, type AcpmuxRow } from "../src/chat/transcript/model";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
 import retryEntry from "../src/agent-session/acpmux/conversation/TurnRetry.gallery";
 
 import type { ReactNode } from "react";
-import { StatusVerbContext } from "../src/agent-session/acpmux/statusVerbs";
+import { StatusVerbContext } from "../src/chat/transcript/statusVerbs";
 
 // These assertions cover turn state and time, independently of decorative verb rotation.
 const renderToStaticMarkup = (node: ReactNode) =>

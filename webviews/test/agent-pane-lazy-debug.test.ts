@@ -1,8 +1,8 @@
 // Lazy fixture loading must keep the debug seed's state and wait for the pane's actual commit.
 import { expect, spyOn, test } from "bun:test";
 import { createAcpmuxDebug } from "../src/agent-session/acpmux/debug";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { acpmuxPerf } from "../src/agent-session/acpmux/perf";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { acpmuxPerf } from "../src/chat/transcript/perf";
 
 function pane() {
   let rows: AcpmuxRow[] = [];

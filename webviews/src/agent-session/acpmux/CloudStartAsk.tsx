@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { useAnswerHold } from "./answerHold";
+import { useAnswerHold } from "../../chat/transcript/answerHold";
 import { experimentArm } from "../../experiments/experiment";
-import { cloudStartAskLook } from "./cloudStartAsk.experiment";
-import type { CloudStartAsk as Ask } from "./cloudStartProgress";
-import { copyText } from "./conversation/clipboard";
-import { useT } from "./i18n";
+import { cloudStartAskLook } from "../../chat/transcript/cloudStartAsk.experiment";
+import type { CloudStartAsk as Ask } from "../../chat/transcript/cloudStartProgress";
+import { copyText } from "../../chat/transcript/conversation/clipboard";
+import { useT } from "../../chat/transcript/i18n";
 
 /// A Cloud start's question in its card, under the person's message (cloudStartProgress.ts `ask`;
 /// leo-workspace design/cloud-start.md): its first Claude login, the login copy consent, Codex's

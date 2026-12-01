@@ -7,12 +7,12 @@
 // bursted at the end/start of turns. thereby we can have them be folded properly too."
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { BackgroundTurnLine } from "./BackgroundTurnLine";
-import { backgroundRunLabel, harnessWork } from "./backgroundRuns";
-import { surgeOfEvent } from "./surgeHold";
-import { turnView, WORKED } from "./turns";
-import { translate } from "../i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BackgroundTurnLine } from "../../../chat/transcript/conversation/BackgroundTurnLine";
+import { backgroundRunLabel, harnessWork } from "../../../chat/transcript/conversation/backgroundRuns";
+import { surgeOfEvent } from "../../../chat/transcript/conversation/surgeHold";
+import { turnView, WORKED } from "../../../chat/transcript/conversation/turns";
+import { translate } from "../../../chat/transcript/i18n";
 
 const START = Date.UTC(2026, 10, 24, 1, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Record<string, unknown> = {}): AcpmuxRow =>

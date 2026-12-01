@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldHandle } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -82,7 +82,7 @@ const handle = createRef<MarkdownFieldHandle>();
 
 async function render(markdown: string) {
   const { createRoot } = await import("react-dom/client");
-  const { MarkdownField } = await import("../src/agent-session/acpmux/MarkdownField");
+  const { MarkdownField } = await import("../src/chat/transcript/MarkdownField");
   root = createRoot(host);
   await act(async () => root!.render(<MarkdownField ref={handle} value={markdown} onChange={() => {}} />));
   for (let turn = 0; turn < 200; turn++) {

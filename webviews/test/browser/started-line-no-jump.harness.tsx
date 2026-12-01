@@ -7,17 +7,17 @@ import { createRoot } from "react-dom/client";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 import "../../src/agent-session/acpmux/subagents/subagents.css";
-import { SubagentStartedLine } from "../../src/agent-session/acpmux/subagents/SubagentStartedLine";
+import { SubagentStartedLine } from "../../src/chat/transcript/subagents/SubagentStartedLine";
 import {
   SubagentHarnessContext,
   SubagentNavContext,
-} from "../../src/agent-session/acpmux/subagents/subagentGroupModel";
-import { SUBAGENT_STARTED } from "../../src/agent-session/acpmux/subagents/subagentRows";
-import type { Subagent } from "../../src/agent-session/acpmux/subagents/subagentFold";
-import strings from "../../src/agent-session/acpmux/generated/strings.json";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
+} from "../../src/chat/transcript/subagents/subagentGroupModel";
+import { SUBAGENT_STARTED } from "../../src/chat/transcript/subagents/subagentRows";
+import type { Subagent } from "../../src/chat/transcript/subagents/subagentFold";
+import strings from "../../src/chat/transcript/generated/strings.json";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
 
 globalThis.__cmuxPaneStrings = { en: strings.en };
 document.documentElement.dataset.cmuxMotion = "off";

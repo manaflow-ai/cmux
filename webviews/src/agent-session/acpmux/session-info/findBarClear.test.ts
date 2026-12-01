@@ -11,8 +11,8 @@ import {
   pushedWidth,
   sessionInfoClear,
   sessionInfoStage,
-} from "./sessionInfoModel";
-import { SESSION_INFO_WIDTH } from "./sessionInfoState";
+} from "../../../chat/transcript/session-info/sessionInfoModel";
+import { SESSION_INFO_WIDTH } from "../../../chat/transcript/session-info/sessionInfoState";
 
 const column = { min: 720, max: 800 };
 const width = SESSION_INFO_WIDTH.fallback;

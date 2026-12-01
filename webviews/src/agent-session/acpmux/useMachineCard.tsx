@@ -1,9 +1,9 @@
 import { useMemo } from "react";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { peerCloudMachine } from "./peerCloudMachine";
-import { runCloudMachine, useCloudMachines, type CloudMachine } from "./cloudMachines";
-import { postNative } from "./native";
-import type { MachineResources } from "./machineResources";
+import { runCloudMachine, useCloudMachines, type CloudMachine } from "../../chat/transcript/cloudMachines";
+import { postNative } from "../../chat/transcript/native";
+import type { MachineResources } from "../../chat/transcript/machineResources";
 import { machineCard, machineCardDot, type PickerCard } from "./machineCardModel";
 import { MachineCard, WakeIcon } from "./MachineCard";
 import { machineStatusWord } from "./machineCardText";

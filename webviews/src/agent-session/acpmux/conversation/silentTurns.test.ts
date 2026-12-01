@@ -2,8 +2,8 @@
 // must equal the one read from every row (`splitSilentTurnsFull`).
 import { describe, expect, test } from "bun:test";
 import { activity, assistant, row, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
 import { splitSilentTurns, splitSilentTurnsFull } from "./silentTurns";
 
 const check = (command: string) =>

@@ -8,9 +8,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ContextRing } from "./ComposerPickers";
-import { ShortcutsContext } from "./shortcuts";
+import { ShortcutsContext } from "../../chat/transcript/shortcuts";
 import { cacheTimeLeft, contextSegments } from "./contextCardModel";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

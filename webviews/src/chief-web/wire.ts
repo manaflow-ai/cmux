@@ -1,6 +1,6 @@
 // Browser side of the iOS Home wire conversation contract. Committed messages use the ordered
 // stream; chief-live-v1 text is ephemeral and hands off only when its reply is committed.
-import type { AcpmuxRow } from "../agent-session/acpmux/model";
+import type { AcpmuxRow } from "../chat/transcript/model";
 
 export type ChiefIdentity = {
   handle: string;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { laneNotice } from "./laneReport";
+import { laneNotice } from "../../../chat/transcript/conversation/laneReport";
 
 test("inbox notice strips the harness wrapper and keeps each delivery preview", () => {
   const text = [

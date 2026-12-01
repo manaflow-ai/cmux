@@ -6,11 +6,11 @@
 // 24,000-row chat ran 76-167 ms (bench/pane-resize-drag.bench.ts, 6000 turns), 45-70 ms of it this walk.
 import { expect, test } from "bun:test";
 import { importWithDom } from "../../../test/support/importWithDom";
-const { layoutWork } = await importWithDom(() => import("./conversation/layoutCarry"));
-const { latestMessageIndex } = await importWithDom(() => import("./conversation/messagePlacement"));
-import type { AcpmuxRow, ConversationLayout, PreparedRow, RowHeights } from "./model";
-const { LayoutBuffers, layoutConversation } = await importWithDom(() => import("./model"));
-const { setCardOpen } = await importWithDom(() => import("./turnChanges/openStore"));
+const { layoutWork } = await importWithDom(() => import("../../chat/transcript/conversation/layoutCarry"));
+const { latestMessageIndex } = await importWithDom(() => import("../../chat/transcript/conversation/messagePlacement"));
+import type { AcpmuxRow, ConversationLayout, PreparedRow, RowHeights } from "../../chat/transcript/model";
+const { LayoutBuffers, layoutConversation } = await importWithDom(() => import("../../chat/transcript/model"));
+const { setCardOpen } = await importWithDom(() => import("../../chat/transcript/turnChanges/openStore"));
 
 const row = (i: number, version = 1): AcpmuxRow => ({
   id: `r${i}`,

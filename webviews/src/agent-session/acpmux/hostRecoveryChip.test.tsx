@@ -8,7 +8,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { HostRecoveringLine } from "./HostError";
-import { hostRecoveryLine } from "./hostRetry";
+import { hostRecoveryLine } from "../../chat/transcript/hostRetry";
 
 const text = (markup: string) => markup.replace(/<[^>]+>/g, "");
 const NEVER = /Waiting for|Restart agent service|\d:\d\d/;

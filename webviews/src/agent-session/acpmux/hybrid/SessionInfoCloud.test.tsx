@@ -4,10 +4,10 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
-import { translate } from "../i18n";
+import { translate } from "../../../chat/transcript/i18n";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
 import { SessionInfoCloudRows } from "./SessionInfoCloud";
-import type { HybridPin } from "./hybridModel";
+import type { HybridPin } from "../../../chat/transcript/hybrid/hybridModel";
 
 function runsOn(pin: HybridPin): HTMLElement {
   const html = renderToStaticMarkup(

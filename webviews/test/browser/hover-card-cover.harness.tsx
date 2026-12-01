@@ -7,7 +7,7 @@
 import { createRoot } from "react-dom/client";
 import { Tooltip, TooltipProvider } from "../../src/ui/Tooltip";
 import { UiProvider } from "../../src/ui/UiProvider";
-import { WithFacts } from "../../src/agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../src/chat/transcript/chips/FactsHoverCard";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";

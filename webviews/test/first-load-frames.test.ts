@@ -3,7 +3,7 @@
 // content, or whose composer or last row moved, counts each such frame (Leo, 2026-11-09: "the chat
 // loading kinda flickered in and out and layout shifted").
 import { describe, expect, test } from "bun:test";
-import { classifyFrames, type FrameRecord, type FrameRow } from "../src/agent-session/acpmux/firstLoadFrames";
+import { classifyFrames, type FrameRecord, type FrameRow } from "../src/chat/transcript/firstLoadFrames";
 
 const ROWS: FrameRow[] = [
   { id: "user-117", top: 120 },

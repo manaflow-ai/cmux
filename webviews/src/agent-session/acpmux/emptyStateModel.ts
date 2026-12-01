@@ -1,5 +1,5 @@
-import type { AcpmuxSnapshot } from "./model";
-import { isAgentHome, projectLabel } from "./sessionList";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { isAgentHome, projectLabel } from "../../chat/transcript/sessionList";
 
 /// A new chat's folder name: the sidebar's project label, or nothing for no folder or the home folder.
 export function projectName(cwd: string | undefined): string | undefined {

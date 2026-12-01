@@ -10,10 +10,10 @@ import { installDom } from "../src/pages/settings/testDom";
 import { importWithDom } from "./support/importWithDom";
 
 const { threadMinimapLayout } = await importWithDom(
-  () => import("../src/agent-session/acpmux/threadMinimap/layout.experiment"),
+  () => import("../src/chat/transcript/threadMinimap/layout.experiment"),
 );
 const { MINIMAP_KEY, resolveThreadMinimapArm } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chatDisplay"),
+  () => import("../src/chat/transcript/chatDisplay"),
 );
 const { armIds } = await importWithDom(() => import("../src/experiments/experiment"));
 

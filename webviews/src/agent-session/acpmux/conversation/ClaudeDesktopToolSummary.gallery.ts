@@ -9,7 +9,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
 import type { PlayContext } from "../../../gallery/play";
 
 const times = (at: number, ran = 0.05) => ({ startedAt: minutesAgo(at), endedAt: minutesAgo(at - ran) });

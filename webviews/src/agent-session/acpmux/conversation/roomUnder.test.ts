@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { floorEnd, roomUnder, type RoomUnderInput, roomUnderRows, rowsMoved, tailHoldFor } from "./roomUnder";
+import { floorEnd, roomUnder, type RoomUnderInput, roomUnderRows, rowsMoved, tailHoldFor } from "../../../chat/transcript/conversation/roomUnder";
 
 // A followed chat: rows 1000 px under 32 px of padding, a 600 px view, a 200 px stack over its foot
 // whose room under the last row (with the rest gap) is 220 px. Nothing held.

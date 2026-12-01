@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { chromium, webkit, type Browser } from "playwright";
-import { inertDocument, nativePassiveHtml } from "../src/agent-session/acpmux/conversation/previewDocument";
+import { inertDocument, nativePassiveHtml } from "../src/chat/transcript/conversation/previewDocument";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("artifact-native-frame-browser.test.ts", async () => {

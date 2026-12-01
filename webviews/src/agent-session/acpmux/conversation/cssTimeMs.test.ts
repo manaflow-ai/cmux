@@ -1,7 +1,7 @@
 // The send token capped for the slim arm (composerStates.css SEND-SLIM) reads as its least time, so
 // the script clocks that read it (sendMorph.ts, followGlide.ts) run on the cap the CSS runs on.
 import { expect, test } from "bun:test";
-import { cssTimeMs } from "./fold";
+import { cssTimeMs } from "../../../chat/transcript/conversation/fold";
 
 test("a CSS time and a min() of times", () => {
   expect(cssTimeMs("180ms")).toBe(180); // motion-allow: parser input

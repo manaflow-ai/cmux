@@ -8,8 +8,8 @@ import {
   pairCaptions,
   playbackKey,
   steppedTime,
-} from "../src/agent-session/acpmux/chips/videoPlaybackModel";
-import { videoPair } from "../src/agent-session/acpmux/conversation/inlineMedia";
+} from "../src/chat/transcript/chips/videoPlaybackModel";
+import { videoPair } from "../src/chat/transcript/conversation/inlineMedia";
 
 describe("video viewer", () => {
   test("speed steps through 0.5x, 1x and 2x and holds at the ends", () => {

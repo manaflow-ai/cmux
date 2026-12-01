@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import type { HideableChromeItem } from "../../ui/HideableChrome";
 import { MicIcon } from "./ComposerPickers";
-import { showComposerControl, useComposerSettings } from "./composerSettings";
-import { useT } from "./i18n";
+import { showComposerControl, useComposerSettings } from "../../chat/transcript/composerSettings";
+import { useT } from "../../chat/transcript/i18n";
 import { setQueueing, useQueueing } from "./queueing";
 
 export function useComposerChrome() {

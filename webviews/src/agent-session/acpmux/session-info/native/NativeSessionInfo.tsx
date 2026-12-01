@@ -7,35 +7,35 @@
 // Reconnect under way) are kept here, since the App's rows have none.
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { usePaneLanguage, useT } from "../../i18n";
+import { usePaneLanguage, useT } from "../../../../chat/transcript/i18n";
 import { useConnectionQuietKeys, useConnectionQuiet } from "../../../../ui/lasting";
-import type { AcpmuxRow } from "../../model";
-import { postNative } from "../../native";
+import type { AcpmuxRow } from "../../../../chat/transcript/model";
+import { postNative } from "../../../../chat/transcript/native";
 import { screenSharingKind, useScreenSharing } from "../screenSharing";
-import { opensProcessTerminal } from "../../processTerminal";
-import type { StartedSession } from "../../started/startedSessions";
-import { useNow } from "../../subagents/subagentGroupModel";
-import type { Subagent } from "../../subagents/subagentFold";
-import type { ResumeActions } from "../../subagents/ResumeControl";
-import { useResumeRuns } from "../../subagents/useResume";
-import { resumeVersion } from "../../subagents/resumeState";
-import type { WorkflowAgent, WorkflowSummary } from "../../summary/workflow";
-import type { Artifact } from "../../conversation/artifactPreview";
-import type { TurnFile } from "../../diff";
-import type { SessionSummary, SummaryBackgroundTask, SummaryWakeup } from "../../summary/sessionSummary";
+import { opensProcessTerminal } from "../../../../chat/transcript/processTerminal";
+import type { StartedSession } from "../../../../chat/transcript/started/startedSessions";
+import { useNow } from "../../../../chat/transcript/subagents/subagentGroupModel";
+import type { Subagent } from "../../../../chat/transcript/subagents/subagentFold";
+import type { ResumeActions } from "../../../../chat/transcript/subagents/ResumeControl";
+import { useResumeRuns } from "../../../../chat/transcript/subagents/useResume";
+import { resumeVersion } from "../../../../chat/transcript/subagents/resumeState";
+import type { WorkflowAgent, WorkflowSummary } from "../../../../chat/transcript/summary/workflow";
+import type { Artifact } from "../../../../chat/transcript/conversation/artifactPreview";
+import type { TurnFile } from "../../../../chat/transcript/diff";
+import type { SessionSummary, SummaryBackgroundTask, SummaryWakeup } from "../../../../chat/transcript/summary/sessionSummary";
 import { useScheduledClock } from "../scheduled";
 import { visibleChanges, type SessionInfoPullRequestStatus } from "../changesSectionModel";
 import type { OutputArtifact, OutputLink } from "../outputsSectionModel";
 import type { ProducedLink } from "../producedLinks";
-import { sessionInfoLists, type SessionInfoProcess } from "../processes";
-import { useSectionOrder } from "../sectionOrder";
+import { sessionInfoLists, type SessionInfoProcess } from "../../../../chat/transcript/session-info/processes";
+import { useSectionOrder } from "../../../../chat/transcript/session-info/sectionOrder";
 import {
   claimSessionInfoIMessageReveal,
   setSessionInfoSection,
   setSessionInfoSourcesAll,
   useSessionInfoState,
   type SessionInfoSectionId,
-} from "../sessionInfoState";
+} from "../../../../chat/transcript/session-info/sessionInfoState";
 import { changesSection } from "./changes";
 import { connectorsSection } from "./connectors";
 import { contextSection } from "./context";
@@ -50,21 +50,21 @@ import { useNativePinchReport } from "./pinch";
 import { panelAction } from "./panelActions";
 import { usageSection } from "./usage";
 import type { AccessGrant } from "../EnvironmentSection";
-import type { AcpmuxSessionEntry } from "../../sessionList";
-import { byUsage, compactingUsage, type UsageSort } from "../../usageStats";
+import type { AcpmuxSessionEntry } from "../../../../chat/transcript/sessionList";
+import { byUsage, compactingUsage, type UsageSort } from "../../../../chat/transcript/usageStats";
 import { sourcesSection } from "./sources";
 import { subagentsSection } from "./subagents";
 import { tasksSection, useNativeWorkflowPhases } from "./tasks";
 import type { AgentSideRow } from "../agentSide";
 import { CloudRepositoryPicker } from "../CloudRepositoryPicker";
-import { chatMachine, type ChatPlace } from "../../chatMachine";
+import { chatMachine, type ChatPlace } from "../../../../chat/transcript/chatMachine";
 import { useCloudRepositories } from "./useCloudRepositories";
 import { cloudEnvironmentRequest, openCloudEnvironment, subscribeCloudEnvironment } from "../../cloudEnvironment";
-import { copyText } from "../../conversation/clipboard";
+import { copyText } from "../../../../chat/transcript/conversation/clipboard";
 import { useSubagentLimitController } from "../subagentLimitStepperModel";
 import { useIMessage } from "../imessage";
 import { orderSections } from "./nativeSessionInfoModel";
-import { useSessionInfoHiddenSections } from "../../chatDisplay";
+import { useSessionInfoHiddenSections } from "../../../../chat/transcript/chatDisplay";
 import { useLiveSummary } from "../../liveSummary";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];

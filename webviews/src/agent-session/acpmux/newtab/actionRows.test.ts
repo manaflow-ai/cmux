@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { EMPTY_OMNIBAR, omnibarContext, type OmnibarContext } from "../omnibar";
-import { actionRows, screenRows } from "./screenModel";
+import { EMPTY_OMNIBAR, omnibarContext, type OmnibarContext } from "../../../chat/transcript/omnibar";
+import { actionRows, screenRows } from "../../../chat/transcript/newtab/screenModel";
 
 // The New Tab dropdown lists the Commands palette's actions (Lawrence 2026-10-29): the host sends
 // every one (`omnibar.actions`), and the rows show those the typed text names.

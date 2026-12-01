@@ -5,9 +5,9 @@ import { createElement } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
-import type { HeaderControls, NewKind } from "./headerTrio";
+import type { HeaderControls, NewKind } from "../../../chat/transcript/header/headerTrio";
 import { PanelToggle } from "./PanelToggle";
-import { FORK_ICON } from "../icons/forkIcon";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
 
 type Props = {
   onTerminal: (mode: "toggle" | "open") => void;
@@ -63,7 +63,7 @@ const chat: Props = {
 const layout =
   (headerControls: HeaderControls, then?: Play): Play =>
   async (ctx) => {
-    const { setHeaderState } = await import("./headerState");
+    const { setHeaderState } = await import("../../../chat/transcript/header/headerState");
     setHeaderState({ headerControls });
     await ctx.waitFor(() =>
       headerControls === "trio"

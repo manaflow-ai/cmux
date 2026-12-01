@@ -15,7 +15,7 @@ import {
   cloudStartStalled,
   watchCloudStartStall,
   type CloudStartProgress,
-} from "../src/agent-session/acpmux/cloudStartProgress";
+} from "../src/chat/transcript/cloudStartProgress";
 import { CloudStartView } from "../src/agent-session/acpmux/CloudStartView";
 import gallery from "../src/agent-session/acpmux/composerCloudStart.gallery";
 

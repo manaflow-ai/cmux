@@ -17,7 +17,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { TRANSCRIPT_RUN_GAP } from "../src/agent-session/acpmux/transcriptGrid";
+import { TRANSCRIPT_RUN_GAP } from "../src/chat/transcript/transcriptGrid";
 
 await requireBrowserLane("transcript-interim-prose-gap.test.ts", async () => {
   setDefaultTimeout(240_000);

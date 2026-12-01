@@ -5,7 +5,7 @@ import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "../pages/settings/testDom";
 import type { DiffViewerLabelResolver } from "../labels";
-import type { FindBarState } from "../agent-session/acpmux/conversation/chatFind";
+import type { FindBarState } from "../chat/transcript/conversation/chatFind";
 import type { FindMatch } from "./model";
 import type { DiffFindController } from "./useDiffFind";
 
@@ -13,7 +13,7 @@ const restore = installDom();
 afterAll(() => restore());
 const { createRoot } = await import("react-dom/client");
 const { FindBar } = await import("./FindBar");
-const { ChatFindBar } = await import("../agent-session/acpmux/conversation/ChatFindBar");
+const { ChatFindBar } = await import("../chat/transcript/conversation/ChatFindBar");
 
 const label = ((key: string) =>
   ({

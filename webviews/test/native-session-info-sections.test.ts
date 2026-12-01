@@ -1,15 +1,15 @@
 // l10n-allow-file: deterministic session, repository, file and action fixtures.
 import { expect, test } from "bun:test";
-import { setChipHost } from "../src/agent-session/acpmux/chips/host";
-import { translate, type Translate } from "../src/agent-session/acpmux/i18n";
-import type { SummaryPullRequest } from "../src/agent-session/acpmux/summary/sessionSummary";
+import { setChipHost } from "../src/chat/transcript/chips/host";
+import { translate, type Translate } from "../src/chat/transcript/i18n";
+import type { SummaryPullRequest } from "../src/chat/transcript/summary/sessionSummary";
 import { changesSection } from "../src/agent-session/acpmux/session-info/native/changes";
 import { contextSection } from "../src/agent-session/acpmux/session-info/native/context";
 import { environmentSection } from "../src/agent-session/acpmux/session-info/native/environment";
 import { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
 import { outputsSection } from "../src/agent-session/acpmux/session-info/native/outputs";
 import { sourcesSection } from "../src/agent-session/acpmux/session-info/native/sources";
-import { safeExternalUrl } from "../src/agent-session/acpmux/session-info/native/links";
+import { safeExternalUrl } from "../src/chat/transcript/session-info/native/links";
 import { until } from "./support/until";
 
 const t: Translate = (key, values) => translate(key, values, "en");

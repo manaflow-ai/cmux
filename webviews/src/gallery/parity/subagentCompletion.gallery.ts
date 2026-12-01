@@ -2,8 +2,8 @@
 import { agentPaneEntry } from "../format";
 import { minutesAgo } from "../clock";
 import { assistant, chat, row, summary, user } from "../fixtures/acpmux";
-import { SUBAGENTS } from "../../agent-session/acpmux/subagents/subagentFold";
-import type { Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
+import { SUBAGENTS } from "../../chat/transcript/subagents/subagentFold";
+import type { Subagent } from "../../chat/transcript/subagents/subagentFold";
 import type { PlayContext } from "../play";
 
 const REPORT = "Reviewed the settings corners. The window clips correctly, and the corner tests pass.";

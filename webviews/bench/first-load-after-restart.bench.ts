@@ -119,7 +119,7 @@ import {
   SNAPSHOT_HOST_TAG,
   SNAPSHOT_THEME_GLOBAL,
   type ChatSnapshot,
-} from "../src/agent-session/acpmux/chatSnapshot/shared";
+} from "../src/chat/transcript/chatSnapshot/shared";
 import { snapshotCss } from "../scripts/agent-pane/snapshotCss.mjs";
 import { installPaintedFrames } from "../test/support/paintedFrames";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
@@ -131,7 +131,7 @@ import { connectDelay, LinkPipe, linkProfile } from "./linkModel";
 import { goneRows, liveTurnLine, restartSettled } from "./restartSettled";
 import { longRun } from "../src/agent-session/acpmux/sim/scenarios";
 import { parseRecords } from "../src/agent-session/acpmux/sim/sanitize";
-import { hostTailOf, keptEvents } from "../src/agent-session/acpmux/tailCache";
+import { hostTailOf, keptEvents } from "../src/chat/transcript/tailCache";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
 
 const MODES_ALL = ["down", "slow-init", "native-ready", "native-ready-tail"] as const;

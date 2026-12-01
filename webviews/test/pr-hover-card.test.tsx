@@ -73,8 +73,8 @@ const answer = {
 };
 
 async function rig() {
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const { resetPullRequestStore } = await import("../src/chat/transcript/chips/pullRequestStore");
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   resetPullRequestStore();
   setChipHost(async (method, params) => {
@@ -105,8 +105,8 @@ test("a pull request chip in a reply opens the same card", async () => {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { resetLinkStore } = await import("../src/chat/transcript/chips/linkStore");
   resetLinkStore();
   const host = await rig();
   const element = dom.window.document.getElementById("root")!;
@@ -139,8 +139,8 @@ test("an inline link opens the same card: favicon, page title, host, the address
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { resetLinkStore, seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { resetLinkStore, seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
   const link = "https://docs.example.test/guide?page=2&token=abc123";
   resetLinkStore();
   seedLinkStore({ sites: { [link]: { title: "Example Guide", icon: "data:image/png;base64,AA==" } } });
@@ -206,7 +206,7 @@ test("the card's chrome is quiet: borderless buttons, no divider, no underline, 
 // Leo 2026-11-22, a GitHub card that read "teamleaderleo/leo-workspace#7909" as its title and again as
 // the link under it: a line under the title that only repeats it is left out; one that says more stays.
 test("a line that repeats the card's title is left out, one that differs stays", async () => {
-  const { repeatsTitle } = await import("../src/agent-session/acpmux/chips/linkHoverCardModel");
+  const { repeatsTitle } = await import("../src/chat/transcript/chips/linkHoverCardModel");
   expect(repeatsTitle("teamleaderleo/leo-workspace#7909", "teamleaderleo/leo-workspace#7909")).toBe(true);
   expect(repeatsTitle("Example.test/Guide", "https://www.example.test/guide/")).toBe(true);
   expect(repeatsTitle("A  title ", "a title")).toBe(true);
@@ -216,10 +216,10 @@ test("a line that repeats the card's title is left out, one that differs stays",
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { resetLinkStore, seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-  const { resetPullRequestStore } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { resetLinkStore, seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
+  const { resetPullRequestStore } = await import("../src/chat/transcript/chips/pullRequestStore");
   const element = dom.window.document.getElementById("root")!;
   const show = async (href: string, answerTitle: string) => {
     resetLinkStore();
@@ -281,9 +281,9 @@ test("a pull request's card offers Review; an issue's, a read-only one's and a p
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { TranscriptReadOnly } = await import("../src/agent-session/acpmux/conversation/readOnly");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { resetLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { TranscriptReadOnly } = await import("../src/chat/transcript/conversation/readOnly");
   const win = dom.window as unknown as { cmuxAcpmuxActions?: Record<string, (params: unknown) => Promise<unknown>> };
   const reviews: unknown[] = [];
   const host = await rig();

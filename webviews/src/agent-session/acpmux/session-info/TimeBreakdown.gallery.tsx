@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixture labels describe the sample timeline.
 import { componentEntry } from "../../../gallery/format";
 import type { TimeBreakdownLook } from "./TimeBreakdown";
-import type { AcpmuxTimeBreakdown } from "../model";
+import type { AcpmuxTimeBreakdown } from "../../../chat/transcript/model";
 
 export const breakdown: AcpmuxTimeBreakdown = {
   totalMs: 2_550_000,

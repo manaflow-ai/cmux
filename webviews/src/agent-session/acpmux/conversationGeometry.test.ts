@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyHeightChanges, geometryFromArrays, geometryFromHeights } from "./conversationGeometry";
+import { applyHeightChanges, geometryFromArrays, geometryFromHeights } from "../../chat/transcript/conversationGeometry";
 
 describe("indexed conversation geometry", () => {
   test("exposes prefix accessors without a materialized tops array", () => {

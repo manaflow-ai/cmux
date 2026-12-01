@@ -8,7 +8,7 @@
 // empty ask (an older host, the page not yet connected, or a capability still warming) is not kept,
 // so the next badge asks again.
 import { useEffect, useState } from "react";
-import { postNative } from "./native";
+import { postNative } from "../../chat/transcript/native";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 let call: Call = postNative;

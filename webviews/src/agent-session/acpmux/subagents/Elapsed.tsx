@@ -8,8 +8,8 @@
 // what sits beside it.
 import { useState, type ReactNode } from "react";
 import { Clock } from "../../../ui/Typography";
-import { formatDuration } from "../conversation/turns";
-import { useNow } from "./subagentGroupModel";
+import { formatDuration } from "../../../chat/transcript/conversation/turns";
+import { useNow } from "../../../chat/transcript/subagents/subagentGroupModel";
 
 /// How long something has run, as formatDuration writes it: from `since` to `until`, or to now while
 /// `until` is unset, then ticking each second on the page clock (subagentGroupModel.ts `useNow`, which

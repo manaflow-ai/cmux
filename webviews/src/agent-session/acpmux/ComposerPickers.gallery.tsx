@@ -2,15 +2,15 @@
 import { useEffect, useMemo, useState, useLayoutEffect } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { ComposerPickers } from "./ComposerPickers";
 import { BUNDLED_MODEL_CATALOG, buildPickerCatalog } from "./modelCatalogData";
-import { ChatAccountsContext, readChatAccounts, type ChatAccounts } from "./chatAccounts";
-import { HarnessUpdatesContext } from "./harnessUpdateList";
+import { ChatAccountsContext, readChatAccounts, type ChatAccounts } from "../../chat/transcript/chatAccounts";
+import { HarnessUpdatesContext } from "../../chat/transcript/harnessUpdateList";
 import { rememberFullAccess, rememberStartMode } from "./startMode";
 import { OnNewTab } from "./newTabComposer";
 import { newTabStart } from "./newtab/chipDefaults";
-import { MODEL_PICKER_STYLE_KEY, setChatDisplay } from "./chatDisplay";
+import { MODEL_PICKER_STYLE_KEY, setChatDisplay } from "../../chat/transcript/chatDisplay";
 
 /// The chat's accounts: its CLI login alone, as Leo's chat had (the Account row names it).
 const galleryAccounts: ChatAccounts = {

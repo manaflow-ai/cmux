@@ -4,8 +4,8 @@
 // and its end swaps that row's words to "Worked for" in place (Leo, 2026-11-30: "this isn't showing a
 // Working for?", over "Running 3 commands" with no header).
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "./turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const row = (id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

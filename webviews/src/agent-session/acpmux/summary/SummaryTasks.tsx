@@ -10,11 +10,11 @@
 // drawn with are simply there.
 import { useMemo } from "react";
 import { useArrivals } from "../../../ui/presence";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import { openProcessTerminal } from "../processTerminal";
-import { arrivalKey, type BackgroundCommand, sendLabel, splitCommands } from "../session-info/processes";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { openProcessTerminal } from "../../../chat/transcript/processTerminal";
+import { arrivalKey, type BackgroundCommand, sendLabel, splitCommands } from "../../../chat/transcript/session-info/processes";
 import { StopButton } from "../session-info/TasksSection";
 import { COMMAND_STATE } from "../session-info/tasksSectionModel";
 import { RunningElapsed, SummaryTaskClock } from "./SummaryTaskClock";

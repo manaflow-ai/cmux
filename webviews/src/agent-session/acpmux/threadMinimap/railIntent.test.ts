@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { RailRevealIntent, REVEAL_DWELL, type RevealClock } from "./railIntent";
+import { RailRevealIntent, REVEAL_DWELL, type RevealClock } from "../../../chat/transcript/threadMinimap/railIntent";
 
 // A selection drag along the rail's edge at a narrow width never reveals or captures the rail
 // (Leo, 2026-11-22: "there's a lot of awkwardness when you try to e.g. copy text along this area").

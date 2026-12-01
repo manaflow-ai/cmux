@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { taskGoal } from "./goal";
+import { taskGoal } from "../../chat/transcript/goal";
 
 test("normalizes a persisted Codex goal for the pane snapshot", () => {
   expect(

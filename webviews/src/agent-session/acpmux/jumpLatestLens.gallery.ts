@@ -8,7 +8,7 @@ import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
 import { fisheyeFilterId, type FisheyeStrength } from "../../ui/glass/Fisheye";
-import { jumpPairLook } from "./jumpPair.experiment";
+import { jumpPairLook } from "../../chat/transcript/jumpPair.experiment";
 import { JUMP_LATEST, JUMP_LATEST_SHOWN } from "./transcriptSelectors";
 
 /** Every variant is the lens arm of the jump pair's look (jumpPair.experiment.ts), which no longer

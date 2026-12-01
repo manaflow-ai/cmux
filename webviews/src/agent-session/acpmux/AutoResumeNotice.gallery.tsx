@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import { componentEntry } from "../../gallery/format";
-import type { AutoResumeStatus } from "./autoResumeStatus";
+import type { AutoResumeStatus } from "../../chat/transcript/autoResumeStatus";
 
 type Props = { state: AutoResumeStatus | undefined };
 

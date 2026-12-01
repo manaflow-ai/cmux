@@ -55,11 +55,11 @@ Object.assign(scope, replacements);
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { setPaneLanguage, translate } = await import("../src/agent-session/acpmux/i18n");
+const { setPaneLanguage, translate } = await import("../src/chat/transcript/i18n");
 const { SessionInfo } = await import("../src/agent-session/acpmux/session-info/SessionInfo");
-const { resetSessionInfoState } = await import("../src/agent-session/acpmux/session-info/sessionInfoState");
+const { resetSessionInfoState } = await import("../src/chat/transcript/session-info/sessionInfoState");
 const { ORDER_KEY, parseOrder, resetSectionOrderForTests } =
-  await import("../src/agent-session/acpmux/session-info/sectionOrder");
+  await import("../src/chat/transcript/session-info/sectionOrder");
 const gallery = (await import("../src/agent-session/acpmux/session-info/SessionInfo.gallery")).default;
 type SessionInfoProps = import("react").ComponentProps<typeof SessionInfo>;
 

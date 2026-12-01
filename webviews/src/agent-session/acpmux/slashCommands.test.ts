@@ -17,7 +17,7 @@ import {
   withSkillDollars,
   withoutSkillDollars,
   type SlashCommand,
-} from "./slashCommands";
+} from "../../chat/transcript/slashCommands";
 
 // cmux's own commands, two harness built-ins (untagged, `agent`), a skill and a prompt.
 const commands: SlashCommand[] = [

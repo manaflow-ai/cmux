@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 import { restoreComposerDraft } from "./composerRestore";
 
 test("queued edit restore survives an unmount before removal resolves and remounts once", async () => {

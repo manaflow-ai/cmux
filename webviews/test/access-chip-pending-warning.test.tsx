@@ -109,7 +109,7 @@ async function render(summary: Summary, cwd?: string, holdsModePick = true) {
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
   const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const catalog = BUNDLED_MODEL_CATALOG.harnesses.map((entry) => ({
     id: entry.id,
     name: entry.name,
@@ -275,7 +275,7 @@ test("a harness switch never draws another folder's start mode as the chat's cur
   const { rememberStartMode } = await import("../src/agent-session/acpmux/startMode");
   const { applySwitch } = await import("../src/agent-session/acpmux/harnessSwitch");
   const { HarnessProfiles } = await import("../src/agent-session/acpmux/harnessProfiles");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const profiles = new HarnessProfiles(() => undefined);
   profiles.observe(reported("earlier", "default") as Snapshot["summary"]);
   rememberStartMode("claude", "/elsewhere", { modeId: "bypassPermissions", name: "Bypass permissions" });
@@ -364,7 +364,7 @@ test("an ask that fails is not acpmux's answer: the chip keeps what it showed", 
 // test above relies on being empty.
 test("a pending chat's access menu names acpmux's start mode, never the mode this harness's last chat showed", async () => {
   const { harnessProfiles } = await import("../src/agent-session/acpmux/harnessProfiles");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   // The last Claude chat sat in "Ask before edits"; new chats start in full access.
   harnessProfiles.observe(reported("earlier", "default") as Snapshot["summary"]);
   await kept({ modeId: "bypassPermissions", name: "Bypass permissions" });

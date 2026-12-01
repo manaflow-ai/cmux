@@ -6,8 +6,8 @@
 import { componentEntry } from "../../../gallery/format";
 import { GALLERY_NOW } from "../../../gallery/clock";
 import { realWorkflowFixture } from "../realWorkflowFixture";
-import { WorkflowCard, type WorkflowCardPresentation } from "./WorkflowCard";
-import { configureWorkflowCardOpen, configureWorkflowCardSideTab } from "./workflowCardModel";
+import { WorkflowCard, type WorkflowCardPresentation } from "../../../chat/transcript/summary/WorkflowCard";
+import { configureWorkflowCardOpen, configureWorkflowCardSideTab } from "../../../chat/transcript/summary/workflowCardModel";
 import { workflowFixture, type WorkflowFixtureStage } from "./workflowFixture";
 
 type Props = {

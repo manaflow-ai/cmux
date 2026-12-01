@@ -5,9 +5,9 @@
 import { expect, test } from "bun:test";
 import { applySwitch } from "../src/agent-session/acpmux/harnessSwitch";
 import { newTabStart } from "../src/agent-session/acpmux/newtab/chipDefaults";
-import { heldPick, withDraftFolder } from "../src/agent-session/acpmux/newtab/draftFolder";
+import { heldPick, withDraftFolder } from "../src/chat/transcript/newtab/draftFolder";
 import { HarnessSwitch } from "../src/agent-session/acpmux/harnessSwitch";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 
 const effort = (value: string) => ({
   id: "effort",

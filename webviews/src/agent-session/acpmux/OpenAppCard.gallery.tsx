@@ -1,6 +1,6 @@
 import { componentEntry } from "../../gallery/format";
 import { OpenAppCard } from "./OpenAppCard";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 
 function OpenAppCardGallery() {
   return (

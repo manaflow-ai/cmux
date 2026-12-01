@@ -3,7 +3,7 @@ import { agentPaneEntry } from "../../gallery/format";
 import { noChat } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
 import { COMPOSER_EDITOR } from "./composerSelectors";
-import { outcomeAsk } from "./outcomeAsk.experiment";
+import { outcomeAsk } from "../../chat/transcript/outcomeAsk.experiment";
 
 const ASK = "Fix the parser";
 const OUTCOME = "The parser tests pass and existing inputs still work.";

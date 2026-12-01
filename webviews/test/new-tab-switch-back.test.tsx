@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { ChatCard } from "../src/agent-session/acpmux/newtab/screenModel";
+import type { ChatCard } from "../src/chat/transcript/newtab/screenModel";
 import type { PageSwitch } from "./support/pageSwitch";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";

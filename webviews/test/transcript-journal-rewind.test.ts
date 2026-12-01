@@ -17,7 +17,7 @@
 //   - A reconnect's attach whose log ends before the rows held: the same, older rows kept.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f2";
 const START = Date.UTC(2026, 10, 9, 10, 0, 0);

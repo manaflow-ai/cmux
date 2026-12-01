@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useState, memo } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
-import { CLOUD_TOGGLE_SWITCH } from "../hybrid/hybridModel";
+import { CLOUD_TOGGLE_SWITCH } from "../../../chat/transcript/hybrid/hybridModel";
 import { MoveProgress, type MoveProgressLook } from "./MoveProgress";
 import { PlaceControl, type PlaceControlLook } from "./PlaceControl";
-import type { PlaceState } from "./placeModel";
+import type { PlaceState } from "../../../chat/transcript/place/placeModel";
 import { placeActions, type PlaceClaims } from "./usePlace";
-import { useHeaderState } from "../header/headerState";
+import { useHeaderState } from "../../../chat/transcript/header/headerState";
 import { AutoStatusLine } from "../auto/AutoStatusLine";
-import { statusTicks, type StatusActionId } from "../auto/computerStatus";
+import { statusTicks, type StatusActionId } from "../../../chat/transcript/auto/computerStatus";
 import { AutoSizeFold } from "../autosize/AutoSizeRow";
-import { callNative } from "../callNative";
-import { translate } from "../i18n";
-import { errorMessage } from "../transportErrors";
+import { callNative } from "../../../chat/transcript/callNative";
+import { translate } from "../../../chat/transcript/i18n";
+import { errorMessage } from "../../../chat/transcript/transportErrors";
 
 /// What ships: the chip in the composer's location row, and the card over the composer
 /// (PlaceControl.gallery.tsx and MoveProgress.gallery.tsx compare the other looks).

@@ -6,7 +6,7 @@ import {
   CONNECTING_GRACE_MS,
   chatUnavailable,
   peerStatusFromStatus,
-} from "../src/agent-session/acpmux/chatUnavailable";
+} from "../src/chat/transcript/chatUnavailable";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChatUnavailableState } from "../src/agent-session/acpmux/ChatUnavailableState";

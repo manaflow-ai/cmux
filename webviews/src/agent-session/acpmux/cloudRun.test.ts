@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { inlineToken, promptBlocks, type ComposerAttachment } from "./attachments";
-import { setCloudPlanForTest } from "./cloudMachines";
+import { inlineToken, promptBlocks, type ComposerAttachment } from "../../chat/transcript/attachments";
+import { setCloudPlanForTest } from "../../chat/transcript/cloudMachines";
 import type { AcpmuxHostConfig } from "./direct";
 import { cloudSendAgent } from "./cloudModePick";
 import {
@@ -25,7 +25,7 @@ import {
   oneCloudStart,
   startCloudChat,
   composerCloudStartFolder,
-} from "./cloudRun";
+} from "../../chat/transcript/cloudRun";
 
 test("sign-in recovery can be reused after its card resets", async () => {
   let starts = 0;

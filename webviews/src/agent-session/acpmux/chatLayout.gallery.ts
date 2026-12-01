@@ -5,7 +5,7 @@
 // assistant app (bubbles, pill box, quiet header). Test: test/chat-layout.test.tsx.
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 const rows = (): AcpmuxRow[] => [
   user("Why does the sidebar jump when a chat finishes? Fix it and add a test.", 12),

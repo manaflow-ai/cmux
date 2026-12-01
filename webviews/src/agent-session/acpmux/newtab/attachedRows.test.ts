@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { EMPTY_OMNIBAR } from "../omnibar";
-import { attachedRows, returnRow, screenRows } from "./screenModel";
+import { EMPTY_OMNIBAR } from "../../../chat/transcript/omnibar";
+import { attachedRows, returnRow, screenRows } from "../../../chat/transcript/newtab/screenModel";
 
 // A pasted image's draft offered "Search the web for …", tabs and commands beside Ask; each of them
 // left the file behind (Lucas 2026-11-26). With a staged file only the Ask rows stay.

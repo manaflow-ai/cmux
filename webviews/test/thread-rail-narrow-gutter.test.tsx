@@ -6,7 +6,7 @@
 // keeps and stays drawn and hoverable at every width.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
@@ -49,7 +49,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport, a pane `paneWidth` wide, and a scroll offset.
 const VIEWPORT = 600;
@@ -73,7 +73,7 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { setBookmarkTransport } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
+const { setBookmarkTransport } = await import("../src/chat/transcript/threadMinimap/bookmarks");
 // acpmux's bookmarks for the chat, answering at once (thread-bookmarks.test.tsx covers its replies).
 const acpmuxMarks = new Set<number>();
 setBookmarkTransport({
@@ -149,9 +149,9 @@ const railBox = () => {
   return { left: Number.parseFloat(rail.style.left), width: Number.parseFloat(rail.style.width), rail };
 };
 
-const { railPlacement } = await import("../src/agent-session/acpmux/threadMinimap/model");
-const { transcriptColumn } = await import("../src/agent-session/acpmux/model");
-const { gridLength } = await import("../src/agent-session/acpmux/transcriptGrid");
+const { railPlacement } = await import("../src/chat/transcript/threadMinimap/model");
+const { transcriptColumn } = await import("../src/chat/transcript/model");
+const { gridLength } = await import("../src/chat/transcript/transcriptGrid");
 /// The column's minimum edge: the grid's 16 that conversation.css `--cv-edge` and model.ts
 /// `transcriptColumn` both read (leo-workspace design/grid.md 5.5 Columns: "the minimum edge is 16
 /// (today's 18 moves to it)", #27580).

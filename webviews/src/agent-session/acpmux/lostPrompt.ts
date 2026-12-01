@@ -4,7 +4,7 @@
 // and the prompt to show there, and says "Not sent" only when it never does.
 // Leo, 2026-10-21: "why does it say it's not responding?"
 
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 
 /// How long a sender waits for the pane's next connection: until it comes. An acpmux restart for an app
 /// update can outlast any fixed wait, and the journal resends on that connection whenever it arrives, so

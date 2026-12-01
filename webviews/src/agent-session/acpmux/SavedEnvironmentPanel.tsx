@@ -11,10 +11,10 @@ import {
   savedEnvironmentToSave,
   type SavedEnvironment,
   type SavedEnvironmentDraft,
-} from "./environments";
+} from "../../chat/transcript/environments";
 import { FolderPopover, type FolderChoice } from "./FolderPopover";
-import { useT } from "./i18n";
-import { projectLabel } from "./sessionList";
+import { useT } from "../../chat/transcript/i18n";
+import { projectLabel } from "../../chat/transcript/sessionList";
 import "./savedEnvironments.css";
 
 const KINDS: readonly SavedEnvironmentDraft["kind"][] = ["local", "ssh"];

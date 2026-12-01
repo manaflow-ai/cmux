@@ -5,10 +5,10 @@
 // it just feels like, okay, I would be expanding this. I don't expect myself to be going to the exact
 // place, right?").
 import type { ReactNode } from "react";
-import { useFold } from "../conversation/fold";
-import { entranceAllowed } from "../../shared/pageReveal";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
+import { useFold } from "../../../chat/transcript/conversation/fold";
+import { entranceAllowed } from "../../../chat/shared/pageReveal";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 
 /// The fold around a line's detail: drawn while open and while it folds away, so a detail that polls
 /// (BackgroundTaskTail.tsx) runs only then.

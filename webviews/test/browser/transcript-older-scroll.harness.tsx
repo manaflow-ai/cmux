@@ -11,11 +11,11 @@ import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
 import { syntheticRows } from "../../src/agent-session/acpmux/synthetic";
-import { turnView } from "../../src/agent-session/acpmux/conversation/turns";
+import { turnView } from "../../src/chat/transcript/conversation/turns";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
+import "../../src/chat/transcript/conversation/conversation.css";
 
 const root = document.getElementById("root")!;
 document.documentElement.style.height = document.body.style.height = "100%";

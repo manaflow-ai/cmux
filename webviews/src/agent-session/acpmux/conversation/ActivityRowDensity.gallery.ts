@@ -19,9 +19,9 @@ import {
   tool,
   user,
 } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../model";
-import { ROW_METRIC_VARIANTS, type RowMetric } from "../rowMetric";
-import { incomingPrompt } from "./incomingMessage";
+import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { ROW_METRIC_VARIANTS, type RowMetric } from "../../../chat/transcript/rowMetric";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
 
 const exec = (script: string): AcpmuxActivity =>
   tool("mcp__cmux__cmux_exec", "other", "completed", {

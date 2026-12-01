@@ -8,7 +8,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
 import type { Play, PlayContext } from "../../gallery/play";
-import { REST_GAP } from "./model";
+import { REST_GAP } from "../../chat/transcript/model";
 
 const ANSWER =
   "The retry helper now waits longer before each attempt, capped at eight seconds, and stops after five. The fetch tests cover a server that fails twice and then answers.";

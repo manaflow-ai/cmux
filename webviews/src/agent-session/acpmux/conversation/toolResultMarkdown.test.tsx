@@ -3,7 +3,7 @@
 // plain code, nested ones included: tool text never becomes a diagram or a render card.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
 
 test("fences in a tool result's quotes and list items stay plain code, as at the top", () => {
   // Codex review finding 1: `plainCode` reached only top-level fences.

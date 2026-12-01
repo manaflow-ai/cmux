@@ -5,9 +5,9 @@
 // (`claude --resume <id>`, `claude -r <id>`, `codex resume <id>`): the Resume row leads, Return
 // takes it, and no row turns the slash command into a file address.
 import { expect, test } from "bun:test";
-import { EMPTY_OMNIBAR } from "../src/agent-session/acpmux/omnibar";
-import { defaultSelection, screenRows, type ScreenRow } from "../src/agent-session/acpmux/newtab/screenModel";
-import { resumeReference } from "../src/agent-session/acpmux/resumeCommand";
+import { EMPTY_OMNIBAR } from "../src/chat/transcript/omnibar";
+import { defaultSelection, screenRows, type ScreenRow } from "../src/chat/transcript/newtab/screenModel";
+import { resumeReference } from "../src/chat/transcript/resumeCommand";
 
 const ID = "3224ed6e-c1e0-4741-bc35-60295c2878fb";
 const ask = { harness: "claude", agent: "Claude Code", model: "Claude Opus 5.5" };

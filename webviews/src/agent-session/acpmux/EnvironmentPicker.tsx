@@ -12,9 +12,9 @@ import { Popover } from "../../ui/Popover";
 import { Tooltip } from "../../ui/Tooltip";
 import { focusRoute } from "../../ui/focusRoute";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
-import { translate as t, type StringKey, usePaneLanguage } from "./i18n";
+import { translate as t, type StringKey, usePaneLanguage } from "../../chat/transcript/i18n";
 import { experimentArm } from "../../experiments/experiment";
-import { cloudLastSeenLook } from "./cloudLastSeen.experiment";
+import { cloudLastSeenLook } from "../../chat/transcript/cloudLastSeen.experiment";
 import { goalUpdatedText } from "./taskGoalStripModel";
 import {
   type ConnectKind,
@@ -32,10 +32,10 @@ import {
   savedEnvironmentIsFolder,
   savedEnvironmentLabel,
   environmentPickable,
-} from "./environments";
-import { isCloudMachineRow, retryCloudMachines } from "./cloudMachines";
+} from "../../chat/transcript/environments";
+import { isCloudMachineRow, retryCloudMachines } from "../../chat/transcript/cloudMachines";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
-import { machineColor } from "./machineColor";
+import { machineColor } from "../../chat/transcript/machineColor";
 import type { PickerCard } from "./machineCardModel";
 import { useRowPresence } from "./rowPresence";
 import type { RunModeRows } from "./sandboxRun";
@@ -48,7 +48,7 @@ import {
   useMachineRefresh,
   autoCloudCapLabels,
 } from "./environmentPickerModel";
-import { WithFacts } from "./chips/FactsHoverCard";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 import { AutoIcon } from "./AutoWhere";
 import { autoPlaceForDigit } from "./autoCloud";
 

@@ -7,7 +7,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
-import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 /// The turn started 1h 24m 7s before the gallery's now.
 const TURN = 84 + 7 / 60;

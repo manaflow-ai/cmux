@@ -14,7 +14,7 @@ import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate: t } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -71,7 +71,7 @@ beforeAll(async () => {
     localStorage: dom.window.localStorage,
   });
   host = dom.window.document.getElementById("root")!;
-  (await import("../src/agent-session/acpmux/native")).setNativeHost(async () => ({}));
+  (await import("../src/chat/transcript/native")).setNativeHost(async () => ({}));
 });
 
 afterEach(() => {
@@ -81,7 +81,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  (await import("../src/agent-session/acpmux/native")).setNativeHost(undefined);
+  (await import("../src/chat/transcript/native")).setNativeHost(undefined);
   await teardownDom(saved, { window: dom.window, scope });
 });
 
@@ -184,7 +184,7 @@ test("an SSH chat in a folder shaped like a Cloud chat's keeps its name: only Cl
 });
 
 test("a Cloud source without a GitHub remote starts without a copied folder", async () => {
-  const { cloudStartFolder } = await import("../src/agent-session/acpmux/cloudRun");
+  const { cloudStartFolder } = await import("../src/chat/transcript/cloudRun");
   const { cloudRepositoryPick } = await import("../src/agent-session/acpmux/sourcePickerModel");
   for (const cwd of [undefined, "/Users/you/src/cmux/", "/Users/you/Library/Application Support/cmux/agent-home/abc"]) {
     const selected = cloudRepositoryPick(cwd);
@@ -202,8 +202,8 @@ test("a Cloud source without a GitHub remote starts without a copied folder", as
 // composer the page gives way to while the start is out had no folder to name. The composer names the folder
 // the shown start copies (newtab/draftFolder.ts `withCloudStartFolder`), the start's own `cwd`.
 test("a Cloud start sent with a folder names that folder while it is out, never No folder", async () => {
-  const { cloudStartBegun } = await import("../src/agent-session/acpmux/cloudStartProgress");
-  const { withCloudStartFolder, withDraftFolder } = await import("../src/agent-session/acpmux/newtab/draftFolder");
+  const { cloudStartBegun } = await import("../src/chat/transcript/cloudStartProgress");
+  const { withCloudStartFolder, withDraftFolder } = await import("../src/chat/transcript/newtab/draftFolder");
   const start = cloudStartBegun("k-1", "whats in my folder", "/Users/you/src/myfolder/", "Claude Code");
   expect(start.cwd).toBe("/Users/you/src/myfolder");
   const page = {
@@ -227,8 +227,8 @@ test("a Cloud start sent with a folder names that folder while it is out, never 
 // cmux#53226: a GitHub repository picked for a Cloud chat turned into a plain folder icon on Return; its start is a
 // clone of the repository, and the chip keeps the repository's logo while it is out.
 test("a Cloud start of a GitHub repository keeps the GitHub logo and its name while it is out", async () => {
-  const { cloudStartBegun } = await import("../src/agent-session/acpmux/cloudStartProgress");
-  const { withCloudStartFolder, withDraftFolder } = await import("../src/agent-session/acpmux/newtab/draftFolder");
+  const { cloudStartBegun } = await import("../src/chat/transcript/cloudStartProgress");
+  const { withCloudStartFolder, withDraftFolder } = await import("../src/chat/transcript/newtab/draftFolder");
   const start = cloudStartBegun("k-3", "whats in this pr?", "github:manaflow-ai/cmuxterm-hq", "Claude Code");
   const page = {
     sessionId: undefined,
@@ -244,8 +244,8 @@ test("a Cloud start of a GitHub repository keeps the GitHub logo and its name wh
 });
 
 test("a folderless Cloud start still reads No folder while it is out", async () => {
-  const { cloudStartBegun } = await import("../src/agent-session/acpmux/cloudStartProgress");
-  const { withCloudStartFolder } = await import("../src/agent-session/acpmux/newtab/draftFolder");
+  const { cloudStartBegun } = await import("../src/chat/transcript/cloudStartProgress");
+  const { withCloudStartFolder } = await import("../src/chat/transcript/newtab/draftFolder");
   const start = cloudStartBegun("k-2", "hello", undefined, "Claude Code", true);
   expect(start.cwd).toBeUndefined();
   const page = {
@@ -257,7 +257,7 @@ test("a folderless Cloud start still reads No folder while it is out", async () 
 });
 
 test("a chat that has a session keeps its own folder, never a Cloud start's", async () => {
-  const { withCloudStartFolder } = await import("../src/agent-session/acpmux/newtab/draftFolder");
+  const { withCloudStartFolder } = await import("../src/chat/transcript/newtab/draftFolder");
   const chat = {
     sessionId: "s-1",
     summary: { sessionId: "s-1", harness: "claude", cwd: "/Users/you/src/cmux" },

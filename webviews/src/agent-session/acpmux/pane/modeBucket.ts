@@ -1,5 +1,5 @@
 // Out of ComposerChips.tsx so that component file exports only components (check:refresh-exports).
-import { type AcpmuxSnapshot } from "../model";
+import { type AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { type NewChatModeBucket } from "../newChatMode";
 
 /// The bucket a mode pick on this chat is remembered in (newChatMode.ts): Cloud's for Auto and a chat on a

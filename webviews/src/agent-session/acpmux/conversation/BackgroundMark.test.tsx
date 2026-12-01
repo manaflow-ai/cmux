@@ -11,10 +11,10 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { translate } from "../i18n";
-import type { AcpmuxActivity, AcpmuxBackgroundState, AcpmuxBackgroundTask } from "../model";
-import { BackgroundTaskNote } from "./BackgroundTaskNote";
-import { SubagentNavContext } from "../subagents/subagentGroupModel";
+import { translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxActivity, AcpmuxBackgroundState, AcpmuxBackgroundTask } from "../../../chat/transcript/model";
+import { BackgroundTaskNote } from "../../../chat/transcript/conversation/BackgroundTaskNote";
+import { SubagentNavContext } from "../../../chat/transcript/subagents/subagentGroupModel";
 import {
   BACKGROUND_TAIL_BYTES,
   BackgroundTaskOutputContext,
@@ -22,10 +22,10 @@ import {
   readBackgroundTaskOutput,
   tailLines,
   type BackgroundTaskOutputReader,
-} from "./backgroundTaskOutput";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { CommandRow } from "./CommandRow";
-import { ToolRow } from "./ToolRow";
+} from "../../../chat/transcript/conversation/backgroundTaskOutput";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { CommandRow } from "../../../chat/transcript/conversation/CommandRow";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

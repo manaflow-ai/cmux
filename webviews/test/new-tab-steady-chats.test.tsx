@@ -8,13 +8,13 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { recentSessions } = await importWithDom(() => import("../src/agent-session/acpmux/newTabModel"));
-const { recentChatCards } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/screenModel"));
+const { recentSessions } = await importWithDom(() => import("../src/chat/transcript/newTabModel"));
+const { recentChatCards } = await importWithDom(() => import("../src/chat/transcript/newtab/screenModel"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -58,7 +58,7 @@ beforeAll(() => {
 
 afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => root.unmount());
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   setDeviceChats([]);
 });
 
@@ -142,7 +142,7 @@ test("same-time chats keep a deterministic order when the snapshot order changes
 });
 
 test("a lane shows once, by its name, not again by its transcript's first prompt", async () => {
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   const agent = "01a13744-474a-4b2e-9f0e-7c1d2e3f4a5b";
   setDeviceChats([
     {
@@ -161,7 +161,7 @@ test("a lane shows once, by its name, not again by its transcript's first prompt
 // rows at the top of Chats), fold under their parent: neither the child's acpmux session
 // (`spawnedBy`) nor its transcript in the device index (`parent`) is listed on its own.
 test("a chat another chat's agent started is not listed on its own", async () => {
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   setDeviceChats([
     {
       key: "claude-code:child-transcript",
@@ -182,7 +182,7 @@ test("a chat another chat's agent started is not listed on its own", async () =>
 // The parent's row keeps its children in a collapsed list with a count; opened, it lists them under
 // it (Leo 2026-10-14).
 test("a chat's children fold into a list under its row", async () => {
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   setDeviceChats([]);
   const page = await mount("a", [
     lane({}),
@@ -205,7 +205,7 @@ test("a chat's children fold into a list under its row", async () => {
 // A child lists on its own when its parent is not in the list (deleted, or a summary from before
 // the daemon dropped the tag) or when it waits on the user, so no chat is hidden everywhere.
 test("a child whose parent is gone, or that waits on the user, lists on its own", async () => {
-  const { setDeviceChats } = await import("../src/agent-session/acpmux/newtab/deviceChats");
+  const { setDeviceChats } = await import("../src/chat/transcript/newtab/deviceChats");
   setDeviceChats([]);
   const page = await mount("a", [
     lane({}),

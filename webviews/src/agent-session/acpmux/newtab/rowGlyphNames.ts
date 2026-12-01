@@ -1,6 +1,6 @@
-import type { TabKind } from "../newTabModel";
+import type { TabKind } from "../../../chat/transcript/newTabModel";
 import type { ClosedItem } from "./recentlyClosed";
-import type { ScreenRow } from "./screenModel";
+import type { ScreenRow } from "../../../chat/transcript/newtab/screenModel";
 
 export type GlyphKind = ScreenRow["type"] | TabKind | ClosedItem["kind"];
 

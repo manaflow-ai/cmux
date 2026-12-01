@@ -5,8 +5,8 @@
 // rule match (~1.3 ms the first time on a page; settled-page bench, chat_switch stream). The shaping
 // ahead reads them, so the switch finds them kept (commandActions.ts `runningCommandSaid`).
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { runningSaidKept } from "../src/agent-session/acpmux/conversation/commandActions";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { runningSaidKept } from "../src/chat/transcript/conversation/commandActions";
 import { shapeAhead } from "../src/agent-session/acpmux/pane/useTurnActions";
 
 let at = 0;

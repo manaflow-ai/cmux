@@ -5,8 +5,8 @@
 // (`data-load-fade`): copied, the ghost started that fade over from opacity 0 and blinked out.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { LOAD_FADE_CLASS } from "../../shared/loadFade";
-import { ghostOf } from "./turnFold";
+import { LOAD_FADE_CLASS } from "../../../chat/shared/loadFade";
+import { ghostOf } from "../../../chat/transcript/conversation/turnFold";
 
 test("a ghost never replays the load fade of the row it copies, or of a card inside it", () => {
   const { document } = new JSDOM("<!doctype html><body></body>").window;

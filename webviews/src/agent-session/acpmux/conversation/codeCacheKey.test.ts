@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { codeCacheKey } from "./codeCacheKey";
+import { codeCacheKey } from "../../../chat/transcript/conversation/codeCacheKey";
 
 describe("code card highlight cache key", () => {
   test("a finished fence names its content, so a card built again finds its highlight", () => {

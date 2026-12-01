@@ -1,7 +1,7 @@
 // A line opens or closes only for a deliberate click (Leo, 2026-11-06: "way too jittery/sensitive.
 // and it's just slow").
 import { describe, expect, test } from "bun:test";
-import { CLICK_SLOP_PX, deliberateClick } from "./useAnchoredCollapse";
+import { CLICK_SLOP_PX, deliberateClick } from "../../../chat/transcript/conversation/useAnchoredCollapse";
 
 describe("deliberateClick", () => {
   const press = { x: 100, y: 50 };

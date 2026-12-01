@@ -1,8 +1,8 @@
 // The chat menu's New side chat row: forks the chat through its last turn into a new session
 // that the app opens in a split beside the chat (`chat.side`), leaving the chat where it is.
-import { forkRefusal, latestForkSeq } from "../conversation/messageMenu";
-import { type Translate, translate } from "../i18n";
-import type { AcpmuxSnapshot } from "../model";
+import { forkRefusal, latestForkSeq } from "../../../chat/transcript/conversation/messageMenu";
+import { type Translate, translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 
 /// Where New side chat and `/side` fork the chat: `local`, this Mac's acpmux (the chat's folder

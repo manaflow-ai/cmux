@@ -1,7 +1,7 @@
 // The classic New Tab page's field (NewTabPage.tsx) is the chat composer's prompt editor
 // (MarkdownField), as on the New Tab screen: tests drive it as the screen's tests drive `.nt-field`.
 import { act } from "react";
-import type { MarkdownFieldElement } from "../../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../../src/chat/transcript/MarkdownField";
 
 /// The classic page's field in `root`, once its editor is up: its handle, its editable element, and
 /// typing that replaces the whole prompt, caret at the end.

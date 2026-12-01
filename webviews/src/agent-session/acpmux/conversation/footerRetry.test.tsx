@@ -3,12 +3,12 @@
 // Retry/model control; prompt target selection is shared by both paths.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../model";
-import { TranscriptReadOnly } from "./readOnly";
-import { TurnFooter } from "./TurnRows";
-import { offersRetry, retryTargetIn, turnView, turnViewFrom } from "./turns";
-import { RetryTargetContext, TurnActionsContext, type TurnActions } from "./turnActions";
-import { UserBubble } from "./UserBubble";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { TranscriptReadOnly } from "../../../chat/transcript/conversation/readOnly";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { offersRetry, retryTargetIn, turnView, turnViewFrom } from "../../../chat/transcript/conversation/turns";
+import { RetryTargetContext, TurnActionsContext, type TurnActions } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
 
 const last: AcpmuxRow = {
   id: "summary",

@@ -7,11 +7,11 @@ import "../../src/pages/shared/desktop.css";
 import "../../src/ui/glass/glass.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import { ToolRow } from "../../src/agent-session/acpmux/conversation/ToolRow";
-import { CommandRow } from "../../src/agent-session/acpmux/conversation/CommandRow";
-import strings from "../../src/agent-session/acpmux/generated/strings.json";
-import type { AcpmuxActivity } from "../../src/agent-session/acpmux/model";
+import "../../src/chat/transcript/conversation/conversation.css";
+import { ToolRow } from "../../src/chat/transcript/conversation/ToolRow";
+import { CommandRow } from "../../src/chat/transcript/conversation/CommandRow";
+import strings from "../../src/chat/transcript/generated/strings.json";
+import type { AcpmuxActivity } from "../../src/chat/transcript/model";
 
 globalThis.__cmuxPaneStrings = { en: strings.en };
 const params = new URLSearchParams(location.search);

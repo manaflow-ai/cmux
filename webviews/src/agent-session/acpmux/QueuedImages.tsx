@@ -11,19 +11,19 @@
 // "uh this was a weird preview idk i guess i accidentally queued?"). Removing a video's tile in an
 // edit drops all its frames.
 import React, { useContext, useEffect, useRef, useState } from "react";
-import type { QueuedPromptImage } from "./model";
-import type { Translate } from "./i18n";
-import { imageLabel } from "./imageLabel";
-import { ImageViewerContext } from "./conversation/imageViewerContext";
-import { formatDuration } from "./chips/replyMediaModel";
-import { PlayTriangle } from "./conversation/icons";
+import type { QueuedPromptImage } from "../../chat/transcript/model";
+import type { Translate } from "../../chat/transcript/i18n";
+import { imageLabel } from "../../chat/transcript/imageLabel";
+import { ImageViewerContext } from "../../chat/transcript/conversation/imageViewerContext";
+import { formatDuration } from "../../chat/transcript/chips/replyMediaModel";
+import { PlayTriangle } from "../../chat/transcript/conversation/icons";
 import { QUEUED_TILES_SHOWN, type QueuedTile, type QueuedVideo, queuedTiles } from "./queuedImagesModel";
 import { RemoveGlyph } from "./composer/RemoveGlyph";
-import { useVideoLengthFit } from "./composer/videoLengthFit";
+import { useVideoLengthFit } from "../../chat/transcript/composer/videoLengthFit";
 import { signed } from "../../ui/Typography";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { dataUrl } from "./conversation/imageViewerModel";
-import { postNative } from "./native";
+import { postNative } from "../../chat/transcript/native";
 
 /// How many times a failed read is tried again, and the first wait (it doubles each time).
 export const READ_RETRIES = 4;

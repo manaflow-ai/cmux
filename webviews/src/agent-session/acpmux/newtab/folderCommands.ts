@@ -3,8 +3,8 @@
 // menu lists what the person's newest chat of that agent in that folder listed: acpmux keeps each
 // chat's last list, and every page can read it (`sessionCommands`), unlike the page's own memory,
 // which a New Tab (a new page) starts without.
-import type { SlashCommand } from "../slashCommands";
-import type { AcpmuxSessionEntry } from "../sessionList";
+import type { SlashCommand } from "../../../chat/transcript/slashCommands";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
 
 /// How many of the newest chats are tried for a list, the newest first.
 const MAX_CHATS = 3;

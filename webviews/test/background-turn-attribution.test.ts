@@ -7,11 +7,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BackgroundTurnLine } from "../src/agent-session/acpmux/conversation/BackgroundTurnLine";
-import { BACKGROUND_TURN } from "../src/agent-session/acpmux/conversation/backgroundTurns";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { SubagentNavContext } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
+import { BackgroundTurnLine } from "../src/chat/transcript/conversation/BackgroundTurnLine";
+import { BACKGROUND_TURN } from "../src/chat/transcript/conversation/backgroundTurns";
+import { turnView } from "../src/chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { SubagentNavContext } from "../src/chat/transcript/subagents/subagentGroupModel";
 import { connect, fakeDaemon, record, type Step } from "./support/agentPairDaemon";
 
 // These pin the line look (backgroundTurnLook.experiment.ts `line`): the default draws a background

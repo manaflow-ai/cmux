@@ -12,7 +12,7 @@ const { RetryNotSent, resendToOwner, retryFailedTurn, retryFailedPrompt } = awai
   () => import("../src/agent-session/acpmux/conversation/turnRetry"),
 );
 const { RETRY_METHOD, TURN_RETRY } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/retryState"),
+  () => import("../src/chat/transcript/subagents/retryState"),
 );
 
 const refusal = (reason: string, why?: string) =>
@@ -119,8 +119,8 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
@@ -199,7 +199,7 @@ test("a refused retry says why on the card, and Retry waits while one is in flig
 });
 
 test("an attempt acpmux sent that failed again still offers Retry, and the turn before it does not", async () => {
-  const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { turnView } = await import("../src/chat/transcript/conversation/turns");
   let at = 0;
   const row = (id: string, kind: string, extra: Record<string, unknown> = {}) =>
     ({ id, kind, version: 1, at: (at += 1_000), ...extra }) as Parameters<typeof turnView>[0][number];
@@ -324,7 +324,7 @@ test("a Retry acpmux took says Retrying… until its attempt reaches the chat", 
 // cmux#34369: a Retry acpmux ran that failed again (a gateway still down) drew the same card as
 // before, so the click read as doing nothing. The attempt's card says it failed again.
 test("a retried attempt that failed too says so on its card, and the first failure does not", async () => {
-  const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { turnView } = await import("../src/chat/transcript/conversation/turns");
   let at = 0;
   const row = (id: string, kind: string, extra: Record<string, unknown> = {}) =>
     ({ id, kind, version: 1, at: (at += 1_000), ...extra }) as Parameters<typeof turnView>[0][number];
@@ -359,7 +359,7 @@ test("a retried attempt that failed too says so on its card, and the first failu
 // cmux#34369: a chat without acpmux's retry (View Only, a read-only pane) sends the prompt again;
 // a send that did not go settled as sent, and the card said nothing.
 test("a plain resend that did not go says Retry could not run", async () => {
-  const { errorRecovery } = await import("../src/agent-session/acpmux/conversation/errorRecovery");
+  const { errorRecovery } = await import("../src/chat/transcript/conversation/errorRecovery");
   const row = { ...failed, id: "summary-resend" } as Parameters<typeof errorRecovery>[0];
   const recovery = (sent: boolean) => errorRecovery(row, undefined, { retry: () => Promise.resolve(sent) });
   expect(await recovery(false)!.run()).toBe("retry.failed");
@@ -441,10 +441,10 @@ test("the footer's plain resend says Retrying…, and Couldn't retry when the se
 });
 
 test("failed attachment prompts recover through the footer when turn retry is unavailable", async () => {
-  const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-  const { restoreInline } = await import("../src/agent-session/acpmux/inlinePrompt");
-  const { attachmentBlocks } = await import("../src/agent-session/acpmux/attachments");
-  type Row = import("../src/agent-session/acpmux/model").AcpmuxRow;
+  const { turnView } = await import("../src/chat/transcript/conversation/turns");
+  const { restoreInline } = await import("../src/chat/transcript/inlinePrompt");
+  const { attachmentBlocks } = await import("../src/chat/transcript/attachments");
+  type Row = import("../src/chat/transcript/model").AcpmuxRow;
   const image = { kind: "image" as const, id: "image-1", name: "screenshot.png", mimeType: "image/png" };
   const file = { kind: "file" as const, name: "notes.txt", uri: "file:///home/dev/notes.txt", mimeType: "text/plain" };
   for (const parts of [[image], [file], [{ kind: "text" as const, text: "Inspect both" }, image, file]]) {

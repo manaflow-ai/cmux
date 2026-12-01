@@ -6,11 +6,11 @@
 // (`file.search`, fileSearchModel.ts) with its ranking and matched letters; folders are matched here
 // as the path picker's fuzzy filter ranks a name (viewer-empty/fuzzy.ts).
 import { fuzzyScore } from "../../viewer-empty/fuzzy";
-import { matchRuns, type FileMatch, type Run } from "./fileSearchModel";
+import { matchRuns, type FileMatch, type Run } from "../../chat/transcript/fileSearchModel";
 import { mentionText } from "./mentionMenuModel";
-import type { AcpmuxSnapshot } from "./model";
-import { isModelRouterKind } from "./routerKinds";
-import { TOOL_MENTIONS, toolMentionsFor, toolMentionsIn, type ToolMention, type ToolMentionId } from "./toolMentions";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { isModelRouterKind } from "../../chat/transcript/routerKinds";
+import { TOOL_MENTIONS, toolMentionsFor, toolMentionsIn, type ToolMention, type ToolMentionId } from "../../chat/transcript/toolMentions";
 
 /// The built-in tools' words (`@computer-use`, `@browser-use`) are theirs alone: a harness with the same id
 /// is never a guest row nor a guest @ (its pick would write the tool's token and lose the tool's note).

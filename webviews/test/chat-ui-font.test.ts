@@ -4,13 +4,13 @@
 // chat; unset, it is the macOS system font (Lawrence 2026-11-07: "default fonts on cmux for everything should be
 // macos default, not inter") and the page sets nothing: desktop.css's `--font-ui` is already the system stack.
 import { expect, test } from "bun:test";
-import { chatDisplayVariables, chatMetrics, resolveChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
+import { chatDisplayVariables, chatMetrics, resolveChatDisplay } from "../src/chat/transcript/chatDisplay";
 import {
   CHAT_UI_FONT_KEY,
   CHAT_UI_FONTS,
   chatUiFontVariables,
   chatUiTracking,
-} from "../src/agent-session/acpmux/chatUiFont";
+} from "../src/chat/transcript/chatUiFont";
 
 test("unset or unknown, the interface font is the system font and the page sets no variable", () => {
   for (const raw of [{}, { [CHAT_UI_FONT_KEY]: "comic" }, { [CHAT_UI_FONT_KEY]: true }]) {

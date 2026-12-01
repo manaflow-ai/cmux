@@ -7,7 +7,7 @@
 import { afterAll, beforeEach, afterEach, expect, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -51,8 +51,8 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { keepIdle, loadIdle } = await import("../src/agent-session/acpmux/jumpUp");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
+const { keepIdle, loadIdle } = await import("../src/chat/transcript/jumpUp");
 const { JUMP_LATEST } = await import("../src/agent-session/acpmux/transcriptSelectors");
 
 const VIEWPORT = 600;

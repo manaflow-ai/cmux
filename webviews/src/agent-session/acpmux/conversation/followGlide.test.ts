@@ -2,8 +2,8 @@
 // else glides. The live browser behaviour is in test/streaming-text-frames.test.ts.
 import { expect, test } from "bun:test";
 import { MOTION_EASE_SEND, MOTION_MS, MOTION_SEND_MS } from "../../../motion/scale.generated";
-import type { AcpmuxRow, ConversationLayout } from "../model";
-import { createFollowGlide, followRoom } from "./followGlide";
+import type { AcpmuxRow, ConversationLayout } from "../../../chat/transcript/model";
+import { createFollowGlide, followRoom } from "../../../chat/transcript/conversation/followGlide";
 
 const layout = (heights: number[]): ConversationLayout => {
   const tops = new Float64Array(heights.length);

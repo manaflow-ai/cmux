@@ -5,7 +5,7 @@
 // their script attribution. The wrappers are put back when the window ends, so the page pays
 // nothing for this outside the probe. A measurement tool: no product code reads it.
 
-import { peekNativePosts } from "./native";
+import { peekNativePosts } from "../../chat/transcript/native";
 
 export type IdleProbeOptions = { ms?: number };
 

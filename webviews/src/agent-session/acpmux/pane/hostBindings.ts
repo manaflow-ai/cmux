@@ -1,15 +1,15 @@
-import { postNative } from "../native";
-import { setSessionInfoTab } from "../session-info/sessionInfoState";
+import { postNative } from "../../../chat/transcript/native";
+import { setSessionInfoTab } from "../../../chat/transcript/session-info/sessionInfoState";
 import { setStashTab } from "../composer/draftStash";
-import { type CheckpointDiff } from "../changes/turnCheckpointSource";
+import { type CheckpointDiff } from "../../../chat/transcript/changes/turnCheckpointSource";
 import {
   registerAttachmentViewHost,
   registerComposerHost,
   registerComposerRingHost,
   registerDictationSourceHost,
-} from "../composerSettings";
-import { registerChatDisplayHost } from "../chatDisplay";
-import { callNative } from "../callNative";
+} from "../../../chat/transcript/composerSettings";
+import { registerChatDisplayHost } from "../../../chat/transcript/chatDisplay";
+import { callNative } from "../../../chat/transcript/callNative";
 
 /// The host names the tab a page a tab adopted after its handshake now is (``setSessionInfoTab``).
 const PANE_TAB_EVENT = "acpmux-pane-tab";

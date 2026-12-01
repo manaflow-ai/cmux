@@ -8,10 +8,10 @@ import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
-import { followMotion } from "./followMotion.experiment";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { followMotion } from "../../../chat/transcript/conversation/followMotion.experiment";
 import { CARD_DRAFT, playScriptedTurn, scriptedHistory, type ScriptedTurn, type ScriptedView } from "./scriptedTurn";
-import { turnView } from "./turns";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const expanded = new Set<string>();
 
@@ -102,7 +102,7 @@ export default componentEntry<{ turn: ScriptedTurn }>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
       import("../bottomStack.css"),
     ]),

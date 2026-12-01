@@ -7,7 +7,7 @@
 // "a prompt sent after it goes after it") onto base's stand-in design.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { ComposerAttachment, PromptBlock } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment, PromptBlock } from "../src/chat/transcript/attachments";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -77,7 +77,7 @@ const clip = (id: string): ComposerAttachment => ({
 });
 
 test("a prompt sent while one before it waits for its file shows as sent at once and goes after it", async () => {
-  const { sendBehind } = await import("../src/agent-session/acpmux/composer/sendBehind");
+  const { sendBehind } = await import("../src/chat/transcript/composer/sendBehind");
   const { client, prompts, view } = await openChat();
   try {
     let settle!: (value: { chip: ComposerAttachment }) => void;
@@ -105,7 +105,7 @@ test("a prompt sent while one before it waits for its file shows as sent at once
 });
 
 test("a prompt sent behind one whose file failed still goes, after that one's row failed", async () => {
-  const { sendBehind } = await import("../src/agent-session/acpmux/composer/sendBehind");
+  const { sendBehind } = await import("../src/chat/transcript/composer/sendBehind");
   const { client, prompts, view } = await openChat();
   try {
     let fail!: (value: { error: string }) => void;

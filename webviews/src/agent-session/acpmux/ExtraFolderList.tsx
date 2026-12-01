@@ -1,4 +1,4 @@
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { extraFolderName } from "./extraFolders";
 
 /// The folders a new chat sees beside its project (extraFolders.ts), under the folder menu's list:

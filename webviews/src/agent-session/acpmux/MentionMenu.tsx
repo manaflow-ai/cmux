@@ -1,13 +1,13 @@
 import { useEscapingList } from "../../ui/popupHost";
 import { useComposerListBox } from "./backdropLayerModel";
-import { type Run } from "./fileSearchModel";
-import { Icon } from "./icons/Icon";
+import { type Run } from "../../chat/transcript/fileSearchModel";
+import { Icon } from "../../chat/transcript/icons/Icon";
 import type { MentionItem } from "./mentionItems";
 import { Listbox } from "../../ui/Listbox";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { FileSearchLoading } from "./FileSearchLoading";
 import { type MentionState } from "./mentionMenuModel";
-import { TOOL_MENTIONS, type ToolMentionId } from "./toolMentions";
+import { TOOL_MENTIONS, type ToolMentionId } from "../../chat/transcript/toolMentions";
 /// The picker under the prompt, styled as the slash menu: the plugins, then folders and files
 /// (mentionItems.ts), each with its icon, its name with the matched letters bold and its line or
 /// folder muted beside it. The prompt keeps focus and its keys (Composer.tsx): arrows move, Return

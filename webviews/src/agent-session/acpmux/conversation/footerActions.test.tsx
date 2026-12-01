@@ -4,11 +4,11 @@
 // reply that opened pull requests draws the same row as one that did not, and no PR link joins it.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { translate } from "../i18n";
-import type { AcpmuxRow } from "../model";
-import { ReplyActions } from "./MessageActions";
-import { TurnFooter } from "./TurnRows";
-import { TurnActionsContext } from "./turnActions";
+import { translate } from "../../../chat/transcript/i18n";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { ReplyActions } from "../../../chat/transcript/conversation/MessageActions";
+import { TurnFooter } from "../../../chat/transcript/conversation/TurnRows";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
 
 const summary: AcpmuxRow = { id: "summary", version: 1, at: 1_000, kind: "turnSummary", status: "completed" };
 const reply = (text: string) => ({ id: "reply", version: 1, at: 1_000, kind: "assistant", text }) as AcpmuxRow;

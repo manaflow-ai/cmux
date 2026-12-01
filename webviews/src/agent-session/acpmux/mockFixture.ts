@@ -1331,7 +1331,7 @@ const uploadBefore = `export async function uploadArtifact(url: string, body: Bl
   if (!response.ok) throw new Error(\`upload failed: \${response.status}\`);
 }
 `;
-const uploadAfter = `import { withRetry } from "./retry";
+const uploadAfter = `import { withRetry } from "../../chat/transcript/retry";
 
 export async function uploadArtifact(url: string, body: Blob): Promise<void> {
   await withRetry(async () => {
@@ -1356,7 +1356,7 @@ export async function withRetry<T>(attempt: () => Promise<T>, tries = 5): Promis
 }
 `;
 const testBefore = `import { expect, test } from "bun:test";
-import { uploadArtifact } from "./upload";
+import { uploadArtifact } from "../../chat/transcript/upload";
 
 test("uploads the artifact", async () => {
   await uploadArtifact(server.url, new Blob(["ok"]));

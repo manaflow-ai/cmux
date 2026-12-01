@@ -9,7 +9,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, type Browser } from "playwright";
-import { Markdown } from "../src/agent-session/acpmux/conversation/Markdown";
+import { Markdown } from "../src/chat/transcript/conversation/Markdown";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("markdown-reference-wrap-browser.test.tsx", async () => {

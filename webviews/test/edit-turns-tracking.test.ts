@@ -10,7 +10,7 @@ import {
   type EditableTurns,
   type PromptTurns,
 } from "../src/agent-session/acpmux/conversation/editPrompt";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const row = (fields: Record<string, unknown>) => ({ text: "", ...fields }) as unknown as AcpmuxRow;
 const user = (n: number, fields: Record<string, unknown> = {}) =>

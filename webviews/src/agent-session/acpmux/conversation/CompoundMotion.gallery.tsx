@@ -13,7 +13,7 @@ import type { Play } from "../../../gallery/play";
 import { COMPOUND_CASES, type CompoundCase } from "./compoundCases";
 import { CompoundPane, type PaneState } from "./compoundScenarios";
 import { playCompound } from "./compoundPlay";
-import { COMPOUND_MOTION_ATTR } from "./motionTransaction";
+import { COMPOUND_MOTION_ATTR } from "../../../chat/transcript/conversation/motionTransaction";
 
 type Props = { which: CompoundCase; arm: "transaction" | "separate" };
 
@@ -93,11 +93,11 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
       import("../composerStates.css"),
       import("../bottomStack.css"),
-      import("../markdownField.css"),
+      import("../../../chat/transcript/markdownField.css"),
     ]),
   variants,
 });

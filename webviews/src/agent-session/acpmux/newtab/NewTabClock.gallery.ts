@@ -6,7 +6,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { CWD, noChat } from "../../../gallery/fixtures/acpmux";
-import type { NewTabClockStyle } from "./clockModel";
+import type { NewTabClockStyle } from "../../../chat/transcript/newtab/clockModel";
 
 const page = (clock: NewTabClockStyle) => ({
   newTab: {

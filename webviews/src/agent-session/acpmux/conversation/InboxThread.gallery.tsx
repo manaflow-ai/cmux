@@ -10,15 +10,15 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { PromptMarksSession } from "../threadMinimap/promptMarks";
-import { InboxNoticeCard } from "./InboxNoticeCard";
-import { IncomingMessageLine } from "./IncomingMessageCard";
-import type { IncomingMessage } from "./incomingMessage";
-import { inboxThreadKey, type InboxMessage, type InboxNotice } from "./inboxNotice";
-import { setMessageOpened } from "./incomingOpened";
-import { configureInboxThreadLook, type InboxThreadLook } from "./inboxThreadLook";
-import { configureReceivedLook, type ReceivedLook } from "./receivedLook";
-import { newestWholeKey } from "./inboxThreadRead";
+import { PromptMarksSession } from "../../../chat/transcript/threadMinimap/promptMarks";
+import { InboxNoticeCard } from "../../../chat/transcript/conversation/InboxNoticeCard";
+import { IncomingMessageLine } from "../../../chat/transcript/conversation/IncomingMessageCard";
+import type { IncomingMessage } from "../../../chat/transcript/conversation/incomingMessage";
+import { inboxThreadKey, type InboxMessage, type InboxNotice } from "../../../chat/transcript/conversation/inboxNotice";
+import { setMessageOpened } from "../../../chat/transcript/conversation/incomingOpened";
+import { configureInboxThreadLook, type InboxThreadLook } from "../../../chat/transcript/conversation/inboxThreadLook";
+import { configureReceivedLook, type ReceivedLook } from "../../../chat/transcript/conversation/receivedLook";
+import { newestWholeKey } from "../../../chat/transcript/conversation/inboxThreadRead";
 
 type Kind = "short" | "long" | "several";
 type Props = {
@@ -163,7 +163,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/ClampedText.tsx#ClampedText",
     "agent-session/acpmux/conversation/IncomingMessageCard.tsx#IncomingMessageLine",
   ],
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   load: async () => Stage,
   variants: {
     short: {

@@ -21,7 +21,7 @@ import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { Select } from "../../../ui/Select";
 import { Tabs, TabsList, TabsTrigger } from "../../../ui/Tabs";
 import { VirtualList } from "../../../ui/VirtualList";
-import { currentLanguage, useT, type Translate } from "../i18n";
+import { currentLanguage, useT, type Translate } from "../../../chat/transcript/i18n";
 import {
   cacheShare,
   formatCost,
@@ -48,11 +48,11 @@ import {
   type LedgerTotals,
 } from "./ledgerModel";
 import { isOlderDaemon } from "../queue/queueModel";
-import { UNKNOWN } from "../usageStats";
+import { UNKNOWN } from "../../../chat/transcript/usageStats";
 import type { LedgerCache } from "./ledgerCache";
 import "./ledger.css";
 import { intl } from "../../../ui/intl";
-import { WithFacts } from "../chips/FactsHoverCard";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 
 /// How rows read (gallery `agent-pane.costs`): `bars` a label over a share bar with the cost at the
 /// end (shipped), `table` a column per measure, `stacked` the bar beneath a two-line label.

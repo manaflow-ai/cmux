@@ -3,9 +3,9 @@
 // with nothing between them, one per wake the agent answered with tools alone (Leo: "we sometimes have
 // weird ui like this").
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { received } from "../incomingFixture";
-import { WORKED, foldCovers, toggleTurnFold, turnView } from "./turns";
+import { WORKED, foldCovers, toggleTurnFold, turnView } from "../../../chat/transcript/conversation/turns";
 
 const sent = (n: number) => ({
   id: `msg_${n}`,

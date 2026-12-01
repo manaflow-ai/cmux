@@ -10,10 +10,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { AgentLine } from "../src/agent-session/acpmux/subagents/AgentLine";
-import { SubagentListRow } from "../src/agent-session/acpmux/subagents/SubagentGroup";
-import type { SubagentStatus } from "../src/agent-session/acpmux/summary/subagentStatusListModel";
+import { SubagentListRow } from "../src/chat/transcript/subagents/SubagentGroup";
+import type { SubagentStatus } from "../src/chat/transcript/summary/subagentStatusListModel";
 
 const src = path.resolve(import.meta.dir, "../src");
 

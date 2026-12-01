@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { cloudChatState, type CloudChatIdentity, type CloudChatState } from "./cloudChatRecovery";
-import { postNative } from "./native";
-import { NativeError } from "./nativeError";
-import { useT } from "./i18n";
+import { postNative } from "../../chat/transcript/native";
+import { NativeError } from "../../chat/transcript/nativeError";
+import { useT } from "../../chat/transcript/i18n";
 
 type Props = {
   cloud?: CloudChatIdentity;

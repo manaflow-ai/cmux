@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { cdFolder, cmuxCommandRefusal, composerCommand, mergedCommands } from "./cmuxCommands";
-import { type SessionAuth, slashLogin, UNKNOWN_AUTH } from "./sessionAuth";
+import { cdFolder, cmuxCommandRefusal, composerCommand, mergedCommands } from "../../chat/transcript/cmuxCommands";
+import { type SessionAuth, slashLogin, UNKNOWN_AUTH } from "../../chat/transcript/sessionAuth";
 
 test("status is available before harness commands and stays cmux-owned", () => {
   const commands = mergedCommands([
@@ -147,7 +147,7 @@ test("/login signs in with acpmux's command, else the harness's own login on a p
 });
 
 test("a Claude skill named like a cmux command stays in the list, and mid-prompt it is the only one", async () => {
-  const { slashMatches } = await import("./slashCommands");
+  const { slashMatches } = await import("../../chat/transcript/slashCommands");
   const commands = mergedCommands([
     { name: "plan", description: "Plan the work", source: "skill" },
     { name: "context", description: "", source: "agent" },

@@ -14,8 +14,8 @@ import {
   DEFAULT_CHAT_DISPLAY,
   ENVIRONMENT_PLACEMENT_KEY,
   resolveChatDisplay,
-} from "../src/agent-session/acpmux/chatDisplay";
-import { chatColumnOf } from "../src/agent-session/acpmux/chatWidth";
+} from "../src/chat/transcript/chatDisplay";
+import { chatColumnOf } from "../src/chat/transcript/chatWidth";
 
 describe("chat display resolution", () => {
   test("no keys: today's look, every variable left to the stylesheet", () => {

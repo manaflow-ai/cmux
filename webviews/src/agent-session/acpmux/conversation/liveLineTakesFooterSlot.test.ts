@@ -6,9 +6,9 @@
 // bottom buttons i think?"). Before: the line stood a 32 row under the footer and the chat's bottom
 // rose by it when the work ended.
 import { expect, test } from "bun:test";
-import { layoutConversation, type AcpmuxRow } from "../model";
-import { MARK_FOOTER_ROW, MARK_FOOTER_SLOT } from "../transcriptGrid";
-import { turnView } from "./turns";
+import { layoutConversation, type AcpmuxRow } from "../../../chat/transcript/model";
+import { MARK_FOOTER_ROW, MARK_FOOTER_SLOT } from "../../../chat/transcript/transcriptGrid";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 
 const row = (id: string, kind: string, at: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

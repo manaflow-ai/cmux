@@ -33,7 +33,7 @@ const { useEffect } = await import("react");
 const { appLinkUrl, appScheme, chooseBrowser, offersApp, tryOpenApp } =
   await import("../src/agent-session/guest/appLink");
 type AppOpenWindow = import("../src/agent-session/guest/appLink").AppOpenWindow;
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { translate } = await import("../src/chat/transcript/i18n");
 const { memoryStorage } = await import("../src/agent-session/guest/fixtures/liveChat");
 
 afterAll(async () => {

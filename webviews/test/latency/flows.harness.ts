@@ -1,7 +1,7 @@
 // Existing production pane, reducer, mock transport and paged history; no substitute UI.
 import { MockAcpmuxSocket } from "../../src/agent-session/acpmux/mock";
 import { WORKED_SESSION } from "../../src/agent-session/acpmux/mockFixture";
-import { setChatDisplay, MINIMAP_KEY } from "../../src/agent-session/acpmux/chatDisplay";
+import { setChatDisplay, MINIMAP_KEY } from "../../src/chat/transcript/chatDisplay";
 import type {} from "../../src/experiments/experiment";
 
 // CHAT SWITCH MOTION: `switch=<arm>` runs the pane under that arm of the chat-switch-motion

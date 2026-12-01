@@ -3,15 +3,15 @@
 // app-wide switch in Settings; a chat no longer shows it. Rows of the Environment list: Keep
 // Running (the same switch as the composer's cloud button, with the plan's slots) and, in the
 // `where` look, where the chat is allowed to run.
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
 import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
-import { WithFacts } from "../chips/FactsHoverCard";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 import { CloudToggle } from "./CloudToggle";
-import type { HybridLook, HybridPin, HybridView } from "./hybridModel";
+import type { HybridLook, HybridPin, HybridView } from "../../../chat/transcript/hybrid/hybridModel";
 import { MACHINE_PLACE_HINT_KEYS, MACHINE_PLACE_KEYS, machinePlaceModes, type MachinePlaceLook } from "./machinePlace";
 import "./cloudToggle.css";
 

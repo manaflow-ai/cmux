@@ -6,7 +6,7 @@
 // Test: conversation/workedForSmallTurns.test.tsx.
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, summary, thought, tool, user } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 const peer = (name: string, text: string, minutes: number): AcpmuxRow =>
   user(text, minutes, {

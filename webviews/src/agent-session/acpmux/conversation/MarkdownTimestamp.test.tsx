@@ -1,7 +1,7 @@
 // l10n-allow-file: fixture timestamps, not shipped UI.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown } from "./Markdown";
+import { Markdown } from "../../../chat/transcript/conversation/Markdown";
 
 const messageAt = Date.UTC(2026, 9, 24, 5, 30, 0);
 

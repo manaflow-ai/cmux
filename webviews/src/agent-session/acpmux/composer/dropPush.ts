@@ -8,9 +8,9 @@
 // - a chat on another machine has the host put each file there straight from its path
 //   (`uploadDropped`: `chat.upload.begin` naming the push's token), so no byte of it crosses the
 //   page bridge; a paste, or a drop with no path, still uploads through the bridge.
-import type { KnownPaths, LinkItem } from "../attachments";
-import type { UploadCancelled, UploadProgressReport, UploadResult } from "../cloudUploads";
-import { translate } from "../i18n";
+import type { KnownPaths, LinkItem } from "../../../chat/transcript/attachments";
+import type { UploadCancelled, UploadProgressReport, UploadResult } from "../../../chat/transcript/cloudUploads";
+import { translate } from "../../../chat/transcript/i18n";
 
 /// The window event the host dispatches with a native drop's files (AgentPaneView+ContextMenu.swift).
 export const DROP_PUSH_EVENT = "cmux-files-dropped";

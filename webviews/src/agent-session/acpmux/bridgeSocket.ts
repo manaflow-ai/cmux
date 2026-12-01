@@ -4,13 +4,13 @@
 // `window.cmuxAcpmuxTransport.receive`). It has the shape of the part of `WebSocket` that direct.ts
 // uses, so the protocol code is the same over the bridge, the dev slot's real socket and mock mode.
 // The page never sees an endpoint or a token.
-import { postNative } from "./native";
-import { takeEarlyOpen, EARLY_RECEIVER, takeEarlyWire } from "./chatSnapshot/earlyOpen";
+import { postNative } from "../../chat/transcript/native";
+import { takeEarlyOpen, EARLY_RECEIVER, takeEarlyWire } from "../../chat/transcript/chatSnapshot/earlyOpen";
 import { EarlyFrames } from "./chatSnapshot/earlyWire";
-import { nativeTimedOut } from "./nativeError";
-import { AcpmuxRpcError } from "./handoff/protocol";
-import { inputPending, listenForInput } from "./inputPending";
-import { deliverQuestionKeyRequest, isQuestionKeyRequest, type QuestionKeyRequest } from "./question/keyReply";
+import { nativeTimedOut } from "../../chat/transcript/nativeError";
+import { AcpmuxRpcError } from "../../chat/transcript/handoff/protocol";
+import { inputPending, listenForInput } from "../../chat/transcript/inputPending";
+import { deliverQuestionKeyRequest, isQuestionKeyRequest, type QuestionKeyRequest } from "../../chat/transcript/question/keyReply";
 
 /// One host push: frames in arrival order, then at most once the close.
 export type TransportEvent = {
@@ -22,7 +22,7 @@ export type TransportEvent = {
 };
 
 /// The host's next push carries whether input waits (shared with the transcript: inputPending.ts).
-export { INPUT_RECENT_MS, inputPending } from "./inputPending";
+export { INPUT_RECENT_MS, inputPending } from "../../chat/transcript/inputPending";
 
 type Post = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 

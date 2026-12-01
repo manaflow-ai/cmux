@@ -7,8 +7,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
-import { turnView, WORKED } from "./conversation/turns";
-import type { AcpmuxRow } from "./model";
+import { turnView, WORKED } from "../../chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;

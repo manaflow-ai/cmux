@@ -10,7 +10,7 @@ import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { manySessions, noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { newTabHost } = await importWithDom(() => import("../src/agent-session/acpmux/newTabModel"));
+const { newTabHost } = await importWithDom(() => import("../src/chat/transcript/newTabModel"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

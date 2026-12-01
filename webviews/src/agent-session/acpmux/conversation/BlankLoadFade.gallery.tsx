@@ -11,7 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { VirtualTranscript } from "../App";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { MOTION_MS } from "../../../motion/scale.generated";
 
 type Variant = "pop" | "micro" | "standard" | "large" | "linear" | "stagger";
@@ -144,7 +144,7 @@ export default componentEntry<{ variant: Variant; frozen?: boolean }>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./BlankLoadFade.gallery.css"),
     ]),
   load: async () => BlankLoadFadeGallery,

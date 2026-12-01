@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mergeModelCatalog } from "./modelCatalog";
+import { mergeModelCatalog } from "../../chat/transcript/modelCatalog";
 
 for (const olderHost of [false, true]) {
   test(`daemon fallback identities stay unverified through the wire join (older host: ${olderHost})`, async () => {
@@ -366,7 +366,7 @@ test("Codex release additions stay disabled until the running provider reports t
 // Issue 57125: Antigravity is agy's own list (no catalog row adds or hides one) under the Gemini mark.
 test("the Antigravity picker shows agy's reported models with the Gemini mark", async () => {
   const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
-  const { agentBrand } = await import("../shared/agentBrand");
+  const { agentBrand } = await import("../../chat/shared/agentBrand");
   expect(BUNDLED_MODEL_CATALOG.harnesses.some(({ id }) => id === "antigravity")).toBe(false);
   // agy 1.5.16's `session/new` model option, in its order.
   const reported = [

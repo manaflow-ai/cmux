@@ -3,7 +3,7 @@ import { EnvironmentSheet } from "../../pages/cloud/EnvironmentSheet";
 import { EnvironmentStore } from "../../pages/cloud/environmentStore";
 import { createStrings } from "../../pages/shared/i18n";
 import table from "../../pages/cloud/generated/strings.json";
-import { postNative } from "./native";
+import { postNative } from "../../chat/transcript/native";
 import { cloudEnvironmentRequest, closeCloudEnvironmentRequest, subscribeCloudEnvironment } from "./cloudEnvironment";
 
 export default function CloudEnvironmentEditorContent() {

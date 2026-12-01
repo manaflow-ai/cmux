@@ -7,9 +7,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { HarnessUpdatesSection } from "./HarnessUpdates";
-import { type HarnessHealth, SKIPPED, type UpdateOffer } from "./harnessHealthNoticeModel";
-import { outdatedHarnesses, useHarnessUpdateList } from "./harnessUpdateList";
-import { agentDisplayName } from "./agents";
+import { type HarnessHealth, SKIPPED, type UpdateOffer } from "../../chat/transcript/harnessHealthNoticeModel";
+import { outdatedHarnesses, useHarnessUpdateList } from "../../chat/transcript/harnessUpdateList";
+import { agentDisplayName } from "../../chat/transcript/agents";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const outdated = (id: string, version: string, latest: string, elevated = false): HarnessHealth => ({

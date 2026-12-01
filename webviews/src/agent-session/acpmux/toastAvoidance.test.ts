@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { postNative, setNativeHost } from "./native";
+import { postNative, setNativeHost } from "../../chat/transcript/native";
 import {
   bottomStackBox,
   elementBox,

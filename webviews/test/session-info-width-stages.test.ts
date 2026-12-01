@@ -20,10 +20,10 @@ import {
   sessionInfoPopover,
   sessionInfoStage,
   type SessionInfoPlacement,
-} from "../src/agent-session/acpmux/session-info/sessionInfoModel";
-import { SESSION_INFO_WIDTH } from "../src/agent-session/acpmux/session-info/sessionInfoState";
-import { transcriptColumn } from "../src/agent-session/acpmux/model";
-import type { ChatColumn } from "../src/agent-session/acpmux/chatWidth";
+} from "../src/chat/transcript/session-info/sessionInfoModel";
+import { SESSION_INFO_WIDTH } from "../src/chat/transcript/session-info/sessionInfoState";
+import { transcriptColumn } from "../src/chat/transcript/model";
+import type { ChatColumn } from "../src/chat/transcript/chatWidth";
 
 // Chat Text Width's default column (chatWidth.ts displayColumn: the pane's width up to 800px, at least
 // 720px) and a 960px one, pinned so the test does not read the page's width setting or scale.

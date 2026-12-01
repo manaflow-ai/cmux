@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { noChat } from "../src/gallery/fixtures/acpmux";
 import { settleReact } from "./support/domTeardown";
 
@@ -109,7 +109,7 @@ async function draw(snapshot: AcpmuxSnapshot, onMode: (modeId: string) => void) 
 // modes, which ran no Plan row.
 test("Toggle Plan Mode's page command switches the chat's composer into Plan and back", async () => {
   const { openComposerControl } = await import("../src/agent-session/acpmux/composerControls");
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
+  const { translate } = await import("../src/chat/transcript/i18n");
   const picked: string[] = [];
   await draw(chat("default"), (modeId) => void picked.push(modeId));
   await act(async () => void openComposerControl("togglePlan", translate));
@@ -121,7 +121,7 @@ test("Toggle Plan Mode's page command switches the chat's composer into Plan and
 
 test("Toggle Plan Mode works in a chat whose agent reported its modes after the composer drew", async () => {
   const { openComposerControl } = await import("../src/agent-session/acpmux/composerControls");
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
+  const { translate } = await import("../src/chat/transcript/i18n");
   const picked: string[] = [];
   const starting = chat("default");
   await draw(

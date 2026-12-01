@@ -1,6 +1,6 @@
 import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import { type NoticeTier, type Entry, SlotContext, topNotice, useNoticeTurn } from "./noticeSlotModel";
-import { useCountedRender } from "./perfRender";
+import { type NoticeTier, type Entry, SlotContext, topNotice, useNoticeTurn } from "../../chat/transcript/noticeSlotModel";
+import { useCountedRender } from "../../chat/transcript/perfRender";
 /// The one place above the composer where notices show: of every notice that wants to show, only
 /// the highest tier draws (the first to ask, on a tie); the rest wait, mounted with their state,
 /// and show once it clears. Notices outside a slot (a gallery, a test) always draw.

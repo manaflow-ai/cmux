@@ -7,7 +7,7 @@
 // finished sign-in shows "Signed in as" for a moment. The code lives in this hook's state only:
 // never a store, a log or a data attribute.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
+import { copyTextResult } from "../../../chat/transcript/conversation/clipboard";
 import {
   ACCOUNT_ACTIONS,
   failedView,

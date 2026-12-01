@@ -10,8 +10,8 @@
 // so a page that has not read a chat yet can never write an empty list over it
 // (AgentPaneUnsentPrompts.swift).
 
-import type { ComposerAttachment } from "./attachments";
-import type { PromptDelivery } from "./model";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
+import type { PromptDelivery } from "../../chat/transcript/model";
 
 /// One kept prompt: what Retry sends and Edit gives back, and why it was not sent.
 export type UnsentPromptRecord = {

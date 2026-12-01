@@ -1,6 +1,6 @@
-import { AgentNamesContext } from "../../agent-session/acpmux/conversation/agentNames";
-import { ToolRows } from "../../agent-session/acpmux/conversation/TurnRows";
-import type { AcpmuxRow } from "../../agent-session/acpmux/model";
+import { AgentNamesContext } from "../../chat/transcript/conversation/agentNames";
+import { ToolRows } from "../../chat/transcript/conversation/TurnRows";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 import { homeToolGroup } from "./runBlocks";
 import type { HomeRunStep } from "./types";
 

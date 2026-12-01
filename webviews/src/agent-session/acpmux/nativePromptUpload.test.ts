@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 import { createNativePromptUploadTransport } from "./nativePromptUpload";
 import { resetPageHostClientForTests } from "./pageHost";
 

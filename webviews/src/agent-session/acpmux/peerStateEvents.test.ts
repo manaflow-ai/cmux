@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -232,7 +232,7 @@ test("a watch lag that dropped notices still reads the list and the peer snapsho
 });
 
 test("a restarting peer in the snapshot stays restarting, so the picker never offers it as ready", async () => {
-  const { environmentReady, knownMachines } = await import("./environments");
+  const { environmentReady, knownMachines } = await import("../../chat/transcript/environments");
   const f = await fixture("local");
   try {
     f.notify(note("connected"));
@@ -258,7 +258,7 @@ test("a restarting peer in the snapshot stays restarting, so the picker never of
 });
 
 test("a peer the status lists but the snapshot omits is not offered as ready", async () => {
-  const { environmentReady, knownMachines } = await import("./environments");
+  const { environmentReady, knownMachines } = await import("../../chat/transcript/environments");
   const f = await fixture("local");
   try {
     f.notify(note("offline", { lastSeen: 42, error: "lost" }));

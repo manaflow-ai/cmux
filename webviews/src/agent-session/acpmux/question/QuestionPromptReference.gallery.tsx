@@ -1,8 +1,8 @@
 // l10n-allow-file: reference gallery prompts and mock composer, not shipped UI.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
-import type { AgentQuestion, QuestionReply } from "./model";
-import { QuestionCard } from "./QuestionCard";
+import type { AgentQuestion, QuestionReply } from "../../../chat/transcript/question/model";
+import { QuestionCard } from "../../../chat/transcript/question/QuestionCard";
 
 const question: AgentQuestion = {
   id: "reference-html-question",

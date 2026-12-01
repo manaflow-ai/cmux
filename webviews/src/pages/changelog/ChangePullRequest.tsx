@@ -5,15 +5,15 @@
 // the changelog's owner (`routeChipHost`), installs its strings (paneStrings.ts) and maps the
 // pane's colour tokens to the page theme (styles.css).
 import { useState } from "react";
-import { setChipHost } from "../../agent-session/acpmux/chips/host";
-import { LinkHoverCard } from "../../agent-session/acpmux/chips/LinkHoverCard";
-import { pullRequestRef } from "../../agent-session/acpmux/chips/pullRequestCardModel";
-import { useHoverCard } from "../../agent-session/acpmux/chips/useHoverCard";
-import { GitHubMark } from "../../agent-session/acpmux/conversation/icons";
+import { setChipHost } from "../../chat/transcript/chips/host";
+import { LinkHoverCard } from "../../chat/transcript/chips/LinkHoverCard";
+import { pullRequestRef } from "../../chat/transcript/chips/pullRequestCardModel";
+import { useHoverCard } from "../../chat/transcript/chips/useHoverCard";
+import { GitHubMark } from "../../chat/transcript/conversation/icons";
 import type { PageClient } from "../shared/pageClient";
 import "./paneStrings";
-import "../../agent-session/acpmux/chips/chips.css";
-import "../../agent-session/acpmux/previewCard/previewCard.css";
+import "../../chat/transcript/chips/chips.css";
+import "../../chat/transcript/previewCard/previewCard.css";
 
 const REPO = "manaflow-ai/cmux";
 

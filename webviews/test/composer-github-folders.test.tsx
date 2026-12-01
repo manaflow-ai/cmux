@@ -34,10 +34,10 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
 const { createGitHubPicker, useGitHubPicker, githubFolderRepo, githubStatusFromReply, reopenAfterConnect } =
-  await import("../src/agent-session/acpmux/githubRepos");
-const { cloudStartFolder } = await import("../src/agent-session/acpmux/cloudRun");
-const { setNativeHost } = await import("../src/agent-session/acpmux/native");
-const { installPageKey } = await import("../src/agent-session/acpmux/pageKey");
+  await import("../src/chat/transcript/githubRepos");
+const { cloudStartFolder } = await import("../src/chat/transcript/cloudRun");
+const { setNativeHost } = await import("../src/chat/transcript/native");
+const { installPageKey } = await import("../src/chat/transcript/pageKey");
 const { widestLines } = await import("../src/agent-session/acpmux/folderFit");
 const { useState } = await import("react");
 const { forgetAddedRepos, rememberAddedRepo, setFolderUseTimes } =
@@ -1859,7 +1859,7 @@ test("the folder chip draws GitHub's mark only for a repository picked as one, n
     },
     gh.store,
   );
-  const { AGENT_BRANDS } = await import("../src/agent-session/shared/agentBrands.generated");
+  const { AGENT_BRANDS } = await import("../src/chat/shared/agentBrands.generated");
   try {
     expect(chipIcon()).not.toBe(AGENT_BRANDS.github.paths[0]!.d);
   } finally {

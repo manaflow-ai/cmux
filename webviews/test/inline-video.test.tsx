@@ -9,12 +9,12 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { MediaPlayer } = await importWithDom(() => import("../src/agent-session/acpmux/chips/ReplyMedia"));
+const { MediaPlayer } = await importWithDom(() => import("../src/chat/transcript/chips/ReplyMedia"));
 const { formatDuration, isRemoteMedia, mediaKind, mediaOpenRequest } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/replyMediaModel"),
+  () => import("../src/chat/transcript/chips/replyMediaModel"),
 );
 const { MEDIA_PREVIEW_DWELL } = await importWithDom(() => import("../src/ui/hoverIntent"));
-const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
+const { setChipHost } = await importWithDom(() => import("../src/chat/transcript/chips/host"));
 
 describe("which sources are video", () => {
   const cases: Array<[source: string, kind: ReturnType<typeof mediaKind>]> = [
@@ -470,7 +470,7 @@ describe("the inline player", () => {
   });
 
   test("its hover transitions run only when motion is allowed", () => {
-    const css = readFileSync(new URL("../src/agent-session/acpmux/chips/chips.css", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/chat/transcript/chips/chips.css", import.meta.url), "utf8");
     const media = css.slice(css.indexOf("/* Video and audio (ReplyMedia)"), css.indexOf(".cv-media-stage {"));
     const outside = media.replace(/@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*?\n\}/g, "");
     expect(outside).not.toContain("transition");
@@ -497,7 +497,7 @@ describe("the inline player", () => {
   });
 
   test("every control a click lands on shows the arrow", () => {
-    const css = readFileSync(new URL("../src/agent-session/acpmux/chips/chips.css", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/chat/transcript/chips/chips.css", import.meta.url), "utf8");
     const rule = (selector: string) => {
       const start = css.indexOf(`\n${selector} {`);
       expect(start).toBeGreaterThan(-1);

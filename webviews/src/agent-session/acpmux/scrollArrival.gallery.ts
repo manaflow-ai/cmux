@@ -3,7 +3,7 @@
 import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, user } from "../../gallery/fixtures/acpmux";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 const rows = Array.from({ length: 6 }, (_, index) => [
   user(`Check retry case ${index + 1}.`, 20 - index * 2, { id: `scroll-arrival-prompt-${index}` }),

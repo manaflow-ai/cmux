@@ -7,7 +7,7 @@ import {
   RESERVATION_SEND_WAIT_MS,
   reservedCloudCall,
 } from "./cloudComposeReservation";
-import { cloudStartKeys, oneCloudStart } from "./cloudRun";
+import { cloudStartKeys, oneCloudStart } from "../../chat/transcript/cloudRun";
 import { RELEASE_AFTER_MS } from "./newChatPrewarm";
 
 function harness(reserve: () => Promise<unknown> = async () => ({})) {

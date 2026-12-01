@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery and test fixtures (sample prompts and replies), not shipped UI.
 // The compound motions' scripts (compoundScenarios.tsx draws the pane they play in).
-import { FIELD_GROWTH_EVENT, type FieldGrowthDetail } from "../composer/fieldGrowthEvent";
-import type { AcpmuxRow } from "../model";
+import { FIELD_GROWTH_EVENT, type FieldGrowthDetail } from "../../../chat/transcript/composer/fieldGrowthEvent";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { MOTION_MS, MOTION_SETTLE } from "../../../motion/scale.generated";
 import { declareMove } from "../../../layout/motionContract";
 import { motionMode } from "../../../ui/motion/motionMode";

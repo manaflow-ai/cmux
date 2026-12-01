@@ -41,15 +41,15 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
+const { translatorFor } = await import("../src/chat/transcript/i18n");
 const { DEFAULT_CHAT_DISPLAY, MINIMAL_MODE_KEY, resolveChatDisplay } =
-  await import("../src/agent-session/acpmux/chatDisplay");
+  await import("../src/chat/transcript/chatDisplay");
 const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
 const { createRoot } = await import("react-dom/client");
-const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
-const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
+const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
+const { setChatDisplay } = await import("../src/chat/transcript/chatDisplay");
 
 afterEach(() => {
   act(() => root?.unmount());
@@ -134,7 +134,7 @@ test("switching Minimal Mode leaves a closed message its one line", async () => 
 });
 
 test("the reader's toggle opens the panel at full ink in one frame and fades it out on close, never animating its height", async () => {
-  const { foldMotion } = await import("../src/agent-session/acpmux/conversation/fold");
+  const { foldMotion } = await import("../src/chat/transcript/conversation/fold");
   const motion = { ...foldMotion };
   const proto = dom.window.HTMLElement.prototype as unknown as { animate?: unknown };
   const frames: Keyframe[][] = [];
@@ -158,8 +158,8 @@ test("the reader's toggle opens the panel at full ink in one frame and fades it 
 });
 
 test("a closed message estimates as its line in either mode; one opened in this chat as its whole panel", async () => {
-  const { layoutConversation } = await import("../src/agent-session/acpmux/model");
-  const { setMessageOpened } = await import("../src/agent-session/acpmux/conversation/incomingOpened");
+  const { layoutConversation } = await import("../src/chat/transcript/model");
+  const { setMessageOpened } = await import("../src/chat/transcript/conversation/incomingOpened");
   const long = Array.from({ length: 14 }, (_, index) => `Line ${index + 1} of the landing report.`).join("\n");
   const row = {
     id: "estimate-1",

@@ -8,7 +8,7 @@ import type { NativeSessionInfo as Model } from "../src/agent-session/acpmux/ses
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
+const { setNativeHost } = await importWithDom(() => import("../src/chat/transcript/native"));
 const { nativeSessionInfoDrawn, runNativeSessionInfoAction, setNativeSessionInfoHost } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/native/host"),
 );
@@ -16,10 +16,10 @@ const { NativeSessionInfo } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/native/NativeSessionInfo"),
 );
 const { resetSessionInfoState, sessionInfoState, SESSION_INFO_WIDTH } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+  () => import("../src/chat/transcript/session-info/sessionInfoState"),
 );
 const { resetSectionOrderForTests } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sectionOrder"),
+  () => import("../src/chat/transcript/session-info/sectionOrder"),
 );
 
 const global = globalThis as Record<string, unknown>;

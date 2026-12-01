@@ -11,10 +11,10 @@ import { agentPaneEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { assistant, chat, row, summary, user } from "../../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../../gallery/play";
-import type { AcpmuxBackgroundCause, AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "../conversation/backgroundTurns";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
-import { reportRowLook } from "./reportRow.experiment";
+import type { AcpmuxBackgroundCause, AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import { reportRowLook } from "../../../chat/transcript/subagents/reportRow.experiment";
 
 const TASK = "Fix live working line in transcript";
 /// As Claude's live records name them: the notification's `origin` is the Agent call, acpmux's

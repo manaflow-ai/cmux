@@ -18,8 +18,8 @@
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import type { Subagent } from "./subagentFold";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 type Look = "card" | "status-pill" | "name-only";
 
@@ -139,10 +139,10 @@ export default componentEntry<Props>({
     // This entry is about the chips' cards, so it keeps every name a chip (startedLineCrowd.experiment.ts
     // `chips`); many starting at once read as icons and a count by default.
     globalThis.cmuxExperiments = { ...globalThis.cmuxExperiments, "subagent-started-crowd": "chips" };
-    const { SubagentStartedLine } = await import("./SubagentStartedLine");
-    const { SubagentDoneLine } = await import("./SubagentDoneLine");
-    const { SubagentPreviewCard } = await import("./SubagentPreview");
-    const { SubagentNavContext } = await import("./subagentGroupModel");
+    const { SubagentStartedLine } = await import("../../../chat/transcript/subagents/SubagentStartedLine");
+    const { SubagentDoneLine } = await import("../../../chat/transcript/subagents/SubagentDoneLine");
+    const { SubagentPreviewCard } = await import("../../../chat/transcript/subagents/SubagentPreview");
+    const { SubagentNavContext } = await import("../../../chat/transcript/subagents/subagentGroupModel");
     return function GallerySubagentChipPreview({ count, done, look, pane, edge }: Props) {
       const row = started(count);
       const first = row.subagents![1]!;
@@ -202,7 +202,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./subagents.css"),
       import("./SubagentChipPreview.gallery.css"),
     ]),

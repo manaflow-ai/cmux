@@ -1,12 +1,12 @@
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HELP_SECTIONS, helpRows, searchHelp, type HelpRow } from "./composerHelp";
 import { focusRoute } from "../../ui/focusRoute";
-import { useT } from "./i18n";
-import { ShortcutsContext } from "./shortcuts";
+import { useT } from "../../chat/transcript/i18n";
+import { ShortcutsContext } from "../../chat/transcript/shortcuts";
 import { KeyHint } from "../../ui/KeyHint";
 import { Listbox } from "../../ui/Listbox";
 import { usePopupSettle } from "../../ui/popupSettle";
-import type { SlashCommand } from "./slashCommands";
+import type { SlashCommand } from "../../chat/transcript/slashCommands";
 
 /**
  * `/help` (composerHelp.ts): the composer's commands, skills and keys in one searchable list, drawn

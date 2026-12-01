@@ -10,7 +10,7 @@ import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, tool, user } from "../../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { TRANSCRIPT_LOOK_KEY, TRANSCRIPT_LOOKS, TRANSCRIPT_TOKENS_KEY } from "./transcriptLook";
+import { TRANSCRIPT_LOOK_KEY, TRANSCRIPT_LOOKS, TRANSCRIPT_TOKENS_KEY } from "../../../chat/transcript/conversation/transcriptLook";
 
 const times = (at: number) => ({ startedAt: minutesAgo(at), endedAt: minutesAgo(at - 0.05) });
 const shell = (command: string, at: number, output: string) =>

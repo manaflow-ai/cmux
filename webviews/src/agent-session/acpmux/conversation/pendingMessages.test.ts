@@ -3,7 +3,7 @@
 // shown twice), one that arrives later joins the same group, and messages with different images
 // are never folded into one.
 import { expect, test } from "bun:test";
-import { LANE_NOTICE_BATCH, PENDING_MESSAGES, QUEUED_MESSAGE, type AcpmuxRow } from "../model";
+import { LANE_NOTICE_BATCH, PENDING_MESSAGES, QUEUED_MESSAGE, type AcpmuxRow } from "../../../chat/transcript/model";
 import {
   bySender,
   dedupeMessages,
@@ -11,11 +11,11 @@ import {
   pendingMessagesRow,
   searchablePendingRows,
   withWaitingRows,
-} from "./pendingMessages";
-import { groupSender } from "./messageGroupHeadModel";
-import { THINKING } from "./turns";
-import { drawnKey, happenedAfterOpen } from "./openBreakpoint";
-import { batchLaneNotices, flattenInboxRows, projectInboxRows } from "./laneNoticeBatches";
+} from "../../../chat/transcript/conversation/pendingMessages";
+import { groupSender } from "../../../chat/transcript/conversation/messageGroupHeadModel";
+import { THINKING } from "../../../chat/transcript/conversation/turns";
+import { drawnKey, happenedAfterOpen } from "../../../chat/transcript/conversation/openBreakpoint";
+import { batchLaneNotices, flattenInboxRows, projectInboxRows } from "../../../chat/transcript/conversation/laneNoticeBatches";
 
 let at = 0;
 const queued = (promptId: string, name: string, text: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
@@ -100,7 +100,7 @@ test("Find searches the same deduplicated waiting rows that the group draws", ()
 // the collapsed group. A queued message is a searched row, and its match lands on the group, which
 // draws it.
 test("Find counts a queued message's words and lands on the group that draws it", async () => {
-  const { findMatches, findRowIndex } = await import("./chatFind");
+  const { findMatches, findRowIndex } = await import("../../../chat/transcript/conversation/chatFind");
   const waiting = queued("q9", "docs-lane", "Docs are rebuilt for the zebra release.");
   const group = pendingMessagesRow([], [waiting])!;
   const matches = findMatches([waiting], "zebra");
@@ -299,7 +299,7 @@ test("turn shaping keeps all expanded waiting deliveries in the pending group", 
     text,
     incoming: { kind: "message", message: { name: "inbox", text, raw: `[inbox] ${text}` } },
   };
-  const { turnViewFrom } = await import("./turns");
+  const { turnViewFrom } = await import("../../../chat/transcript/conversation/turns");
   // The end group is the `group` arm of waiting-messages-order; the default `arrival` arm keeps an
   // unread message where it came in (#56279; Leo, 2026-11-25: "we need to respect the ordering of
   // things coming in when we render it.").
@@ -340,7 +340,7 @@ test("turn shaping removes a read inbox summary when its direct delivery is pres
     text,
     incoming: { kind: "message", message: { name: "inbox", text, raw: `[inbox] ${text}` } },
   };
-  const { turnViewFrom } = await import("./turns");
+  const { turnViewFrom } = await import("../../../chat/transcript/conversation/turns");
   const view = turnViewFrom([direct, notice], new Set());
   const sourceRows = view.rows.filter((row) => row.kind !== "date");
   const display = flattenInboxRows(sourceRows);
@@ -503,7 +503,7 @@ test("a delivered inbox notice expands to clean rows outside the waiting group",
     text,
     incoming: { kind: "message", message: { name: "inbox", text, raw: `[inbox] ${text}` } },
   };
-  const { turnViewFrom } = await import("./turns");
+  const { turnViewFrom } = await import("../../../chat/transcript/conversation/turns");
   const view = turnViewFrom([row], new Set());
   const sourceRows = view.rows.filter((entry) => entry.kind !== "date");
   expect(sourceRows).toEqual([row]);

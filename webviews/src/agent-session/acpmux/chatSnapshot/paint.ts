@@ -24,10 +24,10 @@ import {
   CHROME_ONLY_RULE,
   fitsChromeOnly,
   SNAPSHOT_CHROME_ONLY_ATTRIBUTE,
-} from "./shared";
-import { copyPrompt, drawSkeleton } from "./skeleton";
-import { agentThemeColors } from "../../shared/themeVariables";
-import type { AgentSessionTheme } from "../../shared/types";
+} from "../../../chat/transcript/chatSnapshot/shared";
+import { copyPrompt, drawSkeleton } from "../../../chat/transcript/chatSnapshot/skeleton";
+import { agentThemeColors } from "../../../chat/shared/themeVariables";
+import type { AgentSessionTheme } from "../../../chat/shared/types";
 
 /// The copy shows its final frame: what was running when it was written ends at once, as the
 /// motion-off rule ends it (WebTheme `data-cmux-motion="off"`), so nothing in it enters again.

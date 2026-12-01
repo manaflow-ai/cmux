@@ -11,12 +11,12 @@ import React, { useMemo } from "react";
 import type { ContextMenuItem } from "../../ui/ContextMenu";
 import { HideableChrome } from "../../ui/HideableChrome";
 import { useComposerChrome } from "./composerChromeModel";
-import { setDictationSource, useComposerSettings, type DictationSource } from "./composerSettings";
+import { setDictationSource, useComposerSettings, type DictationSource } from "../../chat/transcript/composerSettings";
 import { isActive, type Dictation } from "./dictation";
 import { DictationButton } from "./DictationButton";
 import { DictationStrip } from "./DictationListening";
 import { dictationSourceName, useDictationApps } from "./dictationSources";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 
 export function DictationMic({ dictation, strip = true }: { dictation: Dictation; strip?: boolean }) {
   const { dictation: item } = useComposerChrome();

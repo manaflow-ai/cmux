@@ -93,7 +93,7 @@ afterAll(async () => {
   }
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 type Summary = NonNullable<Snapshot["summary"]>;
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -342,7 +342,7 @@ test("switching This Mac and Cloud shows each side's own pick again, both ways, 
 
 test("the app's copy of Cloud's pick seeds a page of a new launch; a pick made here wins over it", async () => {
   const picks = await import("../src/agent-session/acpmux/cloudAgentPick");
-  const { seedCloudLastPick } = await import("../src/agent-session/acpmux/cloudLastPick");
+  const { seedCloudLastPick } = await import("../src/chat/transcript/cloudLastPick");
   seedCloudLastPick({ harness: "codex", model: "gpt-6.1-sol", effort: "low" });
   await render(await newTab(true, "claude"));
   expect(chipFace()).toContain("GPT-6.1 Sol");

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
-import { hasPromptTops, keepPromptTops, knownPromptTop, resetPromptTops } from "./transcriptHeights";
+import { hasPromptTops, keepPromptTops, knownPromptTop, resetPromptTops } from "../../../chat/transcript/conversation/transcriptHeights";
 
 describe("transcriptHeights", () => {
   beforeEach(() => resetPromptTops());

@@ -10,8 +10,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { SESSION_ID, assistant, chat, session, user } from "../../../gallery/fixtures/acpmux";
-import { incomingPrompt } from "./incomingMessage";
-import type { AcpmuxSnapshot } from "../model";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
 
 type Message = { from: string; text: string; blocker?: boolean };
 type Thread = { threadId: string; label: string; messages: Message[] };

@@ -10,7 +10,7 @@
 // through the pane, whose summary is then the truth again (an entry names the summary it moved on
 // from, so a newer drawn summary simply no longer matches it).
 import { useSyncExternalStore } from "react";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 

@@ -2,7 +2,7 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import type { PlayContext } from "../../../gallery/play";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import { threadMinimapWave } from "./wave.experiment";
+import { threadMinimapWave } from "../../../chat/transcript/threadMinimap/wave.experiment";
 
 // The compact rail's hover wave at each shape wave.experiment.ts keeps, side by side in the compare
 // view: the zipper (the default), stepped by row (as before), a raised cosine reaching 4 rows or 5,

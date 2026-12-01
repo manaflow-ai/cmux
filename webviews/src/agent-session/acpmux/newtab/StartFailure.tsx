@@ -1,6 +1,6 @@
 import { StartRecovery } from "../StartRecovery";
-import { useT } from "../i18n";
-import { ErrorDetails } from "../conversation/ErrorDetails";
+import { useT } from "../../../chat/transcript/i18n";
+import { ErrorDetails } from "../../../chat/transcript/conversation/ErrorDetails";
 import { startFailureView } from "../startFailure";
 
 /// A New Tab start that failed: who it was for, the raw words, and whether it was on this Mac.

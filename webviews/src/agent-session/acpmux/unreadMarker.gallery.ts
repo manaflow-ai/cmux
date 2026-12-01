@@ -9,10 +9,10 @@ import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import wallpaper from "../../gallery/fixtures/assets/liquid-glass-wallpaper.jpg?inline";
 import { activity, assistant, chat, row, summary, tool, user } from "../../gallery/fixtures/acpmux";
-import { SINCE_DIVIDER } from "./model";
-import { jumpPairLook } from "./jumpPair.experiment";
-import { jumpUpButton } from "./jumpUp.experiment";
-import { sinceLook } from "./conversation/sinceLook.experiment";
+import { SINCE_DIVIDER } from "../../chat/transcript/model";
+import { jumpPairLook } from "../../chat/transcript/jumpPair.experiment";
+import { jumpUpButton } from "../../chat/transcript/jumpUp.experiment";
+import { sinceLook } from "../../chat/transcript/conversation/sinceLook.experiment";
 import { JUMP_LATEST_SHOWN } from "./transcriptSelectors";
 
 const MARK = "gallery-unread:41";
@@ -130,7 +130,7 @@ const settle = async (ctx: Parameters<Play>[0]) =>
   ctx.waitFor(() => (ctx.document.querySelector<HTMLElement>(".acpmux-scroll")?.scrollHeight ?? 0) > 1_500);
 
 const display = async (values: Record<string, unknown>) => {
-  const { setChatDisplay } = await import("./chatDisplay");
+  const { setChatDisplay } = await import("../../chat/transcript/chatDisplay");
   setChatDisplay(values);
 };
 
@@ -170,8 +170,8 @@ const lineInView: Play = async (ctx) => {
 };
 
 const sessionInfo: Play = async (ctx) => {
-  const { setHeaderState } = await import("./header/headerState");
-  const { setSessionInfoOpen } = await import("./session-info/sessionInfoState");
+  const { setHeaderState } = await import("../../chat/transcript/header/headerState");
+  const { setSessionInfoOpen } = await import("../../chat/transcript/session-info/sessionInfoState");
   await display({ "agentPane.display.sessionInfo.placement": "push" });
   setHeaderState({ inspector: true });
   setSessionInfoOpen(true);

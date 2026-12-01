@@ -4,9 +4,9 @@
 // what is left. The step is read from the start (cloudSetupStep): the gates come in this order because
 // the page holds a send for the plan once signed in (cloudStartPlanHeld) and the host checks the model
 // connection before it makes a machine (CloudStartChat.swift).
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { CLOUD_SETUP_STEPS, type CloudSetupStepId, type CloudSetupStepsLook } from "./cloudSetupStep";
-import { Check } from "./icons";
+import { Check } from "../../../chat/transcript/conversation/icons";
 
 const LABELS = {
   account: "cloudSetup.steps.account",

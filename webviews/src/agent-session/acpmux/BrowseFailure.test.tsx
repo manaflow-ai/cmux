@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { browseFailureMessage } from "./browseFailureModel";
-import { translate } from "./i18n";
+import { translate } from "../../chat/transcript/i18n";
 
 test("localizes unsupported and empty native browse failures", () => {
   expect(browseFailureMessage({ code: "unsupported", message: "Unsupported method" })).toBe(

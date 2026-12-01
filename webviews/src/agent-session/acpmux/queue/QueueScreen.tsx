@@ -19,11 +19,11 @@ import React, {
   useState,
 } from "react";
 import { age } from "../homeListsModel";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 import { KeyHint } from "../../../ui/KeyHint";
 import { AgentMark } from "../tabMarks";
-import type { NeedsYouAnswer } from "../needsYou/model";
-import { SHORTCUT_ACTIONS, useShortcut } from "../shortcuts";
+import type { NeedsYouAnswer } from "../../../chat/transcript/needsYou/model";
+import { SHORTCUT_ACTIONS, useShortcut } from "../../../chat/transcript/shortcuts";
 import { queueAnswers, queueCommand, queueReasons, type QueueItem } from "./queueModel";
 import { useQueue, type QueueCache } from "./useQueue";
 import { paneComments, useComments, type Comments } from "./comments";

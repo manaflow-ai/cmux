@@ -4,14 +4,14 @@ import { useStableCallback } from "@pierre/diffs/react";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import type { FileTreeRowDecorationRenderer } from "@pierre/trees";
 import { createTextMeasure, diffStatSpriteSheet, fileTreeStatsDecoration } from "../../../file-tree-stats";
-import type { TurnFile } from "../diff";
-import { treeUnsafeCSS } from "../diffTheme";
-import { Search } from "../changeIcons";
-import { useT } from "../i18n";
+import type { TurnFile } from "../../../chat/transcript/diff";
+import { treeUnsafeCSS } from "../../../chat/transcript/diffTheme";
+import { Search } from "../../../chat/transcript/changeIcons";
+import { useT } from "../../../chat/transcript/i18n";
 import { experimentArm } from "../../../experiments/experiment";
-import { diffTreeDisclosure, TREE_NAME_FADES, treeNameFade } from "./treeMotion.experiment";
+import { diffTreeDisclosure, TREE_NAME_FADES, treeNameFade } from "../../../chat/transcript/changes/treeMotion.experiment";
 import { attachTreeMotion } from "./treeMotionDom";
-import { attachTreeTitles } from "./treeTitles";
+import { attachTreeTitles } from "../../../chat/transcript/changes/treeTitles";
 import { selectOnlyPierreFileTreePath } from "../../../file-tree-refresh";
 
 export function ChangedFilesTree({

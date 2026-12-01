@@ -3,13 +3,13 @@ import type { GalleryEntry } from "../src/gallery/format";
 import { SCENARIOS, scenarioFrame, selectedScenario } from "../src/gallery/parity/scenarios";
 import turnStates from "../src/gallery/parity/turnStates.gallery";
 import { GALLERY_NOW } from "../src/gallery/clock";
-import { WORKED, turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
+import { WORKED, turnViewFrom } from "../src/chat/transcript/conversation/turns";
 import fullConversation from "../src/gallery/parity/fullConversation.gallery";
-import { turnFiles } from "../src/agent-session/acpmux/diff";
+import { turnFiles } from "../src/chat/transcript/diff";
 import { stackMaterialsSnapshot, STACK_QUESTION } from "../src/gallery/parity/stackMaterials.gallery";
-import { waitingAsks } from "../src/agent-session/acpmux/conversation/turns";
-import { hatQuestions, hatShows } from "../src/agent-session/acpmux/question/hatModel";
-import { startedSessions } from "../src/agent-session/acpmux/started/startedSessions";
+import { waitingAsks } from "../src/chat/transcript/conversation/turns";
+import { hatQuestions, hatShows } from "../src/chat/transcript/question/hatModel";
+import { startedSessions } from "../src/chat/transcript/started/startedSessions";
 import {
   createLinger,
   stepLinger,
@@ -20,8 +20,8 @@ import { trayItems, finishedTrayItems, trayItemKey } from "../src/agent-session/
 import { withSubagentLines } from "../src/agent-session/acpmux/subagents/runningTray";
 
 import { backgroundWorkSnapshot } from "../src/gallery/parity/backgroundWork.gallery";
-import { transcriptBackgroundTasks } from "../src/agent-session/acpmux/summary/sessionSummary";
-import { backgroundCommands } from "../src/agent-session/acpmux/session-info/processes";
+import { transcriptBackgroundTasks } from "../src/chat/transcript/summary/sessionSummary";
+import { backgroundCommands } from "../src/chat/transcript/session-info/processes";
 
 test("every curated scenario resolves to a real seeded chat fixture", async () => {
   const entries = new Map<string, GalleryEntry>();

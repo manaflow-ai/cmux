@@ -9,7 +9,7 @@ import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { sessionSummary } = await importWithDom(() => import("../src/agent-session/acpmux/summary/sessionSummary"));
+const { sessionSummary } = await importWithDom(() => import("../src/chat/transcript/summary/sessionSummary"));
 const { activity, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
 const scope = globalThis as Record<string, unknown>;

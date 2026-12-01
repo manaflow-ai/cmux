@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { pasteLines } from "../conversation/promptCollapse";
-import type { Translate } from "../i18n";
+import { pasteLines } from "../../../chat/transcript/conversation/promptCollapse";
+import type { Translate } from "../../../chat/transcript/i18n";
 import {
   pastedSize,
   TEXT_CARD_LINE_CHARS,

@@ -5,7 +5,7 @@
 // the host cannot read, one in a chat on another machine, and one removed meanwhile wait for nothing.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -45,11 +45,11 @@ Object.assign(scope, replacements);
 const { Activity, act, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { AttachmentStrip } = await import("../src/agent-session/acpmux/composer/attachmentIntake");
-const { linkAttachment } = await import("../src/agent-session/acpmux/attachments");
-const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+const { linkAttachment } = await import("../src/chat/transcript/attachments");
+const { setChipHost } = await import("../src/chat/transcript/chips/host");
+const { translate } = await import("../src/chat/transcript/i18n");
 const { VIDEO_INFO_DEADLINE_MS, isVideoAttachment, parseVideoInfo, useVideoInfo } =
-  await import("../src/agent-session/acpmux/composer/videoAttachments");
+  await import("../src/chat/transcript/composer/videoAttachments");
 const { keptChips } = await import("../src/agent-session/acpmux/composer/keptAttachments");
 
 const host = dom.window.document.getElementById("root")!;
@@ -299,7 +299,7 @@ try {
 
   test("a composer that goes away ends its reads: nothing stays busy", async () => {
     await render([video()]);
-    const { useVideoReading } = await import("../src/agent-session/acpmux/composer/videoAttachments");
+    const { useVideoReading } = await import("../src/chat/transcript/composer/videoAttachments");
     let busy: boolean | undefined;
     function Probe() {
       busy = useVideoReading(video().id);

@@ -10,8 +10,8 @@
 // agent-home, the home folder or `/`. A hidden or Spotlight-hidden (`.noindex`) folder (~/.claude,
 // a lane's scratch) is internal too, unless acpmux reports it in git: a worktree under
 // ~/.cmux/worktrees or <repo>/.claude/worktrees is the project the chat works on.
-import type { AcpmuxSnapshot } from "../model";
-import { isAgentHome, isTemporaryFolder, projectLabel } from "../sessionList";
+import type { AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { isAgentHome, isTemporaryFolder, projectLabel } from "../../../chat/transcript/sessionList";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 

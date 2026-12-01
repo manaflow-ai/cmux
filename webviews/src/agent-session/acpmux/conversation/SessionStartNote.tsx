@@ -6,12 +6,12 @@
 // The whole of it (Claude Code's version, the model id, the route, the folder) shows on hover and
 // opens under the line on a click.
 import { useId } from "react";
-import { useT } from "../i18n";
-import type { AcpmuxSessionStart } from "../model";
-import { TerminalSquare } from "./icons";
-import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { useT } from "../../../chat/transcript/i18n";
+import type { AcpmuxSessionStart } from "../../../chat/transcript/model";
+import { TerminalSquare } from "../../../chat/transcript/conversation/icons";
+import { useTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { sessionStartLabels } from "./sessionStart";
-import { DisclosureChevron } from "./DisclosureChevron";
+import { DisclosureChevron } from "../../../chat/transcript/conversation/DisclosureChevron";
 
 export function SessionStartNote({ start, id = "details" }: { start: AcpmuxSessionStart; id?: string }) {
   const t = useT();

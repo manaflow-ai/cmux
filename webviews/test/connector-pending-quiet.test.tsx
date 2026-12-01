@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
-import { translate, type Translate } from "../src/agent-session/acpmux/i18n";
+import { translate, type Translate } from "../src/chat/transcript/i18n";
 import { summarizeConnectors } from "../src/agent-session/acpmux/session-info/connectorState";
 import { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
 import { connectorsSection } from "../src/agent-session/acpmux/session-info/native/connectors";

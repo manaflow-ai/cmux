@@ -1,5 +1,5 @@
-import { agentKey } from "../shared/agentKey";
-import type { SessionInfoSectionId } from "./session-info/sessionInfoState";
+import { agentKey } from "../../chat/shared/agentKey";
+import type { SessionInfoSectionId } from "../../chat/transcript/session-info/sessionInfoState";
 
 /// Slash commands a harness answers on its own, without a model turn: they read or show state and
 /// send nothing to the model. Typed alone, the composer runs them at once, in the GUI, even mid-turn:

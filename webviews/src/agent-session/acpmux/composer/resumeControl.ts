@@ -1,4 +1,4 @@
-import { linkUp, type AcpmuxSnapshot } from "../model";
+import { linkUp, type AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { remoteComposer } from "../remoteEditing";
 import { runsNext } from "./turnHandover";
 

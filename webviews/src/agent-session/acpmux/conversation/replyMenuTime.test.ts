@@ -1,6 +1,6 @@
 // l10n-allow-file: timestamp expectations exercise Intl formatting.
 import { expect, test } from "bun:test";
-import { exactTime, replyMenuTime } from "./relativeTime";
+import { exactTime, replyMenuTime } from "../../../chat/transcript/conversation/relativeTime";
 
 test("the reply menu shows Today or Yesterday before the time, by calendar day", () => {
   const now = new Date(2026, 10, 4, 0, 5).getTime();

@@ -170,7 +170,7 @@ async function render(summary: Summary, harnesses: unknown = harnessesReply()) {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
   const { normalizeCatalog } = await import("../src/agent-session/acpmux/direct");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const snapshot = {
     type: "snapshot",
     protocolVersion: 1,
@@ -280,7 +280,7 @@ test("a new Claude Code chat still holds its Mode chip's place from the first fr
 });
 
 test("a harness whose own modes arrive with config options keeps them (Claude Code, Codex)", async () => {
-  const { permissionModes } = await import("../src/agent-session/acpmux/permissionModes");
+  const { permissionModes } = await import("../src/chat/transcript/permissionModes");
   expect(permissionModes(CLAUDE_MODES, CLAUDE_OPTIONS)).toBe(CLAUDE_MODES);
   // OpenCode and Gemini report modes and no config options: theirs are real modes.
   const opencode = { currentModeId: "build", availableModes: [{ id: "build" }, { id: "plan" }] };

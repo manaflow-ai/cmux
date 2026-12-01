@@ -56,7 +56,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/McpCallRows.tsx#McpCallDetails",
   ],
   load: async () => {
-    const [{ ToolRow }, { McpCallDetails }] = await Promise.all([import("./ToolRow"), import("./McpCallRows")]);
+    const [{ ToolRow }, { McpCallDetails }] = await Promise.all([import("../../../chat/transcript/conversation/ToolRow"), import("../../../chat/transcript/conversation/McpCallRows")]);
     return function GalleryToolOutput({ output, kind = "other", title = "Tool result", mcp }: Props) {
       if (mcp)
         return (
@@ -84,7 +84,7 @@ export default componentEntry<Props>({
       );
     };
   },
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css"), import("../chips/chips.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../../../chat/transcript/chips/chips.css")]),
   widths: { narrow: 420, normal: 720, wide: 960 },
   height: 760,
   variants: {

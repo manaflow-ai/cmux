@@ -1,13 +1,13 @@
 // l10n-allow-file: gallery comparison, not shipped UI.
 import type { CSSProperties } from "react";
 import { componentEntry } from "../../../gallery/format";
-import { AlertCircle, Check, Copy, Pin, Retry, Speaker, Spinner } from "../conversation/icons";
-import { Icon } from "./Icon";
+import { AlertCircle, Check, Copy, Pin, Retry, Speaker, Spinner } from "../../../chat/transcript/conversation/icons";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { IconsProvider } from "./IconsContext";
-import { bundledIconPack, overlaidIconPack } from "./iconPack";
-import candidate from "./nekoCandidate.json";
-import rounds from "./nekoRounds.json";
-import type { IconPack } from "./types";
+import { bundledIconPack, overlaidIconPack } from "../../../chat/transcript/icons/iconPack";
+import candidate from "../../../chat/transcript/icons/nekoCandidate.json";
+import rounds from "../../../chat/transcript/icons/nekoRounds.json";
+import type { IconPack } from "../../../chat/transcript/icons/types";
 
 // All candidate assets and packs are imported only by this gallery entry.
 import noto from "../../../../../design/icons/neko-candidates/noto-emoji/cat.svg?url";

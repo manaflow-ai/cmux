@@ -5,7 +5,7 @@
 // image as a `data:` URL and its name (`image.drag`), which the host saves as a named copy; a file
 // by its path (`file.drag`), which the host drags only from inside the chat's folders. A drag on
 // anything else (text, a link) stays the page's.
-import { postNative } from "../native";
+import { postNative } from "../../../chat/transcript/native";
 import { dataUrl } from "./imageViewerModel";
 
 type Post = (method: string, params: Record<string, unknown>) => Promise<unknown>;

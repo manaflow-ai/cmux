@@ -1,4 +1,4 @@
-import type { Translate } from "./i18n";
+import type { Translate } from "../../chat/transcript/i18n";
 import type { MachineCardStatus } from "./machineCardModel";
 
 /// The status's word: Awake and Asleep, as the person says it of a machine.

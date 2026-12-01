@@ -18,7 +18,7 @@
 import { onVisualViewport } from "../../ui/visualViewportBox";
 import { hostGlassPageZoom } from "../../ui/glass/hostGlass";
 import { INTERFACE_SCALE_EVENT } from "../../ui/interfaceScale";
-import { postNative } from "./native";
+import { postNative } from "../../chat/transcript/native";
 
 /// The bottom stack's box in the page's viewport, CSS pixels, with the page zoom it was measured at
 /// once sent (ui/glass/hostGlass.ts `hostGlassPageZoom`).

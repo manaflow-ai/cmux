@@ -23,7 +23,7 @@ const environments = [
 
 test("a Cloud start names its own environment, else the pick; Auto names none", async () => {
   const choice = await import("../src/agent-session/acpmux/cloudEnvironmentChoice");
-  const { setComposerSettings, DEFAULT_COMPOSER } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings, DEFAULT_COMPOSER } = await import("../src/chat/transcript/composerSettings");
   setComposerSettings(DEFAULT_COMPOSER);
   expect(choice.cloudStartEnvironment(undefined, choice.AUTO_ENVIRONMENT)).toBeUndefined();
   expect(choice.cloudStartEnvironment(undefined, "env_gpu")).toBe("env_gpu");

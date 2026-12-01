@@ -16,7 +16,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { HoverClock } from "../src/agent-session/acpmux/hoverPrefetch";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -25,7 +25,7 @@ const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-se
 const { HOVER_DWELL_MS, HOVER_RECENT, HOVER_REFIRE_MS, HoverPrefetch } = await importWithDom(
   () => import("../src/agent-session/acpmux/hoverPrefetch"),
 );
-const { resetKeptTailsForTests } = await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
+const { resetKeptTailsForTests } = await importWithDom(() => import("../src/chat/transcript/tailCache"));
 
 const START = Date.UTC(2026, 10, 1, 9, 0, 0);
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

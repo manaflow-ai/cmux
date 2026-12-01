@@ -2,7 +2,7 @@
 // which the App opens as the pull request's diff in the diff viewer beside the chat, with no
 // github.com page in between (WebPageTab.openGitHub, GitHubPageProvider.openFiles). Leo, 2026-11-05:
 // "you want to see the diff? Boom, here's a diff. ... We can know which one to give you."
-import { callChipHost } from "../chips/host";
+import { callChipHost } from "../../../chat/transcript/chips/host";
 
 /// The App's rule (AgentPaneReplyRequest.pullRequestURL): an owner and repository of at most 100
 /// letters, digits, `_`, `.` or `-`, neither starting with `-` nor only dots.

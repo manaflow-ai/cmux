@@ -100,7 +100,7 @@ afterAll(async () => {
   }
 });
 
-type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
 type Summary = NonNullable<Snapshot["summary"]>;
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -257,8 +257,8 @@ test("with Claude not set up, the send names Claude, and its refusal draws Conne
   expect(pick.harness).toBe("claude");
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { CloudStartView } = await import("../src/agent-session/acpmux/CloudStartView");
-  const { cloudStartBegun, cloudStartEnded } = await import("../src/agent-session/acpmux/cloudStartProgress");
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
+  const { cloudStartBegun, cloudStartEnded } = await import("../src/chat/transcript/cloudStartProgress");
+  const { translate } = await import("../src/chat/transcript/i18n");
   // The host refuses a start no connection serves with the family and model the send named (CloudSetup.swift).
   const begun = cloudStartBegun("k", "hi", FOLDER, pick.harness);
   const ended = cloudStartEnded(begun, "k", {

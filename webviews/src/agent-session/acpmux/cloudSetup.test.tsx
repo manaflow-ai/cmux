@@ -20,17 +20,17 @@ import {
   setupConnect,
   type ClaudeConnect,
   type ConnectProgress,
-} from "./claudeConnect";
-import { ConnectCard } from "./ConnectCard";
-import { normalizeClaudeToken } from "../shared/claudeSetupToken";
+} from "../../chat/transcript/claudeConnect";
+import { ConnectCard } from "../../chat/transcript/ConnectCard";
+import { normalizeClaudeToken } from "../../chat/shared/claudeSetupToken";
 import {
   cloudStartBegun,
   cloudStartEnded,
   cloudStartSignedIn,
   heldCloudSetup,
   type CloudStartProgress,
-} from "./cloudStartProgress";
-import { cloudPickExtras, makeCloudSignInRetry, startCloudChat, type CloudStartAnswer } from "./cloudRun";
+} from "../../chat/transcript/cloudStartProgress";
+import { cloudPickExtras, makeCloudSignInRetry, startCloudChat, type CloudStartAnswer } from "../../chat/transcript/cloudRun";
 import {
   cloudSetupAction,
   connectHeldCloudSend,
@@ -38,9 +38,9 @@ import {
   retryWithSetUpPick,
   waitForCloudSetUp,
   type CloudSetupAction,
-} from "./cloudSetup";
-import { startAfterSignIn } from "./cloudSignIn";
-import { translate } from "./i18n";
+} from "../../chat/transcript/cloudSetup";
+import { startAfterSignIn } from "../../chat/transcript/cloudSignIn";
+import { translate } from "../../chat/transcript/i18n";
 import setupGallery from "./CloudSetup.gallery";
 
 let dom: JSDOM | undefined;

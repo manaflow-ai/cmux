@@ -2,8 +2,8 @@
 // is doing now, where it runs, its pull request and when it last changed. Leo, 2026-11-05, on
 // Claude desktop's card (a status pill, the project and "now"): "the metadata.... ehh..".
 import { expect, test } from "bun:test";
-import { sessionEntry } from "../sessionList";
-import { SessionHoverStore, hoverInfo } from "./sessionHover";
+import { sessionEntry } from "../../../chat/transcript/sessionList";
+import { SessionHoverStore, hoverInfo } from "../../../chat/transcript/started/sessionHover";
 
 const AT = Date.UTC(2026, 10, 5, 8, 0);
 

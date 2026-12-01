@@ -12,8 +12,8 @@
 // should still want cmux running, as "a good transport between everybody".
 import { useCallback, useId, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
-import { agentDisplayName } from "../../../agent-session/acpmux/agents";
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
+import { agentDisplayName } from "../../../chat/transcript/agents";
+import { AgentMark } from "../../../chat/shared/AgentMark";
 import { useStore } from "../context";
 import type { IntegrationRow, IntegrationsRun, IntegrationsState } from "../ops";
 import { t } from "../strings";

@@ -5,9 +5,9 @@
 // drawn snapshot by identity and redrew the whole pane: 86 of 161 pane draws in the composer typing
 // bench's WebKit L1 window. Leo: "especially the fucking typing-related speed ones".
 import { expect, test } from "bun:test";
-import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 import { KeptMembers, keepDrawnMembers } from "./paneSnapshotLane";
-import { drewStreamingRow } from "./streamingRow";
+import { drewStreamingRow } from "../../chat/transcript/streamingRow";
 import { streamedOnly } from "./streamedOnly";
 
 const prompt: AcpmuxRow = { id: "user-1", version: 1, at: 0, kind: "user", text: "run the tests" };

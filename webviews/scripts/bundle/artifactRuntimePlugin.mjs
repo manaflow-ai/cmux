@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 const id = "virtual:cmux-artifact-runtime";
-const entry = fileURLToPath(new URL("../../src/agent-session/acpmux/conversation/artifactRuntime.ts", import.meta.url));
+const entry = fileURLToPath(new URL("../../src/chat/transcript/conversation/artifactRuntime.ts", import.meta.url));
 export async function artifactRuntimeCode({ metafile } = {}) {
   const result = await build({
     entryPoints: [entry],

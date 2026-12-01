@@ -2,7 +2,7 @@
 // off, an agent that steers or not, mid-turn or not. Leo, 2026-11-25: queuing and batching the
 // person's messages is awkward, "we need to improve them"; this is the table of what each key does.
 import { describe, expect, test } from "bun:test";
-import { type FollowUpFacts, type FollowUpMode, followUpSteers, returnQueues, type SendKey } from "./followUpMode";
+import { type FollowUpFacts, type FollowUpMode, followUpSteers, returnQueues, type SendKey } from "../../chat/transcript/followUpMode";
 
 type Situation = { working: boolean; agentSteers: boolean; queueing: boolean };
 

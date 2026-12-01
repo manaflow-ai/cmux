@@ -3,7 +3,7 @@
 // with every harness removed, the page must stop naming the remembered one, so the Add harness
 // chip shows and Return never starts a harness that is gone.
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { newTabStart } from "../src/agent-session/acpmux/newtab/chipDefaults";
 
 const snapshot = {

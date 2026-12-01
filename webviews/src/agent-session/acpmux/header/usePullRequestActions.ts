@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
-import { useT } from "../i18n";
-import type { HeaderPullRequest } from "./headerState";
+import { useT } from "../../../chat/transcript/i18n";
+import type { HeaderPullRequest } from "../../../chat/transcript/header/headerState";
 import { PullRequestActionView, type PullRequestAction, type PullRequestActionName } from "./pullRequestActionView";
 export type { PullRequestAction, PullRequestActionName } from "./pullRequestActionView";
 

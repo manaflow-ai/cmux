@@ -5,11 +5,11 @@
 // of its kept prefix, so every pass after it (turns.ts `turnViewFrom`, the layout) walked the whole
 // chat again to find where it changed.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { BACKGROUND_TURN, backgroundTurnRowId } from "../conversation/backgroundTurns";
-import { keptPrefix, noteKeptPrefix, prefixWalks } from "../conversation/prefixFlatMap";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { BACKGROUND_TURN, backgroundTurnRowId } from "../../../chat/transcript/conversation/backgroundTurns";
+import { keptPrefix, noteKeptPrefix, prefixWalks } from "../../../chat/transcript/conversation/prefixFlatMap";
 import { withSubagentLines, type DoneLineCache } from "./runningTray";
-import { SUBAGENTS, type Subagent } from "./subagentFold";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 const agent: Subagent = {
   id: "chat/toolu_fix",

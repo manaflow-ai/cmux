@@ -11,22 +11,22 @@
 // those are pages it read or cited, not things it made (Lucas, 2026-11-05: "outputs should be images,
 // files, ect generate directly through that chat"). Five rows show, then a whole-row Show more
 // (SessionInfoFold), as under Changes and Subagents.
-import type { Artifact } from "../conversation/artifactPreview";
+import type { Artifact } from "../../../chat/transcript/conversation/artifactPreview";
 import type { OutputFile } from "./chatOutputs";
 import { producedLabel, type ProducedLink } from "./producedLinks";
-import { FileKindIcon } from "../chips/FileKindIcon";
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
+import { FileKindIcon } from "../../../chat/transcript/chips/FileKindIcon";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
 
 import { useState, type ReactNode } from "react";
 import { heightAbove, useFoldMotion } from "./foldMotion";
-import { SessionInfoFold } from "./SessionInfoSection";
-import { useScrollEdges } from "../summary/scrollEdges";
+import { SessionInfoFold } from "../../../chat/transcript/session-info/SessionInfoSection";
+import { useScrollEdges } from "../../../chat/transcript/summary/scrollEdges";
 import "./outputsEdge.css";
 import { OUTPUTS_SHOWN, type OutputArtifact } from "./outputsSectionModel";
 import { WindowedRows } from "./WindowedRows";
-import { WithFacts } from "../chips/FactsHoverCard";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 
 const ROW_ICON = rowIconSize(12);
 /// One thing the chat produced: a link glyph, its short label, and its repository's name when it is not

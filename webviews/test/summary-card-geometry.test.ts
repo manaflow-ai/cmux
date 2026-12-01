@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { inlineChatFloor } from "../src/agent-session/acpmux/summary/cardState";
-import { transcriptColumn } from "../src/agent-session/acpmux/model";
+import { transcriptColumn } from "../src/chat/transcript/model";
 
 const css = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/summary/summary.css"), "utf8");
 

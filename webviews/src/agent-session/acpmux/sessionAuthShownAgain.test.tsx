@@ -6,7 +6,7 @@ import { settleReact } from "../../../test/support/domTeardown";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { type ReadSessionAuth, useSessionAuth } from "./sessionAuth";
+import { type ReadSessionAuth, useSessionAuth } from "../../chat/transcript/sessionAuth";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

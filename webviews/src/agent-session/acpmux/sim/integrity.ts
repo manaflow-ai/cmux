@@ -6,7 +6,7 @@
 // expected behaviours are for all." The rules come from the bugs he found by hand that day: one reply drawn as two
 // bubbles cut mid-bold with a "Worked for" fold between them (images/1158.png), a reply's paragraphs drawn twice
 // (1157.png), and an ended turn still drawing an empty placeholder row (#49992).
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 export type IntegrityRule =
   /** One message, one bubble: two reply rows with nothing but a fold or header between them, of one message

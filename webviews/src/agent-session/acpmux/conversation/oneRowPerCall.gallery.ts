@@ -9,8 +9,8 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, tool, user } from "../../../gallery/fixtures/acpmux";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../model";
-import { oneRowPerCall } from "./oneRowPerCall.experiment";
+import type { AcpmuxActivity, AcpmuxRow, AcpmuxSnapshot } from "../../../chat/transcript/model";
+import { oneRowPerCall } from "../../../chat/transcript/conversation/oneRowPerCall.experiment";
 
 type Fields = Partial<NonNullable<AcpmuxActivity["tool"]>>;
 type Kind = { title: string; kind: string; running: Fields; done: Fields };

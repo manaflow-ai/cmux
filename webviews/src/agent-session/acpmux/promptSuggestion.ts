@@ -1,5 +1,5 @@
-import { sessionIndex } from "./sessionIndex";
-import type { AcpmuxSessionEntry } from "./sessionList";
+import { sessionIndex } from "../../chat/transcript/sessionIndex";
+import type { AcpmuxSessionEntry } from "../../chat/transcript/sessionList";
 import { sliceWhole } from "../../ui/wholeChars";
 
 /// The prompt an idle new chat's empty composer suggests, Tab to take it (Leo 2026-10-18): the open

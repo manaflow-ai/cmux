@@ -37,7 +37,7 @@ test("Browser opens a blank browser even with a local page in the chat, and neve
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { HEADER_ACTIONS } = await import("../src/agent-session/acpmux/header/chatHeaderToolsModel");
   const { applyHostEvent } = await import("../src/agent-session/acpmux/pageHost");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   // The default buttons, and nothing open yet (other files in this run share the page's modules).
   configureQuickActions({});
   applyHostEvent({ kind: "headerState", value: { lit: [] } });

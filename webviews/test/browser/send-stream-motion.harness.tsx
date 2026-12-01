@@ -22,10 +22,10 @@ import "./frameClock";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
-import { loadHighlightedCode } from "../../src/agent-session/acpmux/conversation/codeBlockModel";
+import { loadHighlightedCode } from "../../src/chat/transcript/conversation/codeBlockModel";
 import { nextFrame } from "../../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import { LIVE_THINKING, turnView } from "../../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
+import { LIVE_THINKING, turnView } from "../../src/chat/transcript/conversation/turns";
 import { history, REPLY } from "../../src/agent-session/acpmux/conversation/streamingTextFixture";
 import {
   ARRIVAL_QUIET_MS,
@@ -42,12 +42,12 @@ import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
 import "katex/dist/katex.min.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import "../../src/agent-session/acpmux/chips/chips.css";
+import "../../src/chat/transcript/conversation/conversation.css";
+import "../../src/chat/transcript/chips/chips.css";
 import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/bottomStack.css";
-import "../../src/agent-session/acpmux/markdownField.css";
+import "../../src/chat/transcript/markdownField.css";
 import { TRANSCRIPT_ROW } from "../../src/agent-session/acpmux/transcriptSelectors";
 
 const query = new URLSearchParams(location.search);

@@ -14,12 +14,12 @@
 // alone, the words underlined, and the whole row's band as before (`band`).
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { SearchResult } from "./fileResults";
-import { expandRowLook } from "./expandRow.experiment";
-import { FileResultCard } from "./FileResultCard";
-import { PromptText } from "./PromptText";
-import { ShellBlock } from "./ShellBlock";
-import { ToolOutput } from "./ToolOutputBody";
+import type { SearchResult } from "../../../chat/transcript/conversation/fileResults";
+import { expandRowLook } from "../../../chat/transcript/conversation/expandRow.experiment";
+import { FileResultCard } from "../../../chat/transcript/conversation/FileResultCard";
+import { PromptText } from "../../../chat/transcript/conversation/PromptText";
+import { ShellBlock } from "../../../chat/transcript/conversation/ShellBlock";
+import { ToolOutput } from "../../../chat/transcript/conversation/ToolOutputBody";
 
 export type Block = "shell" | "search" | "output" | "prompt";
 type Props = { block: Block };
@@ -177,7 +177,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/toolOutput.tsx",
   ],
   load: async () => Stage,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css"), import("./FileResultCard.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("../../../chat/transcript/conversation/FileResultCard.css")]),
   variants,
   experiment: {
     definition: expandRowLook,

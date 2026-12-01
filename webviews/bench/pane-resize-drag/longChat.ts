@@ -10,7 +10,7 @@
 // syntheticRows (src/agent-session/acpmux/synthetic.ts) is the transcript benches' usual fixture,
 // but it has no tables, no tool rows and no diffs, and its replies are one to five sentences, so a
 // drag beside it measures a far lighter chat than the one Leo recorded (2026-11-18, 700 turns).
-import type { AcpmuxActivity, AcpmuxRow } from "../../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../../src/chat/transcript/model";
 
 const SECOND = 1_000;
 /// About how long a turn takes, for the rows' times (a turn every 90 s).

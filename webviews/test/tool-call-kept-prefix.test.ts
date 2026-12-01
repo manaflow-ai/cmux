@@ -5,14 +5,14 @@
 // replay.bench.ts god log: markRows, sessionEdits, startedNames, mergeInboxNotices and
 // withoutQuietThoughts each read every row of a 35,000-row chat per tool call). Counts, not ms.
 import { expect, test } from "bun:test";
-import { mergeInboxNotices } from "../src/agent-session/acpmux/conversation/inboxNotice";
-import { PrefixFlatCache, prefixWalks } from "../src/agent-session/acpmux/conversation/prefixFlatMap";
-import { startedNames, type StartedNames } from "../src/agent-session/acpmux/conversation/startedNames";
-import { withoutQuietThoughts } from "../src/agent-session/acpmux/conversation/thoughts";
+import { mergeInboxNotices } from "../src/chat/transcript/conversation/inboxNotice";
+import { PrefixFlatCache, prefixWalks } from "../src/chat/transcript/conversation/prefixFlatMap";
+import { startedNames, type StartedNames } from "../src/chat/transcript/conversation/startedNames";
+import { withoutQuietThoughts } from "../src/chat/transcript/conversation/thoughts";
 import { OrderedRows } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { markRows, type RowMarks } from "../src/agent-session/acpmux/rowMarks";
-import { sessionEdits, type SessionEdits } from "../src/agent-session/acpmux/turnChanges/sessionRows";
+import { sessionEdits, type SessionEdits } from "../src/chat/transcript/turnChanges/sessionRows";
 
 const reply = (index: number): AcpmuxRow => ({ id: `r${index}`, version: 1, at: index, kind: "assistant", text: "ok" });
 const call = (id: string, at: number, status: "in_progress" | "completed"): AcpmuxRow => ({
@@ -85,8 +85,8 @@ test("a view's next snapshot walks its own last pass, not every view's pass the 
 /// VirtualTranscript do: `turnViewFrom` over the client's snapshot, then `layoutConversation` over
 /// the drawn rows, given the last layout.
 async function walkedPerRecord(turns: number, records: number): Promise<number> {
-  const { turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
-  const { layoutConversation } = await import("../src/agent-session/acpmux/model");
+  const { turnViewFrom } = await import("../src/chat/transcript/conversation/turns");
+  const { layoutConversation } = await import("../src/chat/transcript/model");
   const rows = new OrderedRows();
   let seq = 0;
   const event = (row: AcpmuxRow) => {
@@ -130,7 +130,7 @@ test("a streamed record's turn view and layout walk no more rows in a long chat 
 });
 
 test("the rail's offered choices read only the turns an update changed, and stay what a whole read says", async () => {
-  const { railShowsOffered } = await import("../src/agent-session/acpmux/threadMinimap/model");
+  const { railShowsOffered } = await import("../src/chat/transcript/threadMinimap/model");
   type Turns = Parameters<typeof railShowsOffered>[0];
   type Ticks = Parameters<typeof railShowsOffered>[1];
   const turn = (index: number, fields: object = {}) => ({ id: `t${index}`, ...fields }) as unknown as Turns[number];

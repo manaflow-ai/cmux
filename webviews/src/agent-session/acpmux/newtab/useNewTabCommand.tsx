@@ -6,9 +6,9 @@ import {
   harnessTakesToo,
   type CmuxCommand,
   type CmuxCommandResult,
-} from "../cmuxCommands";
-import { useT } from "../i18n";
-import { withoutInlineTokens, type ComposerAttachment } from "../attachments";
+} from "../../../chat/transcript/cmuxCommands";
+import { useT } from "../../../chat/transcript/i18n";
+import { withoutInlineTokens, type ComposerAttachment } from "../../../chat/transcript/attachments";
 
 export type NewTabCommandActions = {
   importError?: string | undefined;

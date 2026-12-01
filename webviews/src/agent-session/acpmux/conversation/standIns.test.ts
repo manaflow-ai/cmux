@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { standInRanges } from "./standIns";
+import { standInRanges } from "../../../chat/transcript/conversation/standIns";
 
 test("the overscan's rows no mounted range holds, in order", () => {
   expect(standInRanges({ first: 10, last: 40 }, [{ first: 18, last: 30 }])).toEqual([

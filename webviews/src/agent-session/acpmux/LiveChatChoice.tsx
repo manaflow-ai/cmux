@@ -1,4 +1,4 @@
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 
 /// The outside chat this pane resumes is still open in another process (a terminal running
 /// `claude --resume <id>`, a TUI that wrote it minutes ago); acpmux refused it (`adopt.live`).

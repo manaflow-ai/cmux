@@ -4,7 +4,7 @@
 // update listener; goal typing-latency).
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { EditorView } from "@milkdown/kit/prose/view";
-import { frameCaretScroll } from "./frameCaretScroll";
+import { frameCaretScroll } from "../../../chat/transcript/composer/frameCaretScroll";
 
 let frames: FrameRequestCallback[] = [];
 const saved = { raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame };

@@ -1,8 +1,8 @@
 // l10n-allow-file: recap fixture text.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RecapNote } from "./RecapNote";
-import { recapPoints } from "./recapPoints";
+import { RecapNote } from "../../../chat/transcript/conversation/RecapNote";
+import { recapPoints } from "../../../chat/transcript/conversation/recapPoints";
 
 test("plain recap sentences become bullets without splitting file names", () => {
   expect(recapPoints("Update foo.rs. Review is blocked. Next: split the PR.", "en")).toEqual([

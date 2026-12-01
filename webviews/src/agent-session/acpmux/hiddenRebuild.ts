@@ -26,7 +26,7 @@ import { pageDrawn } from "../../pages/shared/drawnAway";
 import { isPageError } from "../../pages/shared/pageClient";
 import { prepareSwap } from "../../pages/shared/swapHandoff";
 import { pageReleaseHold } from "../../pages/shared/webSwap";
-import { pageHostClient } from "./pageHostClient";
+import { pageHostClient } from "../../chat/transcript/pageHostClient";
 
 /** Wire frames since the document started past which a page counts as grown (a 100k-row chat grown live takes
  * ~200k; opening one fresh takes a few hundred). */

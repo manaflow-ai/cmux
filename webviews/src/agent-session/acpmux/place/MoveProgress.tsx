@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { EnvironmentIcon } from "../EnvironmentPicker";
-import { useT, type Translate } from "../i18n";
+import { useT, type Translate } from "../../../chat/transcript/i18n";
 import {
   MOVE_STEPS,
   elapsedNow,
@@ -13,7 +13,7 @@ import {
   triggerKey,
   type MoveCarry,
   type MoveView,
-} from "./placeModel";
+} from "../../../chat/transcript/place/placeModel";
 import "./place.css";
 import { useNow } from "./useNow";
 

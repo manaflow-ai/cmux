@@ -126,7 +126,7 @@ function origin() {
 
 async function draw(events: Event[], family = "claude") {
   const { AcpmuxDirectClient } = await import("../src/agent-session/acpmux/direct");
-  const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { turnView } = await import("../src/chat/transcript/conversation/turns");
   let snapshot: { rows: Row[] } = { rows: [] };
   const client = AcpmuxDirectClient.replay("bg-finish-replies", [...events] as never, (next) => {
     snapshot = next as never;

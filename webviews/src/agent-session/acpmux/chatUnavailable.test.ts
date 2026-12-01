@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CONNECTING_GRACE_MS, chatUnavailable, offlineWhy } from "./chatUnavailable";
+import { CONNECTING_GRACE_MS, chatUnavailable, offlineWhy } from "../../chat/transcript/chatUnavailable";
 
 // Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD". A machine whose daemon announced its
 // restart is still on its way up (acpmux reconnects at once): its chat is loading, which the pane

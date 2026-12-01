@@ -4,7 +4,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderToString } from "react-dom/server";
 import { usePopupPadding } from "../../../ui/popupInset";
-import { setTabRow } from "./tabRow";
+import { setTabRow } from "../../../chat/transcript/header/tabRow";
 
 function Padding() {
   const padding = usePopupPadding();

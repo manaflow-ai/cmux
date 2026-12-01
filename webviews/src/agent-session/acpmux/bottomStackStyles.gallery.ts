@@ -8,7 +8,7 @@ import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { assistant, chat, row, session, SESSION_ID, user } from "../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../gallery/clock";
 import type { PlayContext } from "../../gallery/play";
-import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
+import { SUBAGENTS, type Subagent } from "../../chat/transcript/subagents/subagentFold";
 
 const NAMES = [
   "Audit the picker",

@@ -3,7 +3,7 @@
 // streamed token writes the rows it changed and allocates nothing by the chat's row count, and
 // every layout reads exactly what a layout into new arrays reads (chat-instant-under-load.md piece 4).
 import { expect, test } from "bun:test";
-import { LayoutBuffers, layoutConversation, type AcpmuxRow, type ConversationLayout, type RowHeights } from "./model";
+import { LayoutBuffers, layoutConversation, type AcpmuxRow, type ConversationLayout, type RowHeights } from "../../chat/transcript/model";
 
 const at = 1_700_000_000_000;
 const prompt = (index: number): AcpmuxRow => ({

@@ -76,7 +76,7 @@ test("a daemon that drops the pane right after every connect is not asked again 
 // for five minutes of a daemon that drops the pane 100 ms after every connect: it is asked about
 // once every 10 s, not four times a second.
 test("the pane's handshakes after a lost client back off while the daemon keeps dropping it", async () => {
-  const { lostRetryDelay, FLAP_RETRY_MAX_MS, RETRY_FIRST_MS } = await import("../src/agent-session/acpmux/hostRetry");
+  const { lostRetryDelay, FLAP_RETRY_MAX_MS, RETRY_FIRST_MS } = await import("../src/chat/transcript/hostRetry");
   let delay = RETRY_FIRST_MS;
   let now = 0;
   let connects = 0;
@@ -93,7 +93,7 @@ test("the pane's handshakes after a lost client back off while the daemon keeps 
 
 test("a connection that stayed up is reconnected at once when it drops, whatever came before", async () => {
   const { lostRetryDelay, CONNECTION_STABLE_MS, FLAP_RETRY_MAX_MS, RETRY_FIRST_MS } =
-    await import("../src/agent-session/acpmux/hostRetry");
+    await import("../src/chat/transcript/hostRetry");
   expect(lostRetryDelay(FLAP_RETRY_MAX_MS, CONNECTION_STABLE_MS)).toEqual({
     wait: RETRY_FIRST_MS,
     next: RETRY_FIRST_MS * 2,

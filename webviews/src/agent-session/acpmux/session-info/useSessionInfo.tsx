@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, useContext } from "react";
-import { useChatDisplay } from "../chatDisplay";
+import { useChatDisplay } from "../../../chat/transcript/chatDisplay";
 import { PanelToggle } from "../header/PanelToggle";
-import { useHeaderState } from "../header/headerState";
-import { useT } from "../i18n";
-import { type AcpmuxRow, type AcpmuxSnapshot } from "../model";
+import { useHeaderState } from "../../../chat/transcript/header/headerState";
+import { useT } from "../../../chat/transcript/i18n";
+import { type AcpmuxRow, type AcpmuxSnapshot } from "../../../chat/transcript/model";
 import { registerPicker, ChatViewParked } from "../pickerOpeners";
-import { opensProcessTerminal } from "../processTerminal";
+import { opensProcessTerminal } from "../../../chat/transcript/processTerminal";
 import { chatGallery, type GalleryItem } from "../summary/chatGallery";
-import { sessionSummary, type SessionSummary } from "../summary/sessionSummary";
-import type { Artifact } from "../conversation/artifactPreview";
-import type { StartedSession } from "../started/startedSessions";
+import { sessionSummary, type SessionSummary } from "../../../chat/transcript/summary/sessionSummary";
+import type { Artifact } from "../../../chat/transcript/conversation/artifactPreview";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
 import { type AccessGrant } from "./EnvironmentSection";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { subagentProcesses, subagentSummary, withChatEnds, type SubagentScope } from "./subagentScope";
@@ -20,12 +20,12 @@ import {
   setSessionInfoSection,
   useSessionInfoOpen,
   type SessionInfoSectionId,
-} from "./sessionInfoState";
+} from "../../../chat/transcript/session-info/sessionInfoState";
 import { outputArtifacts, outputLinks, type OutputArtifact, type OutputLink } from "./outputsSectionModel";
 import { chatOutputs, type OutputFile } from "./chatOutputs";
 import { producedLinks, type ProducedLink } from "./producedLinks";
-import { type ProcessRegistry, type SessionInfoProcess } from "./processes";
-import type { WorkflowAgent, WorkflowSummary } from "../summary/workflow";
+import { type ProcessRegistry, type SessionInfoProcess } from "../../../chat/transcript/session-info/processes";
+import type { WorkflowAgent, WorkflowSummary } from "../../../chat/transcript/summary/workflow";
 import { useSameValue } from "./sameValue";
 import {
   sessionInfoFits,
@@ -34,14 +34,14 @@ import {
   SESSION_INFO_TOGGLE,
   toolCallIds,
   inlines,
-} from "./sessionInfoModel";
-import { subagentsIn } from "../subagents/subagentRows";
-import type { Subagent } from "../subagents/subagentFold";
-import type { ResumeActions } from "../subagents/ResumeControl";
+} from "../../../chat/transcript/session-info/sessionInfoModel";
+import { subagentsIn } from "../../../chat/transcript/subagents/subagentRows";
+import type { Subagent } from "../../../chat/transcript/subagents/subagentFold";
+import type { ResumeActions } from "../../../chat/transcript/subagents/ResumeControl";
 import { useStableProps } from "../stableProps";
 import { type ReadChanges } from "./changeCounts";
 import { useStepAside } from "./stepAside";
-import { sameLink } from "../liveToolOutput";
+import { sameLink } from "../../../chat/transcript/liveToolOutput";
 import { SessionInfoPresence } from "./SessionInfoPresence";
 import { useStableCallback } from "./useStableCallback";
 

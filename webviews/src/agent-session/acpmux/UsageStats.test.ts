@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { compactingUsage, type SessionUsageStats } from "./usageStats";
+import { compactingUsage, type SessionUsageStats } from "../../chat/transcript/usageStats";
 
 const stats = (over: Partial<SessionUsageStats>): SessionUsageStats => ({
   autocompact: "capped",

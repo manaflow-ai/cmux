@@ -3,8 +3,8 @@
 // A Claude workflow as acpmux sends it (`workflow-agents-v1`, claude_stdio/workflows.rs), fed
 // through the real subagent fold: the gallery and the tests draw from what the fold keeps, never
 // from hand-made summaries. Three phases (Brainstorm, Critique, Judge), seven agents.
-import type { SessionInfoProcess } from "../session-info/processes";
-import { SubagentFold, type Subagent } from "../subagents/subagentFold";
+import type { SessionInfoProcess } from "../../../chat/transcript/session-info/processes";
+import { SubagentFold, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 
 export type WorkflowFixtureStage = "running" | "finished" | "parallel";
 

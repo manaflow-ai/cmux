@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
-import { drewHiddenRows, hiddenReply, hiddenReplyOnly } from "./hiddenReply";
-import { BACKGROUND_TURN } from "./conversation/backgroundTurns";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
+import { drewHiddenRows, hiddenReply, hiddenReplyOnly } from "../../chat/transcript/hiddenReply";
+import { BACKGROUND_TURN } from "../../chat/transcript/conversation/backgroundTurns";
 
 const snapshot = (rows: AcpmuxRow[]): AcpmuxSnapshot => ({ rows, connection: "agent_message_chunk" }) as AcpmuxSnapshot;
 const user: AcpmuxRow = {

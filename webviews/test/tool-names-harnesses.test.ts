@@ -5,21 +5,21 @@
 // Leo, 2026-11-05: "idk how much we wanna potentially improve acpmux and cmux-next's rendering? We
 // have a pretty good situation as-is but could we potentially do even better?"
 import { describe, expect, test } from "bun:test";
-import { agentCall } from "../src/agent-session/acpmux/conversation/agentCalls";
-import { toolGroupKind, toolGroups } from "../src/agent-session/acpmux/conversation/toolGroups";
-import { toolRunSummary } from "../src/agent-session/acpmux/conversation/toolRunSummary";
-import { writeCall } from "../src/agent-session/acpmux/conversation/writeLabelModel";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { agentCall } from "../src/chat/transcript/conversation/agentCalls";
+import { toolGroupKind, toolGroups } from "../src/chat/transcript/conversation/toolGroups";
+import { toolRunSummary } from "../src/chat/transcript/conversation/toolRunSummary";
+import { writeCall } from "../src/chat/transcript/conversation/writeLabelModel";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
+import { translatorFor } from "../src/chat/transcript/i18n";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import {
   canonicalCall,
   HARNESS_TOOL_NAMES,
   toolForName,
   toolKind,
   type CanonicalTool,
-} from "../src/agent-session/acpmux/toolNames";
-import { editedPaths, toolLabel } from "../src/agent-session/acpmux/toolPaths";
+} from "../src/chat/transcript/toolNames";
+import { editedPaths, toolLabel } from "../src/chat/transcript/toolPaths";
 import {
   HARNESS_CALLS,
   HARNESS_FIXTURE_CWD,

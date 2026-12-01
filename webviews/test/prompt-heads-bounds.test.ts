@@ -3,8 +3,8 @@
 // window, and the lookups the rail makes per hover stay flat from 1k to 10k turns. Operation counts, not wall
 // times, so a loaded runner cannot flake them.
 import { expect, test } from "bun:test";
-import { PromptHeads, promptHeadsStats, type PromptHead } from "../src/agent-session/acpmux/promptHeads";
-import { indexedTurn, turnRows } from "../src/agent-session/acpmux/threadMinimap/railRows";
+import { PromptHeads, promptHeadsStats, type PromptHead } from "../src/chat/transcript/promptHeads";
+import { indexedTurn, turnRows } from "../src/chat/transcript/threadMinimap/railRows";
 
 const heads = (count: number, withReply = true): PromptHead[] =>
   Array.from({ length: count }, (_, index) => ({

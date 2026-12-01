@@ -7,7 +7,7 @@
 // before the mark, and one acpmux marks unverified, still read their sender label.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const CHAT = "01a15779-206b-72b0-96af-bdbe4868e19c";
 const START = Date.UTC(2026, 10, 8, 6, 0, 0);

@@ -11,7 +11,7 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { HOLD_MS, TurnPresence } from "./turnPresence";
-import type { StopPresenceArm } from "./stopPresence.experiment";
+import type { StopPresenceArm } from "../../../chat/transcript/composer/stopPresence.experiment";
 
 type Props = { arm: StopPresenceArm; look: "claude" | "codex" };
 

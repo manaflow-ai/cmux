@@ -17,7 +17,7 @@
 // result says it measured nothing instead of returning numbers no person saw.
 
 import { type FrameOwners, startFrameOwners } from "./frameOwners";
-import { acpmuxPerf, type AcpmuxPerf, percentile, round2, summary, typingSummary } from "./perf";
+import { acpmuxPerf, type AcpmuxPerf, percentile, round2, summary, typingSummary } from "../../chat/transcript/perf";
 import { browserShiftEnv, type RenderReport, type ShiftReport, ShiftSampler, startRenderCounts } from "./renderCounts";
 
 /** The record kinds the capture reports apart; any other kind is `other`. */

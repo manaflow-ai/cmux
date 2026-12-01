@@ -6,13 +6,13 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity } from "../model";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
 import { MockAppPanelsClient } from "../../../apps/scene/panelsMock";
 import { setExperimentSwitches } from "../../../experiments/switches";
-import { ChatWidgetClientContext, widgetTool } from "./toolWidgetModel";
+import { ChatWidgetClientContext, widgetTool } from "../../../chat/transcript/conversation/toolWidgetModel";
 import { ChatWidgetMount } from "../../../apps/scene/chatWidgetClient";
-import { ToolRow } from "./ToolRow";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

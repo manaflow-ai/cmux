@@ -3,10 +3,10 @@
 // at Messages; a pick is this conversation's only (localStorage `cmux.home.detail`). The old
 // Messages | Transcript choice (`cmux.home.presentation:<id>`) still reads: Transcript is Normal.
 import { useSyncExternalStore } from "react";
-import { CHAT_DETAILS, isChatDetail, type ChatDetail } from "../../agent-session/acpmux/chatDetail";
+import { CHAT_DETAILS, isChatDetail, type ChatDetail } from "../../chat/transcript/chatDetail";
 import type { Strings } from "../shared/i18n";
 
-export type { ChatDetail } from "../../agent-session/acpmux/chatDetail";
+export type { ChatDetail } from "../../chat/transcript/chatDetail";
 
 const STORAGE_KEY = "cmux.home.detail";
 const LEGACY_PREFIX = "cmux.home.presentation:";

@@ -5,7 +5,7 @@
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { ContextRing } from "../../src/agent-session/acpmux/ComposerPickers";
-import strings from "../../src/agent-session/acpmux/generated/strings.json";
+import strings from "../../src/chat/transcript/generated/strings.json";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";

@@ -1,6 +1,6 @@
 import { GroupHeader } from "./GroupHeader";
 import { useId, useState } from "react";
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
+import { AgentMark } from "../../../chat/shared/AgentMark";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Select } from "../editors/Select";

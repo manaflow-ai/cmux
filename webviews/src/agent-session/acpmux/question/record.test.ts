@@ -2,8 +2,8 @@
 // A decided question read back from acpmux's `permission_decision` outcome (record.ts), per
 // harness: the inverse of model.ts `reply`.
 import { describe, expect, test } from "bun:test";
-import { questionFromPermission, reply, summaryLines, type AgentQuestion, type Answer } from "./model";
-import { answerFromOutcome, cancelledArgs, decidedQuestion } from "./record";
+import { questionFromPermission, reply, summaryLines, type AgentQuestion, type Answer } from "../../../chat/transcript/question/model";
+import { answerFromOutcome, cancelledArgs, decidedQuestion } from "../../../chat/transcript/question/record";
 
 const options = [
   { optionId: "allow_once", name: "Answer", kind: "allow_once" },

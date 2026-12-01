@@ -4,7 +4,7 @@ import type { Play } from "../../gallery/play";
 import { PaletteMenu } from "./PaletteMenu";
 import { paletteSections } from "./paletteMenuModel";
 import { nativeComposerExtensions } from "./composerPlusRegistry";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { configureKeyStyle } from "../../ui/keyStyle";
 
 const open: Play = async (ctx) => {

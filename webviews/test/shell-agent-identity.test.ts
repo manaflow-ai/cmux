@@ -1,7 +1,7 @@
 // l10n-allow-file: recorded protocol shapes with synthetic commands and output, not shipped UI.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const REVIEW = `reach review-router 'codex exec --sandbox read-only -m gpt-6-astra -c model_reasoning_effort=xhigh "Review the branch"'`;
 const OUTPUT =

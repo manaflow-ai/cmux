@@ -4,9 +4,9 @@ import { Listbox } from "../../ui/Listbox";
 import { useComposerListBox } from "./backdropLayerModel";
 import { BoltIcon } from "./BoltIcon";
 import { COMPOSER_LABELS } from "./composerModel";
-import { useT } from "./i18n";
-import { Icon } from "./icons/Icon";
-import { shownName, type SlashCommand, type SlashMatch, isFastCommand } from "./slashCommands";
+import { useT } from "../../chat/transcript/i18n";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import { shownName, type SlashCommand, type SlashMatch, isFastCommand } from "../../chat/transcript/slashCommands";
 import {
   SLASH_MAX_VIEWPORT_PX,
   SLASH_ROW_PX,

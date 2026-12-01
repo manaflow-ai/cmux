@@ -11,8 +11,8 @@
 // harness). Left/Right move between columns, Up/Down within one; arrows only move the highlight.
 import { HarnessUpdatesSection } from "./HarnessUpdates";
 import React, { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { WaitSpinner } from "./conversation/WaitSpinner";
-import { AgentMark } from "../shared/AgentMark";
+import { WaitSpinner } from "../../chat/transcript/conversation/WaitSpinner";
+import { AgentMark } from "../../chat/shared/AgentMark";
 import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusRoute } from "../../ui/focusRoute";
@@ -24,12 +24,12 @@ import { useOpenSide } from "../../ui/openSide";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { SearchIcon } from "./ComposerPickers";
 import { nearestLevel, reasoningChoices, type Choice } from "./composerPickerModel";
-import { isDefaultChoice } from "./defaultChoice";
-import { useT } from "./i18n";
+import { isDefaultChoice } from "../../chat/transcript/defaultChoice";
+import { useT } from "../../chat/transcript/i18n";
 import { OnNewTab } from "./newTabComposer";
-import { isModelRouterKind } from "./routerKinds";
-import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
-import { signInName, useChatAccounts, type ChatAccount } from "./chatAccounts";
+import { isModelRouterKind } from "../../chat/transcript/routerKinds";
+import { authLoginText, authText, canSessionLogin } from "../../chat/transcript/sessionAuth";
+import { signInName, useChatAccounts, type ChatAccount } from "../../chat/transcript/chatAccounts";
 import { QuickModelMenu, StarIcon, UsedMark } from "./QuickModelMenu";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";

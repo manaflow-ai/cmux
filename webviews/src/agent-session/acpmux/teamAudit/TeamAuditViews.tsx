@@ -5,7 +5,7 @@
 // marked as an outlier. The platform sums every number; these only divide a row's own two numbers
 // for display and scale bars to the longest one shown.
 import type { CSSProperties } from "react";
-import type { StringKey, Translate } from "../i18n";
+import type { StringKey, Translate } from "../../../chat/transcript/i18n";
 import { formatCount, formatDuration } from "../ledger/ledgerModel";
 import { agentMs, readStatus, rowName, type AuditRead } from "./teamAuditRead";
 import { auditHasRows, auditTokensIn, formatHitRate, type TeamAuditRow, type TeamAuditTotals } from "./teamAuditModel";

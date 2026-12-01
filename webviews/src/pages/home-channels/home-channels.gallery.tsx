@@ -289,7 +289,7 @@ export default componentEntry<Props>({
   styles: async () => {
     await import("../shared/pageBase.css");
     await import("../../ui/ui.css");
-    await import("../../agent-session/acpmux/conversation/conversation.css");
+    await import("../../chat/transcript/conversation/conversation.css");
     await import("./styles.css");
     await import("./ledger.css");
   },

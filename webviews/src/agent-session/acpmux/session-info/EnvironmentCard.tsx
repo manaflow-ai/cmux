@@ -10,10 +10,10 @@
 // - Create pull request: the host's `git.pullRequest`, the changes view's Create PR (it pushes the
 //   branch first and opens the pull request in the browser).
 // A folder in no repository has no card. Codex's Create branch has no cmux action yet, so no row.
-import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
-import { Counts } from "../changes/Counts";
+import { useT } from "../../../chat/transcript/i18n";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
+import { Counts } from "../../../chat/transcript/changes/Counts";
 import { PullRequestActionStatus, type PullRequestAction } from "../../../diff-viewer/PullRequestAction";
 import type { ChangeCounts } from "./changeCounts";
 import type { CardBranch } from "./environmentCardModel";

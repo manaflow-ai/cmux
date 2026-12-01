@@ -61,8 +61,8 @@ const COMMANDS = [
 
 async function bubble(text: string) {
   const { createRoot } = await import("react-dom/client");
-  const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-  const { SkillWordsContext, skillWords } = await import("../src/agent-session/acpmux/conversation/skillWords");
+  const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+  const { SkillWordsContext, skillWords } = await import("../src/chat/transcript/conversation/skillWords");
   root ??= createRoot(host);
   const row = { id: "user-1", version: 1, at: 0, kind: "user" as const, seq: 1, text };
   act(() =>
@@ -76,7 +76,7 @@ async function bubble(text: string) {
 }
 
 test("skill words split out of a prompt's text at command positions only", async () => {
-  const { splitSkillWords, skillWords } = await import("../src/agent-session/acpmux/conversation/skillWords");
+  const { splitSkillWords, skillWords } = await import("../src/chat/transcript/conversation/skillWords");
   const { words } = skillWords(COMMANDS);
   expect(splitSkillWords("use /emil-color, then /review-pr now and src/review-pr /init", words)).toEqual([
     "use /emil-color, then ",
@@ -175,8 +175,8 @@ test("never inside code: tilde fences, double-backtick spans with a backtick ins
 });
 
 test("a Markdown prompt lights skills only in the renderer's text, where send reads them outside code", async () => {
-  const { commandWords } = await import("../src/agent-session/acpmux/slashCommands");
-  const { skillWords } = await import("../src/agent-session/acpmux/conversation/skillWords");
+  const { commandWords } = await import("../src/chat/transcript/slashCommands");
+  const { skillWords } = await import("../src/chat/transcript/conversation/skillWords");
   const { words: skills } = skillWords(COMMANDS);
   // The renderer's reading and send's (commandWords) on the cases where they once parted.
   const cases = [
@@ -223,8 +223,8 @@ test("a Markdown bubble's selection copies its text as shown, with no hidden cha
 
 test("a /btw side note shows its question as typed, a Codex skill without its `$`", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { BtwAside } = await import("../src/agent-session/acpmux/aside/BtwAside");
-  const { SkillWordsContext, skillWords } = await import("../src/agent-session/acpmux/conversation/skillWords");
+  const { BtwAside } = await import("../src/chat/transcript/aside/BtwAside");
+  const { SkillWordsContext, skillWords } = await import("../src/chat/transcript/conversation/skillWords");
   const box = dom.window.document.createElement("div");
   dom.window.document.body.append(box);
   const note = createRoot(box);

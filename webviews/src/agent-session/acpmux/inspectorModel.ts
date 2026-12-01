@@ -1,7 +1,7 @@
-import type { EventRecord } from "./eventRecord";
-import { type Translate, translate } from "./i18n";
-import { type WireEntry } from "./wire";
-import { UI_PICK_HEADER } from "./composer/uiPickModel";
+import type { EventRecord } from "../../chat/transcript/eventRecord";
+import { type Translate, translate } from "../../chat/transcript/i18n";
+import { type WireEntry } from "../../chat/transcript/wire";
+import { UI_PICK_HEADER } from "../../chat/transcript/composer/uiPickModel";
 
 /** Rows rendered per view; the newest are kept. */
 export const SHOWN_ROWS = 500;

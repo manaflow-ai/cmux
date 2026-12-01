@@ -3,11 +3,11 @@
 // saw the work it hides go out of view and held the fold open again: the click did nothing until the
 // view followed the latest row (Lucas, 2026-11-24).
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import {
   acpmuxSendCallsParseCountForTests,
   resetAcpmuxSendCallsCacheForTests,
-} from "../src/agent-session/acpmux/conversation/acpmuxSends";
+} from "../src/chat/transcript/conversation/acpmuxSends";
 import {
   letGoHeldWorked,
   turnRowsShownFrom,

@@ -51,7 +51,7 @@ const more = () => doc.querySelector<HTMLButtonElement>(".acpmux-header-more, [a
 test("a web header whose menu surely has rows builds none while the pane renders; opening reads them", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
   const { chatMenuHasRows } = await import("../src/agent-session/acpmux/pane/chatMenu");
   configureQuickActions({});

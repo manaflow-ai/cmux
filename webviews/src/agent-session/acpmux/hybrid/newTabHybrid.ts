@@ -4,7 +4,7 @@
 // daemon's `_acpmux/place_chat`, acpmux `place_mode::decide`, says where Send starts it), Only in Cloud is
 // the Cloud run mode, Only on This Mac is this Mac's. The started chat keeps that place.
 import type { RunMode } from "../sandboxRun";
-import type { HybridPin } from "./hybridModel";
+import type { HybridPin } from "../../../chat/transcript/hybrid/hybridModel";
 
 /// The Where state the page holds for its next new chat.
 export type NewTabWhere = { autoPicked: boolean; mode: RunMode };

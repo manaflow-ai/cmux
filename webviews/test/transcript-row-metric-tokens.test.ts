@@ -6,9 +6,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { ROW_METRIC } from "../src/agent-session/acpmux/rowMetric";
-import { ROW_AIR_LOOKS, TRANSCRIPT_LINE_ROW, TRANSCRIPT_LINE_WORDS } from "../src/agent-session/acpmux/transcriptGrid";
-import { SYSTEM_ROW_PITCH, TRANSCRIPT_SPACING } from "../src/agent-session/acpmux/transcriptSpacing";
+import { ROW_METRIC } from "../src/chat/transcript/rowMetric";
+import { ROW_AIR_LOOKS, TRANSCRIPT_LINE_ROW, TRANSCRIPT_LINE_WORDS } from "../src/chat/transcript/transcriptGrid";
+import { SYSTEM_ROW_PITCH, TRANSCRIPT_SPACING } from "../src/chat/transcript/transcriptSpacing";
 
 const ACPMUX = path.resolve(import.meta.dir, "../src/agent-session/acpmux");
 const read = (file: string) => readFileSync(path.join(ACPMUX, file), "utf8");

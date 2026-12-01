@@ -1,6 +1,6 @@
 // l10n-allow-file: synthetic worst-case gallery data, not shipped UI.
 import { componentEntry } from "../../../gallery/format";
-import type { SummaryPullRequest } from "../summary/sessionSummary";
+import type { SummaryPullRequest } from "../../../chat/transcript/summary/sessionSummary";
 import { ChangesSection } from "./ChangesSection";
 import type { SessionInfoPullRequestStatus } from "./changesSectionModel";
 import "./sessionInfo.css";

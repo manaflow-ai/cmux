@@ -4,9 +4,9 @@
 // `toolGroups` reads the same cases the daemon's test does, so the two cannot drift.
 import { expect, test } from "bun:test";
 import shared from "../../../../../cmux-tui/crates/acpmux-book/src/translate/fixtures/display-groups-cases.json";
-import type { AcpmuxActivity } from "../model";
-import { mcpCall } from "./mcpCalls";
-import { type ToolGroup, toolGroupKind, toolGroups } from "./toolGroups";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { mcpCall } from "../../../chat/transcript/conversation/mcpCalls";
+import { type ToolGroup, toolGroupKind, toolGroups } from "../../../chat/transcript/conversation/toolGroups";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const calls = shared.calls as Record<string, { class: string; tool: Omit<Tool, "id"> }>;

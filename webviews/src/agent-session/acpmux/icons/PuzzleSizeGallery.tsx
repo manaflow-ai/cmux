@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures, not shipped UI.
 import type { CSSProperties } from "react";
-import { Icon } from "./Icon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 
 /**
  * The pack's puzzle beside the glyphs it sits next to in the palette and the sidebar's app sections

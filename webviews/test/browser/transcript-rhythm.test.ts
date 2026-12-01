@@ -6,7 +6,7 @@ import path from "node:path";
 import { mkdir } from "node:fs/promises";
 import { chromium, type Browser } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "../support/galleryFrame";
-import { REST_GAP } from "../../src/agent-session/acpmux/model";
+import { REST_GAP } from "../../src/chat/transcript/model";
 import {
   restBand,
   TRANSCRIPT_BLOCK_GAP,
@@ -14,7 +14,7 @@ import {
   TRANSCRIPT_FOOTER_GAP,
   TRANSCRIPT_LIVE_STEP_GAP,
   gridLength,
-} from "../../src/agent-session/acpmux/transcriptGrid";
+} from "../../src/chat/transcript/transcriptGrid";
 import { pinLiveTurnRuns } from "../support/liveTurnRuns";
 import { CLOCK_ON_LINE, pinArms } from "../support/pinArms";
 import { requireBrowserLane } from "../support/requireBrowserLane";

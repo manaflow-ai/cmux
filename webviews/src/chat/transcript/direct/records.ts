@@ -1,5 +1,5 @@
 import type { AcpmuxTurnRetry } from "../model";
-import type { SessionEvent } from "../protocol/generated/types";
+import type { SessionEvent } from "../protocol/wireTypes";
 
 /// The connection failures acpmux classifies (hub/outage.rs).
 const OUTAGE_CAUSES = ["dns", "refused", "timeout", "unreachable"] as const;

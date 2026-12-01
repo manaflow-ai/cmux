@@ -9,11 +9,11 @@ import { MenuFolderIcon, PlusIcon } from "./ComposerPickers";
 import { ExtraFolderList } from "./ExtraFolderList";
 import type { ExtraFolderRows } from "./extraFolders";
 import { widestLines, type FitLine } from "./folderFit";
-import { LockIcon, GitHubGlyph } from "./GitHubIcons";
+import { LockIcon, GitHubGlyph } from "../../chat/transcript/GitHubIcons";
 import { folderUsedAt, mergeByRecentUse, readAddedRepos, rememberAddedRepo, type AddedRepo } from "./addedRepos";
-import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "./githubRepos";
+import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "../../chat/transcript/githubRepos";
 import { isGitHubLocation, keptRows, shownRows, type RowBlock, type ShownRows } from "./folderRows";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import { FOLDER_MENU_LIST_CAP, folderMenuShortest, useLocationOpener, useLocationPopover } from "./locationPopover";
 import { ProjectBadge } from "./ProjectBadge";
 import { projectSuffixes } from "./projectSuffix";
@@ -25,7 +25,7 @@ import {
   worktreeName,
   type ProjectRepo,
   belowCheckout,
-} from "./projectRepos";
+} from "../../chat/transcript/projectRepos";
 import { SourcePicker, type SourcePickerOptions } from "./SourcePicker";
 import { matchesSourceQuery } from "./sourcePickerModel";
 

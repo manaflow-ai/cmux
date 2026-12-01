@@ -7,7 +7,7 @@
 // had landed (review of cmux#41034: a held 44 px clip). Fake rows and animations: no browser needed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { createTailGlide } from "../src/agent-session/acpmux/conversation/tailGlide";
+import { createTailGlide } from "../src/chat/transcript/conversation/tailGlide";
 
 /// Events a browser dispatches later: the Web Animations API queues `cancel` and `finish` to the next
 /// frame's update, never inside `cancel()`. Off, they dispatch at once (the tests below that need no

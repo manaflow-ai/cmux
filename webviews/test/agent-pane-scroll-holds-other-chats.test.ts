@@ -12,14 +12,14 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 import { settleReact } from "./support/domTeardown";
-import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
+import { resetKeptTailsForTests } from "../src/chat/transcript/tailCache";
 import {
   createScrollQuiet,
   pageScrollQuiet,
   resetPageScrollQuietForTests,
   SCROLL_HOLD_MAX_MS,
   SCROLL_QUIET_MS,
-} from "../src/agent-session/acpmux/scrollQuiet";
+} from "../src/chat/transcript/scrollQuiet";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;

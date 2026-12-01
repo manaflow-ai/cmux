@@ -5,10 +5,10 @@
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
 import { useEffect } from "react";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { ToolGroupRow } from "./ToolGroupRow";
-import type { ToolGroupKind } from "./toolGroups";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import type { ToolGroupKind } from "../../../chat/transcript/conversation/toolGroups";
 
 type Mode = "light" | "dark";
 type Props = { mode: Mode };

@@ -82,7 +82,7 @@ function otherPageWrites(key: string, value: unknown) {
 }
 
 test("loading adds no storage listener; the first reader adds one, the last one gone removes it", async () => {
-  const { useTranscriptView, transcriptViewOf, resetTranscriptViews } = await import("./conversation/transcriptView");
+  const { useTranscriptView, transcriptViewOf, resetTranscriptViews } = await import("../../chat/transcript/conversation/transcriptView");
   const { useBackgroundFocus } = await import("./backgroundTasks/openBackgroundTasks");
   const { createRoot } = await import("react-dom/client");
   resetTranscriptViews();
@@ -117,7 +117,7 @@ test("loading adds no storage listener; the first reader adds one, the last one 
 
 test("a choice storage refused stays this page's, through another pane's change and a later save", async () => {
   const { useTranscriptView, transcriptViewOf, setTranscriptView, resetTranscriptViews } =
-    await import("./conversation/transcriptView");
+    await import("../../chat/transcript/conversation/transcriptView");
   const { createRoot } = await import("react-dom/client");
   resetTranscriptViews();
   // Storage is full for one write: chat A's choice is kept in this page only.

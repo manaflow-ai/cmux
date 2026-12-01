@@ -2,7 +2,7 @@
 // Claude Code parity, cx-ncc.89). ↓ past the newest empties the prompt again. A recalled prompt
 // the user edits is a draft from then on, which the arrows no longer replace.
 import { useMemo, useRef } from "react";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 type PromptGroup = {
   text: string;

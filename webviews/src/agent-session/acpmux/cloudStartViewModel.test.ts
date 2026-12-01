@@ -2,8 +2,8 @@
 // The quiet Cloud start line (cloudStartViewModel `quietStage`): the stage a start is on, why the chat
 // waits and its live clock (never a usual wait), from the same rows the startup checklist shows.
 import { expect, test } from "bun:test";
-import type { CloudStartProgress } from "./cloudStartProgress";
-import { quietStage, stageClock, startupChecklist } from "./cloudStartViewModel";
+import type { CloudStartProgress } from "../../chat/transcript/cloudStartProgress";
+import { quietStage, stageClock, startupChecklist } from "../../chat/transcript/cloudStartViewModel";
 
 const base: CloudStartProgress = { key: "k", task: "fix the build", state: "starting", folder: "paint" };
 const stage = (start: CloudStartProgress) => quietStage(start, startupChecklist(start, undefined, 20_000, "en"));

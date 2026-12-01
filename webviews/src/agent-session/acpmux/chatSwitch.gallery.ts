@@ -6,8 +6,8 @@
 import { agentPaneEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import { assistant, chat, user } from "../../gallery/fixtures/acpmux";
-import type { AcpmuxSnapshot } from "./model";
-import { chatSwitchMotion } from "./chatSwitch.experiment";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
+import { chatSwitchMotion } from "../../chat/transcript/chatSwitch.experiment";
 
 const first = chat(
   [
@@ -57,8 +57,8 @@ const deliver = (ctx: Parameters<Play>[0], snapshot: AcpmuxSnapshot) =>
   (ctx.document.defaultView as unknown as Bridge).cmuxAcpmuxBridge?.receive(structuredClone(snapshot));
 
 const openSessionInfo: Play = async (ctx) => {
-  const { setHeaderState } = await import("./header/headerState");
-  const { setSessionInfoOpen } = await import("./session-info/sessionInfoState");
+  const { setHeaderState } = await import("../../chat/transcript/header/headerState");
+  const { setSessionInfoOpen } = await import("../../chat/transcript/session-info/sessionInfoState");
   setHeaderState({ inspector: true });
   setSessionInfoOpen(true);
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-session-info[data-presence='shown']"));

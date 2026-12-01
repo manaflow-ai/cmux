@@ -3,10 +3,10 @@
 // it draws in McpCallRows, MessageCard or SubsessionCallCard and never in ToolRow. Find in Chat relies
 // on this (chatFind.ts reads MCP calls as McpCallRows draws them, every other call as ToolRow does).
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../model";
-import { mcpCall } from "./mcpCalls";
-import { sendEntries, toolGroups } from "./toolGroups";
-import { recordedMessageBodyParseCountForTests, resetRecordedMessageBodyCacheForTests } from "./acpmuxSends";
+import type { AcpmuxActivity } from "../../../chat/transcript/model";
+import { mcpCall } from "../../../chat/transcript/conversation/mcpCalls";
+import { sendEntries, toolGroups } from "../../../chat/transcript/conversation/toolGroups";
+import { recordedMessageBodyParseCountForTests, resetRecordedMessageBodyCacheForTests } from "../../../chat/transcript/conversation/acpmuxSends";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 

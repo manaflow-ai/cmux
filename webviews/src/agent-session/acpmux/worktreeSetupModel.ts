@@ -10,13 +10,13 @@ import {
   type WorktreeSetupRun,
   type WorktreeSetupState,
 } from "../../worktreeRecipe";
-import type { Translate } from "./i18n";
+import type { Translate } from "../../chat/transcript/i18n";
 import {
   startedWorktreeSetup,
   subscribeWorktreeSetups,
   worktreeSetupsVersion,
   type WorktreeSetupStart,
-} from "./worktreeSetupStore";
+} from "../../chat/transcript/worktreeSetupStore";
 
 export type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 

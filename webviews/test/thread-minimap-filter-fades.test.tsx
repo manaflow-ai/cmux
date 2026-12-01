@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame } from "./support/railFrame";
 // The compact rail; the full-height map reads the same side (ScrollMap.tsx).
@@ -48,7 +48,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -76,7 +76,7 @@ dom.window.HTMLElement.prototype.scrollTo = function (this: HTMLElement, options
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
+const { setChatDisplay } = await import("../src/chat/transcript/chatDisplay");
 
 afterAll(async () => {
   setChatDisplay({});
@@ -221,7 +221,7 @@ test("Next Turn from above every kept prompt lands on the first one the filter k
 });
 
 test("a filter keeps its prompts in order and counts the earlier ones it keeps", async () => {
-  const { filterTurns } = await import("../src/agent-session/acpmux/threadMinimap/model");
+  const { filterTurns } = await import("../src/chat/transcript/threadMinimap/model");
   const turn = (id: string, from?: string) => ({
     index: 0,
     id,
@@ -243,7 +243,7 @@ test("a filter keeps its prompts in order and counts the earlier ones it keeps",
 
 test("each rail edge fades from nothing at its end to full a few rows on, like a wheel", async () => {
   const { railFadeReach, railFade, RAIL_FADE_RAMP, ROW_PITCH } =
-    await import("../src/agent-session/acpmux/threadMinimap/model");
+    await import("../src/chat/transcript/threadMinimap/model");
   const height = 240;
   const count = 100;
   const ramp = railFade(height) * RAIL_FADE_RAMP;
@@ -263,7 +263,7 @@ test("each rail edge fades from nothing at its end to full a few rows on, like a
 });
 
 test("the transcript's edges deepen as the view leaves each end", async () => {
-  const { transcriptFadeReach, TRANSCRIPT_FADE_RAMP } = await import("../src/agent-session/acpmux/threadMinimap/model");
+  const { transcriptFadeReach, TRANSCRIPT_FADE_RAMP } = await import("../src/chat/transcript/threadMinimap/model");
   expect(transcriptFadeReach(0)).toBe(0);
   expect(transcriptFadeReach(TRANSCRIPT_FADE_RAMP / 4)).toBe(0.25);
   expect(transcriptFadeReach(TRANSCRIPT_FADE_RAMP * 3)).toBe(1);

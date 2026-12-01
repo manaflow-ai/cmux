@@ -9,8 +9,8 @@ import { importWithDom } from "./support/importWithDom";
 
 const { BridgeSocket } = await importWithDom(() => import("../src/agent-session/acpmux/bridgeSocket"));
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { hostIsReconnecting } = await importWithDom(() => import("../src/agent-session/acpmux/hostRetry"));
-const { AcpWireLog } = await importWithDom(() => import("../src/agent-session/acpmux/wire"));
+const { hostIsReconnecting } = await importWithDom(() => import("../src/chat/transcript/hostRetry"));
+const { AcpWireLog } = await importWithDom(() => import("../src/chat/transcript/wire"));
 
 /// The open's deadline (bridgeSocket.ts TRANSPORT_OPEN_TIMEOUT_MS), literal so the test reads the
 /// same on a base that has none.

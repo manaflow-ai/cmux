@@ -30,7 +30,7 @@ const saved = Object.keys(replacements).map((key) => [key, key in globals, globa
 Object.assign(globals, replacements);
 // src/ loads after the DOM is in place (test/import-order-lint.test.ts).
 const { pageError } = await import("../../../pages/shared/pageClient");
-const { newTabHost, pickedNewTabApp } = await import("../newTabModel");
+const { newTabHost, pickedNewTabApp } = await import("../../../chat/transcript/newTabModel");
 const { NewTabAppSlot } = await import("./NewTabAppSlot");
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope: globals });

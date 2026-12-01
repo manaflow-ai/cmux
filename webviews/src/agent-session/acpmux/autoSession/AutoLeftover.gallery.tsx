@@ -4,7 +4,7 @@
 // agent-pane.auto-session's `leftover` variant.
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { AutoSession } from "./autoSession";
+import type { AutoSession } from "../../../chat/transcript/autoSession/autoSession";
 
 type Props = { auto: AutoSession; files: string[] };
 

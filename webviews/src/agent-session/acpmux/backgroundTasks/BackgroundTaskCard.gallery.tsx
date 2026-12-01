@@ -8,8 +8,8 @@
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
-import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "../conversation/backgroundTaskOutput";
-import type { BackgroundCommand } from "../session-info/processes";
+import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "../../../chat/transcript/conversation/backgroundTaskOutput";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
 import { backgroundGroups } from "./backgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
 

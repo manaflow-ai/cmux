@@ -8,7 +8,7 @@ import { act } from "react";
 import type { ComponentProps } from "react";
 import type { NewTabScreen } from "../src/agent-session/acpmux/newtab/NewTabScreen";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -158,7 +158,7 @@ test("New Tab preflights its selected harness and keeps a refused draft", async 
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
-  const { SignInContext } = await import("../src/agent-session/acpmux/signIn");
+  const { SignInContext } = await import("../src/chat/transcript/signIn");
   const queries: unknown[] = [];
   const asks: unknown[] = [];
   const readSessionAuth = async (query: unknown) => {
@@ -223,7 +223,7 @@ async function newTabPage(
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
-  const { SignInContext } = await import("../src/agent-session/acpmux/signIn");
+  const { SignInContext } = await import("../src/chat/transcript/signIn");
   const asks: unknown[][] = [];
   const queries: unknown[] = [];
   const logIns: [string, string][] = [];

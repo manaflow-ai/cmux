@@ -3,7 +3,7 @@
 // stream thoughts through appendThought.
 import { expect, test } from "bun:test";
 import { appendThought } from "./direct";
-import { childRows } from "./subagents/childRows";
+import { childRows } from "../../chat/transcript/subagents/childRows";
 
 test("a thought's first chunk dates its start and each later chunk its end", () => {
   let items = appendThought([], "Reading ", 1_000);

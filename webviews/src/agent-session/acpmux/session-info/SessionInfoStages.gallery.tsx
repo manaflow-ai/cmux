@@ -11,12 +11,12 @@
 // layout. Don't make it affect the layout. You only push when you don't have any space left".
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { setChatDisplay } from "../chatDisplay";
-import { setHeaderState } from "../header/headerState";
-import { setSessionInfoOpen } from "./sessionInfoState";
+import { setChatDisplay } from "../../../chat/transcript/chatDisplay";
+import { setHeaderState } from "../../../chat/transcript/header/headerState";
+import { setSessionInfoOpen } from "../../../chat/transcript/session-info/sessionInfoState";
 import { GalleryPane } from "./SessionInfoSurfaces.gallery";
 import { SESSION_INFO, SESSION_INFO_TOGGLE } from "./sessionInfoSelectors";
-import type { SessionInfoPlacement } from "./sessionInfoModel";
+import type { SessionInfoPlacement } from "../../../chat/transcript/session-info/sessionInfoModel";
 
 /// Opens or closes the panel with its toggle under a placement (Settings > Agent Chat > Session Info).
 const place =

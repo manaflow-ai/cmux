@@ -12,19 +12,19 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { TranscriptDisclosureProvider } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosure"),
+  () => import("../src/chat/transcript/conversation/transcriptDisclosure"),
 );
 const { resetTranscriptDisclosure, useTranscriptDisclosure, useTranscriptViewContext, viewChat } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel"),
+  () => import("../src/chat/transcript/conversation/transcriptDisclosureModel"),
 );
 const { makeTranscriptViewDefault, resetTranscriptViews, setTranscriptView, transcriptViewOf } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/transcriptView"),
+  () => import("../src/chat/transcript/conversation/transcriptView"),
 );
 const { chatDisplayValues, DETAIL_KEY, setChatDisplay, TRANSCRIPT_VIEW_KEY } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chatDisplay"),
+  () => import("../src/chat/transcript/chatDisplay"),
 );
 const { transcriptViewRow } = await importWithDom(() => import("../src/agent-session/acpmux/header/transcriptViewRow"));
-const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translate } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

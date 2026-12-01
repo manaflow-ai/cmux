@@ -7,7 +7,7 @@ import {
   removeAgentAvatar,
   setAgentAvatar,
   setAgentAvatarHost,
-} from "./agentAvatar";
+} from "../../chat/transcript/agentAvatar";
 import { avatarRows } from "./header/avatarRow";
 
 const PNG = "data:image/png;base64,AAAA";

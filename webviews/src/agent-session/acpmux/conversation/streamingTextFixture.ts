@@ -4,7 +4,7 @@
 // long answer has, the chat history it follows, and when each delta arrives at Claude's cadence
 // (16 characters every 50 ms) or Codex's (runs of tokens a few ms apart, then 100-500 ms pauses,
 // from a seeded PRNG, so a run is the same every time).
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 
 /// A reply of about 5,000 characters with every block a long answer has.
 export const REPLY = [

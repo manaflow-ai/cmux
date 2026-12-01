@@ -3,7 +3,7 @@
 // swimlanes and a compact phase table without changing the chat's live surface.
 import { componentEntry } from "../../../gallery/format";
 import { workflowFixture, type WorkflowFixtureStage } from "./workflowFixture";
-import { workflowOf } from "./foldWorkflows";
+import { workflowOf } from "../../../chat/transcript/summary/foldWorkflows";
 import { WorkflowSideTab, type WorkflowSideTabLayout } from "./WorkflowSideTab";
 
 type Props = { stage: WorkflowFixtureStage; layout: WorkflowSideTabLayout };

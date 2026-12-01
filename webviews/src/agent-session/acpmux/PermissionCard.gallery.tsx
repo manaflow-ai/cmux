@@ -11,12 +11,12 @@
 import { type ComponentProps, useRef } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import type { ChatUiFont } from "./chatUiFont";
-import type { AcpmuxPermission } from "./model";
-import { PermissionCard } from "./PermissionCard";
+import type { ChatUiFont } from "../../chat/transcript/chatUiFont";
+import type { AcpmuxPermission } from "../../chat/transcript/model";
+import { PermissionCard } from "../../chat/transcript/PermissionCard";
 import { CardFontCaption } from "./permissions/CardFontCaption";
 import { fontMeasured, PAIRED_UI_FONTS, useCardFont } from "./permissions/cardFontGallery";
-import { SHORTCUT_ACTIONS, ShortcutsContext } from "./shortcuts";
+import { SHORTCUT_ACTIONS, ShortcutsContext } from "../../chat/transcript/shortcuts";
 
 type ScopeStyle = "under" | "labelled" | "front";
 type RowStyle = "light" | "keycap" | "hover" | "trailing";
@@ -379,7 +379,7 @@ export default componentEntry<Props>({
     Promise.all([
       import("../../ui/glass/glass.css"),
       import("./styles.css"),
-      import("./conversation/conversation.css"),
+      import("../../chat/transcript/conversation/conversation.css"),
     ]),
   widths: { narrow: 360, normal: 540, wide: 760 },
   height: 260,

@@ -7,7 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { accountIdFor } from "./addAccountDialogModel";
-import type { NewChatAccount } from "./chatAccounts";
+import type { NewChatAccount } from "../../chat/transcript/chatAccounts";
 import { ACCOUNT_ACTIONS, type AccountRunParams } from "../../pages/shared/signIn/accountSignIn";
 
 let dom: JSDOM | undefined;

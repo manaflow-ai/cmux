@@ -8,8 +8,8 @@
 // can still set checks neither item; picking one replaces it.
 import type { ContextMenuItem } from "../../../ui/ContextMenu";
 import { COMPOSER_LABELS } from "../composerModel";
-import { type AttachmentView, setAttachmentView } from "../composerSettings";
-import type { Translate } from "../i18n";
+import { type AttachmentView, setAttachmentView } from "../../../chat/transcript/composerSettings";
+import type { Translate } from "../../../chat/transcript/i18n";
 
 export function attachmentViewMenu(
   view: AttachmentView,

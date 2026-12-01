@@ -6,14 +6,14 @@ import { afterEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow, PromptContentPart } from "../model";
-import { inlineToken, linkAttachment, type ComposerAttachment } from "../attachments";
+import type { AcpmuxRow, PromptContentPart } from "../../../chat/transcript/model";
+import { inlineToken, linkAttachment, type ComposerAttachment } from "../../../chat/transcript/attachments";
 import { fitPromptBudget } from "../promptBudget";
-import { inlinePrompt, normalizePromptContentPart, recordedPromptParts } from "../inlinePrompt";
-import { TurnActionsContext } from "./turnActions";
-import { UserBubble } from "./UserBubble";
-import { bubbleLayout } from "./bubbleParts";
-import { linkedImagePath } from "./userBubbleModel";
+import { inlinePrompt, normalizePromptContentPart, recordedPromptParts } from "../../../chat/transcript/inlinePrompt";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
+import { bubbleLayout } from "../../../chat/transcript/conversation/bubbleParts";
+import { linkedImagePath } from "../../../chat/transcript/conversation/userBubbleModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -257,7 +257,7 @@ test("(b) one video attached once is one tile", async () => {
 
 test("(c) a played video that never gets data fails once instead of spinning", async () => {
   installDom();
-  const { watchPlaybackStall } = await import("../chips/replyMediaModel");
+  const { watchPlaybackStall } = await import("../../../chat/transcript/chips/replyMediaModel");
   const video = dom!.window.document.createElement("video");
   let paused = true;
   let ready = 0;
@@ -296,7 +296,7 @@ test("(c) a played video that never gets data fails once instead of spinning", a
 });
 
 test("(c) a sent image whose read never answers says it failed, not a blank slot forever", async () => {
-  const { useStableImage, IMAGE_READ_MS } = await import("./imageEntries");
+  const { useStableImage, IMAGE_READ_MS } = await import("../../../chat/transcript/conversation/imageEntries");
   expect(IMAGE_READ_MS).toBeLessThanOrEqual(15_000);
   const container = installDom();
   const view = dom!.window as unknown as typeof globalThis;

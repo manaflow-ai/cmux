@@ -7,8 +7,8 @@ import { componentEntry } from "../../../gallery/format";
 import type { GoldenLook } from "../../../gallery/golden/look";
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME } from "../../../gallery/theme/ghostty";
 import type { ChatCards } from "./ChatCards";
-import { homeCardGlow } from "./homeCardGlow.experiment";
-import type { ChatCard } from "./screenModel";
+import { homeCardGlow } from "../../../chat/transcript/newtab/homeCardGlow.experiment";
+import type { ChatCard } from "../../../chat/transcript/newtab/screenModel";
 
 const cards: ChatCard[] = [
   {

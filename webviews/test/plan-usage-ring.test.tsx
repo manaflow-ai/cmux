@@ -10,7 +10,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxUsageLimits } from "../src/agent-session/acpmux/model";
+import type { AcpmuxUsageLimits } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -64,7 +64,7 @@ beforeAll(() => {
 afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   settings.registerComposerRingHost(undefined);
   settings.registerComposerHost(undefined);
   settings.setComposerSettings({ showContextUsage: true, composerRing: "context" });
@@ -118,7 +118,7 @@ const itemText = (entry: HTMLElement) => entry.textContent?.replace("✓", "").t
 const item = (label: string) => menuItems().find((entry) => itemText(entry) === label);
 
 test("acpmux's usageLimits keep Codex's plan, credits and window length; nothing reported is nothing", async () => {
-  const { usageLimitsOf } = await import("../src/agent-session/acpmux/usageLimits");
+  const { usageLimitsOf } = await import("../src/chat/transcript/usageLimits");
   expect(
     usageLimitsOf({
       windows: [{ id: "weekly", usedPercent: 90, windowMins: 10080, resetsAt: 1_790_000_000 }],
@@ -141,8 +141,8 @@ test("acpmux's usageLimits keep Codex's plan, credits and window length; nothing
 
 test("the popover names windows and reset times as the references do", async () => {
   const { planWindowName, planResetLabel, planCreditsLabel, planName, planUsageUrl, planUsedFraction } =
-    await import("../src/agent-session/acpmux/usageLimits");
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
+    await import("../src/chat/transcript/usageLimits");
+  const { translate } = await import("../src/chat/transcript/i18n");
   expect(planWindowName({ id: "session", usedPercent: 1 }, translate)).toBe("5-hour limit");
   expect(planWindowName({ id: "weekly", usedPercent: 1 }, translate)).toBe("Weekly limit");
   expect(planWindowName({ id: "60m", usedPercent: 1, windowMins: 60 }, translate)).toBe("1-hour limit");
@@ -186,7 +186,7 @@ test("in plan mode with no limit reported the ring stays on the context, never a
 });
 
 test("each popover look reads the same report; none says nothing was reported", async () => {
-  const { PlanUsageCardBody } = await import("../src/agent-session/acpmux/PlanUsageCard");
+  const { PlanUsageCardBody } = await import("../src/chat/transcript/PlanUsageCard");
   const bars = renderToStaticMarkup(
     <PlanUsageCardBody limits={claude} family="claude" look="claude-bars" now={() => NOW} />,
   );
@@ -217,7 +217,7 @@ test("each popover look reads the same report; none says nothing was reported", 
 });
 
 test("the ring's right-click picks Context Usage or Plan Usage, and hides it", async () => {
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   const { UsageRingMenu } = await import("../src/agent-session/acpmux/composerChrome");
   const { ContextRing } = await import("../src/agent-session/acpmux/ComposerPickers");
   const writes: [string, unknown][] = [];
@@ -253,7 +253,7 @@ test("the ring's right-click picks Context Usage or Plan Usage, and hides it", a
 });
 
 test("the host's composer value carries the ring's mode; anything else is the context", async () => {
-  const { readComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { readComposerSettings } = await import("../src/chat/transcript/composerSettings");
   expect(readComposerSettings({ composerRing: "planUsage" }).composerRing).toBe("planUsage");
   expect(readComposerSettings({ composerRing: "weekly" }).composerRing).toBe("context");
   expect(readComposerSettings({}).composerRing).toBe("context");
@@ -262,7 +262,7 @@ test("the host's composer value carries the ring's mode; anything else is the co
 test("Session Info's Usage lists the plan's limits only when reported", async () => {
   const { usageSection } = await import("../src/agent-session/acpmux/session-info/native/usage");
   const { NativeInfoActions } = await import("../src/agent-session/acpmux/session-info/native/model");
-  const { translate } = await import("../src/agent-session/acpmux/i18n");
+  const { translate } = await import("../src/chat/transcript/i18n");
   const section = usageSection(
     { planLimits: codex, sessions: [], open: true, locale: "en-US" },
     new NativeInfoActions(),

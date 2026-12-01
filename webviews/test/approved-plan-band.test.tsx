@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { ApprovedPlanBand } from "../src/agent-session/acpmux/ApprovedPlanBand";
-import { approvedPlanOf, type ApprovedPlan } from "../src/agent-session/acpmux/approvedPlan";
+import { approvedPlanOf, type ApprovedPlan } from "../src/chat/transcript/approvedPlan";
 import { teardownDom } from "./support/domTeardown";
 
 const plan: ApprovedPlan = { markdown: "## Retry uploads\n\n1. Add `withRetry`", edited: false, permissionId: "p1" };

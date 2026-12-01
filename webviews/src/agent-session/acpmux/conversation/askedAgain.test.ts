@@ -6,11 +6,11 @@
 // Each asking is its own card under its own key (its turn's time), so only the chat's newest
 // question may show, once, and answering or dismissing it clears the stack.
 import { beforeEach, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import { hatQuestions } from "../question/hatModel";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { hatQuestions } from "../../../chat/transcript/question/hatModel";
 import { hatQuestionsShown, stackCardKeys } from "../question/hatSeen";
-import { turnView, turnViewFrom, waitingAsks } from "./turns";
-import { askKey, dismissAsk, resetAnswerClaims, shownAsks } from "./waitingAskStore";
+import { turnView, turnViewFrom, waitingAsks } from "../../../chat/transcript/conversation/turns";
+import { askKey, dismissAsk, resetAnswerClaims, shownAsks } from "../../../chat/transcript/conversation/waitingAskStore";
 
 beforeEach(() => {
   globalThis.localStorage?.clear();

@@ -1,6 +1,6 @@
 import { type ContextMenuItem } from "../../../ui/ContextMenu";
 import { type NowPlayingTrack } from "./nowPlaying";
-import { type NewTabTranslate } from "./strings";
+import { type NewTabTranslate } from "../../../chat/transcript/newtab/strings";
 
 /// The transport controls, and the menu's page actions: `open` brings the app that plays forward,
 /// `hide` turns the New Tab player off (`tabs.newTabNowPlaying`), `show` undoes that, and

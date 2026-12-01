@@ -2,7 +2,7 @@
 // rule 7, step 5): rows play from where they were drawn to their new place on one clock, only
 // `translate` moves, and the end leaves no animation.
 import { afterEach, describe, expect, test } from "bun:test";
-import { captureRowFlip, endRowFlip, playRowFlip } from "./rowFlip";
+import { captureRowFlip, endRowFlip, playRowFlip } from "../../../chat/transcript/conversation/rowFlip";
 import { MOTION_MS } from "../../../motion/scale.generated";
 
 const MS = MOTION_MS.micro;

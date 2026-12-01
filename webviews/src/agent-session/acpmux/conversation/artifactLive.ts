@@ -1,10 +1,10 @@
 // One opened fence's live source. Opening may inspect history; a streamed delta reads only its
 // indexed row and at most the bounded set of historical versions, never the whole transcript.
-import { type Artifact } from "./artifactPreview";
+import { type Artifact } from "../../../chat/transcript/conversation/artifactPreview";
 import { rowUpdates, type RowUpdates } from "../rowUpdates";
-import type { AcpmuxRow } from "../model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
 import { artifactForIdentity, artifactVersions, replyDocuments, type ArtifactSourceRow } from "./artifactVersions";
-import { latestWrittenArtifacts, type LatestWrite } from "./writtenArtifactsModel";
+import { latestWrittenArtifacts, type LatestWrite } from "../../../chat/transcript/conversation/writtenArtifactsModel";
 
 const VERSION_LIMIT = 64;
 

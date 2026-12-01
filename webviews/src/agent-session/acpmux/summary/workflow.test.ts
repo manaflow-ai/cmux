@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { workflowFromWire } from "./workflow";
+import { workflowFromWire } from "../../../chat/transcript/summary/workflow";
 
 test("workflow adapter stays absent until a complete wire record arrives", () => {
   expect(workflowFromWire(undefined)).toBeUndefined();

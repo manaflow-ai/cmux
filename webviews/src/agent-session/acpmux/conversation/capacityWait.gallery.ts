@@ -7,8 +7,8 @@
 import { agentPaneEntry } from "../../../gallery/format";
 import { GALLERY_NOW } from "../../../gallery/clock";
 import { assistant, chat, summary, user } from "../../../gallery/fixtures/acpmux";
-import type { CapacityWaitState } from "../capacityWait";
-import { capacityWaitLook } from "./capacityWait.experiment";
+import type { CapacityWaitState } from "../../../chat/transcript/capacityWait";
+import { capacityWaitLook } from "../../../chat/transcript/conversation/capacityWait.experiment";
 
 const prompt = "Run the sidebar tests and fix what fails";
 const OVERLOAD = "API Error: Repeated 529 Overloaded errors";

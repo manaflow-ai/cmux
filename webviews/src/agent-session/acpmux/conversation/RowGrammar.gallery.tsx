@@ -8,16 +8,16 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { componentEntry } from "../../../gallery/format";
 import { tool } from "../../../gallery/fixtures/acpmux";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { SubagentDoneLine } from "../subagents/SubagentDoneLine";
-import { SubagentNavContext } from "../subagents/subagentGroupModel";
-import { acpmuxSendCall } from "./acpmuxSends";
-import { agentMessage } from "./agentMessages";
-import { MessageCard } from "./MessageCard";
-import { AcpmuxSendLine } from "./SentMessageLine";
-import { ToolGroupRow } from "./ToolGroupRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { SubagentDoneLine } from "../../../chat/transcript/subagents/SubagentDoneLine";
+import { SubagentNavContext } from "../../../chat/transcript/subagents/subagentGroupModel";
+import { acpmuxSendCall } from "../../../chat/transcript/conversation/acpmuxSends";
+import { agentMessage } from "../../../chat/transcript/conversation/agentMessages";
+import { MessageCard } from "../../../chat/transcript/conversation/MessageCard";
+import { AcpmuxSendLine } from "../../../chat/transcript/conversation/SentMessageLine";
+import { ToolGroupRow } from "../../../chat/transcript/conversation/ToolGroupRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 type Props = { recipient: "chip" | "link" | "plain"; open?: boolean };
 
@@ -128,7 +128,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../subagents/subagents.css"),
       import("./RowGrammar.gallery.css"),
     ]),

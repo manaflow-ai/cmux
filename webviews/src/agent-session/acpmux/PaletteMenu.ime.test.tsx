@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { PaletteMenu } from "./PaletteMenu";
 import { paletteSections } from "./paletteMenuModel";
-import { translate, type Translate } from "./i18n";
+import { translate, type Translate } from "../../chat/transcript/i18n";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

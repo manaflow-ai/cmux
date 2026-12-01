@@ -9,7 +9,7 @@
 // beside it, so a reader could take Undo to restore the whole turn.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
-import type { TurnCheckpointLoad } from "../src/agent-session/acpmux/changes/turnCheckpoint";
+import type { TurnCheckpointLoad } from "../src/chat/transcript/changes/turnCheckpoint";
 import { importWithDom } from "./support/importWithDom";
 
 const { FOLDER, NOTES, PLAN, SETUP, activity, checkpoint, editedCard, translatorWrite, useDom } = await importWithDom(
@@ -20,15 +20,15 @@ const dom = useDom();
 let asked: string[][] = [];
 
 afterEach(async () => {
-  const { setUndoCall } = await import("../src/agent-session/acpmux/turnChanges/undoStore");
-  const { postNative } = await import("../src/agent-session/acpmux/native");
+  const { setUndoCall } = await import("../src/chat/transcript/turnChanges/undoStore");
+  const { postNative } = await import("../src/chat/transcript/native");
   setUndoCall((files, apply) => postNative("turn.undo", { files, apply }));
   asked = [];
 });
 
 /// The card for `row`, its Undo clicked, with the host's dry run saying it would trash every file.
 async function confirmUndo(row: ReturnType<typeof activity>, load?: TurnCheckpointLoad) {
-  const { setUndoCall } = await import("../src/agent-session/acpmux/turnChanges/undoStore");
+  const { setUndoCall } = await import("../src/chat/transcript/turnChanges/undoStore");
   setUndoCall(async (files) => {
     asked.push(files.map((file) => file.path));
     return { files: files.map((file) => ({ path: file.path, status: "wouldTrash" })) };

@@ -34,7 +34,7 @@ afterAll(async () => {
 test("Split Down sits after Terminal, runs in its mode and lights while its split is open", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
-  const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
+  const { configureQuickActions } = await import("../src/chat/transcript/header/quickActions");
   const { applyHostEvent } = await import("../src/agent-session/acpmux/pageHost");
   // Split Down shown as a button (it is in the chat menu by default).
   configureQuickActions({ quickActions: ["terminal", "splitDown", "browser", "changes", "preview", "newTab"] });

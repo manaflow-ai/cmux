@@ -4,14 +4,14 @@
 // what its agent did last, and an agent that stopped to wait on background work of its own (acpmux's
 // interim cause) stays a live tray line, its clock going, with no "Subagent finished" line yet.
 import { expect, test } from "bun:test";
-import { setPaneLanguage, translate } from "../src/agent-session/acpmux/i18n";
-import { awaitsOwnWork, SUBAGENTS, type Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import { setPaneLanguage, translate } from "../src/chat/transcript/i18n";
+import { awaitsOwnWork, SUBAGENTS, type Subagent } from "../src/chat/transcript/subagents/subagentFold";
 import { finishedTrayItems, trayItems, withSubagentLines } from "../src/agent-session/acpmux/subagents/runningTray";
-import { lastSaidLine, latestLine } from "../src/agent-session/acpmux/subagents/trayDetail";
-import { elapsed, groupElapsed, ticking } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
-import { subagentStatus, subagentStateText } from "../src/agent-session/acpmux/summary/subagentStatusListModel";
-import { SUBAGENT_DONE } from "../src/agent-session/acpmux/subagents/subagentRows";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { lastSaidLine, latestLine } from "../src/chat/transcript/subagents/trayDetail";
+import { elapsed, groupElapsed, ticking } from "../src/chat/transcript/subagents/subagentGroupModel";
+import { subagentStatus, subagentStateText } from "../src/chat/transcript/summary/subagentStatusListModel";
+import { SUBAGENT_DONE } from "../src/chat/transcript/subagents/subagentRows";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { attentionFirst, type TrayCard } from "../src/agent-session/acpmux/subagents/trayAttention";
 import { pullTabCounts } from "../src/agent-session/acpmux/subagents/trayPullTabModel";
 

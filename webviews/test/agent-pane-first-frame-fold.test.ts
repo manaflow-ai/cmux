@@ -17,9 +17,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { kindsMatch, newestPage } from "../bench/daemonPage";
 import { AcpmuxDirectClient, pageAfterEndedTurn, type EventRecord } from "../src/agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { parseRecords } from "../src/agent-session/acpmux/sim/sanitize";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 
 const FIXTURE = join(import.meta.dir, "fixtures", "chat-sim", "replay-lane-session.ndjson");
 const history = parseRecords(readFileSync(FIXTURE, "utf8")) as EventRecord[];

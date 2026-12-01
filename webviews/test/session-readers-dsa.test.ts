@@ -8,14 +8,14 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { fleetListedSession } from "../src/agent-session/acpmux/mockFixture";
 import { rememberRecentFolders, resetRecentProjectForTests } from "../src/agent-session/acpmux/newtab/recentProject";
-import { noteReplaced } from "../src/agent-session/acpmux/sessionIndex";
+import { noteReplaced } from "../src/chat/transcript/sessionIndex";
 import {
   FolderRecency,
   localFolder,
   recentLocalFolders,
   sessionEntry,
   type AcpmuxSessionEntry,
-} from "../src/agent-session/acpmux/sessionList";
+} from "../src/chat/transcript/sessionList";
 import {
   ChiefRanking,
   SteerQueueReader,

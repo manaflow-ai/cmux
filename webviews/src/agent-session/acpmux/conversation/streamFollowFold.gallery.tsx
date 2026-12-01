@@ -8,7 +8,7 @@
 // the turn still runs (live-turn-work `runs`).
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { followMotion } from "./followMotion.experiment";
+import { followMotion } from "../../../chat/transcript/conversation/followMotion.experiment";
 import { FOLD_STREAM_TURN } from "./scriptedTurn";
 import { SendStreamMotionGallery } from "./sendStreamMotion.gallery";
 
@@ -71,7 +71,7 @@ export default componentEntry<Record<string, never>>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("./conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("../composerControls.css"),
       import("../bottomStack.css"),
     ]),

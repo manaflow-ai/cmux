@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { translatorFor } from "../i18n";
-import type { SummaryWakeup } from "../summary/sessionSummary";
+import { translatorFor } from "../../../chat/transcript/i18n";
+import type { SummaryWakeup } from "../../../chat/transcript/summary/sessionSummary";
 import {
   nextScheduledChange,
   RECURRING_CRON_LIFETIME_MS,

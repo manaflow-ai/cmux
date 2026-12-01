@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { watchOutputViewport } from "./outputViewport";
+import { watchOutputViewport } from "../../../chat/transcript/conversation/outputViewport";
 
 test("the bottom fade exists only while more output lies below the scroll position", () => {
   const { window } = new JSDOM("<pre></pre>");

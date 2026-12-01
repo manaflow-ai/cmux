@@ -13,8 +13,8 @@ import { usePresence } from "../../ui/presence";
 import { lookRowInBox, useComposerLook } from "./composerLook";
 import { readLevel, subscribeLevel, type Dictation } from "./dictation";
 import "./dictation.css";
-import { useT } from "./i18n";
-import { tooltipProps } from "./shortcuts";
+import { useT } from "../../chat/transcript/i18n";
+import { tooltipProps } from "../../chat/transcript/shortcuts";
 
 /// Resting dots at each end of the waveform.
 const END_DOTS = 2;

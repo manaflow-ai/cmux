@@ -4,7 +4,7 @@
 // on click by default ... and you can right click to go to it").
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { menuPartAt, openSessionAttributes } from "./menuParts";
+import { menuPartAt, openSessionAttributes } from "../../../chat/transcript/conversation/menuParts";
 
 const scope = globalThis as Record<string, unknown>;
 const hadAnchor = "HTMLAnchorElement" in scope;

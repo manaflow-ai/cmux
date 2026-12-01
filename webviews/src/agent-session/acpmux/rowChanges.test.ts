@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "./model";
-import { markOneRowChange, oneRowChangeFrom } from "./rowChanges";
+import type { AcpmuxRow } from "../../chat/transcript/model";
+import { markOneRowChange, oneRowChangeFrom } from "../../chat/transcript/rowChanges";
 
 const row = (id: string, text: string) => ({ id, kind: "assistant", text, version: 1 }) as unknown as AcpmuxRow;
 

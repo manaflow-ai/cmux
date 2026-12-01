@@ -158,7 +158,7 @@ type StartArgs = { placed: PlacedSeg[]; total: number; driver: "root" | "viewpor
 /// Runs in the page: records every frame of one drag (and drives it with `driver: root`). Returns at
 /// once; `window.__drag` resolves with the run once the script's last segment ended.
 function startDragInPage({ placed, total, driver, spans }: StartArgs): void {
-  type PerfModule = typeof import("../src/agent-session/acpmux/perf");
+  type PerfModule = typeof import("../src/chat/transcript/perf");
   const win = window as unknown as { __acpmuxPerf: PerfModule; __drag?: Promise<DragRun> };
   const perf = spans ? win.__acpmuxPerf.acpmuxPerf : undefined;
   const root = document.getElementById("root")!;

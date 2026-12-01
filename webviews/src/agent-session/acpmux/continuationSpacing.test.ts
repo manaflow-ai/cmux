@@ -1,9 +1,9 @@
 // l10n-allow-file: transcript geometry fixtures.
-import { ROW_METRIC } from "./rowMetric";
+import { ROW_METRIC } from "../../chat/transcript/rowMetric";
 import { expect, test } from "bun:test";
 import { setExperimentSwitches } from "../../experiments/switches";
-import { BACKGROUND_TURN } from "./conversation/backgroundTurns";
-import { SUBAGENT_DONE } from "./subagents/subagentRows";
+import { BACKGROUND_TURN } from "../../chat/transcript/conversation/backgroundTurns";
+import { SUBAGENT_DONE } from "../../chat/transcript/subagents/subagentRows";
 import {
   finalFooterId,
   isOverlayFooter,
@@ -11,7 +11,7 @@ import {
   placeRows,
   type AcpmuxRow,
   type RowHeights,
-} from "./model";
+} from "../../chat/transcript/model";
 import {
   TRANSCRIPT_BLOCK_GAP,
   TRANSCRIPT_COMPOSER_GAP,
@@ -32,7 +32,7 @@ import {
   MARK_STEP,
   transcriptGap,
   TRANSCRIPT_LINE_ROW,
-} from "./transcriptGrid";
+} from "../../chat/transcript/transcriptGrid";
 
 const row = (id: string, kind: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

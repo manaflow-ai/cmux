@@ -7,8 +7,8 @@ import {
   type FileMatch,
   type FileSearchSource,
   type Run,
-} from "./fileSearchModel";
-import { useT } from "./i18n";
+} from "../../chat/transcript/fileSearchModel";
+import { useT } from "../../chat/transcript/i18n";
 import { FileSearchLoading } from "./FileSearchLoading";
 import { useScrollEdges } from "../../ui/scrollEdges";
 import { useKeyStyleSettings, useListKeys } from "../../ui/useListKeys";

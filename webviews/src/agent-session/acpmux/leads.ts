@@ -4,7 +4,7 @@
 // (crates/acpmux/src/hub/lane_reports.rs), so a leader is derived, never listed by hand: a live
 // chat that at least one live chat reports to. `acpmux ls --leads` derives the same
 // (crates/acpmux/src/cli/run/ls_leads.rs).
-import { type AcpmuxSessionEntry, normalizedSessionEntry } from "./sessionList";
+import { type AcpmuxSessionEntry, normalizedSessionEntry } from "../../chat/transcript/sessionList";
 
 export type Lead = {
   entry: AcpmuxSessionEntry;

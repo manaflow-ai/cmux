@@ -1,4 +1,4 @@
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 /// A native folder chooser can fail after its menu has closed. Keep the start surface mounted and
 /// put the reason beside a direct retry, so a transient host refusal does not strand the draft.
 export function BrowseFailure({ error, onRetry, onDismiss }: { error: string; onRetry(): void; onDismiss(): void }) {

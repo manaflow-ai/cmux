@@ -1,8 +1,8 @@
 // The installed launch configurations shown as named harness entries. buildPickerCatalog
 // folds profiles of one family into one harness entry; these restore those configurations without
 // presenting internal launchers as signed-in accounts. Account uses route identities separately.
-import { agentKey } from "../shared/agentKey";
-import type { AcpmuxSnapshot } from "./model";
+import { agentKey } from "../../chat/shared/agentKey";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 type Entry = AcpmuxSnapshot["catalog"][number];
 

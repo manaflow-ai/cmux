@@ -90,10 +90,10 @@ dom.window.getComputedStyle = ((node: Element) =>
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
-const { Tick } = await import("../src/agent-session/acpmux/subagents/trayMotion");
-const { TRAY_ENTER_ATTR, TRAY_GHOST } = await import("../src/agent-session/acpmux/subagents/trayMotionModel");
+const { Tick } = await import("../src/chat/transcript/subagents/trayMotion");
+const { TRAY_ENTER_ATTR, TRAY_GHOST } = await import("../src/chat/transcript/subagents/trayMotionModel");
 const { rememberTrayOpen, resetTrayOpenMemory } = await import("../src/agent-session/acpmux/subagents/trayFoldMemory");
 type TrayItem = import("../src/agent-session/acpmux/subagents/runningTray").TrayItem;
 setPaneLanguage("en");

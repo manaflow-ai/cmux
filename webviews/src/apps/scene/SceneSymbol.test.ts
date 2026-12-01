@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bundledIconPack, MISSING_ICON } from "../../agent-session/acpmux/icons/iconPack";
+import { bundledIconPack, MISSING_ICON } from "../../chat/transcript/icons/iconPack";
 import { SCENE_FALLBACK_ICON, SCENE_SF_SYMBOLS, appSceneIcon, appSceneIconFilled } from "./SceneSymbol";
 
 // Leo, 2026-11-16: "I still haven't seen a good weather/time/calendar thing, like apple's iOS or desktop

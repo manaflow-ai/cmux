@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { useFold } from "../src/agent-session/acpmux/conversation/fold";
+import { useFold } from "../src/chat/transcript/conversation/fold";
 import { settleReact } from "./support/domTeardown";
 
 let dom: JSDOM | undefined;

@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../../test/support/domTeardown";
-import type { SlashCommand } from "../slashCommands";
+import type { SlashCommand } from "../../../chat/transcript/slashCommands";
 import { useSessionCommands, type WatchSessionCommands } from "./useSessionCommands";
 
 let dom: JSDOM | undefined;

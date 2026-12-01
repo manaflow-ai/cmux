@@ -35,7 +35,7 @@ afterAll(async () => {
 
 async function render(items: object[]) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   act(() => root?.unmount());
   root = createRoot(host);
   await act(async () =>
@@ -73,7 +73,7 @@ test("a row draws every step of a multi-step line, with no ellipsis after it", a
 });
 
 test("toolLabel never cuts a command by length", async () => {
-  const { toolLabel } = await import("../src/agent-session/acpmux/toolPaths");
+  const { toolLabel } = await import("../src/chat/transcript/toolPaths");
   const label = toolLabel(
     { id: "t", title: "Run", kind: "execute", status: "completed", command: CP } as never,
     "",
@@ -83,7 +83,7 @@ test("toolLabel never cuts a command by length", async () => {
 });
 
 test("a one-line note with no room keeps the cap", async () => {
-  const { shortCommand } = await import("../src/agent-session/acpmux/conversation/shortCommand");
+  const { shortCommand } = await import("../src/chat/transcript/conversation/shortCommand");
   expect(shortCommand(CP).length).toBeLessThanOrEqual(60);
 });
 

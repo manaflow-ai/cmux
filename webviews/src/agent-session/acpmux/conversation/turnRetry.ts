@@ -3,7 +3,7 @@
 // model had started instead of rerunning it, takes over a retry it already has waiting instead of
 // racing it, and lets the prompts the failed turn held go on once its turn completes
 // (auto_resume/retry_turn.rs). The Retry under a prompt that did not fail still sends it again.
-import { RETRY_METHOD, TURN_RETRY, refusalNote, type RetryNote } from "../subagents/retryState";
+import { RETRY_METHOD, TURN_RETRY, refusalNote, type RetryNote } from "../../../chat/transcript/subagents/retryState";
 
 export type TurnRetryDeps = {
   /// The chat the pane shows, whose last turn failed.

@@ -7,10 +7,10 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxActivity, AcpmuxRow } from "../model";
-import { ToolRows } from "./TurnRows";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
-import { resetTranscriptViews, setTranscriptView } from "./transcriptView";
+import type { AcpmuxActivity, AcpmuxRow } from "../../../chat/transcript/model";
+import { ToolRows } from "../../../chat/transcript/conversation/TurnRows";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
+import { resetTranscriptViews, setTranscriptView } from "../../../chat/transcript/conversation/transcriptView";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

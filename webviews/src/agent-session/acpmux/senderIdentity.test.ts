@@ -1,15 +1,15 @@
 // l10n-allow-file: sender/session fixtures.
 import { expect, test } from "bun:test";
-import { sessionEntry, sessionTitle, formerName } from "./sessionList";
-import { newestFormerName } from "./formerNames";
-import { incomingPrompt } from "./conversation/incomingMessage";
-import { resolveSenderIdentity } from "./senderIdentity";
-import { SubsessionStore } from "./subagents/subsessions";
+import { sessionEntry, sessionTitle, formerName } from "../../chat/transcript/sessionList";
+import { newestFormerName } from "../../chat/transcript/formerNames";
+import { incomingPrompt } from "../../chat/transcript/conversation/incomingMessage";
+import { resolveSenderIdentity } from "../../chat/transcript/senderIdentity";
+import { SubsessionStore } from "../../chat/transcript/subagents/subsessions";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SubsessionContext } from "./subagents/subsessions";
-import { PromptMarksSession } from "./threadMinimap/promptMarks";
-import { PreviewCard } from "./threadMinimap/PreviewCard";
+import { SubsessionContext } from "../../chat/transcript/subagents/subsessions";
+import { PromptMarksSession } from "../../chat/transcript/threadMinimap/promptMarks";
+import { PreviewCard } from "../../chat/transcript/threadMinimap/PreviewCard";
 
 test("a peer's session name is the headline, not the peer machine", () => {
   const remote = sessionEntry({

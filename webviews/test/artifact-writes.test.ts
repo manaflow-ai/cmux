@@ -1,9 +1,9 @@
 // l10n-allow-file: recorded tool fixtures, not shipped UI.
 import { expect, test } from "bun:test";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
 import { mergeToolItem } from "../src/agent-session/acpmux/direct";
-import { toolArtifacts } from "../src/agent-session/acpmux/conversation/artifactWrites";
-import { artifactKind, type Artifact } from "../src/agent-session/acpmux/conversation/artifactPreview";
+import { toolArtifacts } from "../src/chat/transcript/conversation/artifactWrites";
+import { artifactKind, type Artifact } from "../src/chat/transcript/conversation/artifactPreview";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const page = "<title>Weather</title><p>Sunny</p>";

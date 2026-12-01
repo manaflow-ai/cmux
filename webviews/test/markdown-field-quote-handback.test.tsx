@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
-import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldHandle } from "../src/chat/transcript/MarkdownField";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -89,7 +89,7 @@ function hostState() {
 /// its editor. `whenReady` resolves once Milkdown is up.
 async function mount(state: ReturnType<typeof hostState>) {
   const { createRoot } = await import("react-dom/client");
-  const { MarkdownField } = await import("../src/agent-session/acpmux/MarkdownField");
+  const { MarkdownField } = await import("../src/chat/transcript/MarkdownField");
   const { handBackQuotes, replayHeldForComposer } = await import("../src/agent-session/acpmux/composerRestore");
   const handle = createRef<MarkdownFieldHandle>();
   let ready = false;

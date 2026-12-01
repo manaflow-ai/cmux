@@ -6,7 +6,7 @@ export type ProjectDirectoryHost = {
 };
 
 export const projectDirectoryHost: ProjectDirectoryHost = {
-  reveal: async (path) => (await import("./native")).postNative("link.openPath", { path }),
+  reveal: async (path) => (await import("../../chat/transcript/native")).postNative("link.openPath", { path }),
 };
 
 export function directoryName(path: string): string {

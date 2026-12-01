@@ -14,8 +14,8 @@ import { afterAll, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { HomeInboxOutcome } from "../src/agent-session/acpmux/homeInboxModel";
 import type { NeedsYouActions } from "../src/agent-session/acpmux/needsYou/needsYouModel";
-import type { NeedsYouItem, WatchedAsk } from "../src/agent-session/acpmux/needsYou/model";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { NeedsYouItem, WatchedAsk } from "../src/chat/transcript/needsYou/model";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {

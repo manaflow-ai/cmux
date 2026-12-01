@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { useT } from "../i18n";
+import { useT } from "../../../chat/transcript/i18n";
 
-import { Icon } from "../icons/Icon";
-import { rowIconSize } from "../icons/iconSize";
+import { Icon } from "../../../chat/transcript/icons/Icon";
+import { rowIconSize } from "../../../chat/transcript/icons/iconSize";
 
-import type { SummarySource } from "../summary/sessionSummary";
+import type { SummarySource } from "../../../chat/transcript/summary/sessionSummary";
 import { extraFolderName } from "../extraFolders";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { openPullRequestDiff, pullRequestDiffUrl } from "./pullRequestDiff";
@@ -12,7 +12,7 @@ import { heightAbove, useFoldMotion } from "./foldMotion";
 import { revealControls } from "../../../ui/revealCover";
 import { SOURCES_SHOWN, sourceLabels, sourcePath } from "./sourcesSectionModel";
 import { pageOpensLink } from "./sessionInfoLinks";
-import { SessionInfoFold } from "./SessionInfoSection";
+import { SessionInfoFold } from "../../../chat/transcript/session-info/SessionInfoSection";
 import { WindowedRows } from "./WindowedRows";
 
 type RowProps = {

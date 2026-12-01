@@ -2,9 +2,9 @@
 // of the window used beside the title with its meter, then the window's total and a row per part
 // (Claude Code's /context breakdown when acpmux kept one, else used and free). A subagent's panel
 // with no usage shows what it has spent (subagentProgress) as the title's value alone.
-import type { PaneLanguage, Translate } from "../../i18n";
-import type { Subagent } from "../../subagents/subagentFold";
-import { subagentProgress } from "../../subagents/subagentProgress";
+import type { PaneLanguage, Translate } from "../../../../chat/transcript/i18n";
+import type { Subagent } from "../../../../chat/transcript/subagents/subagentFold";
+import { subagentProgress } from "../../../../chat/transcript/subagents/subagentProgress";
 import { contextBreakdown, contextParts } from "../contextSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
 import { intl } from "../../../../ui/intl";

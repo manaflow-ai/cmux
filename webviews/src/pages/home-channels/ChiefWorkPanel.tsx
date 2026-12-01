@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Spinner } from "../../agent-session/acpmux/conversation/icons";
+import { Spinner } from "../../chat/transcript/conversation/icons";
 import { KeyboardScope } from "../../ui/KeyboardScope";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import type { Strings } from "../shared/i18n";

@@ -15,7 +15,7 @@ import { PHASE_DWELL_MS } from "../src/agent-session/acpmux/subagents/hatStep";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test, afterEach } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
-import type { trayFoldHeadLook } from "../src/agent-session/acpmux/subagents/trayFoldHead.experiment";
+import type { trayFoldHeadLook } from "../src/chat/transcript/subagents/trayFoldHead.experiment";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -59,20 +59,20 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
-const { SUBAGENTS } = await import("../src/agent-session/acpmux/subagents/subagentFold");
-const { SUBAGENT_DONE, SUBAGENT_STARTED } = await import("../src/agent-session/acpmux/subagents/subagentRows");
+const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
+const { SUBAGENTS } = await import("../src/chat/transcript/subagents/subagentFold");
+const { SUBAGENT_DONE, SUBAGENT_STARTED } = await import("../src/chat/transcript/subagents/subagentRows");
 const { trayItems, finishedTrayItems, withSubagentLines } =
   await import("../src/agent-session/acpmux/subagents/runningTray");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
 const { resetTrayOpenMemory } = await import("../src/agent-session/acpmux/subagents/trayFoldMemory");
 const { nestAgents } = await import("../src/agent-session/acpmux/subagents/agentsPillModel");
 const { SubagentStatusList } = await import("../src/agent-session/acpmux/summary/SubagentStatusList");
-const { SubagentNavContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { backgroundCommands, commandLabel } = await import("../src/agent-session/acpmux/session-info/processes");
-const { runningBackgroundTasks } = await import("../src/agent-session/acpmux/summary/sessionSummary");
-const { SubagentFold } = await import("../src/agent-session/acpmux/subagents/subagentFold");
+const { SubagentNavContext } = await import("../src/chat/transcript/subagents/subagentGroupModel");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { backgroundCommands, commandLabel } = await import("../src/chat/transcript/session-info/processes");
+const { runningBackgroundTasks } = await import("../src/chat/transcript/summary/sessionSummary");
+const { SubagentFold } = await import("../src/chat/transcript/subagents/subagentFold");
 
 /// The header's stack of the lines' marks draws under the folded headers that are not `kinds`; `kinds`
 /// (the default since #48542) draws each kind's own mark instead. A test of the stack pins the
@@ -85,10 +85,10 @@ function pinFoldHead(arm: keyof typeof trayFoldHeadLook.arms) {
 // subagent-tray-tally.test.tsx checks `tally`. Every test starts on `kinds`.
 pinFoldHead("kinds");
 afterEach(() => pinFoldHead("kinds"));
-type BackgroundCommand = import("../src/agent-session/acpmux/session-info/processes").BackgroundCommand;
-type StartedSession = import("../src/agent-session/acpmux/started/startedSessions").StartedSession;
-type Row = import("../src/agent-session/acpmux/model").AcpmuxRow;
-type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
+type BackgroundCommand = import("../src/chat/transcript/session-info/processes").BackgroundCommand;
+type StartedSession = import("../src/chat/transcript/started/startedSessions").StartedSession;
+type Row = import("../src/chat/transcript/model").AcpmuxRow;
+type Subagent = import("../src/chat/transcript/subagents/subagentFold").Subagent;
 
 afterAll(async () => {
   setPaneLanguage("en");
@@ -507,7 +507,7 @@ describe("the tray", () => {
     );
     // The chat has a harness with no mark of its own: the hat draws no glyph while the harness is
     // unknown (#62299), so each line's mark is the subagent fallback in its tone.
-    const { SubagentHarnessContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
+    const { SubagentHarnessContext } = await import("../src/chat/transcript/subagents/subagentGroupModel");
     const shown = await render(
       createElement(
         SubagentHarnessContext.Provider,
@@ -1573,7 +1573,7 @@ describe('the tray\'s header stays (Leo 2026-10-25: "sometimes it disappears")',
 
   test("only a tool call's title becomes a command; plan prose stays as written", async () => {
     const { toolDetail, doingDetail, isCommandTitle } =
-      await import("../src/agent-session/acpmux/subagents/trayDetail");
+      await import("../src/chat/transcript/subagents/trayDetail");
     const t = (key: string) => key;
     // ACP titles other calls in capitalized words; a shell call's title is the command as typed.
     for (const title of ["Read AgentCard.tsx", "Run cargo test -p acpmux", "Edit 2 files", "Grep retries"])
@@ -1716,8 +1716,8 @@ describe('the tray\'s header stays (Leo 2026-10-25: "sometimes it disappears")',
 
 describe("a failed sub-session's line", () => {
   test("says why its chat failed, as acpmux recorded it on the chat's own session row", async () => {
-    const { SubagentDoneLine } = await import("../src/agent-session/acpmux/subagents/SubagentDoneLine");
-    const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
+    const { SubagentDoneLine } = await import("../src/chat/transcript/subagents/SubagentDoneLine");
+    const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
     const store = new SubsessionStore();
     store.set([{ sessionId: "child", startedBy: "parent", lane: "failed", laneError: "model overloaded" }]);
     const failed = agent("Overview", { state: "failed", endedAt: at(40), child: "child" });
@@ -1790,8 +1790,8 @@ describe("workflow progress in the default tray and Session Info", () => {
   }
 
   test("missing and zero progress do not fabricate counts or warnings", async () => {
-    const { subagentProgress } = await import("../src/agent-session/acpmux/subagents/subagentProgress");
-    const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
+    const { subagentProgress } = await import("../src/chat/transcript/subagents/subagentProgress");
+    const { translatorFor } = await import("../src/chat/transcript/i18n");
     const t = translatorFor("en");
     expect(subagentProgress(t, "en", agent("Workflow", { kind: "workflow" }))).toEqual([]);
     expect(
@@ -1814,7 +1814,7 @@ describe("workflow progress in the default tray and Session Info", () => {
 // `sessions new` placed carries a lineage parent (`spawnedBy`) and the `mux.parent` tag but no
 // `startedBy`; it is its own chat in the sidebar. A sub-session's line opens it beside the chat
 // (`onOpenSession`, the app's `chat.offer.open`), never in this pane.
-const { startedSessions } = await import("../src/agent-session/acpmux/started/startedSessions");
+const { startedSessions } = await import("../src/chat/transcript/started/startedSessions");
 describe("the tray lists only the chat's own work", () => {
   const entries = [
     {
@@ -1889,16 +1889,16 @@ describe("subagents show their harness logos", () => {
   // tests pin that look.
   beforeAll(async () => {
     const { configureSenderIconLook, SENDER_ICON_BADGE_KEY } =
-      await import("../src/agent-session/acpmux/subagents/senderIconLook");
+      await import("../src/chat/transcript/subagents/senderIconLook");
     configureSenderIconLook({ [SENDER_ICON_BADGE_KEY]: "none" });
   });
   afterAll(async () => {
-    const { configureSenderIconLook } = await import("../src/agent-session/acpmux/subagents/senderIconLook");
+    const { configureSenderIconLook } = await import("../src/chat/transcript/subagents/senderIconLook");
     configureSenderIconLook({});
   });
   test("same-family and inherited harnesses keep their logos alongside another family", async () => {
     pinFoldHead("counts");
-    const { SubagentHarnessContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
+    const { SubagentHarnessContext } = await import("../src/chat/transcript/subagents/subagentGroupModel");
     const items = trayItems(
       [
         agent("Reviewer", { startedAt: at(10) }),
@@ -1933,7 +1933,7 @@ describe("subagents show their harness logos", () => {
 
 test("many live and finished commands share one terminal header mark without hiding agents", async () => {
   pinFoldHead("counts");
-  const { SubagentHarnessContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
+  const { SubagentHarnessContext } = await import("../src/chat/transcript/subagents/subagentGroupModel");
   const commands = Array.from({ length: 7 }, (_, index) => command(`wait-${index}`, { command: "sleep 300" }));
   const agents = [agent("Reviewer", { harness: "claude" })];
   const items = trayItems(agents, commands, NONE, true);

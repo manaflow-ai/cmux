@@ -2,7 +2,7 @@
 // A page built again while its pane's Cloud start ran (cloudStartResume.ts): it shows that start and its end, never an
 // empty New Tab with the prompt gone.
 import { expect, test } from "bun:test";
-import { cloudStartBegun, cloudStartPushed } from "./cloudStartProgress";
+import { cloudStartBegun, cloudStartPushed } from "../../chat/transcript/cloudStartProgress";
 import { cloudStartEndPushed, readCloudStartResume, resumedCloudStart } from "./cloudStartResume";
 
 const host = {

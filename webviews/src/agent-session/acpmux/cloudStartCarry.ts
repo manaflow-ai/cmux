@@ -1,4 +1,4 @@
-import type { ComposerAttachment } from "./attachments";
+import type { ComposerAttachment } from "../../chat/transcript/attachments";
 
 /// What the composer holds around a Cloud start (Leo, 2026-11-09: "I can't click into the composer
 /// at all to, like potentially type other stuff while it's doing that initial load situation"). The

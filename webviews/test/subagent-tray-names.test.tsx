@@ -52,12 +52,12 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
 const { trayItems } = await import("../src/agent-session/acpmux/subagents/runningTray");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
 const { resetTrayOpenMemory } = await import("../src/agent-session/acpmux/subagents/trayFoldMemory");
-type BackgroundCommand = import("../src/agent-session/acpmux/session-info/processes").BackgroundCommand;
-type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
+type BackgroundCommand = import("../src/chat/transcript/session-info/processes").BackgroundCommand;
+type Subagent = import("../src/chat/transcript/subagents/subagentFold").Subagent;
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });

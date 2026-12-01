@@ -1,7 +1,7 @@
 // A row whose reveal frame throws stops only itself: the other replies on the shared reveal clock
 // keep revealing (chat-instant-under-load.md piece 4).
 import { afterEach, expect, test } from "bun:test";
-import { revealClock, revealFrames } from "./revealedMarkdownModel";
+import { revealClock, revealFrames } from "../../../chat/transcript/conversation/revealedMarkdownModel";
 
 const saved = { ...revealFrames };
 afterEach(() => {

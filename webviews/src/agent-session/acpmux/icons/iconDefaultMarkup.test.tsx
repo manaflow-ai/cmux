@@ -12,14 +12,14 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Icon } from "./Icon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 import { IconsProvider } from "./IconsContext";
-import { bundledIconPack, customIconPack } from "./iconPack";
-import type { IconAccent, IconPack } from "./types";
+import { bundledIconPack, customIconPack } from "../../../chat/transcript/icons/iconPack";
+import type { IconAccent, IconPack } from "../../../chat/transcript/icons/types";
 
 // A deliberate redraw refreshes this snapshot in the same PR (UPDATE_ICON_MARKUP=1). It went stale once,
 // when #53245 (cloud) and #53295 (one line weight, 32 icons) redrew without it, and stayed a base red.
-const snapshotPath = fileURLToPath(new URL("./iconDefaultMarkup.snapshot.json", import.meta.url));
+const snapshotPath = fileURLToPath(new URL("../../../chat/transcript/icons/iconDefaultMarkup.snapshot.json", import.meta.url));
 
 const contexts: [string, IconPack, IconAccent][] = [
   ["bundled", bundledIconPack, "none"],

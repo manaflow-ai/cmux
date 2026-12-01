@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { commandArgs, mergedCommands } from "../src/agent-session/acpmux/cmuxCommands";
+import { commandArgs, mergedCommands } from "../src/chat/transcript/cmuxCommands";
 
 test("/btw is in the shared slash completion for every harness", () => {
   const btw = mergedCommands([{ name: "review", description: "Review" }]).find((command) => command.name === "btw");

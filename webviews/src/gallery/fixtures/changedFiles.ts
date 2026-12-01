@@ -1,6 +1,6 @@
 // l10n-allow-file: gallery fixtures (sample paths), not shipped UI.
 // Changed-file lists for the changes tree's gallery entries: plain data of the real TurnFile.
-import type { TurnFile } from "../../agent-session/acpmux/diff";
+import type { TurnFile } from "../../chat/transcript/diff";
 
 /** One changed file with fixed counts (no edits: the tree reads only paths and counts). */
 export function changedFile(path: string, additions: number, deletions: number): TurnFile {

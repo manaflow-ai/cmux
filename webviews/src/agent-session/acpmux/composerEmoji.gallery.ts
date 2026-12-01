@@ -7,7 +7,7 @@
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { assistant, chat, summary, user } from "../../gallery/fixtures/acpmux";
 import type { PlayContext } from "../../gallery/play";
-import { emojiShortcodeLook } from "./emojiShortcodeLook.experiment";
+import { emojiShortcodeLook } from "../../chat/transcript/emojiShortcodeLook.experiment";
 import { COMPOSER_EDITOR } from "./composerSelectors";
 
 const PROMPT = COMPOSER_EDITOR;

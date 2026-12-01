@@ -8,10 +8,10 @@
 import { useEffect } from "react";
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
 import { HARNESS_FIXTURE_CWD, harnessItems, type FixtureHarness } from "../toolNamesFixture";
-import { SessionCwdContext } from "../turnChanges/sessionRows";
-import { ToolRow } from "./ToolRow";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { SessionCwdContext } from "../../../chat/transcript/turnChanges/sessionRows";
+import { ToolRow } from "../../../chat/transcript/conversation/ToolRow";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 const HARNESSES: Record<FixtureHarness, string> = {
   claude: "Claude Code",
@@ -73,7 +73,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/ToolRow.tsx",
   ],
   styles: () =>
-    Promise.all([import("../styles.css"), import("./conversation.css"), import("./HarnessToolNames.gallery.css")]),
+    Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css"), import("./HarnessToolNames.gallery.css")]),
   load: async () => HarnessToolNames,
   keywords: [
     "harness",

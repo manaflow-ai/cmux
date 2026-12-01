@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../model";
-import type { BackgroundCommand } from "../session-info/processes";
-import type { StartedSession } from "../started/startedSessions";
-import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { BackgroundCommand } from "../../../chat/transcript/session-info/processes";
+import type { StartedSession } from "../../../chat/transcript/started/startedSessions";
+import { SUBAGENTS, type Subagent } from "../../../chat/transcript/subagents/subagentFold";
 import { workflowPaneId } from "../summary/workflowTranscript";
 import { anyRunning, backgroundGroups, clearKey, finishedGroupIds, type TaskCache } from "./backgroundTasks";
 

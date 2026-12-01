@@ -10,7 +10,7 @@
 // `RUNS` times. A failure with the network up is the installer's own: it ends at once with its
 // exit code. The rows turn those lines and the last line of a failure into plain words
 // (`installProgress`, `installFailure`); retry-prompt-ok: Retry on a failed row is the person's own click.
-import type { Translate } from "../i18n";
+import type { Translate } from "../../../chat/transcript/i18n";
 
 /// The line the wrapped command prints when it waits for the network.
 export const OFFLINE_MARK = "cmux-install: waiting for the network";

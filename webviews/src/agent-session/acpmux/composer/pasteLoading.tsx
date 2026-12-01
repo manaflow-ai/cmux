@@ -8,7 +8,7 @@
 // fires once, or is cleared when the tile leaves (the read ended, or the chip was cancelled). The fades
 // are CSS (composerAttachments.css "Loading"): each runs once and ends.
 import { type ReactNode, useEffect, useState } from "react";
-import { Spinner } from "../conversation/icons";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
 
 /// How long a read runs before its tile shows an indicator: a quick paste never flashes one.
 const LATE_MS = 400;

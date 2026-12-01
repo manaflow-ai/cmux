@@ -9,7 +9,7 @@
 // test/composer-location-strip.test.ts measures it.
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, chat, noChat, summary, user } from "../../gallery/fixtures/acpmux";
-import type { AcpmuxSnapshot } from "./model";
+import type { AcpmuxSnapshot } from "../../chat/transcript/model";
 
 const effort = {
   id: "effort",

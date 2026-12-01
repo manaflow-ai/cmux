@@ -3,7 +3,7 @@
 // nothing per row at a width the rows were already measured at (Leo, 2026-11-18: "claude code desktop vs
 // cmux next :( / we SLOW :(", a 700-turn chat stalling 0.9-1.5 s at each pause of the drag).
 import { expect, test } from "bun:test";
-import { layoutConversation, ROW_HEIGHT_WIDTHS, type AcpmuxRow, type PreparedRow, type RowHeights } from "./model";
+import { layoutConversation, ROW_HEIGHT_WIDTHS, type AcpmuxRow, type PreparedRow, type RowHeights } from "../../chat/transcript/model";
 
 const rows = (count: number): AcpmuxRow[] =>
   Array.from({ length: count }, (_, i) => ({

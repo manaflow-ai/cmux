@@ -5,8 +5,8 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import { GitToolbarButtons, GitWriteBar } from "./GitActions";
-import type { GitWrite, GitWriteState } from "./useGitWrite";
+import { GitToolbarButtons, GitWriteBar } from "../../../chat/transcript/changes/GitActions";
+import type { GitWrite, GitWriteState } from "../../../chat/transcript/changes/useGitWrite";
 
 type Props = {
   formOpen: boolean;

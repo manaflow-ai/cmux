@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 import { noChat } from "../../src/gallery/fixtures/acpmux";
 import { NewTabComposerChips } from "../../src/agent-session/acpmux/App";
 import { NewTabScreen } from "../../src/agent-session/acpmux/newtab/NewTabScreen";
-import type { ScreenTemplate } from "../../src/agent-session/acpmux/newtab/templates";
+import type { ScreenTemplate } from "../../src/chat/transcript/newtab/templates";
 // The pane's styles, as its dev entry loads them (acpmux/dev.tsx).
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
@@ -74,8 +74,8 @@ Object.assign(root.style, { height: "100%", display: "flex", flexDirection: "col
 // The pane's English strings for `?longSuggestions`: its test measures the words a row draws (a key
 // such as "newTab.row.searchFor" is short and never cut).
 if (query.has("longSuggestions")) {
-  globalThis.__cmuxPaneStrings ??= (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
-  const { setPaneLanguage } = await import("../../src/agent-session/acpmux/i18n");
+  globalThis.__cmuxPaneStrings ??= (await import("../../src/chat/transcript/generated/strings.json")).default;
+  const { setPaneLanguage } = await import("../../src/chat/transcript/i18n");
   setPaneLanguage("en");
 }
 

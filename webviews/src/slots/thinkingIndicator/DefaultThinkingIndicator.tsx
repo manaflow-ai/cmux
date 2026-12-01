@@ -8,7 +8,7 @@
 // one, Thinking.tsx draws that component in place for the thinking word AND for each step, so the band
 // is one element across them; this component draws the same look where the slot draws its default
 // (the fallback of a variant that threw, and the gallery).
-import { LiveShimmer } from "../../agent-session/acpmux/conversation/LiveShimmer";
+import { LiveShimmer } from "../../chat/transcript/conversation/LiveShimmer";
 import type { ThinkingIndicatorProps } from "./slot";
 
 export function DefaultThinkingIndicator({ label, verbs }: ThinkingIndicatorProps) {

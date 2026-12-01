@@ -6,8 +6,8 @@
 import { componentEntry } from "../../../gallery/format";
 import type { Play, PlayContext } from "../../../gallery/play";
 import { KeyHint } from "../../../ui/KeyHint";
-import { FORK_ICON } from "../icons/forkIcon";
-import { Icon } from "../icons/Icon";
+import { FORK_ICON } from "../../../chat/transcript/icons/forkIcon";
+import { Icon } from "../../../chat/transcript/icons/Icon";
 
 type MenuRow = readonly [icon: string, label: string, submenu?: boolean];
 

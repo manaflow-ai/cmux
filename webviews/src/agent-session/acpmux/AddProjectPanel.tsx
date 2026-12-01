@@ -3,9 +3,9 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Combobox } from "../../ui/Combobox";
 import { Dialog } from "../../ui/Dialog";
 import { KeyboardScope } from "../../ui/KeyboardScope";
-import { useAutoRetry } from "./autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 import { browseFailureMessage } from "./browseFailureModel";
-import { useT } from "./i18n";
+import { useT } from "../../chat/transcript/i18n";
 import {
   directoryName,
   projectDirectoryHost,

@@ -1,6 +1,6 @@
 // Snapshot metadata points to one producer, never a previous array or a snapshot chain.
 // An open fence reads its indexed row and event revision without scanning transcript history.
-import type { AcpmuxRow } from "./model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 const sources = new WeakMap<object, RowUpdates>();
 let generation = 0;

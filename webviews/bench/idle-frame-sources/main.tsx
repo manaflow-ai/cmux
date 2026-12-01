@@ -6,8 +6,8 @@
 import "../../src/agent-session/acpmux/mount";
 import { createRoot } from "react-dom/client";
 import { ChiefDock } from "../../src/agent-session/acpmux/ChiefDock";
-import { startFlickerLog } from "../../src/agent-session/acpmux/flickerLog";
-import { installPageKey } from "../../src/agent-session/acpmux/pageKey";
+import { startFlickerLog } from "../../src/chat/transcript/flickerLog";
+import { installPageKey } from "../../src/chat/transcript/pageKey";
 import { session } from "../../src/gallery/fixtures/acpmux";
 
 installPageKey(document);

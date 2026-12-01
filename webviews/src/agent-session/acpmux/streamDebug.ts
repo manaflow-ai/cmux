@@ -1,11 +1,11 @@
-import { userScrollIntent } from "./conversation/userScroll";
+import { userScrollIntent } from "../../chat/transcript/conversation/userScroll";
 // `debug.agent_pane action=stream` (R104): streams a scripted reply into a long transcript, at a
 // chosen delta size and cadence, and reports how the frames went. Deltas arrive on a timer, not
 // on frames, as a socket's do. Measures dropped and long frames, how often the view left the
 // bottom while it should follow it, and how far the content grew in one frame (a burst reads as
 // a jump).
-import type { AcpmuxRow } from "./model";
-import { acpmuxPerf, frameStats, median, percentile, round2 } from "./perf";
+import type { AcpmuxRow } from "../../chat/transcript/model";
+import { acpmuxPerf, frameStats, median, percentile, round2 } from "../../chat/transcript/perf";
 import { syntheticRows } from "./synthetic";
 
 export type StreamOptions = {

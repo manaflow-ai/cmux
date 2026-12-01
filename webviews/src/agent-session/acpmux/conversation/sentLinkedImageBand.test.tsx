@@ -9,12 +9,12 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../model";
-import { promptText, withoutAttachedFileNotes, type ComposerAttachment } from "../attachments";
-import { setChipHost } from "../chips/host";
-import { ImageViewerContext } from "./imageViewerContext";
-import { TurnActionsContext } from "./turnActions";
-import { UserBubble } from "./UserBubble";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { promptText, withoutAttachedFileNotes, type ComposerAttachment } from "../../../chat/transcript/attachments";
+import { setChipHost } from "../../../chat/transcript/chips/host";
+import { ImageViewerContext } from "../../../chat/transcript/conversation/imageViewerContext";
+import { TurnActionsContext } from "../../../chat/transcript/conversation/turnActions";
+import { UserBubble } from "../../../chat/transcript/conversation/UserBubble";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const PNG =
@@ -111,7 +111,7 @@ test("a dropped image file's thumbnail in the file band carries its own classes"
 });
 
 test("the thumbnail rules match the thumbnail and its button in any band", () => {
-  const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../../../chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
   const thumbnail = ruleFor(css, "img.cv-user__image");
   expect(thumbnail).toMatch(/height:\s*auto/);
   expect(thumbnail).toMatch(/max-width:\s*100%/);

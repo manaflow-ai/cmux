@@ -3,9 +3,9 @@
 // without opening the chat. Nothing is fetched for it: this chat's turns are the rows the pane
 // already holds; another chat's are what acpmux's session summary already says about it (its
 // latest message), and the row says that is all it has.
-import type { AcpmuxRow } from "../model";
-import type { AcpmuxSessionEntry } from "../sessionList";
-import type { NeedsYouItem } from "./model";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import type { AcpmuxSessionEntry } from "../../../chat/transcript/sessionList";
+import type { NeedsYouItem } from "../../../chat/transcript/needsYou/model";
 
 /// One turn of context: who said it and what, on at most a few lines (the CSS clamps it).
 export type ContextTurn = { id: string; who: "person" | "agent"; text: string };

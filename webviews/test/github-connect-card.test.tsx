@@ -8,15 +8,15 @@
 import { afterAll, expect, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import {
   afterVisibility,
   githubConnectCall,
   githubConnectNeed,
   isGitHubRepo,
   settingsAskCall,
-} from "../src/agent-session/acpmux/conversation/githubConnect";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+} from "../src/chat/transcript/conversation/githubConnect";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 
 const CONNECT =
   "in cmux choose Connect GitHub (Settings > Accounts > GitHub, or the command palette), or run `cmux accounts github-connect` on your Mac";
@@ -289,9 +289,9 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { NativeError } = await import("../src/agent-session/acpmux/nativeError");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { NativeError } = await import("../src/chat/transcript/nativeError");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);

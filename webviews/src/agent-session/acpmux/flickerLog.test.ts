@@ -12,7 +12,7 @@ import {
   setFrameWatch,
   startFlickerLog,
   type FlickerEvent,
-} from "./flickerLog";
+} from "../../chat/transcript/flickerLog";
 import { resetPageHostClientForTests } from "./pageHost";
 
 const scope = globalThis as Record<string, unknown>;

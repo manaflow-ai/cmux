@@ -5,7 +5,7 @@
 // The real transcript renders the group row, in English and in Russian (one, few and many forms).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -51,8 +51,8 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configu
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
-const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
-const { SUBAGENTS } = await import("../src/agent-session/acpmux/subagents/subagentFold");
+const { setPaneLanguage } = await import("../src/chat/transcript/i18n");
+const { SUBAGENTS } = await import("../src/chat/transcript/subagents/subagentFold");
 
 afterAll(async () => {
   setPaneLanguage("en");

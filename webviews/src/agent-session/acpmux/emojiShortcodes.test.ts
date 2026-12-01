@@ -9,7 +9,7 @@ import {
   indexEmoji,
   replaceShortcodes,
   type EmojiTrigger,
-} from "./emojiShortcodes";
+} from "../../chat/transcript/emojiShortcodes";
 import { recordUse } from "../../icon-picker/recents";
 
 const data = indexEmoji(decodeEmojiTable(raw as unknown as RawEmojiTable).records);

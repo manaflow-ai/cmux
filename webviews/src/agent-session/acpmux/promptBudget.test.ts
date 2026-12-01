@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { inlineToken, promptBlocks, type ComposerAttachment } from "./attachments";
+import { inlineToken, promptBlocks, type ComposerAttachment } from "../../chat/transcript/attachments";
 import { PROMPT_INLINE_BUDGET, awaitsOriginals, fitPromptBudget, inlineBytes } from "./promptBudget";
 
 const MIB = 1024 * 1024;

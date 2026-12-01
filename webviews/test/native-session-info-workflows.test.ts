@@ -1,7 +1,7 @@
 // l10n-allow-file: deterministic workflow names and failure messages in behavioral fixtures.
 import { expect, test } from "bun:test";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { compactTokens } from "../src/agent-session/acpmux/conversation/compactionNoteModel";
+import { translate } from "../src/chat/transcript/i18n";
+import { compactTokens } from "../src/chat/transcript/conversation/compactionNoteModel";
 import { NativeInfoActions } from "../src/agent-session/acpmux/session-info/native/model";
 import {
   reconcileNativeWorkflowPhases,
@@ -9,8 +9,8 @@ import {
   type NativeWorkflowPhaseChoices,
   type TasksSectionInput,
 } from "../src/agent-session/acpmux/session-info/native/tasks";
-import { createWorkflowAdapter } from "../src/agent-session/acpmux/summary/foldWorkflows";
-import type { WorkflowAgent, WorkflowSummary } from "../src/agent-session/acpmux/summary/workflow";
+import { createWorkflowAdapter } from "../src/chat/transcript/summary/foldWorkflows";
+import type { WorkflowAgent, WorkflowSummary } from "../src/chat/transcript/summary/workflow";
 import { workflowFixture } from "../src/agent-session/acpmux/summary/workflowFixture";
 
 const NOW = 1_800_000_000_000;

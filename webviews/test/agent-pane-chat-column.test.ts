@@ -30,7 +30,7 @@ import { installPaintedFrames } from "./support/paintedFrames";
 import { pinLiveTurnRuns } from "./support/liveTurnRuns";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { BUBBLE } from "../src/agent-session/acpmux/transcriptSpacing";
+import { BUBBLE } from "../src/chat/transcript/transcriptSpacing";
 
 await requireBrowserLane("agent-pane-chat-column.test.ts", async () => {
   setDefaultTimeout(120_000);

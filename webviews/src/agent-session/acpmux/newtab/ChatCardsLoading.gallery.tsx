@@ -2,7 +2,7 @@
 import type { ComponentProps } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { ChatCards } from "./ChatCards";
-import type { ChatCard } from "./screenModel";
+import type { ChatCard } from "../../../chat/transcript/newtab/screenModel";
 
 const cards: ChatCard[] = ["Review the settings", "Update the docs", "Check the build"].map((title, index) => ({
   sessionId: `sample-${index}`,

@@ -6,20 +6,20 @@
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { VirtualTranscript } from "../../src/agent-session/acpmux/App";
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import { toggleTurnFold, turnViewFrom } from "../../src/agent-session/acpmux/conversation/turns";
-import { projectInboxRows } from "../../src/agent-session/acpmux/conversation/laneNoticeBatches";
-import { mergeInboxNotices } from "../../src/agent-session/acpmux/conversation/inboxNotice";
-import { pendingMessagesRow, withWaitingRows } from "../../src/agent-session/acpmux/conversation/pendingMessages";
-import { subagentRowsFrom } from "../../src/agent-session/acpmux/subagents/subagentRows";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
+import { toggleTurnFold, turnViewFrom } from "../../src/chat/transcript/conversation/turns";
+import { projectInboxRows } from "../../src/chat/transcript/conversation/laneNoticeBatches";
+import { mergeInboxNotices } from "../../src/chat/transcript/conversation/inboxNotice";
+import { pendingMessagesRow, withWaitingRows } from "../../src/chat/transcript/conversation/pendingMessages";
+import { subagentRowsFrom } from "../../src/chat/transcript/subagents/subagentRows";
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
 import "katex/dist/katex.min.css";
-import "../../src/agent-session/acpmux/conversation/conversation.css";
-import "../../src/agent-session/acpmux/chips/chips.css";
-import "../../src/agent-session/acpmux/previewCard/previewCard.css";
+import "../../src/chat/transcript/conversation/conversation.css";
+import "../../src/chat/transcript/chips/chips.css";
+import "../../src/chat/transcript/previewCard/previewCard.css";
 import "../../src/agent-session/acpmux/changes/changes.css";
 import "../../src/agent-session/acpmux/turnChanges/turnChanges.css";
 import "../../src/agent-session/acpmux/summary/summary.css";
@@ -27,7 +27,7 @@ import "../../src/agent-session/acpmux/subagents/subagents.css";
 import "../../src/agent-session/acpmux/composerControls.css";
 import "../../src/agent-session/acpmux/composerStates.css";
 import "../../src/agent-session/acpmux/bottomStack.css";
-import "../../src/agent-session/acpmux/markdownField.css";
+import "../../src/chat/transcript/markdownField.css";
 
 const root = document.getElementById("root")!;
 document.documentElement.style.height = document.body.style.height = "100%";
@@ -106,8 +106,8 @@ const draw = () =>
     else draw();
   },
   async loadStrings() {
-    globalThis.__cmuxPaneStrings ??= (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
-    const { setPaneLanguage } = await import("../../src/agent-session/acpmux/i18n");
+    globalThis.__cmuxPaneStrings ??= (await import("../../src/chat/transcript/generated/strings.json")).default;
+    const { setPaneLanguage } = await import("../../src/chat/transcript/i18n");
     setPaneLanguage("en");
   },
 };

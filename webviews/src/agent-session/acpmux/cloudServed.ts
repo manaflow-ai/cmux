@@ -1,7 +1,7 @@
 // The desktop host advertises Cloud launch support separately from connection readiness.
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { cloudMachineForRegistry } from "./cloudMachines";
-import { pageIsKey, watchPageKey } from "./pageKey";
+import { cloudMachineForRegistry } from "../../chat/transcript/cloudMachines";
+import { pageIsKey, watchPageKey } from "../../chat/transcript/pageKey";
 
 export type CloudConnectionReason = "none" | "signedOut" | "off" | "cloudOff";
 

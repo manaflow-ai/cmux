@@ -19,8 +19,8 @@ import { useState, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { Switch } from "../../ui/Switch";
-import { Spinner } from "./conversation/icons";
-import { Icon } from "./icons/Icon";
+import { Spinner } from "../../chat/transcript/conversation/icons";
+import { Icon } from "../../chat/transcript/icons/Icon";
 
 /// plan.rs `SourceKind`.
 export type MoveSourceKind =

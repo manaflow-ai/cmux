@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { ConversationLayout } from "../model";
-import { heldWarmAnchor, warmAnchor, warmAnchorTop } from "./scrollAnchors";
+import type { ConversationLayout } from "../../../chat/transcript/model";
+import { heldWarmAnchor, warmAnchor, warmAnchorTop } from "../../../chat/transcript/transcript/scrollAnchors";
 
 // Leo: "we need to be able to have infinite chats, infinitely long chats, that sort of thing on, you
 // know, current day hardware". A fling through a 100,000-row chat mounted 105 rows a frame against 18 in

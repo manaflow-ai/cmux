@@ -85,7 +85,7 @@ async function mountChat(harness: string, summary: Record<string, unknown> = {})
   const { usePickerCatalog } = await import("../src/agent-session/acpmux/modelCatalogHost");
   const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
   const { newTabStart, useNewTabChipModel } = await import("../src/agent-session/acpmux/newtab/chipDefaults");
-  type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;
+  type Snapshot = import("../src/chat/transcript/model").AcpmuxSnapshot;
   const catalog = BUNDLED_MODEL_CATALOG.harnesses.map((entry) => ({
     id: entry.id,
     name: entry.name,
@@ -146,7 +146,7 @@ test("a fresh chat's model chip names the model its New Tab started it on", asyn
 });
 
 test("after a pick, a fresh chat's chip names the picked model, as the New Tab asked", async () => {
-  const { rememberPick } = await import("../src/agent-session/acpmux/lastPick");
+  const { rememberPick } = await import("../src/chat/transcript/lastPick");
   rememberPick({ harness: "codex", model: "gpt-5.5" });
   const asked = await mountChat("codex");
   expect(chip()).toBe(asked!);

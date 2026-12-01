@@ -6,14 +6,14 @@
 // `?w=` and `?h=` size the page; `?prompts=` changes the count.
 import "../../shared/styles.css";
 import "../styles.css";
-import "../conversation/conversation.css";
+import "../../../chat/transcript/conversation/conversation.css";
 import "./threadMinimap.css";
 import { createRoot } from "react-dom/client";
-import type { AcpmuxRow } from "../model";
-import { turnView } from "../conversation/turns";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { turnView } from "../../../chat/transcript/conversation/turns";
 import { VirtualTranscript } from "../App";
 
-globalThis.__cmuxPaneStrings ??= (await import("../generated/strings.json")).default;
+globalThis.__cmuxPaneStrings ??= (await import("../../../chat/transcript/generated/strings.json")).default;
 
 const params = new URLSearchParams(location.search);
 const width = Number(params.get("w") ?? 1280);

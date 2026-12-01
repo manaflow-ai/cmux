@@ -7,10 +7,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { setPaneLanguage } from "../src/agent-session/acpmux/i18n";
-import { SubagentListRow } from "../src/agent-session/acpmux/subagents/SubagentGroup";
-import { SubagentStopContext } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { setPaneLanguage } from "../src/chat/transcript/i18n";
+import { SubagentListRow } from "../src/chat/transcript/subagents/SubagentGroup";
+import { SubagentStopContext } from "../src/chat/transcript/subagents/subagentGroupModel";
 
 const css = readFileSync(
   path.resolve(import.meta.dir, "../src/agent-session/acpmux/subagents/subagents.css"),

@@ -4,7 +4,7 @@
 // read "signed out", so the message never went and the chat never forked. Send now waits on the sign-in
 // of the harness the next message runs on.
 import { expect, test } from "bun:test";
-import { authBlocksSend, composerAuthQuery, readSessionAuth } from "./sessionAuth";
+import { authBlocksSend, composerAuthQuery, readSessionAuth } from "../../chat/transcript/sessionAuth";
 
 const chat = { sessionId: "chat-1", harness: "claude", cwd: "/repo" };
 

@@ -2,15 +2,15 @@
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
-import type { AcpmuxRow } from "../model";
-import { PromptMarksSession } from "../threadMinimap/promptMarks";
-import { IncomingMessageLine } from "./IncomingMessageCard";
-import { LaneNoticeBatch } from "./LaneNoticeBatch";
+import type { AcpmuxRow } from "../../../chat/transcript/model";
+import { PromptMarksSession } from "../../../chat/transcript/threadMinimap/promptMarks";
+import { IncomingMessageLine } from "../../../chat/transcript/conversation/IncomingMessageCard";
+import { LaneNoticeBatch } from "../../../chat/transcript/conversation/LaneNoticeBatch";
 import { inboxMany, report } from "./laneNotice.gallery-fixtures";
-import { batchLaneNotices, flattenInboxRows } from "./laneNoticeBatches";
-import { setMessageOpened } from "./incomingOpened";
-import { TranscriptDisclosureProvider } from "./transcriptDisclosure";
-import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { batchLaneNotices, flattenInboxRows } from "../../../chat/transcript/conversation/laneNoticeBatches";
+import { setMessageOpened } from "../../../chat/transcript/conversation/incomingOpened";
+import { TranscriptDisclosureProvider } from "../../../chat/transcript/conversation/transcriptDisclosure";
+import { resetTranscriptDisclosure } from "../../../chat/transcript/conversation/transcriptDisclosureModel";
 
 type Props = { kind: "reports" | "inbox" | "single"; expanded: boolean };
 
@@ -96,7 +96,7 @@ export default componentEntry<Props>({
     "agent-session/acpmux/conversation/IncomingMessageCard.tsx",
   ],
   load: async () => Stage,
-  styles: () => Promise.all([import("../styles.css"), import("./conversation.css")]),
+  styles: () => Promise.all([import("../styles.css"), import("../../../chat/transcript/conversation/conversation.css")]),
   variants: {
     "reports-collapsed": variant("reports", false, "Five ended reviews occupy one line: four SHIP and one BLOCK."),
     "reports-expanded": variant(

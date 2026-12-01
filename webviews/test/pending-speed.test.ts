@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import type { AcpmuxSnapshot } from "../src/chat/transcript/model";
 import { harnessProfiles } from "../src/agent-session/acpmux/harnessProfiles";
 import { pendingSpeed } from "../src/agent-session/acpmux/pendingSpeed";
 

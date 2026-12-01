@@ -1,4 +1,4 @@
-import { type SendStopMorphArm } from "./sendStopMorph.experiment";
+import { type SendStopMorphArm } from "../../../chat/transcript/composer/sendStopMorph.experiment";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import {
   animates,

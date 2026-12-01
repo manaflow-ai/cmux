@@ -6,7 +6,7 @@
 // synthetic fixtures but breaks on a real chat (a reply off the icon column, a fold that moves rows)
 // shows in the gallery too. The same replay as webviews/test/transcript-claude-turn-groups.test.ts.
 import { AcpmuxDirectClient } from "../../agent-session/acpmux/direct";
-import type { AcpmuxRow } from "../../agent-session/acpmux/model";
+import type { AcpmuxRow } from "../../chat/transcript/model";
 
 export type Recording = {
   /** The anonymized ndjson (one acpmux event a line). */

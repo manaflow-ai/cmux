@@ -13,20 +13,20 @@
 // drew the sparkle alone (`subagents-before`); they now wear the chat's mark with their badge.
 import { useState } from "react";
 import { componentEntry, type ComponentVariant } from "../../../gallery/format";
-import { IncomingMessageLine } from "../conversation/IncomingMessageCard";
-import type { IncomingMessage } from "../conversation/incomingMessage";
-import { MessageGroupHead } from "../conversation/MessageGroupHead";
-import { AgentIdentity } from "./AgentIdentity";
-import { foreignHarness, SUBAGENT_FALLBACK } from "./agentIdentityModel";
-import { agentTone } from "./agentTones";
-import { SenderIcon } from "./SenderIcon";
+import { IncomingMessageLine } from "../../../chat/transcript/conversation/IncomingMessageCard";
+import type { IncomingMessage } from "../../../chat/transcript/conversation/incomingMessage";
+import { MessageGroupHead } from "../../../chat/transcript/conversation/MessageGroupHead";
+import { AgentIdentity } from "../../../chat/transcript/subagents/AgentIdentity";
+import { foreignHarness, SUBAGENT_FALLBACK } from "../../../chat/transcript/subagents/agentIdentityModel";
+import { agentTone } from "../../../chat/transcript/subagents/agentTones";
+import { SenderIcon } from "../../../chat/transcript/subagents/SenderIcon";
 import {
   configureSenderIconLook,
   SENDER_ICON_BADGE_KEY,
   SENDER_ICON_CORNER_KEY,
   SENDER_ICON_LEAD_KEY,
-} from "./senderIconLook";
-import type { SenderIconLook } from "./senderIconLook";
+} from "../../../chat/transcript/subagents/senderIconLook";
+import type { SenderIconLook } from "../../../chat/transcript/subagents/senderIconLook";
 
 const SENDERS: IncomingMessage[] = [
   {
@@ -140,7 +140,7 @@ export default componentEntry<Props>({
   styles: () =>
     Promise.all([
       import("../styles.css"),
-      import("../conversation/conversation.css"),
+      import("../../../chat/transcript/conversation/conversation.css"),
       import("./subagents.css"),
       import("./SenderIcon.gallery.css"),
     ]),

@@ -4,7 +4,7 @@
 // page, read as a notice (its sender, machine, severity, title and links) and never as the person's
 // own words.
 import { expect, test } from "bun:test";
-import { incomingPrompt } from "./incomingMessage";
+import { incomingPrompt } from "../../../chat/transcript/conversation/incomingMessage";
 import {
   legacyNotice,
   noticeBody,
@@ -12,8 +12,8 @@ import {
   noticeMarkdown,
   noticeRowText,
   renderedNotice,
-} from "./agentNotice";
-import { laneNotice } from "./laneReport";
+} from "../../../chat/transcript/conversation/agentNotice";
+import { laneNotice } from "../../../chat/transcript/conversation/laneReport";
 
 const PR = "https://github.com/manaflow-ai/cmux/pull/32827";
 const RUN = "https://github.com/manaflow-ai/cmux/actions/runs/19022341987/job/5412";

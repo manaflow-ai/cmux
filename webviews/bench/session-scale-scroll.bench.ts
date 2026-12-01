@@ -222,7 +222,7 @@ async function installStream({
   const perfUrl = "/perf.ts";
   const { acpmuxPerf } = (await import(
     /* @vite-ignore */ perfUrl
-  )) as typeof import("../src/agent-session/acpmux/perf");
+  )) as typeof import("../src/chat/transcript/perf");
   (window as any).__records = acpmuxPerf.records;
   const waited = new Set(["turn_end", "turn_result", "queued", "dequeued", "queue_removed", "prompt_refused"]);
   const deliver = daemon.deliver.bind(daemon) as (message: unknown) => void;
@@ -317,7 +317,7 @@ const takenRecords = (page: Page) =>
     const perfUrl = "/perf.ts";
     const { acpmuxPerf } = (await import(
       /* @vite-ignore */ perfUrl
-    )) as typeof import("../src/agent-session/acpmux/perf");
+    )) as typeof import("../src/chat/transcript/perf");
     return { ...acpmuxPerf.records };
   });
 
