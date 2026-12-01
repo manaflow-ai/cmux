@@ -29,6 +29,8 @@ public struct SurfaceKind: RawRepresentable, Hashable, Sendable {
     public static let customSidebar = SurfaceKind(rawValue: "customSidebar")
     /// A native Apple Simulator pane.
     public static let simulator = SurfaceKind(rawValue: "simulator")
+    /// An Android Emulator pane.
+    public static let androidEmulator = SurfaceKind(rawValue: "androidEmulator")
     /// An agent-session pane.
     public static let agentSession = SurfaceKind(rawValue: "agentSession")
     /// A project pane.

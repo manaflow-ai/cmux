@@ -127,7 +127,7 @@ public final class AndroidEmulatorController: Sendable {
     /// Streams frames scaled to fit `maxPixelSize` (0 = native) until cancelled.
     public func streamFrames(
         fitting maxPixelSize: CGSize,
-        onFrame: (AndroidEmulatorFrame) async throws -> Void
+        onFrame: @Sendable (AndroidEmulatorFrame) async throws -> Void
     ) async throws {
         var format = Android_Emulation_Control_ImageFormat()
         format.format = .rgba8888

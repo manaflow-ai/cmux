@@ -200,6 +200,8 @@ extension TerminalController {
             return .rightSidebarTool
         case "simulator", "iossimulator":
             return .simulator
+        case "android", "androidemulator", "emulator":
+            return .androidEmulator
         case "agentsession":
             return .agentSession
         case "chief":

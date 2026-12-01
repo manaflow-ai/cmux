@@ -12,6 +12,7 @@ public enum PanelType: String, Codable, CaseIterable, Sendable {
     case rightSidebarTool
     case customSidebar
     case simulator
+    case androidEmulator
     case agentSession
     case project
     case extensionBrowser
@@ -73,6 +74,10 @@ public enum PanelType: String, Codable, CaseIterable, Sendable {
         }
         if rawValue.lowercased() == Self.cloudVPNSetup.rawValue.lowercased() {
             self = .cloudVPNSetup
+            return
+        }
+        if rawValue.lowercased() == Self.androidEmulator.rawValue.lowercased() {
+            self = .androidEmulator
             return
         }
         if rawValue.lowercased() == Self.chief.rawValue.lowercased() {

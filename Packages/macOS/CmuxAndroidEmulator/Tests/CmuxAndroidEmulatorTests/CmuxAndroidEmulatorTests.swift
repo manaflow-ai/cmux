@@ -93,7 +93,19 @@ import Testing
         #expect(args.starts(with: ["-avd", "Pixel_10_Pro", "-no-window"]))
         #expect(args.contains("-grpc-use-token"))
         #expect(args.contains("-read-only"))
-        #expect(args.suffix(2) == ["-dns-server", "10.0.0.2,8.8.8.8"])
+        #expect(args.contains("-dns-server"))
+        #expect(args.firstIndex(of: "-dns-server").map { args[$0 + 1] } == "10.0.0.2,8.8.8.8")
+    }
+
+    @Test func launchesWithIdleShutdownSoOrphansExit() {
+        let args = AndroidEmulatorLauncher.arguments(avdID: "A", consolePort: 5556, grpcPort: 8556, options: .init())
+        #expect(args.suffix(2) == ["-idle-grpc-timeout", "300"])
+        let noIdle = AndroidEmulatorLauncher.arguments(avdID: "A", consolePort: 5556, grpcPort: 8556, options: .init(idleTimeoutSeconds: nil))
+        #expect(!noIdle.contains("-idle-grpc-timeout"))
+    }
+
+    @Test func heartbeatStaysWellInsideIdleTimeout() {
+        #expect(AndroidEmulatorLauncher.heartbeatInterval * 3 < .seconds(AndroidEmulatorLauncher.defaultIdleTimeoutSeconds))
     }
 }
 

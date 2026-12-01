@@ -8533,6 +8533,8 @@ struct CMUXCLI {
             try runSimulatorNamespace(commandArgs: commandArgs, client: client, jsonOutput: jsonOutput, idFormat: idFormat, windowOverride: windowId)
         case "ios":
             try runIOSNamespace(commandArgs: commandArgs, client: client, jsonOutput: jsonOutput, idFormat: idFormat, windowOverride: windowId)
+        case "android":
+            try runAndroidNamespace(commandArgs: commandArgs, client: client, jsonOutput: jsonOutput, idFormat: idFormat, windowOverride: windowId)
         case "workspace":
             try runWorkspaceNamespace(
                 commandArgs: commandArgs,
@@ -21241,6 +21243,8 @@ struct CMUXCLI {
             return simulatorSubcommandUsage()
         case "ios":
             return iosSubcommandUsage()
+        case "android":
+            return androidSubcommandUsage()
         case "events":
             let timeoutDescription = String(
                 localized: "cli.events.help.timeout",

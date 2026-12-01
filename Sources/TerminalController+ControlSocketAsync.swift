@@ -286,6 +286,9 @@ extension TerminalController {
         if Self.authTeamSocketMethods.contains(request.method) {
             return try await v2AuthTeamResponseAsync(request)
         }
+        if Self.androidEmulatorMethods.contains(request.method) {
+            return await androidEmulatorSocketResponseAsync(request)
+        }
         if request.method == "surface.read_selection" {
             return await socketSurfaceSelectionResponseAsync(request)
         }

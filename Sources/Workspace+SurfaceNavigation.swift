@@ -202,6 +202,8 @@ extension Workspace {
             return SurfaceKind.customSidebar.rawValue
         case .simulator:
             return SurfaceKind.simulator.rawValue
+        case .androidEmulator:
+            return SurfaceKind.androidEmulator.rawValue
         case .agentSession:
             return SurfaceKind.agentSession.rawValue
         case .project:

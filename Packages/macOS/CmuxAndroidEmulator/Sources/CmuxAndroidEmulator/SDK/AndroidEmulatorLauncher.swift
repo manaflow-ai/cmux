@@ -10,12 +10,22 @@ public struct AndroidEmulatorLauncher: Sendable {
         public var noAudio = true
         /// Forwarded as `-dns-server`, e.g. to resolve VPN-only hosts.
         public var dnsServers: [String] = []
+        /// The emulator exits by itself after this long without gRPC traffic, so an emulator
+        /// orphaned by a crash or force-quit cannot linger. Panes send a heartbeat well inside it.
+        public var idleTimeoutSeconds: Int? = AndroidEmulatorLauncher.defaultIdleTimeoutSeconds
 
-        public init(readOnly: Bool = false, coldBoot: Bool = false, noAudio: Bool = true, dnsServers: [String] = []) {
+        public init(
+            readOnly: Bool = false,
+            coldBoot: Bool = false,
+            noAudio: Bool = true,
+            dnsServers: [String] = [],
+            idleTimeoutSeconds: Int? = AndroidEmulatorLauncher.defaultIdleTimeoutSeconds
+        ) {
             self.readOnly = readOnly
             self.coldBoot = coldBoot
             self.noAudio = noAudio
             self.dnsServers = dnsServers
+            self.idleTimeoutSeconds = idleTimeoutSeconds
         }
     }
 
@@ -38,6 +48,11 @@ public struct AndroidEmulatorLauncher: Sendable {
             }
         }
     }
+
+    /// Idle shutdown for emulators cmux boots; see `Options.idleTimeoutSeconds`.
+    public static let defaultIdleTimeoutSeconds = 300
+    /// How often a connected pane touches the gRPC endpoint to stay inside the idle timeout.
+    public static let heartbeatInterval: Duration = .seconds(60)
 
     public let sdk: AndroidSDK
 
@@ -69,6 +84,7 @@ public struct AndroidEmulatorLauncher: Sendable {
         if options.coldBoot { args.append("-no-snapshot-load") }
         if options.noAudio { args.append("-no-audio") }
         if !options.dnsServers.isEmpty { args += ["-dns-server", options.dnsServers.joined(separator: ",")] }
+        if let idle = options.idleTimeoutSeconds, idle > 0 { args += ["-idle-grpc-timeout", String(idle)] }
         return args
     }
 

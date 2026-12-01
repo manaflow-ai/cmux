@@ -9,6 +9,7 @@ let package = Package(
     ],
     products: [
         .library(name: "CmuxAndroidEmulator", type: .static, targets: ["CmuxAndroidEmulator"]),
+        .library(name: "CmuxAndroidEmulatorUI", type: .static, targets: ["CmuxAndroidEmulatorUI"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.81.0"),
@@ -29,9 +30,16 @@ let package = Package(
                 .swiftLanguageMode(.v6),
             ]
         ),
+        .target(
+            name: "CmuxAndroidEmulatorUI",
+            dependencies: ["CmuxAndroidEmulator"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+            ]
+        ),
         .testTarget(
             name: "CmuxAndroidEmulatorTests",
-            dependencies: ["CmuxAndroidEmulator"],
+            dependencies: ["CmuxAndroidEmulator", "CmuxAndroidEmulatorUI"],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]

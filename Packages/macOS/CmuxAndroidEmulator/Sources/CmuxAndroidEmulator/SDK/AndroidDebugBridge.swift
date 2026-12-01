@@ -89,6 +89,27 @@ public struct AndroidDebugBridge: Sendable {
     public func killEmulator() async throws {
         _ = try await run(["emu", "kill"], timeout: .seconds(10))
     }
+
+    /// Blocking variant for app termination, when there is no run loop left to await on.
+    /// Returns false if adb could not deliver the request within `timeout`.
+    @discardableResult
+    public func killEmulatorBlocking(timeout: TimeInterval = 2) -> Bool {
+        let process = Process()
+        process.executableURL = sdk.adbURL
+        process.arguments = ["-s", serial, "emu", "kill"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return false }
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning, Date() < deadline {
+            usleep(20_000)
+        }
+        if process.isRunning {
+            process.terminate()
+            return false
+        }
+        return process.terminationStatus == 0
+    }
 }
 
 /// Drains a pipe concurrently so large outputs never deadlock the child.

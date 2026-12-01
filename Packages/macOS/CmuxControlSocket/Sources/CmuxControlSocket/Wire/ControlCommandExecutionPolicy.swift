@@ -38,7 +38,8 @@ public enum ControlCommandExecutionPolicy: Sendable, Equatable {
         }
 #endif
         if method.hasPrefix("vm.") || method.hasPrefix("remotes.") || method.hasPrefix("aiAccounts.")
-            || method.hasPrefix("coderouter.") || Self.socketWorkerMethods.contains(method) {
+            || method.hasPrefix("coderouter.") || method.hasPrefix("android.")
+            || Self.socketWorkerMethods.contains(method) {
             self = .socketWorker(
                 mainThreadCallable: Self.mainThreadCallableSocketWorkerMethods.contains(method)
             )
