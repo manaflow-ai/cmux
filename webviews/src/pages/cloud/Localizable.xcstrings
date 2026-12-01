@@ -41312,6 +41312,138 @@
         }
       }
     },
+    "pool.nearUpgradeBody": {
+      "comment": "Body under the 80% warning on NEXT Plus or Pro (no spend-limit option)",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "عند نفادها تتوقف الأجهزة مؤقتًا مع الاحتفاظ بالذاكرة. اختر خطة أكبر إذا كنت بحاجة إلى ساعات إضافية قبل إعادة التعيين."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kad ih ponestane, mašine se pauziraju uz sačuvanu memoriju. Odaberite veći plan ako trebate više sati prije resetovanja."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Når de slipper op, sættes maskinerne på pause med hukommelsen bevaret. Vælg en større plan, hvis du har brug for flere timer før nulstillingen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sind sie aufgebraucht, pausieren die Maschinen mit erhaltenem Arbeitsspeicher. Wähle einen größeren Plan, wenn du vor dem Zurücksetzen mehr Stunden brauchst."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When they run out, machines pause with memory kept. Choose a larger plan if you need more hours before the reset."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cuando se acaben, las máquinas se pausan y conservan la memoria. Elige un plan mayor si necesitas más horas antes del reinicio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une fois épuisées, les machines sont mises en pause avec leur mémoire conservée. Choisissez un forfait supérieur si vous avez besoin de plus d’heures avant la réinitialisation."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Quando finiscono, le macchine vanno in pausa conservando la memoria. Scegli un piano più grande se ti servono più ore prima del reset."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使い切るとマシンはメモリを保持したまま一時停止します。リセット前にもっと時間が必要な場合は上位プランを選んでください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ពេលអស់ ម៉ាស៊ីននឹងផ្អាកដោយរក្សាអង្គចងចាំ។ ជ្រើសរើសគម្រោងធំជាងនេះ ប្រសិនបើអ្នកត្រូវការម៉ោងបន្ថែមមុនពេលកំណត់ឡើងវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "모두 쓰면 머신이 메모리를 유지한 채 일시 정지됩니다. 초기화 전에 시간이 더 필요하면 상위 플랜을 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Når de er brukt opp, settes maskinene på pause med minnet bevart. Velg en større plan hvis du trenger flere timer før tilbakestillingen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Gdy się skończą, maszyny zostaną wstrzymane z zachowaną pamięcią. Wybierz większy plan, jeśli potrzebujesz więcej godzin przed odnowieniem."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Quando acabarem, as máquinas pausam com a memória mantida. Escolha um plano maior se precisar de mais horas antes da renovação."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Когда они закончатся, машины приостановятся с сохранением памяти. Выберите тариф побольше, если до обновления нужно больше часов."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เมื่อหมด เครื่องจะหยุดชั่วคราวโดยเก็บหน่วยความจำไว้ เลือกแผนที่ใหญ่ขึ้นหากต้องการชั่วโมงเพิ่มก่อนรีเซ็ต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bittiğinde makineler bellek korunarak duraklatılır. Sıfırlanmadan önce daha fazla saate ihtiyacınız varsa daha büyük bir plan seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Коли вони закінчаться, машини призупиняться зі збереженням пам’яті. Виберіть більший тариф, якщо до оновлення потрібно більше годин."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Khi dùng hết, các máy sẽ tạm dừng và vẫn giữ bộ nhớ. Hãy chọn gói lớn hơn nếu bạn cần thêm giờ trước khi đặt lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用完后，机器将暂停并保留内存。如果在重置前需要更多时长，请选择更大的套餐。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用完後，機器將暫停並保留記憶體。如果在重設前需要更多時數，請選擇更大的方案。"
+          }
+        }
+      }
+    },
     "pool.paused": {
       "comment": "Title when the plan's hours are used up and machines are paused",
       "extractionState": "manual",
@@ -42364,6 +42496,666 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "只有團隊管理員可以變更支出上限。"
+          }
+        }
+      }
+    },
+    "pool.overageMaxOnly": {
+      "comment": "Body: on NEXT Plus and Pro, where no spend limit past the plan's hours can be set",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الساعات التي تتجاوز خطتك متاحة في cmux NEXT Max. اختر خطة أكبر للحصول على ساعات أكثر."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sati preko vašeg plana dostupni su u cmux NEXT Max. Odaberite veći plan za više sati."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Timer ud over din plan findes i cmux NEXT Max. Vælg en større plan for flere timer."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Stunden über deinen Plan hinaus gibt es mit cmux NEXT Max. Wähle einen größeren Plan für mehr Stunden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hours past your plan are on cmux NEXT Max. Choose a larger plan for more hours."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Las horas más allá de tu plan están en cmux NEXT Max. Elige un plan mayor para tener más horas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Les heures au-delà de votre forfait sont disponibles avec cmux NEXT Max. Choisissez un forfait supérieur pour plus d'heures."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le ore oltre il tuo piano sono disponibili con cmux NEXT Max. Scegli un piano più grande per avere più ore."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プランの時間を超える利用は cmux NEXT Max で利用できます。より多くの時間が必要な場合は上位プランを選んでください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ោងលើសពីគម្រោងរបស់អ្នកមាននៅក្នុង cmux NEXT Max។ ជ្រើសរើសគម្រោងធំជាងនេះសម្រាប់ម៉ោងបន្ថែម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "플랜을 넘는 시간은 cmux NEXT Max에서 이용할 수 있습니다. 더 많은 시간이 필요하면 상위 플랜을 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Timer utover planen din finnes i cmux NEXT Max. Velg en større plan for flere timer."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Godziny ponad Twój plan są dostępne w cmux NEXT Max. Wybierz większy plan, aby mieć więcej godzin."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Horas além do seu plano estão no cmux NEXT Max. Escolha um plano maior para ter mais horas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Часы сверх вашего тарифа доступны в cmux NEXT Max. Выберите тариф побольше, чтобы получить больше часов."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ชั่วโมงที่เกินแผนของคุณมีให้ใน cmux NEXT Max เลือกแผนที่ใหญ่ขึ้นเพื่อรับชั่วโมงเพิ่ม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Planınızı aşan saatler cmux NEXT Max'te bulunur. Daha fazla saat için daha büyük bir plan seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Години понад ваш тариф доступні в cmux NEXT Max. Виберіть більший тариф, щоб отримати більше годин."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Số giờ vượt quá gói của bạn có trong cmux NEXT Max. Hãy chọn gói lớn hơn để có thêm giờ."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "超出套餐的时长仅在 cmux NEXT Max 中提供。选择更大的套餐以获得更多时长。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "超出方案的時數僅在 cmux NEXT Max 中提供。選擇更大的方案以取得更多時數。"
+          }
+        }
+      }
+    },
+    "pool.pausedUpgradeBody": {
+      "comment": "Body: machines paused at the end of the plan's hours on NEXT Plus or Pro",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الأجهزة متوقفة مؤقتًا مع الاحتفاظ بالذاكرة؛ لم يُحذف شيء. اختر خطة أكبر، أو ستعمل مجددًا عند إعادة تعيين ساعاتك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mašine su pauzirane uz zadržanu memoriju; ništa nije obrisano. Odaberite veći plan ili će se ponovo pokrenuti kada se vaši sati resetuju."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Maskinerne er sat på pause med hukommelsen bevaret; intet er slettet. Vælg en større plan, eller start dem igen, når dine timer nulstilles."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Maschinen sind pausiert, der Speicher bleibt erhalten; nichts wird gelöscht. Wähle einen größeren Plan, oder sie starten wieder, wenn deine Stunden zurückgesetzt werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Machines are paused with memory kept; nothing is deleted. Choose a larger plan, or they start again when your hours reset."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Las máquinas están en pausa con la memoria conservada; no se borra nada. Elige un plan mayor o volverán a arrancar cuando se reinicien tus horas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Les machines sont en pause avec leur mémoire conservée ; rien n'est supprimé. Choisissez un forfait supérieur, ou elles redémarreront quand vos heures seront réinitialisées."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le macchine sono in pausa con la memoria conservata; nulla viene eliminato. Scegli un piano più grande, oppure ripartiranno quando le tue ore si azzerano."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マシンはメモリを保持したまま一時停止しています。削除されたものはありません。上位プランを選ぶか、時間がリセットされると再開できます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ាស៊ីនត្រូវបានផ្អាកដោយរក្សាទុកអង្គចងចាំ មិនមានអ្វីត្រូវបានលុបទេ។ ជ្រើសរើសគម្រោងធំជាងនេះ ឬវានឹងចាប់ផ្តើមម្តងទៀតនៅពេលម៉ោងរបស់អ្នកកំណត់ឡើងវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "머신은 메모리를 유지한 채 일시 중지되었으며 삭제된 것은 없습니다. 상위 플랜을 선택하거나 시간이 초기화되면 다시 시작할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Maskinene er satt på pause med minnet bevart; ingenting er slettet. Velg en større plan, eller start dem igjen når timene dine tilbakestilles."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Maszyny są wstrzymane z zachowaną pamięcią; nic nie zostało usunięte. Wybierz większy plan albo uruchom je ponownie po odnowieniu godzin."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "As máquinas estão pausadas com a memória preservada; nada é excluído. Escolha um plano maior, ou elas voltam a funcionar quando suas horas forem renovadas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Машины приостановлены с сохранением памяти; ничего не удалено. Выберите тариф побольше или запустите их снова, когда часы обновятся."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เครื่องถูกหยุดชั่วคราวโดยเก็บหน่วยความจำไว้ ไม่มีสิ่งใดถูกลบ เลือกแผนที่ใหญ่ขึ้น หรือเริ่มใหม่ได้เมื่อชั่วโมงของคุณถูกรีเซ็ต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Makineler bellek korunarak duraklatıldı; hiçbir şey silinmedi. Daha büyük bir plan seçin ya da saatleriniz sıfırlandığında yeniden başlatın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Машини призупинено зі збереженням пам'яті; нічого не видалено. Виберіть більший тариф або запустіть їх знову, коли години оновляться."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Các máy đã tạm dừng và vẫn giữ bộ nhớ; không có gì bị xóa. Hãy chọn gói lớn hơn, hoặc chúng sẽ chạy lại khi số giờ của bạn được đặt lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "机器已暂停并保留内存，不会删除任何内容。选择更大的套餐，或在时长重置后重新启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "機器已暫停並保留記憶體，不會刪除任何內容。選擇更大的方案，或在時數重設後重新啟動。"
+          }
+        }
+      }
+    },
+    "pool.weekUsed": {
+      "comment": "Body: when more of the month's hours are released; {date} is a day",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تُتاح ساعات إضافية في {date}. اختر خطة أكبر لمواصلة العمل الآن."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Još sati se oslobađa {date}. Odaberite veći plan da nastavite raditi odmah."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Flere timer frigives {date}. Vælg en større plan for at arbejde videre nu."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Weitere Stunden werden am {date} freigegeben. Wähle einen größeren Plan, um jetzt weiterzuarbeiten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More hours are released on {date}. Choose a larger plan to keep working now."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Se liberan más horas el {date}. Elige un plan mayor para seguir trabajando ahora."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "D'autres heures seront disponibles le {date}. Choisissez un forfait supérieur pour continuer dès maintenant."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Altre ore saranno disponibili il {date}. Scegli un piano più grande per continuare subito."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{date} に追加の時間が利用可能になります。今すぐ作業を続けるには上位プランを選んでください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ោងបន្ថែមនឹងមាននៅថ្ងៃ {date}។ ជ្រើសរើសគម្រោងធំជាងនេះដើម្បីបន្តធ្វើការឥឡូវនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "{date}에 추가 시간이 제공됩니다. 지금 계속 작업하려면 상위 플랜을 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Flere timer frigis {date}. Velg en større plan for å jobbe videre nå."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kolejne godziny zostaną udostępnione {date}. Wybierz większy plan, aby pracować dalej już teraz."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mais horas são liberadas em {date}. Escolha um plano maior para continuar trabalhando agora."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Новые часы станут доступны {date}. Выберите тариф побольше, чтобы продолжить работу сейчас."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ชั่วโมงเพิ่มเติมจะพร้อมใช้ในวันที่ {date} เลือกแผนที่ใหญ่ขึ้นเพื่อทำงานต่อได้ทันที"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ek saatler {date} tarihinde açılır. Hemen çalışmaya devam etmek için daha büyük bir plan seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Нові години стануть доступні {date}. Виберіть більший тариф, щоб продовжити роботу зараз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Thêm giờ sẽ được mở vào {date}. Hãy chọn gói lớn hơn để tiếp tục làm việc ngay."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "更多时长将于 {date} 开放。选择更大的套餐即可立即继续工作。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "更多時數將於 {date} 開放。選擇更大的方案即可立即繼續工作。"
+          }
+        }
+      }
+    },
+    "pool.weekUsedNoDate": {
+      "comment": "Body: this week's hours are used and the release day is unknown",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تُتاح ساعات إضافية الأسبوع القادم. اختر خطة أكبر لمواصلة العمل الآن."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Još sati se oslobađa sljedeće sedmice. Odaberite veći plan da nastavite raditi odmah."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Flere timer frigives i næste uge. Vælg en større plan for at arbejde videre nu."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Weitere Stunden werden nächste Woche freigegeben. Wähle einen größeren Plan, um jetzt weiterzuarbeiten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More hours are released next week. Choose a larger plan to keep working now."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Se liberan más horas la próxima semana. Elige un plan mayor para seguir trabajando ahora."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "D'autres heures seront disponibles la semaine prochaine. Choisissez un forfait supérieur pour continuer dès maintenant."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Altre ore saranno disponibili la prossima settimana. Scegli un piano più grande per continuare subito."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来週に追加の時間が利用可能になります。今すぐ作業を続けるには上位プランを選んでください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ោងបន្ថែមនឹងមាននៅសប្តាហ៍ក្រោយ។ ជ្រើសរើសគម្រោងធំជាងនេះដើម្បីបន្តធ្វើការឥឡូវនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다음 주에 추가 시간이 제공됩니다. 지금 계속 작업하려면 상위 플랜을 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Flere timer frigis neste uke. Velg en større plan for å jobbe videre nå."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kolejne godziny zostaną udostępnione w przyszłym tygodniu. Wybierz większy plan, aby pracować dalej już teraz."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mais horas são liberadas na próxima semana. Escolha um plano maior para continuar trabalhando agora."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Новые часы станут доступны на следующей неделе. Выберите тариф побольше, чтобы продолжить работу сейчас."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ชั่วโมงเพิ่มเติมจะพร้อมใช้ในสัปดาห์หน้า เลือกแผนที่ใหญ่ขึ้นเพื่อทำงานต่อได้ทันที"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ek saatler gelecek hafta açılır. Hemen çalışmaya devam etmek için daha büyük bir plan seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Нові години стануть доступні наступного тижня. Виберіть більший тариф, щоб продовжити роботу зараз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Thêm giờ sẽ được mở vào tuần sau. Hãy chọn gói lớn hơn để tiếp tục làm việc ngay."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "更多时长将于下周开放。选择更大的套餐即可立即继续工作。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "更多時數將於下週開放。選擇更大的方案即可立即繼續工作。"
+          }
+        }
+      }
+    },
+    "pool.weekUsedTitle": {
+      "comment": "Title: this week's share of the plan's monthly hours is used",
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تم استخدام ساعات هذا الأسبوع"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sati za ovu sedmicu su iskorišteni"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne uges timer er brugt"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Stunden dieser Woche sind aufgebraucht"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This week's hours are used"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Las horas de esta semana se han agotado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Les heures de cette semaine sont épuisées"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le ore di questa settimana sono esaurite"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今週の時間を使い切りました"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ោងសម្រាប់សប្តាហ៍នេះត្រូវបានប្រើអស់ហើយ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이번 주 시간을 모두 사용했습니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ukens timer er brukt opp"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Godziny na ten tydzień zostały wykorzystane"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "As horas desta semana acabaram"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Часы на эту неделю израсходованы"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ใช้ชั่วโมงของสัปดาห์นี้หมดแล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu haftanın saatleri kullanıldı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Години на цей тиждень використано"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Đã dùng hết số giờ của tuần này"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "本周时长已用完"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "本週時數已用完"
           }
         }
       }

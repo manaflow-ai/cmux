@@ -57,6 +57,7 @@ fn driver(runs: &Runs) -> PodsDriver {
         init: Some(("acpmux".to_owned(), vec!["daemon".to_owned()])),
         pass_env: vec!["ANTHROPIC_API_KEY".to_owned()],
         binds: vec!["/opt/harness".to_owned()],
+        ..PodsConfig::default()
     };
     PodsDriver::with_program(config, fake(runs.clone()))
 }

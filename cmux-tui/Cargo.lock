@@ -66,7 +66,6 @@ dependencies = [
  "cmux-netwatch",
  "cmux-palette-ranker",
  "cmux-panic-log",
- "cmux-place-cost",
  "cmux-presence",
  "cmux-process",
  "cmux-pty",
@@ -94,6 +93,7 @@ dependencies = [
  "cmux-tailnet-local",
  "cmux-tcp-listeners",
  "cmux-team-messaging",
+ "cmux-tier-caps",
  "cmux-transport",
  "cmux-transport-rewrite",
  "cmux-tui-hooks",
@@ -2862,13 +2862,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-place-cost"
-version = "0.1.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
 name = "cmux-presence"
 version = "0.1.0"
 dependencies = [
@@ -3049,11 +3042,13 @@ dependencies = [
  "axum",
  "base64",
  "bytes",
+ "cmux-egress",
  "cmux-remote-protocol",
  "cmux-scope",
  "futures-util",
  "getrandom 0.3.4",
  "hmac",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",

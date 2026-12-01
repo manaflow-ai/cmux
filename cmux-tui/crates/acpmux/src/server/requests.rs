@@ -5,6 +5,8 @@ use super::*;
 use crate::heap_future::heap;
 use crate::no_panic::{JsonExt, LockExt};
 
+mod agent_credentials;
+use agent_credentials::agent_credentials_update;
 mod brief_start;
 mod briefs;
 pub(super) mod cancel_refused;
@@ -2531,7 +2533,7 @@ async fn dispatch_method(
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        method::MUX_STATUS => Ok(crate::update_pending::with(hub.status().await).await),
+        method::MUX_STATUS => Ok(super::shutdown_drain::status(hub).await),
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
@@ -2622,18 +2624,9 @@ async fn dispatch_method(
             Ok(json!({"warmed": warmed}))
         }
         method::MUX_PREWARM => {
-            // A Cloud machine's first home chat folder, warm before the chat exists
-            // (`hub/pool/reserved.rs`): this machine's own socket only.
             if params.get("reserveHome").and_then(Value::as_bool) == Some(true) {
-                if conn.origin != Origin::Local {
-                    return Err(RpcError::invalid_params(
-                        "reserveHome is asked on this machine's own socket only",
-                    ));
-                }
-                let wait = params.get("wait").and_then(Value::as_bool) == Some(true);
-                // The harnesses and models the person set up (personal spares, ask-30d56720f6).
-                let shapes = crate::hub::parse_home_shapes(params.get("shapes"))?;
-                return heap(|| hub.reserve_home_warm(wait, shapes)).await;
+                let (local, caller) = (conn.origin == Origin::Local, conn.caller());
+                return heap(|| hub.reserve_home_from_params(&params, local, caller)).await;
             }
             let s = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_owned);
             // A Cloud chat's coming start (cmux#45953): its owner credential, from this machine's
@@ -2785,6 +2778,7 @@ async fn dispatch_method(
             ))
         }
         method::MUX_PLACE_CHAT => Ok(super::place::place_chat(&params).await),
+        method::MUX_FORK_MERGE => super::fork_merge::dispatch(hub, conn, &params).await,
         "_acpmux/move_targets" if conn.origin != Origin::Local => Err(RpcError::invalid_params(
             "_acpmux/move_targets answers on this machine's unix socket only",
         )),
@@ -3861,8 +3855,7 @@ async fn dispatch_method(
                     .with_data(json!({"reason": "register.origin_refused"})));
                 }
             };
-            let req = crate::hub::register::RegisterRequest::from_params(&params)?;
-            hub.register_caller(pid, req).await
+            hub.register_request(pid, &params).await
         }
         method::MUX_INBOX_RELAY => {
             // As register: the session served is the one the kernel's pid runs under.
@@ -4518,70 +4511,6 @@ async fn bounded_preparation<T>(
         return Err(stopped());
     }
     result
-}
-
-/// `agent/credentials.update {sessionId, env}` (`hub/credentials.rs`): this socket's, never an
-/// agent's own connection; the session by its exact id on this daemon.
-async fn agent_credentials_update(
-    hub: &Arc<Hub>,
-    conn: &Arc<Conn>,
-    params: &Value,
-) -> Result<Value, RpcError> {
-    crate::agent_credentials::admit(conn.origin == Origin::Local, conn.caller())?;
-    if let Some(bindings) = params.get("withdrawBindings") {
-        let invalid =
-            || RpcError::invalid_params("withdrawBindings takes scoped connection bindings only");
-        if params.as_object().is_none_or(|params| params.len() != 1) {
-            return Err(invalid());
-        }
-        let bindings =
-            bindings.as_array().filter(|bindings| !bindings.is_empty()).ok_or_else(invalid)?;
-        let bindings = bindings
-            .iter()
-            .map(|binding| {
-                binding
-                    .as_str()
-                    .filter(|binding| {
-                        binding.contains(':') && crate::agent_credentials::valid_connection(binding)
-                    })
-                    .ok_or_else(invalid)
-            })
-            .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
-        return hub.withdraw_credential_bindings(&bindings).await;
-    }
-    let id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
-    if params.as_object().is_some_and(|o| {
-        o.keys().any(|k| !matches!(k.as_str(), "sessionId" | "env" | "endpoint" | "legacyRefresh"))
-    }) {
-        return Err(RpcError::invalid_params(
-            "agent/credentials.update takes sessionId, env, and endpoint",
-        ));
-    }
-    let legacy_refresh = params["legacyRefresh"] == true;
-    if params.get("legacyRefresh").is_some()
-        && (!legacy_refresh || params.get("endpoint").is_some() || params.get("env").is_none())
-    {
-        return Err(RpcError::invalid_params(
-            "agent/credentials.update takes sessionId, env, and endpoint",
-        ));
-    }
-    let Some(env) = params.get("env") else {
-        return hub.credential_status(id).await;
-    };
-    if !legacy_refresh && env.as_object().is_some_and(|env| env.is_empty()) {
-        return hub.revoke_credential(id).await;
-    }
-    let mut wire = json!({"env": env});
-    if let Some(endpoint) = params.get("endpoint") {
-        wire["endpoint"] = endpoint.clone();
-    }
-    let credential = crate::agent_credentials::AgentCredential::parse(&wire)?;
-    credential.check_launch_destination()?;
-    hub.update_credential(id, credential, legacy_refresh).await
 }
 
 /// A request forwarded to a peer failed: what was forwarded and why, keeping the peer's
