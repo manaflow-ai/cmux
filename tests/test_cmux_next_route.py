@@ -119,7 +119,8 @@ def manifest_target_paths() -> set[str]:
     (CmuxNextTestExitTrace lives in Tests/Support), else the SwiftPM default directory."""
     manifest = (ROOT / PACKAGE / "Package.swift").read_text(encoding="utf-8")
     paths = set()
-    for start in re.finditer(r'\.(target|testTarget|executableTarget|plugin)\(\s*name:\s*"([^"]+)"', manifest):
+    # Comment lines may sit between `.testTarget(` and `name:` (CmuxScreenKitTests has three).
+    for start in re.finditer(r'\.(target|testTarget|executableTarget|plugin)\((?:\s*//[^\n]*)*\s*name:\s*"([^"]+)"', manifest):
         # Only the target's own top-level `path:` argument: the last target in the list must not read one further
         # down (the package dependencies' `.package(path:)` follow it since #24978), nor one in a nested call.
         arguments = call_arguments(manifest, start.end())
@@ -168,6 +169,9 @@ NOT_A_BUILD_INPUT = {
     # local-build-cache-preflight.py (reload.sh) hashes it into the SwiftPM cache key: it picks which cache a
     # build restores, never what the build makes.
     "scripts/ci/swiftpm-cache-layout",
+    # daemon_capability_needs.py (the bundle step's static capability check) names it in its docstring as
+    # its other caller: nightly_fallback_covers.py imports that script, the app build never runs it.
+    "scripts/ci/nightly_fallback_covers.py",
 }
 
 
@@ -347,6 +351,31 @@ class GraphGenerator(unittest.TestCase):
 
             with mock.patch.object(Path, "exists", exists):
                 self.assertEqual(generator.literal_reads(Path(directory)), ["plans/cmux-next/actions.md"])
+
+
+class CefShimInputs(unittest.TestCase):
+    """cef_shim: what only scripts/cmux-next/build-cef-shim.sh compiles (CEF_SHIM_INPUTS). #66874 merged a shim that
+    did not compile with the fleet's app compile green; the nightly was the first thing to compile it."""
+
+    def test_a_shim_compile_input_asks_for_the_mac_release_compile(self):
+        for changed in ([f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], [f"{PACKAGE}/CEFShim/src/download_state.h"],
+                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h"],
+                        ["scripts/cmux-next/build-cef-shim.sh"], ["scripts/cmux-next/cef-manifest.json"]):
+            for labels in (set(), {"full-ci"}):
+                with self.subTest(changed=changed, labels=labels):
+                    values = outputs(route(ROOT, "pull_request", changed, labels))
+                    self.assertEqual((values["cef_shim"], values["mac_release"], values["native"], values["macos"]),
+                                     ("true", "true", "true", "true"))
+
+    def test_nothing_else_sets_it(self):
+        for changed in ([f"{PACKAGE}/CEFShim/tests/download_state_test.cpp"], [f"{PACKAGE}/Package.swift"],
+                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/CEFShimABI.swift"], ["scripts/cmux-next/ensure-cef.sh"],
+                        ["webviews/src/main.tsx"]):
+            with self.subTest(changed=changed):
+                self.assertEqual(outputs(route(ROOT, "pull_request", changed, set()))["cef_shim"], "false")
+        # The push run is as it was: its Release compile path does not read this.
+        self.assertEqual(outputs(route(ROOT, "push", [f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], set()))["cef_shim"],
+                         "false")
 
 
 class MacReleaseInputs(unittest.TestCase):
@@ -2268,7 +2297,11 @@ def workflow_step(workflow: str, job: str, step: str) -> dict:
 
 
 class HotAwareWorkflows(unittest.TestCase):
-    """Tooling tests remain on Linux, including hot-only pull requests."""
+    """Leo, 2026-11-15: "if it's only needing to swap out the app, isn't there like a more minimal set of CI that we
+    can get it to do". The two feat-cmux-next pull request workflows outside cmux-next.yml that spent Mac time on
+    hot-only pull requests (2026-11-08..14: tooling-tests 0.9 min, fleet-test-compile 0.4 min a PR) no longer do:
+    tooling-tests is always on Linux, and fleet-test-compile reads the router's `--hot-only` verdict on the same
+    merge-commit diff, so its test compile plan is empty. Anything else keeps its route, and a router failure reads as not hot."""
 
     HOT = ["webviews/src/agent-session/pane.tsx", "cmux-tui/crates/acpmux/src/lib.rs"]
     APP = ["webviews/src/agent-session/pane.tsx", f"{PACKAGE}/Sources/CmuxNextApp/WorkspaceSpawn.swift"]
@@ -2313,6 +2346,51 @@ class HotAwareWorkflows(unittest.TestCase):
             "github.repository && 'ubuntu-24.04' || 'cmux-linux' }}",
         )
 
+    # fleet-test-compile.yml: the plan step.
+
+    def plan(self, changed: list[str], labels: str = "", fake_plan: str | None = "Packages/macOS/CmuxNext",
+             router: str | None = None) -> tuple[object, dict, str]:
+        """The plan step over `changed`, with a stand-in compile_test_plan.py printing `fake_plan` (None: the real
+        one) and the real router (or `router`'s text in its place)."""
+        import tempfile
+        step = workflow_step("fleet-test-compile.yml", "plan", "Plan the test targets this change reaches")
+        with tempfile.TemporaryDirectory() as work:
+            ci = Path(work) / "scripts" / "ci"
+            ci.mkdir(parents=True)
+            planner = ci / "compile_test_plan.py"
+            if fake_plan is None:
+                planner.symlink_to(ROOT / "scripts" / "ci" / "compile_test_plan.py")
+            else:
+                planner.write_text(f"print({fake_plan!r})\n", encoding="utf-8")
+            if router is None:
+                (ci / "cmux_next_route.py").symlink_to(ROOT / "scripts" / "ci" / "cmux_next_route.py")
+            else:
+                (ci / "cmux_next_route.py").write_text(router, encoding="utf-8")
+            done, values, summary = self.run_step(step_run(step), Path(work), changed, labels)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done, values, summary
+
+    def test_a_hot_only_pull_request_compiles_nothing(self):
+        _, values, summary = self.plan(self.HOT)
+        self.assertEqual(values["needed"], "false")
+        self.assertEqual(values["packages"], "")
+        self.assertIn("Hot-only pull request", summary)
+        self.assertIn("Packages/macOS/CmuxNext", summary)  # what the path plan would have compiled
+        # With the real planner a hot-only diff plans nothing either (its CmuxNext targets come from the router).
+        self.assertEqual(self.plan(self.HOT, fake_plan=None)[1]["needed"], "false")
+
+    def test_any_other_pull_request_keeps_its_plan(self):
+        for changed, labels in ((self.APP, ""), (self.HOT, "full-ci"), (self.HOT, "dev-build")):
+            with self.subTest(changed=changed, labels=labels):
+                _, values, summary = self.plan(changed, labels)
+                self.assertEqual(values["needed"], "true")
+                self.assertEqual(values["packages"], "CmuxNext")
+                self.assertNotIn("Hot-only", summary)
+
+    def test_a_router_failure_keeps_the_plan(self):
+        done, values, _ = self.plan(self.HOT, router="import sys\nsys.exit(3)\n")
+        self.assertEqual(values["needed"], "true")
+        self.assertIn("::warning", done.stdout)
 
 
 if __name__ == "__main__":

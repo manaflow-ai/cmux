@@ -516,7 +516,7 @@ public final class DaemonService {
     /// incompatible daemon answers the same until someone updates it.
     nonisolated static func needsExplicitReconnect(_ failure: DaemonError?) -> Bool {
         switch failure {
-        case .unsupportedProtocol?, .missingCapabilities?: true
+        case .unsupportedProtocol?, .appTooOld?, .missingCapabilities?: true
         default: false
         }
     }

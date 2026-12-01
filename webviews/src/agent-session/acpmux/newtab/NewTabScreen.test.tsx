@@ -1045,7 +1045,7 @@ test("the `/` menu opens mid-prompt with the skills and writes the pick in place
       row.textContent?.trim(),
     );
   await typePrompt("/");
-  // Skills first, A to Z, then the other commands in their order (folderCommands.ts skillsFirst).
+  // Skills first, A to Z, then the other commands in their order (toolMentions.ts slashMenuCommands).
   expect(names()).toEqual(["/review-pr", "/model", "/compact"]);
   await typePrompt("/comp");
   expect(names()).toEqual(["/compact"]);
