@@ -66,7 +66,7 @@ jobs:
       deployment: false
     # An ephemeral Blacksmith macOS 26 VM from the declared pool, as cloud-rd-link-readback.yml.
     runs-on: ${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}
-    timeout-minutes: 150
+    timeout-minutes: 180
     env:
       CMUX_SKIP_ZIG_BUILD: "1"
       SWIFT_BACKTRACE: interactive=no,timeout=0s,symbolicate=off,color=no
@@ -184,7 +184,8 @@ jobs:
 
       - name: pair-e2e (cmux-next-ios-sim.sh pair-e2e)
         id: pair
-        timeout-minutes: 110
+        # A cold Mac app build alone took 109 min on a busy fleet mini (step 11f392cd, 2026-12-01).
+        timeout-minutes: 140
         env:
           PAIR_WORDS: ${{ inputs.words }}
         run: |
@@ -228,6 +229,20 @@ jobs:
         with:
           name: pair-e2e-summary-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/ios-sim/SUMMARY.md
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
+
+      # The grid parity leg's evidence (a Pair-E2E-Grid-Parity: 1 trailer, scripts/ci/ios_grid_parity.py): its
+      # verdicts and both sides' grids, and the terminal page on the phone beside the Mac's window. These screens
+      # show only the rig Mac's terminal and the phone's terminal page, never Settings > Devices.
+      - name: Upload the grid parity evidence
+        if: always() && hashFiles('artifacts/ios-sim/grid-parity.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pair-e2e-grid-parity-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/ios-sim/grid-parity.json
+            artifacts/ios-sim/screens/grid-parity-*.png
           if-no-files-found: warn
           retention-days: 3  # retention-class: report
 
