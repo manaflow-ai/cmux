@@ -30,8 +30,6 @@ public final class AccountsModel {
     /// A detection has finished. Until then every row reads Checking… and
     /// refuses work, which the palette and CLI meet before the screen opens.
     @ObservationIgnored private var hasDetected = false
-    /// When activation last re-read the teams and received invitations (``readTeamsOnActivation()``).
-    @ObservationIgnored private var teamsReadOnActivationAt: ContinuousClock.Instant?
     /// The activation team read in flight, for tests and ``settle()`` callers that need its answer.
     @ObservationIgnored public private(set) var activationTeamRead: Task<Void, Never>?
     /// Activation re-reads teams at most this often (coming back from the browser, Cmd-Tab twice).
@@ -124,15 +122,10 @@ public final class AccountsModel {
     /// CLI without the Accounts page reopening or a Refresh (lifecycle flow step 7). Signed out reads
     /// nothing; reads within ``activationTeamReadAge`` of the last one are skipped.
     public func readTeamsOnActivation(now: ContinuousClock.Instant = .now) {
-        guard let active = services.activeTeam else { return }
-        if let at = teamsReadOnActivationAt, now >= at, at.duration(to: now) < Self.activationTeamReadAge { return }
-        teamsReadOnActivationAt = now
+        guard let read = services.activeTeam?.refreshIfOld(age: Self.activationTeamReadAge, now: now) else { return }
         let teamsModel = teamsModel
-        // task-owner: one bounded team-list read (AuthCoordinator's network timeout) and one roles read, at most once per activationTeamReadAge.
-        activationTeamRead = Task {
-            await active.refresh()
-            await teamsModel.reload()
-        }
+        // task-owner: the roles and invitations read after the bounded team read, at most once per activationTeamReadAge.
+        activationTeamRead = Task { await read.value; await teamsModel.reload() }
     }
 
     /// Starts the provider's own login now. Returns why it did not start
