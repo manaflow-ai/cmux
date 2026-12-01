@@ -59,6 +59,12 @@ const flag = (name: string): string | undefined => {
 };
 const list = (value: string | undefined, fallback: string) => (value || fallback).split(",").filter(Boolean);
 
+// --bisect: the viewport sweep in WebKit with one suspect knocked out per arm (pane-resize-drag/bisect.ts).
+if (flag("bisect") !== undefined) {
+  await import("./pane-resize-drag/bisect");
+  process.exit(0);
+}
+
 const TURNS = list(flag("turns"), "200,700,2000").map(Number);
 const ENGINES = list(flag("engines"), "chromium,webkit");
 const ROUNDS = Number(flag("rounds") ?? 3);
