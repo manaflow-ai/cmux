@@ -214,6 +214,7 @@ Resources/markdown-viewer/viewer-navigation.js
 STYLE.md
 THIRD_PARTY_LICENSES.md
 agent-chat/bun.lock
+art/manifest.json
 backend/bun.lock
 backend/catalog/cloud-operations.json
 biome.json
@@ -950,6 +951,7 @@ scripts/ci/nightly-steps/legacy-identity-verify-build-source.sh
 scripts/ci/nightly-steps/live-code-variant.sh
 scripts/ci/nightly-steps/mobile-host-fallback.sh
 scripts/ci/nightly-steps/next-pkg.sh
+scripts/ci/nightly-steps/nightly-suspects.cjs
 scripts/ci/nightly-steps/notary-test-receipt.sh
 scripts/ci/nightly-steps/one-job-compile-deps.sh
 scripts/ci/nightly-steps/prebuild-gate.sh
@@ -1666,6 +1668,7 @@ tests/test_cmux_tui_superseded_push.py
 tests/test_cmux_tui_team_sign.py
 tests/test_cmux_tui_tree_critical_path.py
 tests/test_cmux_tui_tree_handoff.py
+tests/test_cmux_tui_tree_request_rechecks_after_wait.py
 tests/test_cmux_tui_tree_request_rerun.py
 tests/test_cmux_tui_tree_request_same_key_neighbour.py
 tests/test_cmux_tui_tree_request_waits_out_limit.py
