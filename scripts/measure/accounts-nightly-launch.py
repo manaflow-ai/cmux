@@ -73,8 +73,21 @@ def pick_feed(xml, requested_build="", requested_url=""):
     return max(choices, key=lambda row: int(row["build"]))
 
 
-def probe_command(app, pid, socket, evidence, cu_host=None):
-    return [sys.executable, str(ROOT / "scripts/measure/accounts-nightly-probe.py"),
+# Which walk runs against the launched NIGHTLY (`probe=NAME`): the Accounts connection (GitHub sign-in, needs the
+# dedicated CMUX_ACCOUNTS_PROBE_* secrets) or plan and limits (lifecycle p2, docs/lifecycle/accounts-sign-in.md step 9:
+# signed in when the stack secrets are present, else the fresh signed-out profile).
+PROBES = {"accounts": "accounts-nightly-probe.py", "plan-limits": "plan-limits-nightly-probe.py"}
+STACK_SECRETS = ("CMUX_UITEST_STACK_EMAIL", "CMUX_UITEST_STACK_PASSWORD")
+GITHUB_SECRETS = ("CMUX_GITHUB_TEST_LOGIN", "CMUX_GITHUB_TEST_PASSWORD", "CMUX_GITHUB_TEST_TOTP_SEED")
+
+
+def required_secrets(probe):
+    """The secrets a walk cannot start without: plan-limits runs signed out when the stack account is absent."""
+    return STACK_SECRETS + GITHUB_SECRETS if probe == "accounts" else ()
+
+
+def probe_command(app, pid, socket, evidence, cu_host=None, probe="accounts"):
+    return [sys.executable, str(ROOT / "scripts/measure" / PROBES[probe]),
             "--app", str(app), "--pid", str(pid), "--socket", socket, "--out", str(evidence)] + (
                 ["--cu-host", cu_host] if cu_host else [])
 
@@ -87,19 +100,20 @@ def main():
     status, launcher, owned_pid, mounted, selected = 1, None, None, False, {}
     cli_env, app = None, None
     try:
-        required = ("CMUX_UITEST_STACK_EMAIL", "CMUX_UITEST_STACK_PASSWORD",
-                    "CMUX_GITHUB_TEST_LOGIN", "CMUX_GITHUB_TEST_PASSWORD",
-                    "CMUX_GITHUB_TEST_TOTP_SEED")
-        if any(not os.environ.get(key) for key in required):
-            raise RuntimeError("dedicated CMUX_ACCOUNTS_PROBE_* workflow secrets are required")
         requested = {}
         for arg in sys.argv[1:]:
             key, sep, value = arg.partition("=")
-            if key not in ("build", "dmg", "cu_host") or not sep:
-                raise RuntimeError("arguments are build=NUMBER, dmg=FEED_URL or cu_host=nightly")
+            if key not in ("build", "dmg", "cu_host", "probe") or not sep:
+                raise RuntimeError("arguments are build=NUMBER, dmg=FEED_URL, cu_host=nightly or probe=accounts|plan-limits")
             if key == "cu_host" and value != "nightly":
                 raise RuntimeError("cu_host must be nightly")
+            if key == "probe" and value not in PROBES:
+                raise RuntimeError("probe must be accounts or plan-limits")
             requested[key] = value
+        probe = requested.get("probe", "accounts")
+        if any(not os.environ.get(key) for key in required_secrets(probe)):
+            raise RuntimeError("dedicated CMUX_ACCOUNTS_PROBE_* workflow secrets are required")
+        signed_in = all(os.environ.get(key) for key in STACK_SECRETS)
         run(["curl", "-fsSL", "--max-time", "60", "-o", str(work / "feed.xml"), FEED])
         selected = pick_feed((work / "feed.xml").read_bytes(), requested.get("build", ""), requested.get("dmg", ""))
         download(selected["url"], work / "nightly.dmg")
@@ -125,13 +139,14 @@ def main():
         run(["codesign", "--verify", "--deep", "--strict", str(app)])
         run(["spctl", "-a", "--type", "execute", str(app)])
         credentials = work / "credentials.env"
-        fd = os.open(credentials, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            for key in required[:2]:
-                value = os.environ[key]
-                if "\n" in value or "\r" in value:
-                    raise RuntimeError("credential file values cannot contain newlines")
-                handle.write(f"{key}={value}\n")
+        if signed_in:
+            fd = os.open(credentials, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                for key in STACK_SECRETS:
+                    value = os.environ[key]
+                    if "\n" in value or "\r" in value:
+                        raise RuntimeError("credential file values cannot contain newlines")
+                    handle.write(f"{key}={value}\n")
         state = work / "state"
         state.mkdir()
         socket = str(work / "control.sock")
@@ -143,8 +158,9 @@ def main():
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
         values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
                   "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                  "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_AUTH_CREDENTIALS_FILE": str(credentials),
-                  "CMUX_DEV_AUTH_PROFILE": "agent"}
+                  "CMUX_NEXT_NO_ACTIVATE": "1"}
+        if signed_in:
+            values.update({"CMUX_AUTH_CREDENTIALS_FILE": str(credentials), "CMUX_DEV_AUTH_PROFILE": "agent"})
         command = ["/usr/bin/open", "-W", "-g", "-n"]
         for key, value in values.items():
             command += ["--env", f"{key}={value}"]
@@ -156,11 +172,13 @@ def main():
         while time.monotonic() < deadline:
             if launcher.poll() is not None:
                 raise RuntimeError("NIGHTLY exited before its private socket was ready")
-            reply = subprocess.run([cli, "app", "identify", "--json"], env=cli_env,
-                                   capture_output=True, text=True, timeout=10)
+            # Until the app's socket answers, `identify` can hang past its 10 s: retry to the deadline (one slow
+            # first answer used to end the walk as a bare TimeoutExpired, cmux#70799).
             try:
+                reply = subprocess.run([cli, "app", "identify", "--json"], env=cli_env,
+                                       capture_output=True, text=True, timeout=10)
                 identity = json.loads(reply.stdout)
-            except ValueError:
+            except (subprocess.TimeoutExpired, ValueError):
                 identity = {}
             if identity.get("app_bundle_path") == str(app) and isinstance(identity.get("pid"), int):
                 owned_pid = identity["pid"]
@@ -169,12 +187,15 @@ def main():
         if owned_pid is None:
             raise RuntimeError("NIGHTLY did not identify its exact private app path within 90 seconds")
         with (evidence / "run.log").open("w") as log:
-            result = subprocess.run(probe_command(app, owned_pid, socket, evidence, requested.get("cu_host")),
+            result = subprocess.run(probe_command(app, owned_pid, socket, evidence, requested.get("cu_host"), probe),
                                     stdout=log, stderr=subprocess.STDOUT, timeout=900)
             status = result.returncode
     except Exception as error:
         # RuntimeErrors here contain only our static diagnostics, never command output or credentials.
         reason = str(error) if type(error) is RuntimeError else type(error).__name__
+        if isinstance(error, subprocess.TimeoutExpired) and error.cmd:
+            # Name the step without its arguments (they can hold paths, never secrets, but stay short).
+            reason += ": " + " ".join(Path(str(part)).name for part in list(error.cmd)[:3])
         (evidence / "launcher-error.json").write_text(json.dumps({"ok": False, "reason": reason}) + "\n")
         print(f"Accounts NIGHTLY probe failed: {reason}", flush=True)
     finally:

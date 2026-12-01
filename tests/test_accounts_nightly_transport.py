@@ -284,5 +284,27 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(client.sequence, 2, "a refusal must not trigger a retry")
 
 
+class HostCliFallbackTests(unittest.TestCase):
+    def test_path_cmux_wins(self):
+        with mock.patch.object(PROBE.shutil, "which", return_value="/usr/local/bin/cmux"):
+            self.assertEqual(PROBE.host_cli("/nope.app"), "/usr/local/bin/cmux")
+
+    def test_bundled_cli_when_path_has_none(self):
+        with tempfile.TemporaryDirectory() as root:
+            cli = Path(root) / "cmux NIGHTLY.app/Contents/Resources/bin/cmux"
+            cli.parent.mkdir(parents=True)
+            cli.write_text("#!/bin/sh\n")
+            cli.chmod(0o755)
+            with mock.patch.object(PROBE.shutil, "which", return_value=None):
+                self.assertEqual(PROBE.host_cli(str(Path(root) / "cmux NIGHTLY.app")), str(cli))
+
+    def test_no_cli_anywhere_stays_unavailable(self):
+        with mock.patch.object(PROBE.shutil, "which", return_value=None):
+            self.assertIsNone(PROBE.host_cli("/nope.app"))
+            self.assertIsNone(PROBE.host_cli(None))
+            with self.assertRaisesRegex(PROBE.ProbeError, "Host cmux CLI is unavailable"):
+                PROBE.ComputerUse(app="/nope.app")
+
+
 if __name__ == "__main__":
     unittest.main()
