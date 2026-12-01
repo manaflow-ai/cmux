@@ -517,14 +517,10 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
         });
     }
     if holders.iter().any(Option::is_some)
-        && (args.cwd.is_some()
-            || args.dry_run
-            || args.carry_changes
-            || args.leave_dirty
-            || args.host == "auto")
+        && (args.dry_run || args.carry_changes || args.leave_dirty || args.host == "auto")
     {
         bail!(
-            "a move from a hub machine needs a named target or local and supports --after-turn, --interrupt and --timeout"
+            "a move from a hub machine needs a named target or local and supports --after-turn, --interrupt, --timeout and --cwd"
         );
     }
     let drive_here = holders.iter().any(Option::is_none);

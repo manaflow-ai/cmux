@@ -193,7 +193,7 @@ pub(crate) async fn move_out(
         turn_timeout: std::time::Duration::from_secs(request.timeout_secs),
         leave_dirty: false,
         carry_changes: false,
-        cwd: None,
+        cwd: request.cwd,
         dry_run: false,
         resume_there: false,
         from: None,
@@ -225,14 +225,25 @@ pub(super) async fn ask_holder(
     here: &str,
 ) -> Row {
     let to = if names_here(&args.host, here) { "local" } else { &args.host };
-    let params = json!({"moveOut": holder, "sessionId": session, "to": to, "afterTurn": args.after_turn,
-                        "interrupt": args.interrupt, "timeoutSecs": args.turn_timeout.as_secs()});
+    let params = move_out_params(holder, session, to, args);
     let result = async {
         let reply = src.request("_acpmux/transfer_hub", params).await?;
         Ok::<Row, anyhow::Error>(serde_json::from_value(reply)?)
     }
     .await;
     result.unwrap_or_else(|e| Row::failed(session, to, e))
+}
+
+/// The `_acpmux/transfer_hub` body that asks `holder` to move `session` to `to`; `cwd` only when
+/// `--cwd` named it (a holder older than the field refuses it rather than dropping it).
+pub(super) fn move_out_params(holder: &str, session: &str, to: &str, args: &MoveArgs) -> Value {
+    let mut params = json!({"moveOut": holder, "sessionId": session, "to": to,
+                            "afterTurn": args.after_turn, "interrupt": args.interrupt,
+                            "timeoutSecs": args.turn_timeout.as_secs()});
+    if let Some(cwd) = &args.cwd {
+        params.set("cwd", json!(cwd));
+    }
+    params
 }
 
 /// The folder op `move` names: `{cwd}` for `--cwd`, `{home}` for a plain folder under the home

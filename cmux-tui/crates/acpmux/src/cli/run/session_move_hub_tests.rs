@@ -233,3 +233,27 @@ async fn a_move_cut_by_a_daemon_restart_is_sent_again_on_the_next_daemon() {
     old.abort();
     next.abort();
 }
+
+/// A drain, 2026-12-01: `acpmux session move HOST/ID --machine T --cwd /home/cmux` from a hub
+/// machine was refused ("a move from a hub machine needs a named target or local and supports
+/// --after-turn, --interrupt and --timeout") while the same move without it said "pass --cwd to a
+/// folder the target already has". The holder's ask now carries `--cwd`, and the holder's move
+/// takes it as its folder.
+#[test]
+fn a_move_out_carries_cwd_to_the_holder() {
+    let mut a = args(false, true, false);
+    let bare = move_out_params("d1", "s1", "vm-b", &a);
+    assert!(bare.get("cwd").is_none(), "no cwd unless named: an older holder still moves");
+    a.cwd = Some("/home/cmux".into());
+    let sent = move_out_params("d1", "s1", "vm-b", &a);
+    assert_eq!(sent["cwd"], json!("/home/cmux"));
+    let parsed = crate::mesh_control::MoveOutParams::parse(sent, "moveOut").unwrap();
+    assert_eq!(parsed.cwd.as_deref(), Some("/home/cmux"));
+    // Through the hub the envelope swaps `moveOut` for `version`; the cwd stays.
+    let mut wire = json!(parsed);
+    wire.set("version", json!(1));
+    let held = crate::mesh_control::MoveOutParams::parse(wire, "version").unwrap();
+    assert_eq!(held.cwd.as_deref(), Some("/home/cmux"));
+    let relative = json!({"sessionId": "s1", "to": "vm-b", "cwd": "home/cmux"});
+    assert!(crate::mesh_control::MoveOutParams::parse(relative, "moveOut").is_err());
+}
