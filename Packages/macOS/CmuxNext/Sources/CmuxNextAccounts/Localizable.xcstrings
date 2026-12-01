@@ -3803,10 +3803,130 @@
     "accounts.team.help": {
       "extractionState": "manual",
       "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تستخدم أجهزة السحابة والوصول من الهاتف هذا الفريق."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud mašine i pristup s telefona koriste ovaj tim."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud-maskiner og telefonadgang bruger dette team."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud-Maschinen und der Zugriff vom Telefon nutzen dieses Team."
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Cloud machines and phone access use this team."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Las máquinas en la nube y el acceso desde el teléfono usan este equipo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Les machines cloud et l'accès depuis le téléphone utilisent cette équipe."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le macchine cloud e l'accesso dal telefono usano questo team."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "クラウドマシンとスマートフォンからのアクセスはこのチームを使います。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ាស៊ីន Cloud និងការចូលប្រើពីទូរសព្ទប្រើក្រុមនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "클라우드 머신과 휴대폰 접근은 이 팀을 사용합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Skymaskiner og telefontilgang bruker dette teamet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Maszyny w chmurze i dostęp z telefonu korzystają z tego zespołu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "As máquinas na nuvem e o acesso pelo celular usam esta equipe."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Облачные машины и доступ с телефона используют эту команду."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เครื่องบนคลาวด์และการเข้าถึงจากโทรศัพท์ใช้ทีมนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bulut makineleri ve telefondan erişim bu ekibi kullanır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Хмарні машини й доступ із телефона використовують цю команду."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Máy trên Cloud và quyền truy cập từ điện thoại dùng nhóm này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "云端机器和手机访问使用此团队。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "雲端機器與手機存取使用此團隊。"
           }
         }
       }
@@ -12984,10 +13104,130 @@
     "accounts.paste.keychainBody": {
       "extractionState": "manual",
       "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يُحفظ المفتاح في سلسلة مفاتيح macOS. لا يكتبه cmux أبدًا في cmux.json."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ključ se sprema u macOS Keychain. cmux ga nikad ne upisuje u cmux.json."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nøglen gemmes i macOS-nøgleringen. cmux skriver den aldrig i cmux.json."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Der Schlüssel wird im macOS-Schlüsselbund gespeichert. cmux schreibt ihn nie in cmux.json."
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "The key goes to the macOS Keychain. cmux never writes it to cmux.json."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La clave se guarda en el llavero de macOS. cmux nunca la escribe en cmux.json."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La clé est enregistrée dans le trousseau macOS. cmux ne l'écrit jamais dans cmux.json."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La chiave viene salvata nel Portachiavi di macOS. cmux non la scrive mai in cmux.json."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "キーは macOS のキーチェーンに保存されます。cmux が cmux.json に書き込むことはありません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "កូនសោត្រូវបានរក្សាទុកក្នុង macOS Keychain។ cmux មិនដែលសរសេរវាទៅក្នុង cmux.json ទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "키는 macOS 키체인에 저장됩니다. cmux는 이 키를 cmux.json에 절대 쓰지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nøkkelen lagres i macOS-nøkkelringen. cmux skriver den aldri til cmux.json."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Klucz trafia do pęku kluczy macOS. cmux nigdy nie zapisuje go w cmux.json."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "A chave vai para as Chaves do macOS. O cmux nunca a grava no cmux.json."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ключ сохраняется в Связке ключей macOS. cmux никогда не записывает его в cmux.json."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "คีย์จะถูกเก็บใน Keychain ของ macOS cmux จะไม่เขียนคีย์ลงใน cmux.json"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Anahtar macOS Anahtar Zinciri'ne kaydedilir. cmux onu asla cmux.json'a yazmaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ключ зберігається у Зв'язці ключів macOS. cmux ніколи не записує його в cmux.json."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Khóa được lưu vào Chuỗi khóa macOS. cmux không bao giờ ghi khóa vào cmux.json."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "密钥保存在 macOS 钥匙串中。cmux 从不将其写入 cmux.json。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "金鑰會存入 macOS 鑰匙圈。cmux 絕不會將其寫入 cmux.json。"
           }
         }
       }
