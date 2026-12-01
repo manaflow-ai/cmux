@@ -18,17 +18,18 @@ public final class HomePinStore {
         self.defaults = defaults
     }
 
-    func pins(account: String) -> HomePins {
-        guard let data = defaults.data(forKey: Self.key(account)), let pins = try? JSONDecoder().decode(HomePins.self, from: data) else {
-            return HomePins()
-        }
-        return pins
+    /// The JSON value stored at `key`; `empty` when there is none or it does not decode.
+    private func load<Value: Decodable>(_ key: String, empty: Value) -> Value {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Value.self, from: $0) } ?? empty
     }
 
-    func save(_ pins: HomePins, account: String) {
-        guard let data = try? JSONEncoder().encode(pins) else { return }
-        defaults.set(data, forKey: Self.key(account))
+    private func store(_ value: some Encodable, _ key: String) {
+        if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }
     }
+
+    func pins(account: String) -> HomePins { load(Self.key(account), empty: HomePins()) }
+
+    func save(_ pins: HomePins, account: String) { store(pins, Self.key(account)) }
 
     static func key(_ account: String) -> String { "cmux.home.pins.\(account)" }
 
@@ -36,16 +37,9 @@ public final class HomePinStore {
     /// (`cmux.home.unreadMarks.<account>`). The owner keeps unread as a read cursor that only
     /// moves forward and the daemon's proxy refuses `inbox.mark_unread`, so the mark lives here
     /// beside the pins until the proxy forwards it.
-    func unreadMarks(account: String) -> Set<ConversationID> {
-        guard let data = defaults.data(forKey: Self.marksKey(account)),
-              let marks = try? JSONDecoder().decode(Set<ConversationID>.self, from: data) else { return [] }
-        return marks
-    }
+    func unreadMarks(account: String) -> Set<ConversationID> { load(Self.marksKey(account), empty: []) }
 
-    func save(unreadMarks: Set<ConversationID>, account: String) {
-        guard let data = try? JSONEncoder().encode(unreadMarks) else { return }
-        defaults.set(data, forKey: Self.marksKey(account))
-    }
+    func save(unreadMarks: Set<ConversationID>, account: String) { store(unreadMarks, Self.marksKey(account)) }
 
     static func marksKey(_ account: String) -> String { "cmux.home.unreadMarks.\(account)" }
 
@@ -53,16 +47,9 @@ public final class HomePinStore {
     /// per account (`cmux.home.hidden.<account>`), each with its newest message then. As in Messages'
     /// Recently Deleted the conversation still exists: a newer message lists it again, and
     /// Show Hidden Conversations lists them all again.
-    func hidden(account: String) -> [ConversationID: Seq] {
-        guard let data = defaults.data(forKey: Self.hiddenKey(account)),
-              let hidden = try? JSONDecoder().decode([ConversationID: Seq].self, from: data) else { return [:] }
-        return hidden
-    }
+    func hidden(account: String) -> [ConversationID: Seq] { load(Self.hiddenKey(account), empty: [:]) }
 
-    func save(hidden: [ConversationID: Seq], account: String) {
-        guard let data = try? JSONEncoder().encode(hidden) else { return }
-        defaults.set(data, forKey: Self.hiddenKey(account))
-    }
+    func save(hidden: [ConversationID: Seq], account: String) { store(hidden, Self.hiddenKey(account)) }
 
     static func hiddenKey(_ account: String) -> String { "cmux.home.hidden.\(account)" }
 }
@@ -169,16 +156,21 @@ public final class HomeSidebarSource {
         return row.summary.lastSeq > seq
     }
 
-    private func model(query: String, now: Date) -> HomeSidebarModel {
+    /// The listed rows still shown, and with an owner serving `home-inbox`, the owners' replies and their mapping.
+    private func mapped() -> (listed: [InboxRow], replies: [HomeInboxRequest.Response], list: HomeInboxMapping?) {
         let listed = listed().filter(shows)
         let replies = inboxes.compactMap(\.reply)
-        guard !replies.isEmpty else {
+        guard !replies.isEmpty else { return (listed, replies, nil) }
+        return (listed, replies, HomeInboxMapping(owned: HomeInboxMapping.ordered(replies.map(\.rows)), listed: listed, pins: pins, unreadMarks: unreadMarks))
+    }
+
+    private func model(query: String, now: Date) -> HomeSidebarModel {
+        let (listed, replies, list) = mapped()
+        guard let list else {
             return HomeSidebarModel(rows: listed, pins: pins, me: me(), query: query, contacts: people(),
                                     unreadMarks: unreadMarks, chiefAvatars: chiefAvatars(), defaultChiefAvatar: defaultChiefAvatar(),
                                     chiefHarnesses: chiefHarnesses(), chiefRoster: chiefRoster(), chiefNames: chiefNames(), now: now)
         }
-        let owned = HomeInboxMapping.ordered(replies.map(\.rows))
-        let list = HomeInboxMapping(owned: owned, listed: listed, pins: pins, unreadMarks: unreadMarks)
         var model = HomeSidebarModel(ordered: list.rows.filter(shows), pinned: list.pinned, me: me(), query: query, contacts: people(),
                                      unreadMarks: list.unreadMarks, chiefAvatars: chiefAvatars(), defaultChiefAvatar: defaultChiefAvatar(),
                                      chiefHarnesses: chiefHarnesses(), chiefRoster: chiefRoster(), chiefNames: chiefNames(), now: now)
@@ -216,9 +208,9 @@ public final class HomeSidebarSource {
     /// index), each pin kept by its own keeper: the owner that lists it, else this account on this Mac.
     /// So the drawn order holds across both owners and this Mac's pins, and after a relaunch.
     public func place(_ id: ConversationID, at index: Int) {
-        let request = PlaceRequest(pinned: model(query: "", now: Date()).pinned.map(\.id.rawValue), id: id.rawValue, index: index,
-                                   base: HomeInboxSource.now(), inboxes: inboxes.map { $0.rows?.map(\.id) })
-        let plan: PlacePlan = dockRule("dock.sidebar_place", request, fallback: PlacePlan(inboxes: [], local: []))
+        let request = HomeRules.SidebarPlaceRequest(pinned: model(query: "", now: Date()).pinned.map(\.id.rawValue), id: id.rawValue, index: index,
+                                                     base: HomeInboxSource.now(), inboxes: inboxes.map { $0.rows?.map(\.id) })
+        let plan = dockRule("dock.sidebar_place", request, fallback: HomeRules.SidebarPlacePlan(inboxes: [], local: []))
         for (inbox, mine) in zip(inboxes, plan.inboxes) where !mine.isEmpty {
             inbox.place(mine.map { (id: $0.id, position: $0.position) })
         }
@@ -233,7 +225,7 @@ public final class HomeSidebarSource {
     /// owner when it lists `id`, else for this account on this Mac.
     public func setMarkedUnread(_ on: Bool, _ id: ConversationID) {
         if let inbox = owner(of: id) { return inbox.setMarkedUnread(on, id.rawValue) }
-        let marks: [String]? = dockRule("dock.sidebar_mark_unread", MarkRequest(on: on, id: id.rawValue, marks: unreadMarks.map(\.rawValue).sorted()),
+        let marks: [String]? = dockRule("dock.sidebar_mark_unread", HomeRules.SidebarMarkRequest(on: on, id: id.rawValue, marks: unreadMarks.map(\.rawValue).sorted()),
                                         fallback: nil)
         guard let marks else { return }
         unreadMarks = Set(marks.map { ConversationID($0) })
@@ -244,14 +236,12 @@ public final class HomeSidebarSource {
     /// The conversations the list dots, unfiltered by the search (``HomeSidebarModel/unreadConversations``), from the
     /// same rows, pins and marks as ``model(now:)`` but with none of its display work (the Dock badge reads it at launch).
     public var unreadConversations: [ConversationID] {
-        let listed = listed().filter(shows)
-        let replies = inboxes.compactMap(\.reply)
-        guard !replies.isEmpty else {
+        let (listed, _, list) = mapped()
+        guard let list else {
             let (pinned, rest) = pins.split(listed)
             return HomeSidebarModel.unreadConversations(pinned: pinned, rest: rest, unreadMarks: unreadMarks,
                                                         mainChief: pins.leading(chiefRoster().main))
         }
-        let list = HomeInboxMapping(owned: HomeInboxMapping.ordered(replies.map(\.rows)), listed: listed, pins: pins, unreadMarks: unreadMarks)
         let rows = list.rows.filter(shows)
         return HomeSidebarModel.unreadConversations(pinned: rows.filter { list.pinned.contains($0.id) },
                                                     rest: rows.filter { !list.pinned.contains($0.id) },
@@ -281,10 +271,10 @@ public final class HomeSidebarSource {
     /// False when no listed conversation is `id`.
     @discardableResult
     public func hide(_ id: ConversationID) -> Bool {
-        let rows = listed().filter { $0.id == id }.map { SeqRow(id: $0.id.rawValue, lastSeq: $0.summary.lastSeq) }
+        let rows = listed().filter { $0.id == id }.map { HomeRules.SidebarSeqRow(id: $0.id.rawValue, lastSeq: $0.summary.lastSeq) }
         let stored = store.hidden(account: account())
-        let request = HideRequest(id: id.rawValue, rows: rows,
-                                  hidden: Dictionary(stored.map { ($0.key.rawValue, $0.value) }, uniquingKeysWith: { first, _ in first }))
+        let request = HomeRules.SidebarHideRequest(id: id.rawValue, rows: rows,
+                                                    hidden: Dictionary(stored.map { ($0.key.rawValue, $0.value) }, uniquingKeysWith: { first, _ in first }))
         let next: [String: Seq]? = dockRule("dock.sidebar_hide", request, fallback: nil)
         guard let next else { return false }
         hidden = Dictionary(next.map { (ConversationID($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
@@ -314,17 +304,4 @@ public final class HomeSidebarSource {
         unreadMarks = store.unreadMarks(account: account())
         hidden = store.hidden(account: account())
     }
-
-    private nonisolated struct PlaceRequest: Encodable {
-        var pinned: [String]
-        var id: String
-        var index: Int
-        var base: UInt64
-        var inboxes: [[String]?]
-    }
-    private nonisolated struct Placed: Decodable { var id: String; var position: UInt64 }
-    private nonisolated struct PlacePlan: Decodable { var inboxes: [[Placed]]; var local: [Placed] }
-    private nonisolated struct MarkRequest: Encodable { var on: Bool; var id: String; var marks: [String] }
-    private nonisolated struct SeqRow: Encodable { var id: String; var lastSeq: Seq }
-    private nonisolated struct HideRequest: Encodable { var id: String; var rows: [SeqRow]; var hidden: [String: Seq] }
 }
