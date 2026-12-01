@@ -287,4 +287,20 @@ struct NoActivateKeyboardGuardTests {
         launching.appDidBecomeActive()
         #expect(launching.giveBacks.count == 1, "the launch's activation still goes back at once")
     }
+
+    /// The app in front before cmux had no window on screen (UniversalControl, 2026-11-30): handing the keyboard back
+    /// to it left no key window anywhere, and the system gave the front straight back to cmux. It goes to the
+    /// frontmost app that has a window, else Finder; an app that has a window keeps getting it back.
+    @Test func aWindowlessPreviousAppGivesWayToTheFrontmostAppWithAWindowElseFinder() {
+        let me: pid_t = 100, finder: pid_t = 3, universalControl: pid_t = 1448
+        // Owners of the on-screen normal windows, front to back: cmux, Safari (9), Terminal (7).
+        let windows: [pid_t] = [me, 9, 7]
+        #expect(NoActivateGiveBackTarget.choose(previous: 7, windowOwners: windows, me: me, finder: finder) == 7,
+                "an app with a window gets the keyboard back")
+        #expect(NoActivateGiveBackTarget.choose(previous: universalControl, windowOwners: windows, me: me, finder: finder) == 9,
+                "a windowless app gives way to the frontmost app with a window that is not cmux")
+        #expect(NoActivateGiveBackTarget.choose(previous: universalControl, windowOwners: [me], me: me, finder: finder) == finder,
+                "only cmux has a window: Finder")
+        #expect(NoActivateGiveBackTarget.choose(previous: universalControl, windowOwners: [], me: me, finder: finder) == finder)
+    }
 }

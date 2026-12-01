@@ -32,15 +32,15 @@ final class AppKitKeyboardGuardHost: NoActivateKeyboardGuard.Host {
     }
 
     func giveActivationBack(to app: NSRunningApplication?) {
-        // Deactivate synchronously so the guard never retains the keyboard. The LaunchServices handoff is
-        // deferred and uses the already-resolved object, avoiding PID lookup and activation work in the observer.
+        // Deactivate synchronously so the guard never retains the keyboard. The handoff is deferred: off the main actor a
+        // previous app with no window on screen gives way to one that has one (NoActivateGiveBackTarget), then it activates.
         NSApp.deactivate()
-        guard let app else { return }
-        let reference = NoActivateApplicationReference(app)
-        DispatchQueue.main.async { [weak self] in
-            guard self?.stopped() != true, !reference.application.isTerminated else { return }
-            NSApp.yieldActivation(to: reference.application)
-            _ = reference.application.activate(from: .current, options: [])
+        NoActivateGiveBackTarget.resolve(app) { target in
+            MainDelivery().run { [weak self] in
+                guard self?.stopped() != true, !target.isTerminated else { return }
+                NSApp.yieldActivation(to: target)
+                _ = target.activate(from: .current, options: [])
+            }
         }
     }
 }
