@@ -1830,6 +1830,20 @@ jobs:
           else
             echo "cargo_lock=false" >> "$GITHUB_OUTPUT"
           fi
+          # static-checks' runtime-only capability step, on a pull request whose diff moves what it checks: the app's
+          # capability list, identify_capabilities, the RUNTIME_ONLY list or its test. static-checks is Tier A (skipped
+          # on a pull request into feat-cmux-next), so #70486 added agent-session-fork-live-v1 to the app's list and to
+          # identify_capabilities without RUNTIME_ONLY, and every nightly-next from 301a830 failed "Bundle the cmux-tui
+          # client" (runs 46548440788, 46555108368, 2026-12-01; the feed stalled 2.5 h, issue 57349). A push skips it
+          # here: static-checks runs it there.
+          caps='^(plans/cmux-next/daemon-capabilities\.json|cmux-tui/crates/cmux-tui-core/src/server/capabilities\.rs|scripts/cmux-next/daemon_capability_needs\.py|tests/test_cmux_next_static_capability_runtime_only\.py)$'
+          if [[ "$EVENT_NAME" != pull_request ]]; then
+            echo "runtime_only_caps=false" >> "$GITHUB_OUTPUT"
+          elif ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD) || grep -qE "$caps" <<<"$changed"; then
+            echo "runtime_only_caps=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "runtime_only_caps=false" >> "$GITHUB_OUTPUT"
+          fi
           if git diff --name-only HEAD^1 HEAD | grep -E '^(\.github/|scripts/ci/install-actionlint\.sh$|scripts/ci/workflow_start_lint\.py$)' >/dev/null; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
@@ -1841,6 +1855,16 @@ jobs:
         if: steps.touched.outputs.vt_link_graph == 'true'
         timeout-minutes: 2
         run: python3 -I scripts/cmux-next/notices/check_ghostty_vt_notices.py --check-link-graph scripts/cmux-next/notices/vt-link-graph.json
+
+      - name: Every runtime-added app capability is skipped by the nightly's static check (a change to a capability list)
+        if: steps.touched.outputs.runtime_only_caps == 'true'
+        timeout-minutes: 3
+        run: |
+          # The sparse checkout holds only the workflows and the lints: add what the test reads (every cmux-tui crate's
+          # Rust sources for the capability constants, the app's list, RUNTIME_ONLY), from the commits already fetched.
+          git sparse-checkout add /cmux-tui/crates/ /plans/cmux-next/daemon-capabilities.json \
+            /scripts/cmux-next/daemon_capability_needs.py /tests/test_cmux_next_static_capability_runtime_only.py
+          python3 tests/test_cmux_next_static_capability_runtime_only.py
 
       - name: Each Cargo.lock names its workspace crates at their Cargo.toml versions (a change to a manifest or lock)
         if: steps.touched.outputs.cargo_lock == 'changed' || steps.touched.outputs.cargo_lock == 'all'
