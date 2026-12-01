@@ -255,6 +255,7 @@ jobs:
           python3 tests/test_ci_ios_verify_detach.py
           python3 tests/test_ci_ios_verify_queue_park.py
           python3 tests/test_ci_mobile_old_phones.py
+          python3 tests/test_ios_flow_manifest_suites.py
           python3 tests/test_indexnow_notification.py
 
       - name: Validate the green receipts that skip unchanged checks
