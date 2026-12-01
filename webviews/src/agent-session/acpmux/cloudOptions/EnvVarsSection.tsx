@@ -3,7 +3,7 @@ import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
 import { openCloudEnvironment } from "../cloudEnvironment";
-import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
+import { AUTO_ENVIRONMENT, autoEditEnvironment } from "../cloudEnvironmentChoice";
 import { useT } from "../i18n";
 import { postNative } from "../native";
 import {
@@ -28,6 +28,10 @@ export type EnvVarsSectionProps = CloudOptionsSectionProps & {
   environments?: readonly CloudEnvironment[];
   /// The host call, for tests; the app's by default.
   post?: Post;
+  /// Omit the redundant section heading when rendered inside the Environment variables submenu.
+  bare?: boolean;
+  /// Called before opening the Cloud Environment editor sheet (e.g. to close the parent menu).
+  onOpenEditor?: () => void;
 };
 
 type FolderState =
@@ -45,6 +49,8 @@ export function EnvVarsSection({
   cwd,
   environments,
   post = postNative,
+  bare = false,
+  onOpenEditor,
 }: EnvVarsSectionProps) {
   const t = useT();
   const id = useId();
@@ -87,10 +93,16 @@ export function EnvVarsSection({
   const allFolder = variables.length > 0 && variables.every((v) => folderPicked(value.envVars, v.name));
 
   return (
-    <section className="acpmux-cloud-env" aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`} className="acpmux-cloud-env-title">
-        {t("cloudOptions.env.title")}
-      </h3>
+    <section
+      className="acpmux-cloud-env"
+      aria-labelledby={bare ? undefined : `${id}-title`}
+      aria-label={bare ? t("cloudOptions.env.title") : undefined}
+    >
+      {!bare && (
+        <h3 id={`${id}-title`} className="acpmux-cloud-env-title">
+          {t("cloudOptions.env.title")}
+        </h3>
+      )}
 
       <div className="acpmux-cloud-env-row">
         <label htmlFor={`${id}-environment`}>{t("composer.environment")}</label>
@@ -110,8 +122,12 @@ export function EnvVarsSection({
         <Button
           variant="ghost"
           size="sm"
-          disabled={disabled || !own}
-          onClick={() => own && openCloudEnvironment({ environmentId: own, section: "variables" })}
+          disabled={disabled}
+          onClick={() => {
+            onOpenEditor?.();
+            const target = own ?? autoEditEnvironment(listed ?? []);
+            openCloudEnvironment({ ...(target ? { environmentId: target } : {}), section: "variables" });
+          }}
         >
           {t("environment.edit")}
         </Button>
