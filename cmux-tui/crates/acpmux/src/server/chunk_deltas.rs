@@ -153,7 +153,12 @@ impl ChunkDeltas {
 
 /// `shape == shape_of(params)`, without building `shape_of(params)`.
 fn same_shape(shape: &Value, params: &Value) -> bool {
-    same_less(shape, params, &["seq", "at", "chunkRef", "prev"], &["msg", "params", "update", "content"])
+    same_less(
+        shape,
+        params,
+        &["seq", "at", "chunkRef", "prev"],
+        &["msg", "params", "update", "content"],
+    )
 }
 
 /// `shape` equals `value` less its keys `skip`, and less the `text` at `path` below it, as
@@ -183,6 +188,6 @@ fn same_less(shape: &Value, value: &Value, skip: &[&str], path: &[&str]) -> bool
     kept == s.len()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "chunk_deltas_tests.rs"]
 mod tests;

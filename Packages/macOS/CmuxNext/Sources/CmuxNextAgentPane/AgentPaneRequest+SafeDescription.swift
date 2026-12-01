@@ -51,6 +51,8 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .cloudSignIn: "cloudSignIn"
         case .cloudSetUp: "cloudSetUp"
         case .cloudSetupState: "cloudSetupState"
+        case .cloudConnect: "cloudConnect"
+        case .cloudPickerSetupState: "cloudSetupState"
         case .cloudSignInCancel: "cloudSignInCancel"
         case .cloudPlanSubscribe: "cloudPlanSubscribe"
         case .cloudReservation: "cloudReservation"
@@ -121,6 +123,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .asksAnswer: "asksAnswer"
         case .subagentPane: "subagentPane"
         case .subagentShown: "subagentShown"
+        case .subagentBack: "subagentBack"
         case .processTerminal: "processTerminal"
         case .newChatHere: "newChatHere"
         case .checkpointAvailability: "checkpointAvailability"
@@ -129,8 +132,9 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .clientReady(let ready): ready ? "clientReady" : "clientNotReady"
         case .launchSettle: "launchSettle"
         case .inputEchoed: "inputEchoed"
-        case .painted(_, _, true, _): "painted(copy)"
-        case .painted(let fromKeptTail, let settled, _, _):
+        case .renderFailed: "renderFailed"
+        case .painted(_, _, true, _, _): "painted(copy)"
+        case .painted(let fromKeptTail, let settled, _, _, _):
             settled ? (fromKeptTail ? "painted(settled,keptTail)" : "painted(settled)") : fromKeptTail ? "painted(keptTail)" : "painted"
         case .voice: "voice"
         case .dictation: "dictation"

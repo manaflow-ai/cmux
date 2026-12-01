@@ -52,7 +52,7 @@ class HostEarlyExitTests(unittest.TestCase):
                 partner = subprocess.run(['hostname', '-s'], capture_output=True, text=True).stdout.strip()
                 env = dict(os.environ, PATH=f'{stub}:{os.environ["PATH"]}')
                 host = subprocess.run([bash, str(tmp / 'pair.sh'), 'mode=run', f'partner={partner}',
-                                       'partner-ip=127.0.0.1', f'peer-token={TOKEN}'],
+                                       'partner-ip=127.0.0.1', f'peer-token={TOKEN}', 'source=synthetic'],
                                       cwd=tmp, env=env, capture_output=True, text=True, timeout=120)
                 self.assertEqual(host.returncode, 3, host.stdout + host.stderr)
                 self.assertIn('SSVP no LAN address', host.stdout)
@@ -66,6 +66,18 @@ class HostEarlyExitTests(unittest.TestCase):
                     serve.kill()
                     serve.wait()
                 serve.stdout.close()
+
+class MeasurementArgTests(unittest.TestCase):
+    """queue-depth=, max-refresh= and max-fps= are checked before anything runs (exit 2)."""
+
+    def run_pair(self, *args):
+        return subprocess.run(['bash', str(PAIR), 'mode=probe', 'partner=cmux17', *args],
+                              cwd=ROOT, capture_output=True, text=True, timeout=30)
+
+    def test_bad_values_exit_2(self):
+        for bad in ('queue-depth=9', 'queue-depth=2', 'queue-depth=x', 'max-refresh=2', 'max-fps=1000', 'max-fps=x'):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.run_pair(bad).returncode, 2, bad)
 
 
 if __name__ == '__main__':

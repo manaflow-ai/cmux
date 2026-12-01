@@ -437,6 +437,19 @@ def executable_name(bundle: str) -> str:
         return ""
 
 
+WAKE_TRACE_TARGETS = ("app", "acpmux-daemon", "tui-daemon", "tui-daemon-chief", "optchat-chief")
+
+
+def wake_trace_pid(target: str, app_pid: int, rows: list[dict]) -> tuple[int, str]:
+    """The pid the wake trace attaches to, and its kind: the app, or the measured process of kind `target` with the
+    most wakeups (the app when there is none)."""
+    if target != "app":
+        of_kind = [r for r in rows if r.get("kind") == target and isinstance(r.get("pid"), int)]
+        if of_kind:
+            return max(of_kind, key=lambda r: r.get("wakeups_per_s") or 0)["pid"], target
+    return app_pid, "app"
+
+
 def thread_wake_rows(traced: dict, sampled: dict | None = None, process_name: str = "") -> list[dict]:
     """thread_wakes.record's threads, busiest first: wakeups and CPU ms per second, with the thread's name. A thread
     with no pthread name (the trace shows the process name) is named by `sampled` (thread_wakes.sample_threads of a
@@ -677,6 +690,54 @@ def rows_of(procs: dict, spans: list) -> list[dict]:
     return rows
 
 
+def listening_sockets(lsof_out: str) -> list[str]:
+    """The unix socket paths in `lsof -F n` output (a connected end shows as `->0x...`, not a path)."""
+    return [line[1:] for line in lsof_out.splitlines() if line.startswith("n/")]
+
+
+def lsof_sockets(pid: int) -> list[str]:
+    try:
+        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-F", "n"], capture_output=True, text=True,
+                             timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return listening_sockets(out)
+
+
+def _run_text(argv: list[str], env: dict) -> str:
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=60, env=env).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def daemon_callers(bundle: str, rows: list[dict], env: dict, minutes: float, run=_run_text) -> list[dict]:
+    """Who asked each acpmux daemon that woke for what over the measured time (`_acpmux/callers`, read with the
+    bundle's `acpmux daemon stats --json` at that daemon's socket): an idle daemon that wakes because a client
+    asks (both of an idle app's daemons woke in a burst every 30 s, cmux20-bench 2026-12-01) is named by its
+    callers, which no thread trace of the daemon shows."""
+    cli = os.path.join(bundle, "Contents", "Resources", "bin", "acpmux")
+    since = f"{int(math.ceil(minutes)) + 1}m"
+    out = []
+    for row in rows:
+        if row.get("kind") != "acpmux-daemon" or not (row.get("wakeups_per_s") or 0) > 0:
+            continue
+        entry: dict = {"pid": row["pid"]}
+        for socket in lsof_sockets(row["pid"]):
+            text = run([cli, "daemon", "stats", "--json", "--since", since, "--top", "30"],
+                       {**env, "ACPMUX_SOCKET": socket})
+            try:
+                entry["callers"] = json.loads(text)
+                entry["socket"] = socket
+                break
+            except ValueError:
+                continue
+        if "callers" not in entry:
+            entry["error"] = "no socket of this daemon answered `acpmux daemon stats`"
+        out.append(entry)
+    return out
+
+
 def top_lines(pids: list[int]) -> str:
     """`top` idle wakeups (idlew) and CPU of PIDS over one 5 s sample, as a cross-check."""
     if not pids:
@@ -915,6 +976,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="after the windows: the app's own wakeup ledger over them (debug.wakeups), its main run "
                              "loop timers, and a System Trace of this many seconds (1-15; capped in size and "
                              "refused below 30 GiB free, thread_wakes.record) naming each app thread's wakeups")
+    parser.add_argument("--wake-trace-target", default="app", choices=WAKE_TRACE_TARGETS,
+                        help="with --wake-trace: whose threads the System Trace names: the app (default) or the "
+                             "busiest process of a daemon kind (an idle acpmux daemon woke 11.4/s, cmux20-bench "
+                             "2026-11-28, and only the app could be traced)")
     parser.add_argument("--cef-trace", type=int, default=0,
                         help="Chromium's own startup trace for this many seconds (30-600; a ring buffer of "
                              f"{CEF_TRACE_BUFFER_KB >> 10} MiB in a temporary folder removed after): tasks per second for "
@@ -1045,10 +1110,13 @@ def main(argv: list[str] | None = None) -> int:
             import thread_wakes
             result["wakeups"] = wake_report(wakes_before, wake_call())
             log("IDLE-CPU-WAKE-LEDGER " + json.dumps(result["wakeups"], sort_keys=True)[:4000])
-            traced = thread_wakes.record(process.pid, args.wake_trace)
+            traced_pid, traced_kind = wake_trace_pid(args.wake_trace_target, process.pid, rows)
+            result["thread_wakes_of"] = {"kind": traced_kind, "pid": traced_pid}
+            traced = thread_wakes.record(traced_pid, args.wake_trace)
             # A sample right after names the threads the trace cannot (no pthread name): same tids.
-            sampled = thread_wakes.sample_threads(sample(process.pid, "app-wake", out))
-            result["thread_wakes"] = traced.get("error") or thread_wake_rows(traced, sampled, executable_name(bundle))
+            sampled = thread_wakes.sample_threads(sample(traced_pid, f"{traced_kind}-wake", out))
+            name = executable_name(bundle) if traced_kind == "app" else traced_kind.split("-")[0]
+            result["thread_wakes"] = traced.get("error") or thread_wake_rows(traced, sampled, name)
             log("IDLE-CPU-WAKE-THREADS " + json.dumps(result["thread_wakes"])[:4000])
         if cef_trace_dir:
             # Chromium writes the file when the trace's duration from its start has passed.
@@ -1079,6 +1147,9 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - an older app or a closed socket: the run goes on
             result["health"] = {"error": str(error)}
         log("IDLE-CPU-HEALTH " + json.dumps(result["health"], sort_keys=True)[:4000])
+        result["daemon_callers"] = daemon_callers(str(bundle), rows, env, args.minutes)
+        for entry in result["daemon_callers"]:
+            log("IDLE-CPU-DAEMON-CALLERS " + json.dumps(entry, sort_keys=True)[:6000])
         result["chromium_dirs"] = chromium_dirs(Path(env["HOME"]))
         log("IDLE-CPU-CHROMIUM-DIRS " + json.dumps(result["chromium_dirs"][:24]))
         for index, groups in enumerate(threads):
