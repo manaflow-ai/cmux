@@ -445,6 +445,7 @@ fn spotlight(controls: &Controls, session: &str) -> bool {
         return false;
     }
     let key = format!("spotlight:{session}");
+    controls.show_cursor.set_target_window(&key, None);
     controls.show_cursor.show(crate::cursor::CursorEvent::Move { session: key.clone(), label, at });
     let show_cursor = Arc::clone(&controls.show_cursor);
     let _ = std::thread::Builder::new().name("cmux-cu-spotlight".into()).spawn(move || {
