@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the shell guards that read a file this change edits: shell_guards_reading_changes.py [--paths-file F] [--list]
 
-ci-guards.yml runs 77 shell guards (tests/test_*.sh) a feat-cmux-next pull request never ran: they live in its
+ci-guards.yml runs 79 shell guards (tests/test_*.sh) a feat-cmux-next pull request never ran: they live in its
 workflow-guard-tests and workflow-guard-cli-scripts jobs, which reach such a pull request only through
 cmux-next-guards.yml's ci-guard-group, a pull_request_skip job (scripts/ci/affected-jobs.json). A change to a file
 one of them checks (a workflow, a setup script it greps) merged green and the guard went red on the next push.
@@ -33,6 +33,8 @@ GUARD = re.compile(r"tests/test_[A-Za-z0-9_]+\.sh")
 PATH = re.compile(r"(?<![\w./-])(?:\.?/)?((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+)")
 VAR_PREFIX = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\"?/")
 FOLLOWED = (".sh", ".bash")
+# One guard may not eat the step: a hang fails that guard, and the rest still run.
+GUARD_TIMEOUT = int(os.environ.get("SHELL_GUARD_TIMEOUT", "240"))
 
 
 def tracked(root: Path) -> set[str]:
@@ -119,7 +121,11 @@ def main(argv: list[str]) -> int:
     status = 0
     for guard, _ in chosen:
         print(f"::group::{guard}", flush=True)
-        code = subprocess.run(["bash", guard], cwd=ROOT).returncode
+        try:
+            code = subprocess.run(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
+        except subprocess.TimeoutExpired:
+            print(f"{guard} ran past {GUARD_TIMEOUT}s", flush=True)
+            code = 124
         print("::endgroup::", flush=True)
         if code:
             print(f"FAILED {guard} (exit {code})", flush=True)
