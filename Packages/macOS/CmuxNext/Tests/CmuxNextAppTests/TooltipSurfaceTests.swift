@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextBrowser
 @testable import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextTestSupport
 import CmuxTheme
 import Testing
@@ -45,8 +46,8 @@ import CmuxNextWakeupsTestSupport
                 let fill = tokens.opaqueOverlayFill(lift: ChromeTunables.opaqueOverlayLift.value)
                 let lightInk = themeInk.relativeLuminance >= fill.relativeLuminance
                 let pole: ThemeRGB = lightInk ? .white : .black
-                #expect(TooltipSurface.tintAlpha(fill: lightInk ? .black : .white, ink: themeInk) == nil,
-                        "\(name): the ink moved off the theme's text though a glass tint carries it")
+                // The ink moves off the theme's text only when no glass tint carries it: Rust's
+                // a_theme_whose_text_reads_keeps_its_text (cmux-design-core tests/hover.rs).
                 #expect((1...100).contains { themeInk.mixed(toward: pole, Double($0) / 100) == surface.ink },
                         "\(name): the ink \(surface.ink) is not the theme's text walked toward its extreme")
             }
@@ -216,8 +217,18 @@ import CmuxNextWakeupsTestSupport
     /// The tooltip is the shared overlay glass the hover cards draw (`Glass.makeOverlayPanel`), in
     /// the hovered view's theme, never a card fill; the opaque popup surface only under Reduce
     /// Transparency.
+    /// The glass is the hover surface setting's `glass` value (Leo 2026-11-24 named it: "wack ass glass";
+    /// the solid default is `HoverSurfaceStaysPutTests`).
     @Test func theSurfaceIsTheSharedGlassOrOpaqueUnderReduceTransparency() async throws {
-        defer { ReduceTransparency.shared.override = nil }
+        let hoverStore = TunableStore.shared
+        hoverStore.register([HoverSurfaceLook.tunable.descriptor])
+        if !hoverStore.isActive { hoverStore.activate(file: nil) }
+        let hoverBefore = hoverStore.overrides[HoverSurfaceLook.tunable.key]
+        hoverStore.set(HoverSurfaceLook.tunable.key, .choice(HoverSurfaceLook.glass.rawValue))
+        defer {
+            ReduceTransparency.shared.override = nil
+            hoverStore.set(HoverSurfaceLook.tunable.key, hoverBefore)
+        }
         for reduce in [false, true] {
             ReduceTransparency.shared.override = reduce
             let clock = ManualClock()
