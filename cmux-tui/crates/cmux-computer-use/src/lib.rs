@@ -23,6 +23,7 @@
 //! - [`platform`]: the macOS, Windows and Linux (X11, Wayland, headless)
 //!   desktops, behind the `desktop` feature.
 
+pub mod activity;
 pub mod alerts;
 #[cfg(unix)]
 pub mod client;
@@ -39,6 +40,7 @@ pub mod observe;
 pub mod outcome;
 pub mod policy;
 pub mod preview;
+pub mod preview_poll;
 pub mod record;
 pub mod reread;
 pub mod session;

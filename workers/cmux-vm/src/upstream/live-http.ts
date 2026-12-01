@@ -17,8 +17,27 @@ import { timedUpstream } from "./timing.ts";
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_FAILURE_PREFIX_CHARS = 8 * 1024;
 
+/**
+ * The provider's words for "no room for a new VM": its start queue overloaded (429 "infrastructure overloaded: VM start
+ * capacity queue wait expired"), its hosts full ("no room on its hosts"), or the team's private network out of
+ * addresses ("the team's private network is full, no free addresses"; paused VMs keep theirs). 2026-11-28: the last one
+ * stopped every create on a full /24 for over a day (Freestyle fb_b6q5kir8dwawnzfg). Matched, never forwarded.
+ */
+const refusedForRoom = (status: number) => status >= 400 && status < 500 && status !== 408;
+
+export const CAPACITY_FULL =
+  /infrastructure\s+overloaded|capacity\s+queue\s+wait\s+expired|no\s+room\s+on\s+its\s+hosts|private\s+network\s+is\s+full|no\s+free\s+addresses/i;
+
+/**
+ * A full network's own words. Freestyle answers them with 409 ("vpc vpc-… has no free addresses in 10.x.y.0/24", read
+ * by manaflow-ai/prime-interface core/freestyle.ts), and a 409 may also mean the slug is taken, so a 409 is named only
+ * with these words; the create's exact-slug read after it (live-create.ts) still finds a VM an earlier try made.
+ */
+const NETWORK_FULL = /private\s+network\s+is\s+full|no\s+free\s+addresses/i;
+
 /** Read only enough of a failed create response to classify known transient provider overloads. */
 const capacityOverloaded = async (response: Response): Promise<boolean> => {
+  const words = response.status === 409 ? NETWORK_FULL : CAPACITY_FULL;
   if (response.body === null) return false;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -36,7 +55,7 @@ const capacityOverloaded = async (response: Response): Promise<boolean> => {
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
-  return /infrastructure\s+overloaded|capacity\s+queue\s+wait\s+expired/i.test(prefix);
+  return words.test(prefix);
 };
 
 /**
@@ -128,7 +147,8 @@ export function makeUpstreamHttp(config: UpstreamConfig): UpstreamHttp {
           }),
         );
         if (!response.ok) {
-          const kind = operation === "createVm" && response.status === 429 && (await capacityOverloaded(response))
+          // A create the provider refused for room (a 4xx other than 408; a 409 only in a full network's words) is named.
+          const kind = operation === "createVm" && refusedForRoom(response.status) && (await capacityOverloaded(response))
             ? "capacity_overloaded" as const
             : undefined;
           if (kind !== undefined) return { ok: false as const, status: response.status, kind };

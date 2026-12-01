@@ -3,6 +3,7 @@
  * The staging agent test account's leftover sweep: delete its machines that have sat paused or idle for a day.
  *
  *   bun scripts/cmux-next/cloud-test-sweep.ts --backend staging [--min-age-hours 24] [--dry-run] [--out DIR]
+ *   bun scripts/cmux-next/cloud-test-sweep.ts --backend prod --production-probe-account [--min-age-hours 6] ...
  *
  * Every Cloud check that signs in as the staging agent test account (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD:
  * cloud-harness-matrix.yml, cloud-claude-matrix.yml, the count probe, start benches, hand runs with --keep) shares its
@@ -17,7 +18,8 @@
  * created_at, a running machine with recent or unknown activity, and a deleting or deleted row are kept. It sweeps
  * the account's personal scope and every team user.teams.list returns; on a shared team, only machines whose `creator` is
  * the test account itself (another member's machine is never touched, and a shared team is skipped when the account's
- * own user id is unknown). Production is refused.
+ * own user id is unknown). Production is refused, except the production probe account with --production-probe-account
+ * (productionAllowed).
  *
  * It also takes the journey-owned leftovers younger than the window, by the journey's own sweep rule
  * (staleJourneyMachines: a name only a run that deletes its machine gives, past that run's bound, in any state), with
@@ -115,8 +117,14 @@ export function nameFamily(name: unknown): string {
   return n.replace(/\b(?:jr|aj|ts)-[0-9a-z]+\b/g, "<tag>").replace(/\bvm_[0-9a-f]+\b/g, "<vm>").replace(/\d+/g, "N").slice(0, 80);
 }
 
-/** The FAMILIES most rows carry, most first, each with its counts by status: who holds a scope's machines. */
-export function heldByFamily(rows: any[], limit = 12): Array<{ family: string; count: number; by_status: Record<string, number> }> {
+/**
+ * The FAMILIES most rows carry, most first, each with its counts by status, its oldest row's age in minutes and how
+ * many rows were active in the last hour: who holds a scope's machines, and whether they are live runs or leftovers.
+ * Run 46213544972 (2026-11-29 01:57Z) held 104 (50 running) and picked 0, and the family table could not say whether
+ * the 44 `cloud journey auto <tag>` rows were inside their 90 min ttl or a leak the platform's reaper missed.
+ */
+export type HeldFamily = { family: string; count: number; by_status: Record<string, number>; oldest_min: number | null; active_1h: number };
+export function heldByFamily(rows: any[], limit = 12, nowMs = Date.now()): HeldFamily[] {
   const groups = new Map<string, any[]>();
   for (const r of rows) {
     const f = nameFamily(r?.name);
@@ -125,7 +133,11 @@ export function heldByFamily(rows: any[], limit = 12): Array<{ family: string; c
     else groups.set(f, [r]);
   }
   return [...groups.entries()]
-    .map(([family, g]) => ({ family, count: g.length, by_status: statusCounts(g) }))
+    .map(([family, g]) => {
+      const born = g.map((r) => r?.created_at).filter((t): t is number => typeof t === "number" && Number.isFinite(t));
+      const active = g.filter((r) => typeof r?.last_active_at === "number" && nowMs - r.last_active_at <= 3_600_000).length;
+      return { family, count: g.length, by_status: statusCounts(g), oldest_min: born.length ? Math.floor((nowMs - Math.min(...born)) / 60_000) : null, active_1h: active };
+    })
     .sort((a, b) => b.count - a.count || a.family.localeCompare(b.family))
     .slice(0, limit);
 }
@@ -145,8 +157,8 @@ export function summaryMarkdown(report: { backend: string; dry_run: boolean; min
   ];
   const fams = report.scopes.flatMap((s) => (s.families ?? []).map((f) => ({ scope: s.scope, ...f })));
   if (fams.length) {
-    lines.push("Held by name family:", "", "| scope | family | machines | by status |", "|---|---|---:|---|");
-    for (const f of fams) lines.push(`| ${f.scope} | ${f.family.replace(/\|/g, "/")} | ${f.count} | ${Object.entries(f.by_status).map(([k, v]) => `${k} ${v}`).join(", ")} |`);
+    lines.push("Held by name family:", "", "| scope | family | machines | by status | oldest | active in 1 h |", "|---|---|---:|---|---:|---:|");
+    for (const f of fams) lines.push(`| ${f.scope} | ${f.family.replace(/\|/g, "/")} | ${f.count} | ${Object.entries(f.by_status).map(([k, v]) => `${k} ${v}`).join(", ")} | ${f.oldest_min === null || f.oldest_min === undefined ? "?" : `${f.oldest_min} min`} | ${f.active_1h ?? "?"} |`);
     lines.push("");
   }
   if (total) {
@@ -224,13 +236,31 @@ export async function deleteMachine(send: () => Promise<Answer>, recheck: () => 
   if (status === null || status === "deleting" || status === "deleted") return { ok: true, error: null };
   return { ok: false, error: `${error} (still ${status || "?"})` };
 }
+/** No sweep takes a machine younger than this: a running check never loses its machine. */
+export const MIN_AGE_FLOOR_HOURS = 6;
+/** The flag that lets the sweep act on production: only on the production probe account, the one the hourly journey signs in as. */
+export const PRODUCTION_FLAG = "--production-probe-account";
+
+/**
+ * Production is refused unless the run says --production-probe-account and runs in GitHub Actions in the
+ * cmux-next-cloud-journey environment (CMUX_SWEEP_ENVIRONMENT, set by cloud-prod-test-sweep.yml), whose
+ * CMUX_DOGFOOD_STACK_* pair is the production probe account the hourly journey signs in as. That account belongs to
+ * tests only, so the staging rule holds there too; a run on a laptop or with another pair never sweeps production.
+ * 2026-12-01 01:3xZ: journey-production failed its capacity preflight (quota_headroom used 6/5, 19 live machines on the
+ * probe account), and nothing swept production.
+ */
+export function productionAllowed(argv: string[], env: Record<string, string | undefined>): void {
+  if (!argv.includes(PRODUCTION_FLAG)) throw new Error(`production is out of scope without ${PRODUCTION_FLAG} (the production probe account only)`);
+  if (env.GITHUB_ACTIONS !== "true" || env.CMUX_SWEEP_ENVIRONMENT !== "cmux-next-cloud-journey") throw new Error(`${PRODUCTION_FLAG}: only in GitHub Actions in the cmux-next-cloud-journey environment (the production probe account)`);
+}
 const argValue = (flag: string, argv: string[]) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const backend = resolveBackend(argValue("--backend", argv) ?? "staging", argValue("--api", argv), argValue("--stack", argv));
-  if (backend.name === "prod" || backend.stack === "prod" || /^https:\/\/cloud-api\.cmux\.dev\b/.test(backend.api)) throw new Error("production is out of scope: this sweeps the staging agent test account only");
+  const production = backend.name === "prod" || backend.stack === "prod" || /^https:\/\/cloud-api\.cmux\.dev\b/.test(backend.api);
+  if (production) productionAllowed(argv, process.env);
   const hours = Number(argValue("--min-age-hours", argv) ?? DEFAULT_MIN_AGE_HOURS);
-  if (!Number.isFinite(hours) || hours < 6) throw new Error(`--min-age-hours ${hours}: at least 6, so a running check never loses its machine`);
+  if (!Number.isFinite(hours) || hours < MIN_AGE_FLOOR_HOURS) throw new Error(`--min-age-hours ${hours}: at least ${MIN_AGE_FLOOR_HOURS}, so a running check never loses its machine`);
   const dryRun = argv.includes("--dry-run");
   const outDir = argValue("--out", argv) ? path.resolve(argValue("--out", argv)!) : null;
   if (outDir) mkdirSync(outDir, { recursive: true });
@@ -276,10 +306,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     const rows = await listAllMachines((p) => read(team, "cloud.machine.list", p), 40, { partial: true });
     const picks = sweepPicks(rows, now, minAgeMs, team === null ? null : me).slice(0, budget);
     budget -= picks.length;
-    const entry = { scope, before: statusCounts(rows), families: heldByFamily(rows), picks: picks as Array<SweepPick & { ok?: boolean; error?: string | null }> };
+    const entry = { scope, before: statusCounts(rows), families: heldByFamily(rows, 12, now), picks: picks as Array<SweepPick & { ok?: boolean; error?: string | null }> };
     report.scopes.push(entry);
     say(JSON.stringify({ scope, held: rows.length, by_status: entry.before, picked: picks.length }));
-    for (const f of entry.families) say(JSON.stringify({ scope, family: f.family, held: f.count, by_status: f.by_status }));
+    for (const f of entry.families) say(JSON.stringify({ scope, family: f.family, held: f.count, by_status: f.by_status, oldest_min: f.oldest_min, active_1h: f.active_1h }));
     if (dryRun) continue;
     for (const p of entry.picks) {
       const recheck = async () => {
