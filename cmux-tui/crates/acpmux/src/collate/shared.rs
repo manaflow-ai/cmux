@@ -324,7 +324,11 @@ fn limit_cpu(cpu_s: u64) {
     }
 }
 
-/// Runs a scan in its turn: the slot's lock goes with the scan (a copy at descriptor 9), so it
+/// Where a scan holds its slot's lock: high, out of the way of descriptors a caller's shell set
+/// up (`9>lock; find ...`).
+const SLOT_FD: i32 = 213;
+
+/// Runs a scan in its turn: the slot's lock goes with the scan (a copy at descriptor [`SLOT_FD`]), so it
 /// stays taken while the scan runs even if this process is killed, and the scan runs under
 /// [`SCAN_CPU_ENV`]'s CPU bound. The scan's exit, or 127.
 pub fn run_scan(program: &str, args: &[String], path_env: &str, slot: Option<FileLock>) -> i32 {
@@ -339,7 +343,7 @@ pub fn run_scan(program: &str, args: &[String], path_env: &str, slot: Option<Fil
         // SAFETY: getpgrp has no preconditions.
         cmd.process_group(unsafe { libc::getpgrp() });
         if let Some(held) = &slot {
-            let _ = cmd.inherit_fd(held.file().as_fd(), 9);
+            let _ = cmd.inherit_fd(held.file().as_fd(), SLOT_FD);
         }
     }
     let code = match cmd.spawn() {
