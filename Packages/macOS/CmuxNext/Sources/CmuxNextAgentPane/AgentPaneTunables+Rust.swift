@@ -28,9 +28,8 @@ extension AgentPaneTunables {
         let code = body.withUnsafeBytes { raw in
             cmux_agent_pane_policy_call(nil, "agent_pane_document", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
         }
-        guard code == 0, let bytes = out.ptr, out.len > 0,
-              let reply = (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any]
-        else { return Document() }
+        guard code == 0, let bytes = out.ptr, let reply = (try? JSONSerialization.jsonObject(
+            with: Data(bytes: bytes, count: out.len))) as? [String: Any] else { return Document() }
         return Document(attributes: reply["attributes"] as? [String: String] ?? [:], script: reply["script"] as? String)
     }
 }

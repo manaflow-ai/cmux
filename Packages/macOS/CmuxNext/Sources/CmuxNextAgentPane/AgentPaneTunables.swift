@@ -301,21 +301,6 @@ public nonisolated struct AgentPaneTunables {
                  needsYouPill: needsYouPill.value, iconFamily: IconFamily.tunable.value)
     }
 
-    @MainActor static var documentAttributes: [String: String] { pageDocument.attributes }
-
-    static func attributes(topStripStyle: AgentPaneTopStripStyle,
-                           thoughtHeader: AgentPaneThoughtHeader = .duration,
-                           thoughtFoldThreshold: AgentPaneThoughtFoldThreshold = .every,
-                           needsYou: AgentPaneNeedsYouStyle = .pinned, needsYouPill: Bool = true,
-                           iconFamily: IconFamily = .pack) -> [String: String] {
-        document(topStripStyle: topStripStyle, thoughtHeader: thoughtHeader,
-                 thoughtFoldThreshold: thoughtFoldThreshold, needsYou: needsYou,
-                 needsYouPill: needsYouPill, iconFamily: iconFamily).attributes
-    }
-
-    /// `documentAttributes` as a script run at document start, for the pane's own web view.
-    @MainActor static var documentScript: String? { pageDocument.script }
-
     /// The composer's reasoning menu draws a stepped slider from Faster to Smarter instead of its
     /// list of levels (an opt-in look, off by default). Unlike the fold above it applies live: it reaches every
     /// agent page as the `composer` event's `reasoningSlider` (AgentPaneComposerSetting, webviews composerSettings.ts).
