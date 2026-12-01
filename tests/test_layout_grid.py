@@ -54,6 +54,13 @@ class LayoutGridTests(unittest.TestCase):
         self.assertEqual(['composerText is 48, expected 44'], grid.swift_drift(self.data, changed))
         self.assertEqual(swift, (ROOT / grid.SWIFT_FILE).read_text())
 
+    def test_swift_declares_only_what_it_reads(self):
+        swift = (ROOT / grid.SWIFT_FILE).read_text()
+        self.assertNotIn('cardsRadius', swift)
+        self.assertEqual([], grid.swift_drift(self.data, swift))
+        extra = swift.replace('    public init() {}', '    public init() {}\n    public static let notAToken: CGFloat = 4')
+        self.assertEqual(['notAToken has no schema token'], grid.swift_drift(self.data, extra))
+
     def test_cycles_and_duplicate_names_are_rejected(self):
         self.metric('base')['formula'] = {'base': 1}
         with self.assertRaisesRegex(ValueError, 'cyclic'):
