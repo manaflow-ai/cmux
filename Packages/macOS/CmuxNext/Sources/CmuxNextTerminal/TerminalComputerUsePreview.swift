@@ -425,20 +425,22 @@ public final class TerminalComputerUsePreview: NSView {
             // `cursor.anchorPoint` sits at the kite's tip, so `position` lands the tip directly on the target.
             let target = CGPoint(x: pointer.x * bounds.width, y: (1 - pointer.y) * bounds.height)
             let from = cursor.presentation()?.position ?? cursor.position
-            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if animateCursor, cursorPositioned, !reduceMotion, from != target {
+            // The cursor gate: Reduce Motion, `ui.animations.enabled`, `ui.animations.cursor` and speed "off" snap.
+            let moves = Motion.cursor.animatesMovement(in: window)
+            if animateCursor, cursorPositioned, moves, from != target {
+                // motion: allow the worker's 150 ms glide, played only when Motion.cursor's gate animates movement
                 let glide = CABasicAnimation(keyPath: "position")
                 glide.fromValue = NSValue(point: from)
                 glide.toValue = NSValue(point: target)
                 glide.duration = Self.cursorGlideDuration
-                glide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                glide.timingFunction = Motion.cursor.fadeCurve
                 cursor.add(glide, forKey: "glide")
             } else if !animateCursor {
                 cursor.removeAnimation(forKey: "glide")
             }
             cursor.position = target
             cursorPositioned = true
-            if clicked, !reduceMotion { playClickRipple(at: target, delayed: animateCursor && from != target) }
+            if clicked, moves { playClickRipple(at: target, delayed: animateCursor && from != target) }
         } else {
             cursor.isHidden = true
             cursorPositioned = false
@@ -458,16 +460,19 @@ public final class TerminalComputerUsePreview: NSView {
     private func playClickRipple(at point: CGPoint, delayed: Bool) {
         ripple.position = point
         ripple.removeAnimation(forKey: "click")
+        // motion: allow the click ripple runs only when Motion.cursor's gate animates movement (the caller checks), for its clickPulse time
         let opacity = CABasicAnimation(keyPath: "opacity")
         opacity.fromValue = 0.9
         opacity.toValue = 0.0
+        // motion: allow the ripple's grow, in the same gated group
         let scale = CABasicAnimation(keyPath: "transform.scale")
         scale.fromValue = 0.4
         scale.toValue = 1.6
+        // motion: allow one group so the fade and grow end together, timed by the clickPulse token
         let group = CAAnimationGroup()
         group.animations = [opacity, scale]
-        group.duration = 0.24
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        group.duration = Motion.cursor.duration(.clickPulse)
+        group.timingFunction = Motion.cursor.fadeCurve
         if delayed { group.beginTime = CACurrentMediaTime() + Self.cursorGlideDuration }
         group.fillMode = .backwards
         ripple.add(group, forKey: "click")
