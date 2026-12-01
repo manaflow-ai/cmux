@@ -176,6 +176,9 @@ public struct MacDevice: Identifiable, Hashable, Sendable, Codable {
     public var quietMs: Int?
     /// The device kind used by the shared glyph table (nil from older Workers).
     public var deviceKind: String?
+    /// The Mac said its app signed out (a presence `signedOut`, or its live link before it
+    /// dropped): its view says "This Mac is signed out of cmux. Sign in on the Mac." Never saved.
+    public var signedOut = false
 
     // Saved snapshots keep the service's presence under its old key; `linked` is not saved.
     private enum CodingKeys: String, CodingKey {
@@ -185,7 +188,7 @@ public struct MacDevice: Identifiable, Hashable, Sendable, Codable {
     }
 
     public init(id: String, name: String, isOnline: Bool, lastSeenAt: Date? = nil, ownerUserID: String? = nil,
-                machineID: String? = nil, quietMs: Int? = nil, deviceKind: String? = nil) {
+                machineID: String? = nil, quietMs: Int? = nil, deviceKind: String? = nil, signedOut: Bool = false) {
         self.id = id
         self.name = name
         self.listedOnline = isOnline
@@ -194,5 +197,6 @@ public struct MacDevice: Identifiable, Hashable, Sendable, Codable {
         self.machineID = machineID
         self.quietMs = isOnline ? MacReachability.lateQuiet(quietMs) : nil
         self.deviceKind = deviceKind
+        self.signedOut = signedOut
     }
 }

@@ -166,6 +166,61 @@ fn open_sender() -> &'static watch::Sender<Option<Vec<Request>>> {
     OPEN.get_or_init(|| watch::channel(None).0)
 }
 
+/// The app signed out (`signed_out` control line): set once, never cleared (the app stops this
+/// host right after; a sign-in starts a new one).
+fn signed_out_sender() -> &'static watch::Sender<bool> {
+    static SIGNED_OUT: OnceLock<watch::Sender<bool>> = OnceLock::new();
+    SIGNED_OUT.get_or_init(|| watch::channel(false).0)
+}
+
+/// The app's session ended while this host ran (the person's sign-out, a refused refresh, an
+/// expired session): every phone's `needs-you` stream hears `"signedOut":true` now, before the
+/// app stops this host and its links drop, so the phone says "This Mac is signed out of cmux"
+/// instead of "offline" (Leo, 2026-11-30).
+pub fn set_signed_out() {
+    signed_out_sender().send_if_modified(|signed_out| !std::mem::replace(signed_out, true));
+}
+
+/// Whether the app signed out, now and as it changes.
+pub fn signed_out() -> watch::Receiver<bool> {
+    signed_out_sender().subscribe()
+}
+
+/// One `needs-you` message: the open set (when known) and, once the app signed out, `signedOut`.
+fn message(items: Option<&[Request]>, signed_out: bool) -> Option<serde_json::Value> {
+    let mut message = serde_json::Map::new();
+    if let Some(items) = items {
+        message.insert("items".into(), serde_json::json!(items));
+    }
+    if signed_out {
+        message.insert("signedOut".into(), true.into());
+    }
+    (!message.is_empty()).then_some(serde_json::Value::Object(message))
+}
+
+/// Once the app signed out, says so to the service on the signaling socket open then (or the
+/// next one to open before the app stops this host), so the service lists this Mac signed out
+/// rather than offline.
+pub async fn tell_service(mut signaling: watch::Receiver<Option<cmux_mobile_link::SignalingClient>>) {
+    let mut signed_out = signed_out();
+    if signed_out.wait_for(|out| *out).await.is_err() {
+        return;
+    }
+    loop {
+        let open = signaling.borrow_and_update().clone();
+        if let Some(socket) = open {
+            match socket.send_signed_out() {
+                Ok(()) => tracing::info!("told the service this Mac signed out"),
+                Err(error) => tracing::warn!("could not tell the service this Mac signed out: {error}"),
+            }
+            return;
+        }
+        if signaling.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
 /// The app's whole set of open requests (`needs_you` control line). Phones and the pusher hear
 /// it only when it changed.
 pub fn set(items: Vec<Request>) {
@@ -199,14 +254,16 @@ pub async fn run(reporter: Reporter) {
     }
 }
 
-/// The `needs-you` service: `{"items":[...]}` now and on each change, until the phone closes it.
+/// The `needs-you` service: `{"items":[...]}` now and on each change, until the phone closes it;
+/// `"signedOut":true` joins it once the app signed out ([`set_signed_out`]).
 pub async fn serve(sender: &ChannelSender, mut receiver: ChannelReceiver) -> Result<(), Refusal> {
     let mut open = subscribe();
+    let mut signed_out = signed_out();
     loop {
         let current = open.borrow_and_update().clone();
-        // Not known yet: nothing is sent until the app's first set arrives.
-        if let Some(items) = current {
-            let message = serde_json::json!({ "items": items });
+        let out = *signed_out.borrow_and_update();
+        // Not known yet: nothing is sent until the app's first set arrives (or it signed out).
+        if let Some(message) = message(current.as_deref(), out) {
             if sender.send(Bytes::from(message.to_string())).await.is_err() {
                 return Ok(());
             }
@@ -214,6 +271,12 @@ pub async fn serve(sender: &ChannelSender, mut receiver: ChannelReceiver) -> Res
         loop {
             tokio::select! {
                 changed = open.changed() => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                    break;
+                }
+                changed = signed_out.changed() => {
                     if changed.is_err() {
                         return Ok(());
                     }
@@ -232,6 +295,19 @@ pub async fn serve(sender: &ChannelSender, mut receiver: ChannelReceiver) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Leo, 2026-11-30: a Mac whose app signed out read "offline" on the phone. The stream says
+    /// so, with or without a known set, and says nothing before either is known.
+    #[test]
+    fn the_stream_says_when_the_app_signed_out() {
+        assert_eq!(message(None, false), None);
+        assert_eq!(message(None, true), Some(serde_json::json!({ "signedOut": true })));
+        assert_eq!(message(Some(&[]), false), Some(serde_json::json!({ "items": [] })));
+        let set = [request("fi_a")];
+        let both = message(Some(&set), true).unwrap();
+        assert_eq!(both["signedOut"], true);
+        assert_eq!(both["items"][0]["id"], "fi_a");
+    }
 
     fn request(id: &str) -> Request {
         Request {

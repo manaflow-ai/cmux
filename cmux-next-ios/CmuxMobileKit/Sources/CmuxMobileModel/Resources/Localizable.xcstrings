@@ -1,6 +1,62 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.mac.signedOut.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "This Mac is signed out of cmux. Sign in on the Mac."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dieser Mac ist von cmux abgemeldet. Melde dich auf dem Mac an."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ce Mac est déconnecté de cmux. Connectez-vous sur le Mac."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم تسجيل خروج جهاز Mac هذا من cmux. سجّل الدخول على جهاز Mac."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Este Mac cerró sesión en cmux. Inicia sesión en el Mac."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這台 Mac 已登出 cmux。請在 Mac 上登入。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这台 Mac 已退出 cmux。请在 Mac 上登录。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 Mac은 cmux에서 로그아웃되었습니다. Mac에서 로그인하세요."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この Mac は cmux からサインアウトしています。Mac でサインインしてください。"}}
+      }
+    },
+    "mobile.mac.signedOut.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ is signed out"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@ ist abgemeldet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%@ est déconnecté"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم تسجيل خروج %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%@ cerró sesión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@ 已登出"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 已退出登录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 로그아웃됨"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ はサインアウトしています"}}
+      }
+    },
+    "mobile.mac.signedOut.status": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Signed out of cmux"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Von cmux abgemeldet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Déconnecté de cmux"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم تسجيل الخروج من cmux"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sesión cerrada en cmux"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已登出 cmux"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已退出 cmux"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux에서 로그아웃됨"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux からサインアウト済み"}}
+      }
+    },
+    "mobile.mac.signedOut.short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Signed out"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abgemeldet"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Déconnecté"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم تسجيل الخروج"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sesión cerrada"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已登出"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已退出登录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로그아웃됨"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サインアウト済み"}}
+      }
+    },
     "mobile.devices.removal.supported": {
       "extractionState": "manual",
       "localizations": {

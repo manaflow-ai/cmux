@@ -366,6 +366,8 @@ extension LiveCoordinator {
         StreamedBrowserDirectory.shared.linkChanged(macID: session.macID)
         // The Mac app's own Feed requests, for as long as this link lives (#33818).
         let needsYou = session.needsYou
+        // The Mac says on this stream when its app signed out, just before it drops the link.
+        needsYou.onMacSignedOut = { [weak self] macID in self?.macSignedOut(macID) }
         Task { await needsYou.read(on: link, macID: macID) }
         // The Mac's theme and wallpaper, for as long as this link lives (ask-87d30da8e5).
         let appearance = self.appearance

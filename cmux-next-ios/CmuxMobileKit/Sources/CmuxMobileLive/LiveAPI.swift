@@ -50,9 +50,13 @@ public struct LiveAPI: Sendable {
         public var quietMs: Int?
         /// The device kind used by the shared glyph table (nil from older Workers).
         public var kind: String?
+        /// The Mac's app signed out while its phone service ran (PROTOCOL.md "Signed-out Macs"); an
+        /// older Worker sends none.
+        public var signedOut: Bool?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
-                    machineId: String? = nil, quietMs: Int? = nil, kind: String? = nil) {
+                    machineId: String? = nil, quietMs: Int? = nil, kind: String? = nil, signedOut: Bool? = nil) {
+            self.signedOut = signedOut
             self.quietMs = quietMs
             self.kind = kind
             self.deviceId = deviceId

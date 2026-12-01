@@ -17,9 +17,7 @@ pub enum MacLinkFailureKind {
     /// The Mac refused this iPhone.
     NotAllowed,
     /// Tailscale only: the tailnet could not carry the dial, and why.
-    Tailscale {
-        problem: crate::TailnetFailure,
-    },
+    Tailscale { problem: crate::TailnetFailure },
 }
 
 /// This phone's link to the Mac.
@@ -44,6 +42,11 @@ pub struct MacReachabilityInput {
     pub live: bool,
     /// The device has no network.
     pub phone_offline: bool,
+    /// The Mac's last word, on its live link or through the cmux service, was that its app
+    /// signed out (a person's sign-out, a refused refresh, an expired session). Cleared when the
+    /// Mac registers again.
+    #[uniffi(default = false)]
+    pub signed_out: bool,
 }
 
 /// The Mac's state. Swift attaches the Mac's last-seen date to `Offline` and `NoAnswer`.
@@ -71,6 +74,9 @@ pub enum MacReachabilityKind {
         problem: crate::TailnetFailure,
     },
     PhoneOffline,
+    /// cmux on the Mac signed out of its account, so its phone service stopped: "This Mac is
+    /// signed out of cmux. Sign in on the Mac." (Leo, 2026-11-30: "why would an update sign me out?")
+    SignedOut,
 }
 
 /// The one thing a Mac's view offers when the phone can't use it.
@@ -94,13 +100,19 @@ pub fn mac_reachability_late_quiet(quiet_ms: Option<i64>) -> Option<i64> {
 #[uniffi::export]
 pub fn mac_reachability_resolve(input: MacReachabilityInput) -> MacReachabilityKind {
     use MacReachabilityKind as K;
-    let MacReachabilityInput { is_online, quiet_ms, connection, failure, live, phone_offline } = input;
+    let MacReachabilityInput { is_online, quiet_ms, connection, failure, live, phone_offline, signed_out } =
+        input;
     if !live {
         return if is_online { K::Connected } else { K::Offline };
     }
     let linked = matches!(connection, Some(MacLinkState::Connected));
     if phone_offline && !linked {
         return K::PhoneOffline;
+    }
+    // The Mac said it signed out: whatever a dial says next, that is why it can't serve this
+    // phone, and the fix is on the Mac. A live link (it signed in again) wins.
+    if signed_out && !linked {
+        return K::SignedOut;
     }
     match failure {
         Some(MacLinkFailureKind::AuthRequired) => return K::AuthRequired,
@@ -149,7 +161,8 @@ pub fn mac_reachability_action(state: MacReachabilityKind) -> Option<MacRecovery
         | K::ServiceDown
         | K::NotAllowed
         | K::Tailscale { .. }
-        | K::PhoneOffline => Some(MacRecoveryActionKind::Retry),
+        | K::PhoneOffline
+        | K::SignedOut => Some(MacRecoveryActionKind::Retry),
     }
 }
 
@@ -253,7 +266,8 @@ pub fn mac_recovery_advanced(
         }
         // A Tailscale-only dial that the tailnet could not carry never reached the Mac.
         O::Offline
-        | O::Failed { failure: MacLinkFailureKind::HostUnreachable | MacLinkFailureKind::Tailscale { .. } } => {
+        | O::Failed { failure: MacLinkFailureKind::HostUnreachable | MacLinkFailureKind::Tailscale { .. } } =>
+        {
             next.result = failed(MacRecoveryStep::Mac);
         }
         O::Failed { failure: MacLinkFailureKind::ServiceDown } => {

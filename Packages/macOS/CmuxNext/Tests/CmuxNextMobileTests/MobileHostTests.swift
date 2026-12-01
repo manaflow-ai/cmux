@@ -368,6 +368,12 @@ import Testing
         #expect(MobileHostSupervisor.resetsBackoff(started: start, online: nil, ended: at(60)))
     }
 
+    /// Leo, 2026-11-30: a Mac whose app signed out read "offline" on the phone. The app tells hostd
+    /// in one line, which hostd passes to its phones and the service (PROTOCOL.md "Signed-out Macs").
+    @Test func signedOutIsOneControlLine() {
+        #expect(String(decoding: MobileHostLaunch.signedOutLine, as: UTF8.self) == #"{"type":"signed_out"}"# + "\n")
+    }
+
     @Test func dropPhoneIsOneControlLine() {
         #expect(String(decoding: MobileHostLaunch.dropPhoneLine("p1"), as: UTF8.self) == #"{"phone_device_id":"p1","type":"drop_phone"}"# + "\n")
     }

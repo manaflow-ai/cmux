@@ -34,6 +34,10 @@
 //!   look (window style, glass, fonts, chat colors), the whole state each time it changes
 //!   (`appearance.rs`).
 //!
+//! - `{"type":"signed_out"}`: the app's session ended (the person's sign-out, a refused refresh,
+//!   an expired session). hostd tells each linked phone on its `needs-you` stream and tells the
+//!   service on its signaling socket (PROTOCOL.md "Signed-out Macs"); the app stops it right after.
+//!
 //! End of stdin means the app is gone: the process exits.
 //!
 //! stdout carries one JSON event per line for the app (logs go to stderr);
@@ -216,6 +220,8 @@ impl std::fmt::Debug for Secret {
 pub enum Inbound {
     /// The Mac woke: refresh signaling and endpoints without dropping live links.
     NetworkChanged,
+    /// The app's session ended; the app stops this host right after (`needs_you::set_signed_out`).
+    SignedOut,
     Token {
         token: String,
     },
@@ -479,6 +485,10 @@ pub fn spawn_stdin_reader() -> Supplied {
         while let Ok(Some(line)) = lines.next_line().await {
             match Inbound::parse(&line) {
                 Some(Inbound::NetworkChanged) => crate::netwatch::changed(),
+                Some(Inbound::SignedOut) => {
+                    tracing::info!("the app signed out; telling linked phones and the service");
+                    crate::needs_you::set_signed_out();
+                }
                 Some(Inbound::Token { token }) => {
                     token_tx.send_replace(Some(token));
                 }
@@ -619,6 +629,7 @@ mod tests {
             Some(Inbound::BrowserGone { tab: "s4".into() })
         );
         assert_eq!(Inbound::parse(r#"{"type":"network_changed"}"#), Some(Inbound::NetworkChanged));
+        assert_eq!(Inbound::parse(r#"{"type":"signed_out"}"#), Some(Inbound::SignedOut));
         assert_eq!(
             Inbound::parse(
                 r#"{"type":"cloud_links","request":7,"links":[{"machine_id":"m","team_id":"t","name":"Cloud","socket":"/tmp/s","owner":true}]}"#

@@ -366,6 +366,8 @@ async fn run_with_changes(
             }
         }))
     });
+    // The app signed out: the service hears it too (PROTOCOL.md "Signed-out Macs").
+    let _signed_out = AbortTask(tokio::spawn(crate::needs_you::tell_service(signaling_watch.clone())));
     // Per-service byte rates for `cmux device traffic` (traffic.rs).
     let _traffic = AbortTask(tokio::spawn(crate::traffic::run_sampler()));
     // Phones keep their WireGuard sessions when the Mac changes networks.

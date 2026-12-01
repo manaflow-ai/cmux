@@ -66,6 +66,7 @@ fn kind_name(k: &MacReachabilityKind) -> &'static str {
         MacReachabilityKind::NotAllowed => "NotAllowed",
         MacReachabilityKind::PhoneOffline => "PhoneOffline",
         MacReachabilityKind::Tailscale { .. } => "Tailscale",
+        MacReachabilityKind::SignedOut => "SignedOut",
     }
 }
 
@@ -222,6 +223,7 @@ fn every_reachability_case_resolves_as_the_contract_says() {
             }),
             live: i["live"].as_bool().unwrap_or(true),
             phone_offline: i["phone_offline"].as_bool().unwrap_or(false),
+            signed_out: i["signed_out"].as_bool().unwrap_or(false),
         };
         let got = mac_reachability_resolve(input);
         let e = &c["expect"];
