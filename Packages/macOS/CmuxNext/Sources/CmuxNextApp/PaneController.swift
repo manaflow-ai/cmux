@@ -311,7 +311,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
             item.icon = .terminal
         } else if tab.kind != .browser {
             item.setMachineBadge(machine, name: machine.flatMap { _ in services.machines.machineName(daemon.machineID) }, cloud: services.machines.session(daemon.machineID) != nil); if daemon.isLocal, let cloud = CloudChatTabMark.mark(agent: tab.agentSession != nil, frontedMachine: services.agentTabs.frontedChats.front(of: AgentTabKey(machine: daemon.machineID, key: tab.id))?.machine, sentToCloud: services.cloudStartTitles.marksCloud(tab, workspace: ownWorkspace?.id), localSession: tab.agentSession?.session != nil) { item.setCloudChatBadge(name: cloud.machine.flatMap { services.machines.machineName($0) }) } // a Cloud chat this Mac's tab sends, starts or shows in place: the cloud from the Send (cmux#51000)
-            item.themeBadge = services.themes.badge(forTerminal: TerminalThemeKey(machine: daemon.machineID, tab: tab))
+            if daemon.isLocal, tab.kind == .pty, services.remoteTerminals.cloudChat(in: pane, home: daemon, selected: nil) != nil { item.setMachineBadge(RemoteStrings.thisMacBadge, name: nil, cloud: false) }; item.themeBadge = services.themes.badge(forTerminal: TerminalThemeKey(machine: daemon.machineID, tab: tab))
         } else {
             // A browser tab names the machine whose localhost it sees.
             let engine: BrowserEngineKind = tab.browserEngine == BrowserEngineTag.cef.rawValue ? .cef : .webkit

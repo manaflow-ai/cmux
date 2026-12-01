@@ -25,7 +25,7 @@ enum TabLifecycle {
         guard let focused = ctx.daemonPane(invocation) else { return }
         let cwd = invocation["cwd"]?.stringValue
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
-        let keep = invocation["keep"]?.boolValue == true ? true : nil
+        let keep = invocation["keep"]?.boolValue == true ? true : nil, onThisMac = invocation["onThisMac"]?.boolValue == true // `--on-this-mac`: here even beside a Cloud chat
         let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
             setting: ctx.services.settings?.snapshot.newTerminalOpensWorkspace ?? NewTerminalWorkspaceSetting.fallback,
             toggled: invocation["toggleWorkspace"]?.boolValue == true
@@ -68,10 +68,10 @@ enum TabLifecycle {
             let placed = target.flatMap { HomeDockOpens.placing($0.pane, services: ctx.services, focus: true,
                                                                 then: NewTabSlot.placing(target === controller ? slot : nil, services: ctx.services, then: nil)) }
             target?.newTerminalTab(cwd: target === controller ? tabCwd : chatStart, keep: keep, fromSelectedTab: true, daemonResolvesCwd: target !== controller,
-                                   placementOwner: homePlacement, then: placed)
+                                   placementOwner: homePlacement, onThisMac: onThisMac, then: placed)
             return
         }
-        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+        if ctx.services.remoteTerminals.openTerminal(besides: pane.firstTab, in: pane, home: ctx.services.daemon(for: pane), cwd: tabCwd, onThisMac: onThisMac) { return }; let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).
         let beside = HomeDockOpens.opensBeside(pane, services: ctx.services), width = ctx.services.newColumnWidth(nextTo: pane)
         let closed = ctx.services.daemon(for: pane).store.pinnedDock(holding: pane.handle)?.takesTabs == false

@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import Testing
+import CmuxNextRemoteView
 
 /// Leo, 2026-11-24: "all the connecting... indicators and the graying out of workspaces, nah let's not do that.
 /// let's just keep optimistically connecting and reinforcing the connection and sync-ups can be satisfying instead
@@ -25,6 +26,6 @@ import Testing
         view.show(machine: "studio", state: .reconnecting, snapshot: nil)
         view.onConnect = {}
         view.show(machine: "studio", state: .offline, snapshot: nil)
-        #expect(view.statusText == RemoteStrings.placeholderOffline("studio"))
+        #expect(view.statusText == RemoteTerminalPlaceholderView.statusText(.offline, machine: "studio"))
     }
 }

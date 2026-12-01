@@ -5,6 +5,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import QuartzCore
 import Testing
+import CmuxNextRemoteView
 
 /// `PaneContentRidesTests`, the app's native views that fill a pane: the native Home view of one conversation (the
 /// Chief's tab, a Home conversation as a tab), the view of a remote terminal that is not attached, the notice of a chat
