@@ -2,7 +2,15 @@
 # Keep entries sorted by path; scripts/ci/test_execution_registry.py says how it is split.
 
 [[test]]
+path = "tests/test_accounts_cmux_signin_probe.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_accounts_nightly_transport.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_acpmux_skew_matrix.py"
 lane = "linux-guard"
 
 [[test]]
@@ -434,6 +442,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_github_spend.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_github_token_pace.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1124,10 +1136,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_runner_routing_table.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_acpmux_skew_matrix.py"
 lane = "linux-guard"
 
 [[test]]

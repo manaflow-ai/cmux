@@ -374,7 +374,7 @@ class WorkflowShape(unittest.TestCase):
                                 step.get("name"))
             if step.get("id") == "route":
                 self.assertEqual(step["if"].replace(" ", ""),
-                                 "${{github.event_name=='pull_request'||github.event_name=='workflow_dispatch'}}")
+                                 "${{(github.event_name=='pull_request'||github.event_name=='workflow_dispatch')&&steps.resolve.outputs.gone!='true'}}")
                 self.assertTrue(step["continue-on-error"])
                 body = step["run"]
                 # The pull request branch: the router's SELF blobs are compared before any python3 runs.
@@ -507,12 +507,17 @@ class WorkflowShape(unittest.TestCase):
     def test_dispatch_graphql_fallback_still_refuses_a_fork_or_a_closed_pr(self):
         limited = "gh: API rate limit exceeded for installation (HTTP 403)"
         for fields, words in (("open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "comes from fork/cmux"),
-                              ("merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "is merged"),
-                              ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
+                                                            ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
             result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=fields)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(words, result.stdout + result.stderr)
             self.assertEqual(output, "")
+        # A merged or closed PR into the base is not a failure: a notice and gone=true (#70494).
+        result, calls, waits, output = self.resolve_dispatch(
+            error=limited, failures=1,
+            graphql_fields="merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("gone=true", output)
 
     def test_dispatch_empty_owner_is_not_reported_as_a_fork(self):
         result, calls, waits, output = self.resolve_dispatch(fields="open||feat-cmux-next|" + "a" * 40)
@@ -2112,7 +2117,17 @@ class PrTier(unittest.TestCase):
         self.assertIn("CI_FAST_GATES_PR_TIER", text)
         self.assertIn("full-ci", text)
         self.assertIn('--tier "$TIER"', text)
-        self.assertEqual(text.count("--tier"), 3)
+        self.assertEqual(text.count('--tier "$TIER"'), 3)
+
+    def test_the_swift_compiles_read_the_land_tier_and_hand_off_on_a_push(self):
+        # #60244 / #66740 words: an unlabeled push defers the app compile to the landing dispatch and hands the
+        # test-target compile's status to the controller, instead of holding a runner up to 21-25 min per head
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertGreaterEqual(text.count("vars.CI_FAST_SWIFT_LAND_TIER"), 2)
+        self.assertIn('then tier=--tier; fi', text)
+        self.assertIn('then handoff=--handoff; fi', text)
+        self.assertIn("awaiting_land)", text)
+        self.assertIn("handed_off)", text)
 
 
 class GateBudget(unittest.TestCase):
