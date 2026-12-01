@@ -63,6 +63,9 @@ if (!Number.isInteger(CHURN) || CHURN <= 5 * SAMPLE_EVERY || CHURN % SAMPLE_EVER
   throw new Error(`CHURN must be a multiple of ${SAMPLE_EVERY} over ${5 * SAMPLE_EVERY}`);
 const LATENCY = Number(process.env.LATENCY ?? 0);
 const PROFILE = process.env.PROFILE === "1";
+/// CPU=N (default 1) slows the page's CPU N times (CDP Emulation.setCPUThrottlingRate): the deferred work after a
+/// switch (read-ahead, idle folds and measures) runs as late as on a loaded host.
+const CPU = Number(process.env.CPU ?? 1);
 /// RENDERS=1 builds the pane unminified and prints each switch's renders by component (bench/renderCounts.ts).
 const RENDERS = process.env.RENDERS === "1";
 /// The steady idle window: STEADY_MS of rest, starting STEADY_AFTER_MS after the 5 s one ends.
@@ -378,6 +381,7 @@ try {
     if (RENDERS) await addRenderCountProbe(context);
     const page = await context.newPage();
     const cdp = await cpuSession(page, true);
+    if (CPU > 1) await cdp!.send("Emulation.setCPUThrottlingRate", { rate: CPU });
     if (mode)
       await page.addInitScript((sessionId) => {
         const timing = { attached: 0 };
