@@ -178,9 +178,8 @@ extension CloudHandlers {
             context.services.registry.ask("cloudRenameMachine", invocation,
                                           ActionArgumentAsk(argument: "name", initialText: session.machine.displayName ?? ""))
         }
-        // Destructive: the registry confirmed it (sheet, or `confirm: true`). A delete that outlasts
-        // ``machineAnswerWait`` answers `pending`, `deleting`; one that returns answers `deleted`
-        // (`cloud.machine.delete` answers `{deleted: true}`), so no script polls a finished delete.
+        // Destructive: the registry confirmed it (sheet, or `confirm: true`). One past ``machineAnswerWait``
+        // answers `pending`, `deleting`; one that returns, `deleted` (the op answers `{deleted: true}`).
         bind("cloudKillMachine", registry, context, reason: reason) { invocation in
             let session = try machine(invocation, context)
             result("kill machine", context, pendingAfter: machineAnswerWait, pending: deletionPending(session.machineID)) {
@@ -372,13 +371,8 @@ extension CloudHandlers {
     }
 
     /// The `pending` answer of a kill that outlasted ``machineAnswerWait``.
-    static func deletionPending(_ machineID: String) -> [String: ActionResultValue] {
-        CloudHandlerRules().fields("cloud_handler_deletion_pending", ["machineId": machineID])
-    }
-
-    static func deleted(_ machineID: String) -> [String: ActionResultValue] {
-        CloudHandlerRules().fields("cloud_handler_deleted", ["machineId": machineID])
-    }
+    static func deletionPending(_ machineID: String) -> [String: ActionResultValue] { CloudHandlerRules().fields("cloud_handler_deletion_pending", ["machineId": machineID]) }
+    static func deleted(_ machineID: String) -> [String: ActionResultValue] { CloudHandlerRules().fields("cloud_handler_deleted", ["machineId": machineID]) }
 
     /// The `pending` answer of a terminal run that outlasted ``terminalAnswerWait``.
     static func terminalPending(_ session: CloudMachineSession) -> [String: ActionResultValue] {
