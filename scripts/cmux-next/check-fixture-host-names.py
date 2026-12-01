@@ -88,7 +88,7 @@ def scan(root: str) -> tuple[list[str], int]:
 
 def cache_path() -> str:
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    return os.path.join(base, "cmux", "private-names", "private_names.py")
+    return os.path.join(base, "cmux-next", "private-names", "private_names.py")
 
 
 def private_checker(now: float | None = None, fetch=None) -> str | None:
