@@ -30,6 +30,10 @@ public enum CloudStartOptions {
         return next
     }
 
+    /// The app ops a page asks for when the app has no Cloud service (signed out, torn down): every op answers null.
+    /// A typed constant, so the fallback is `@Sendable` as `CloudAppOp` needs (a bare closure literal after `??` is not).
+    public static let noAppOps: CloudAppOp = { _, _, _, _ in .null }
+
     /// The page's `cloud.snapshot.list` reply: runs `appOps` for the active team, or `teamOps(team)` when another team
     /// is picked in Cloud options; `failure` names an error's code and text.
     @MainActor public static func listReply(_ request: AgentPaneCloudSnapshotRequest, refusal: String?, activeTeam: String? = nil,
