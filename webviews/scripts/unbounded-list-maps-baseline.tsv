@@ -110,7 +110,6 @@ src/pages/onboarding/ComputerUseStep.tsx	1
 src/pages/onboarding/ImportStep.tsx	1
 src/pages/onboarding/walkArms.tsx	2
 src/pages/server-cards/server/ServerViews.tsx	1
-src/pages/settings/components/AccountsSection.tsx	1
 src/pages/settings/components/AccountsTeams.tsx	3
 src/pages/settings/components/AgentHarnesses.tsx	1
 src/pages/settings/components/AgentHooksSection.tsx	1
@@ -128,7 +127,6 @@ src/pages/settings/components/ConnectionsPanel.tsx	1
 src/pages/settings/components/CustomizeChecklist.tsx	2
 src/pages/settings/components/CustomizeLibraryCard.tsx	1
 src/pages/settings/components/DevicesCard.tsx	1
-src/pages/settings/components/GroupList.tsx	1
 src/pages/settings/components/KeysCard.tsx	2
 src/pages/settings/components/LooksGalleryCard.tsx	1
 src/pages/settings/components/ModelsTeamSections.tsx	2

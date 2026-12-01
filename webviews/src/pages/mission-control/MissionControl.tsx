@@ -43,7 +43,12 @@ function badgeLabel(state: MissionTileState, strings: MissionControlStrings): st
 
 function Badge({ state, label }: { state: MissionTileState; label: string }) {
   return (
-    <span className={`mc-badge mc-badge-${state}`} aria-label={label} role="img">
+    <span
+      className={`mc-badge mc-badge-${state}`}
+      aria-label={label}
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a glyph and its word read as one labelled picture; an <img> cannot hold the spinner.
+      role="img"
+    >
       {state === "working" ? <Spinner size={12} /> : <StatusGlyph name={state} size={12} />}
       <span className="mc-badge-text">{label}</span>
     </span>

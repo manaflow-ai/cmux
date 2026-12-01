@@ -137,9 +137,7 @@ export function AccountDeleteCardView({ state, onChange, onDelete }: AccountDele
         )}
         {state.kind === "done" && (
           <div className="row">
-            <p className="row-help m-0" role="status">
-              {t("settingsPage.accountDelete.done")}
-            </p>
+            <output className="row-help m-0 block">{t("settingsPage.accountDelete.done")}</output>
           </div>
         )}
       </div>

@@ -128,7 +128,7 @@ test("a tool call's times are the daemon's: started when its row is born, ended 
       ...call,
       rev: 2,
       open: false,
-      body: { ...call.body, status: "completed", endedAt: 7000 },
+      body: { ...(call.body as Record<string, unknown>), status: "completed", endedAt: 7000 },
     },
   });
   expect(tool().startedAt).toBe(6000);

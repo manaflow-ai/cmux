@@ -46,6 +46,7 @@ export function PoolPanel({
       <h3 className="cloud-subsection-title">{t(L.poolTitle)}</h3>
       <div
         className="cloud-pool-track"
+        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the track draws its fill and 80% mark as child spans; a native <meter> cannot hold them.
         role="meter"
         aria-valuemin={0}
         aria-valuemax={100}
@@ -62,20 +63,20 @@ export function PoolPanel({
         ) : null}
       </p>
       {status === "near" && (
-        <div className="cloud-pool-alert" role="status">
+        <output className="cloud-pool-alert">
           <strong>{t(L.poolNear)}</strong>
           <span>{t(buysOverage ? L.poolNearBody : L.poolNearUpgradeBody)}</span>
-        </div>
+        </output>
       )}
       {status === "overage" && (
-        <div className="cloud-pool-alert" role="status">
+        <output className="cloud-pool-alert">
           <strong>
             {format(t(L.poolOverage), {
               spent: usd(pool.overage_usd, language),
               limit: usd(pool.spend_limit_usd, language),
             })}
           </strong>
-        </div>
+        </output>
       )}
       {status === "paused" && (
         <div className="cloud-pool-alert cloud-pool-alert-bad" role="alert">

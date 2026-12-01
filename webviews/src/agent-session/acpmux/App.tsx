@@ -4852,6 +4852,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudFolderDefaultLatest.current = cloudFolderDefault;
     composerModeNow.current = sandboxModeRows.mode;
   });
+  const autoRowShown = autoRow !== undefined;
   const composerModeRows = useMemo(
     () => ({
       mode: sandboxModeRows.mode,
@@ -4868,7 +4869,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       sandboxModeRows.environment,
       sandboxModeRows.cloudOptions,
       sandboxOffered,
-      autoRow !== undefined,
+      autoRowShown,
       autoPicked,
     ],
   );

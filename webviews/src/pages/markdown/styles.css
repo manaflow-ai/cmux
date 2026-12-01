@@ -1928,7 +1928,7 @@ body {
 .md-outline-header {
   padding: 0 var(--ds-space-2) var(--ds-space-2);
   color: var(--cmux-md-faint-color);
-  font-size: var(--text-caption, 11px);
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;

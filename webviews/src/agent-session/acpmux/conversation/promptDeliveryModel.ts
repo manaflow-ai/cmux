@@ -1,5 +1,5 @@
 import { createContext, useEffect, useState } from "react";
-import { PROMPT_PENDING_AFTER_MS, type AcpmuxRow, type PromptDelivery } from "../model";
+import { PROMPT_PENDING_AFTER_MS, type PromptDelivery } from "../model";
 import { type StringKey } from "../i18n";
 import { sendRetriesItself, type FailedRun } from "../sendFailure";
 

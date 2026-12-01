@@ -1307,9 +1307,9 @@ function Columns({
           }))
       : [];
   // The shown harness's accounts it is not on: on the chat's own harness, the chat's other accounts, CLI login included.
-  const others: Other[] = [
-    // A signed-out or expired login still lists the chat's saved accounts: switching is the way out.
-    ...(onChatTab && accounts.list
+  // A signed-out or expired login still lists the chat's saved accounts: switching is the way out.
+  const others: Other[] =
+    onChatTab && accounts.list
       ? [
           // Back to default only unbinds the chat; a workspace or family route still applies.
           ...(accounts.list.active
@@ -1336,8 +1336,7 @@ function Columns({
               };
             }),
         ]
-      : []),
-  ];
+      : [];
   const accountsLoading = onChatTab && !!account && !accounts.list;
   const canSignIn = signedOut && (!!owner?.logIn || (onChatTab && !!auth?.onLogin));
 
@@ -1384,7 +1383,7 @@ function Columns({
         {harnessRows.length > 0 && (
           <>
             <hr className="acpmux-cols-sep" />
-            <div className="acpmux-cols-card-list" role="group" aria-label={t("picker.harnessSection")}>
+            <fieldset className="acpmux-cols-card-list" aria-label={t("picker.harnessSection")}>
               <div className="acpmux-cols-caption">{t("picker.harnessSection")}</div>
               {harnessRows.map((row) => (
                 <DrivenRow
@@ -1404,7 +1403,7 @@ function Columns({
                   <span className="acpmux-cols-check">{row.current && <CheckIcon />}</span>
                 </DrivenRow>
               ))}
-            </div>
+            </fieldset>
           </>
         )}
         {(others.length > 0 ||
