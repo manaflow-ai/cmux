@@ -163,8 +163,14 @@ impl Io for Fake {
 }
 
 fn target() -> PeerTarget<'static> {
-    // struct-literal-ok: an existing literal; only its sample host name changed
-    PeerTarget { name: "hb", host: "host-hill", port: 47811, local_name: "mac", local_dest: None }
+    PeerTarget {
+        // struct-literal-ok: an existing literal; only its sample host name changed
+        name: "hb",
+        host: "host-hill",
+        port: 47811,
+        local_name: "mac",
+        local_dest: None,
+    }
 }
 
 fn block<T>(f: impl std::future::Future<Output = T>) -> T {
