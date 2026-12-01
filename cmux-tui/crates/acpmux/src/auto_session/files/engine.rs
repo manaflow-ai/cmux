@@ -101,7 +101,7 @@ impl<R: Remote> Engine<R> {
         };
         let mut synced = plan.synced.clone();
         // A path whose op did not happen keeps what it was: the next round decides it again.
-        let mut revert = |synced: &mut Tree, before: &Tree, path: &str| match before.get(path) {
+        let revert = |synced: &mut Tree, before: &Tree, path: &str| match before.get(path) {
             Some(k) => {
                 synced.insert(path.to_owned(), k.clone());
             }
@@ -122,14 +122,12 @@ impl<R: Remote> Engine<R> {
         let mut from_machine: Vec<String> = Vec::new();
         let mut machine_bytes: HashMap<String, Vec<u8>> = HashMap::new();
         for op in &plan.local_ops {
-            if let Op::Write { hash, .. } = op {
-                if !here.contains_key(hash.as_str()) {
-                    if let Some(p) = there.get(hash.as_str()) {
-                        if !from_machine.iter().any(|q| q == p) {
-                            from_machine.push((*p).to_owned());
-                        }
-                    }
-                }
+            if let Op::Write { hash, .. } = op
+                && !here.contains_key(hash.as_str())
+                && let Some(p) = there.get(hash.as_str())
+                && !from_machine.iter().any(|q| q == p)
+            {
+                from_machine.push((*p).to_owned());
             }
         }
         if !from_machine.is_empty() {

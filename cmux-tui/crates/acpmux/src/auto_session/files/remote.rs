@@ -272,8 +272,6 @@ pub(crate) struct MachineRemote<S> {
     chat: String,
     http: reqwest::Client,
     known: Mutex<Known>,
-    /// The laptop's folder is a checkout: the machine's must be one too before it is listed.
-    pub local_git: bool,
     /// The folder is no checkout, so its ignore rules apply on this side too.
     pub plain: bool,
     root: std::path::PathBuf,
@@ -298,7 +296,6 @@ impl<S: OwnerSignIn + 'static> MachineRemote<S> {
             chat: chat.to_owned(),
             http,
             known: Mutex::new(Known::default()),
-            local_git,
             plain: !local_git,
             root: root.to_owned(),
         })
@@ -452,7 +449,7 @@ impl<S: OwnerSignIn + 'static> Remote for MachineRemote<S> {
             let known = self.known.lock().unwrap_or_else(|e| e.into_inner());
             paths.iter().map(|p| (p.clone(), known.files.get(p).map_or(0, |f| f.0))).collect()
         };
-        let mut flush = |batch: &mut Vec<String>| -> Option<String> {
+        let flush = |batch: &mut Vec<String>| -> Option<String> {
             if batch.is_empty() {
                 return None;
             }

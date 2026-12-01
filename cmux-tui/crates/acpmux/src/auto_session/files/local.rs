@@ -173,11 +173,6 @@ impl Scanner {
         self.seen = next;
         Ok(tree)
     }
-
-    /// The key of the file at `rel` now, or None when it is not a regular file there.
-    pub fn key_now(&self, rel: &str) -> Option<String> {
-        key_of(&self.root, rel)
-    }
 }
 
 /// The key of the file at `rel` now, read from its bytes; None when there is none (or it is no

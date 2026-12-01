@@ -334,7 +334,7 @@ impl Writers {
     }
     fn write(&mut self) {
         const PATHS: [&str; 3] = ["a.txt", "b.txt", "d/c.txt"];
-        let laptop = self.next() % 2 == 0;
+        let laptop = self.next().is_multiple_of(2);
         let path = PATHS[(self.next() % 3) as usize];
         let root = if laptop { self.here.clone() } else { self.there.clone() };
         if let Some(old) = get(&root, path) {
@@ -362,7 +362,7 @@ async fn two_writers_at_random_lose_nothing() {
         let w = writers.clone();
         p.engine.remote.meddle = Some(Arc::new(Mutex::new(move |_: &str| {
             let mut w = w.lock().unwrap_or_else(PoisonError::into_inner);
-            if w.next() % 3 == 0 {
+            if w.next().is_multiple_of(3) {
                 w.write();
             }
         })));
