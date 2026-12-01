@@ -87,7 +87,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddServer/AddServerStrings.swift	
 Packages/macOS/CmuxNext/Sources/CmuxNextServer/PairInvite/PairInviteStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalRetryButton.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+Rollback.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatCommandViews.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPolishActions.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatPolishScreens.swift	1
@@ -96,7 +95,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ToolViews.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/UpstreamError.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileArtifacts/LinkFileArtifactSource.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAuth/CmuxMobileAuthModel.swift	2
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAuth/TeamInviteFailure.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/AutoChatWords.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefCloudBackend.swift	2
@@ -112,7 +110,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/CloudMachinesScreen.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/VaultScreen.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PairRequestCard.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxConnection.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift	3
@@ -123,7 +120,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAgentChats.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCloudChats.swift	5
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceArrangement.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift	6
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacReachability.swift	8
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacReachability.swift	10
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/UserFacingError.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift	1
@@ -133,14 +130,11 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/TerminalSizingPages.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/TryPullRequestPages.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/CloudChatsScreen.swift	7
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalConnectingView.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/MacLink.swift	4
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/MacLink.swift	5
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/LiveCallText.swift	2
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChooser.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacRecoveryPanel.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserPage.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TaskComposerScreen.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+GroupsScreens.swift	3
