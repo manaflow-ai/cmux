@@ -112,15 +112,8 @@ final class FeedCollectionView: UITableView {
         onWindowChange?(window != nil)
         onLayout?()
     }
-    #if DEBUG
-    /// DEBUG: the list's layout passes so far (tests count what a change costs).
-    private(set) var layoutPasses = 0
-    #endif
 
     override func layoutSubviews() {
-        #if DEBUG
-        layoutPasses += 1
-        #endif
         if abs(bounds.width - lastWidth) > 0.5 {
             lastWidth = bounds.width
             let width = bounds.width

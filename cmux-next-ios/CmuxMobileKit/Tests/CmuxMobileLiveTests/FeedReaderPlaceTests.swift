@@ -363,9 +363,9 @@ import UIKit
         await host.settle()
         host.list.recordShownFrames()
         await Self.frames(3)
-        let table = host.table as! FeedCollectionView
         let traced = Set(host.trace)
-        let passes = table.layoutPasses
+        // The table's layout passes (``FeedListController/keepReader(during:)`` counts each).
+        let passes = host.list.layoutPasses
         let drafts = ["one\ntwo", "one\ntwo\nthree", "one\ntwo\nthree\nfour"]
         switch lines {
         case .spaced, .atTheEnd:
@@ -403,7 +403,7 @@ import UIKit
         await Self.frames(3)
         let moves = host.trace.filter { !traced.contains($0) }
         let shown = moves.filter { $0.contains(" shown \(id) ") }
-        let state = "\(lines): layout passes \(table.layoutPasses - passes); trace \(moves)"
+        let state = "\(lines): layout passes \(host.list.layoutPasses - passes); trace \(moves)"
         #expect(!shown.isEmpty, "\(state): no frame recorded")
         var lastRow: Int?
         for line in shown {
@@ -425,7 +425,7 @@ import UIKit
                     "\(lines): settled, the field's bottom is \(bottom - keyboard.minY) pt from the keyboard's top (\(state))")
         }
         let replyMoves = moves.filter { $0.contains(" reply ") }
-        print("FEEDLINES \(lines.rawValue): layout passes \(table.layoutPasses - passes), list moves \(replyMoves.count): \(replyMoves + shown)")
+        print("FEEDLINES \(lines.rawValue): layout passes \(host.list.layoutPasses - passes), list moves \(replyMoves.count): \(replyMoves + shown)")
     }
 
     /// A `shown` trace line's row top, field bottom and keyboard top.
