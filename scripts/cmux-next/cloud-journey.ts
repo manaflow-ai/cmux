@@ -5803,8 +5803,8 @@ export function strandedGatewayMode(body: any): boolean {
  * ("offline") instead of setting it off: the heal that set it off during the 11-27 gateway outage left the team off
  * after the gateway came back, and every later real leg read "has no model route" (run 46059370159). Any other run
  * sets a stranded team back to off ("off", #61939) and leaves the rest alone ("keep").
- * A model stub run (`stub`) sets gateway mode off even with a gateway online (put back at cleanup as gatewayModeRestore
- * says): its chat
+ * A model stub run (`stub`) sets gateway mode off even with a gateway online, and leaves it off (gatewayModeRestore):
+ * its chat
  * machine, made while the team is in gateway mode, sent the acpmux-started Claude to the team's route
  * (coderouter.cmux.internal), never settings.json's stub endpoint, so the stub logged 0 turn requests. Since the
  * real leg with no login (#63318) leaves the shared production team in gateway mode, every hourly claude stub leg
@@ -5830,14 +5830,17 @@ export function gatewayModeAction(body: unknown, gatewayOnly: boolean, stub = fa
  * claim could take. All 10 stub runs 46444054979..46484461974 read "was gateway; set to off ... restored at cleanup",
  * none claimed a spare (`gateway_rule`, `fill_stuck`), and each paid a cold create (6-130 s) after a 165-176 s warm.
  * - A run that set gateway mode itself (its only model route is the gateway) puts back what it found.
- * - A model stub run that set it off puts gateway back only when a gateway was online (another run's route in use);
- *   gateway mode with none online is a leftover, and a run that needs gateway mode sets it itself (gatewayModeAction).
+ * - A model stub run that set it off leaves it off, gateway online or not: a run that needs gateway mode sets it
+ *   itself (gatewayModeAction) and puts back what it found. Putting gateway back at cleanup flipped the shared team
+ *   under the stub runs still mid-reply, whose chats then went to the team's route instead of the stub: run
+ *   46526655218 (11-30 22:59Z) read "was gateway (gateway online); set to off ... gateway restored at cleanup" and its
+ *   reply timed out on a real-Claude 429 ("no non-exhausted claude accounts available", as did 46494324242), and run
+ *   46592682800 (12-01 07:40Z) still found gateway on and put it back, so each restore re-armed the next run's flip.
  */
-export function gatewayModeRestore(body: unknown, action: "keep" | "off" | "gateway" | "offline", stub = false): string | null {
+export function gatewayModeRestore(body: unknown, action: "keep" | "off" | "gateway" | "offline", _stub = false): string | null {
   const g = (body as { gateway?: { mode?: unknown; online?: unknown } } | null)?.gateway;
   const mode = g && typeof g === "object" && typeof g.mode === "string" ? g.mode : "off";
   if (action === "gateway") return mode;
-  if (action === "off" && stub && mode === "gateway" && g?.online === true) return "gateway";
   return null;
 }
 

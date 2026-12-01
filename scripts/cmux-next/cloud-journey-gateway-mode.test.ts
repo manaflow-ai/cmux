@@ -47,8 +47,8 @@ describe("gatewayModeRestore", () => {
     expect(gatewayModeRestore({ gateway: { mode: "gateway", online: false } }, "off", true)).toBeNull();
     expect(gatewayModeRestore({ gateway: { mode: "gateway" } }, "off", true)).toBeNull();
   });
-  test("a stub run puts gateway back only while a gateway is online", () => {
-    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true } }, "off", true)).toBe("gateway");
+  test("a stub run leaves gateway mode off even with a gateway online (run 46526655218: the restore flipped live stub runs)", () => {
+    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true } }, "off", true)).toBeNull();
   });
   test("keep, offline and a login run's stranded heal restore nothing", () => {
     expect(gatewayModeRestore({ gateway: { mode: "off" } }, "keep", true)).toBeNull();
