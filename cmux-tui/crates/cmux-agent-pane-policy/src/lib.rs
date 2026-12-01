@@ -10,10 +10,8 @@
 //! `AgentPaneTransport.checkOne`, in its order), and relays only the object
 //! it returns ([`check::encode`]). The shared case files in `tests/cases` run
 //! against this crate (`tests/parity.rs`); `tests/swift.rs` checks the
-//! tables and the click rule against the Swift host's (for example
-//! `AcpmuxPaneMethods.requests`, `knownParams`, `answerAllowed`), and
-//! `tests/typescript.rs`
-//! against what the page sends (webviews/src/agent-session/acpmux).
+//! act-as-me covers and the click window against the Swift host's. (The
+//! acpmux page and its Swift relay tables were removed with acpmux.)
 //!
 //! Host-owned (state or disk; the Rust host that adopts this crate implements
 //! them, owner: the GPUI lane, cmux2-gpui `apps/cmux2` agent pane host, with

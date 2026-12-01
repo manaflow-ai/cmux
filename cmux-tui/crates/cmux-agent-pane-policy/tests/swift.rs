@@ -66,22 +66,6 @@ fn the_act_as_me_managed_covers_are_the_macos_hosts() {
     );
 }
 
-/// The click rule: the methods the Swift host answers only on a fresh click
-/// (`answerAllowed`'s `answers`) are policy.json `click_only`, which the
-/// frame check refuses without a click (tests/click_only.rs).
-#[test]
-fn the_click_only_methods_are_the_macos_hosts() {
-    let swift: BTreeSet<String> = strings(&block(
-        &read("AcpmuxPaneMethods.swift"),
-        "static func answerAllowed(_ method: String?, _ gestures: AgentPaneUserGestures) -> Bool {",
-        "\n    }",
-    ))
-    .into_iter()
-    .collect();
-    assert!(!swift.is_empty(), "AcpmuxPaneMethods.answerAllowed names no method");
-    assert_eq!(policy().click_only, swift, "policy.json click_only vs answerAllowed");
-}
-
 /// How old a click may be when it answers: policy.json `click_window_ms` is
 /// the Swift host's `AgentPaneUserGestures.answerWindow` (seconds).
 #[test]
