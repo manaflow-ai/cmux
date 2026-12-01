@@ -1593,6 +1593,9 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::github_repos::REQUEST_KEY) {
         return Some(super::github_repos::ReposAsk::from_json(ask).into());
     }
+    if let Some(ask) = msg.get(super::preview::REQUEST_KEY) {
+        return Some(Ask::Preview(super::preview::PreviewAsk::from_json(ask)));
+    }
     if let Some(ask) = msg.get(super::github_status::REQUEST_KEY) {
         return Some(Ask::GithubStatus(super::github_status::check_ask(ask)));
     }
