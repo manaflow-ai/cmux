@@ -1,6 +1,6 @@
 public import CmuxNextDaemon
-public import Foundation
 internal import CmuxNextHomeModel
+public import Foundation
 
 /// The idempotency key of one chief tab creation (`origin` + `mutation_id`
 /// of `new-conversation-tab`). A retry after a lost reply reuses the key, so
@@ -27,7 +27,7 @@ public final class HomeChiefTabKey {
     /// person may move the chief tab out of the home, and a moved tab still
     /// counts (a second chief tab is never created). `dock.chief_tab_open`.
     public static func isOpen(chief: String, in workspaces: [WorkspaceModel]) -> Bool {
-        dockRule("dock.chief_tab_open", HomeRules.ChiefTabOpenRequest(chief: chief, workspaces: workspaces.map(DockWorkspace.init)), fallback: false)
+        dockRule("dock.chief_tab_open", HomeRules.ChiefTabKeyOpenRequest(chief: chief, workspaces: workspaces.map(DockWorkspace.init)), fallback: false)
     }
 
     /// The key of the next creation: the pending one, else a new one.
