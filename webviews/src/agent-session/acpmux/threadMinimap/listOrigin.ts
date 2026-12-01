@@ -75,8 +75,8 @@ function watch(node: HTMLElement): void {
   doc.addEventListener(
     "scroll",
     (event) => {
-      const target = event.target;
-      if (target !== doc && !(target instanceof Node && target.contains(node))) return;
+      const target = event.target as Node | null;
+      if (target !== doc && !(target && typeof target.contains === "function" && target.contains(node))) return;
       if (target !== stuckIn || !view || typeof view.requestAnimationFrame !== "function") return void drop(node);
       if (!origins.has(node)) return;
       if (!read.has(node)) return void drop(node);
