@@ -35,6 +35,8 @@ public actor MacInstallIdentity {
     private var signingOut = false
     /// Callers of ``installToken(awaitingBind:)`` waiting for the first bind (or a drop) of this launch.
     private var bindWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    /// The team tokens ``cloudToken(team:)`` holds, one per team, each of one bind (`generation`).
+    private var teamTokens: [String: (token: String, expiresAt: Date, generation: UInt64)] = [:]
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.install")
 
     /// `buildSpace`: the build's cloud data space (``CloudConfiguration/buildSpace``): a tagged dev build's header is
@@ -137,8 +139,24 @@ public actor MacInstallIdentity {
         return token
     }
 
+    /// The token a Cloud machine or chat call goes with: the install's own for no team (``installToken()``), else one
+    /// minted for `team` (``installToken(team:)``), kept until a minute before it expires so a call does not mint each time.
+    public func cloudToken(team: String?) async throws -> String {
+        guard let team else { return try await installToken() }
+        if let held = teamTokens[team], held.generation == generation, held.expiresAt.timeIntervalSinceNow > 60 { return held.token }
+        let token = try await installToken(team: team)
+        struct Claims: Decodable { var expiresAt: Double? }
+        if let expires = CloudStartCore().call("cloud_identity_token", ["token": token], as: Claims.self)?.expiresAt {
+            teamTokens[team] = (token, Date(timeIntervalSince1970: expires), generation)
+        }
+        return token
+    }
+
     /// The owner refused the current token (401): the next call mints again.
-    public func invalidate() async { await client?.invalidate() }
+    public func invalidate() async {
+        teamTokens = [:]
+        await client?.invalidate()
+    }
 
     /// The registered install's id (`inst_…`), or nil before the first
     /// registration of the signed-in user. `cmux link` runs as this install.

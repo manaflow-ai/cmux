@@ -52,6 +52,8 @@ public final class CloudAuth {
     }
     /// The team cmux works in; every team-scoped feature reads it (``ActiveTeam``).
     @ObservationIgnored public let activeTeam: ActiveTeam
+    /// The team new Cloud machines and chats are made for (`cloud.activeTeam`).
+    @ObservationIgnored public private(set) lazy var cloudTeam = CloudTeamChoice(auth: self)
     /// The device's managed team (``ActiveTeam/managedTeamID``).
     public var managedTeamID: String? {
         get { activeTeam.managedTeamID }
