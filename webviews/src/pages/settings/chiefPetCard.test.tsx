@@ -104,19 +104,16 @@ test("Show Pet and Hide Pet turn the pet on and off with its character kept", as
   page.unmount();
 });
 
-test("hovering a character previews it without picking it", async () => {
+test("hovering a character does not preview or select it", async () => {
   const page = await renderPage({ path: PAGE, mock: { values: { "home.chiefPetMascot": "moon" } } });
   await settle();
   const fox = card(page.container).querySelector<HTMLElement>('[data-pet="fox"]')!;
   const preview = () => card(page.container).querySelector<HTMLElement>(".chief-pet-preview")!;
-  // React's onMouseEnter and onMouseLeave come from mouseover and mouseout.
   await act(async () => fox.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true })));
-  expect(shown(card(page.container)).character).toBe("Fox");
-  expect(preview().dataset.previewing).toBe("true");
-  expect(checked(card(page.container))).toBe("moon");
-  await act(async () => fox.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true })));
   expect(shown(card(page.container))).toEqual({ enabled: false, character: "Moon" });
   expect(preview().dataset.previewing).toBe("false");
+  expect(checked(card(page.container))).toBe("moon");
+  expect(ops(page.provider, "cmux.settings.set")).toEqual([]);
   page.unmount();
 });
 

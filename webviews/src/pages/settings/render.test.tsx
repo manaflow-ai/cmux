@@ -59,7 +59,7 @@ const containerTags = new Set([
 // Selection is interactive feedback: a checked segment may take --accent-soft. A swatch is the color
 // it names (the theme studio's accent choices, a Customization Library entry's colors): Appearance
 // draws them since Personalization folded into it; the theme tokens are swatches of the theme colors.
-const swatches = ".accent-swatch, .library-swatch, .theme-token";
+const swatches = ".accent-swatch, .swatch, .library-swatch, .theme-token";
 const selectionStates = `[data-swatch], [data-checked], [aria-current], [aria-pressed='true'], .section-link[aria-current] > .section-link-content, ${swatches}`;
 
 function declarations(css: string): Array<{ selector: string; property: string; value: string }> {
@@ -108,9 +108,20 @@ test("no rule declares a background other than transparent or the two interactio
     '.row-layout-slot[aria-pressed="true"] .row-layout-slot-check',
   ]);
   const picture = (item: { selector: string }) => selectors(item).every((part) => pictures.has(part));
+  // See-through windows back interactive tiles and glass controls with the shared underlay tokens.
+  const seeThroughBacking = (item: { selector: string; value: string }) =>
+    selectors(item).every((part) =>
+      part.startsWith(":where(:root[data-cmux-see-through]:not([data-reduce-transparency]))"),
+    ) &&
+    (item.value === "var(--ui-picture-backing)" || item.value.includes("var(--ui-input-glass-underlay)"));
   expect(
     fills.filter(
-      (item) => !allowedFills.has(item.value) && !htmlSurface(item) && !progressValue(item) && !picture(item),
+      (item) =>
+        !allowedFills.has(item.value) &&
+        !htmlSurface(item) &&
+        !progressValue(item) &&
+        !picture(item) &&
+        !seeThroughBacking(item),
     ),
   ).toEqual([]);
   // Containers never take a token fill; only controls and interaction states do.
