@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import CmuxNextCompat
 
 /// Counts every wakeup the sanctioned primitives perform, per owner and
