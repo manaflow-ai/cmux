@@ -80,6 +80,20 @@ class Find(unittest.TestCase):
         self.assertIsNone(find(api, {P1: "k"}))  # no key for SHA
         self.assertEqual(api.calls, [])
 
+    def test_a_lane_still_pending_for_its_group_is_taken(self):
+        # PENDING_LANE: run 46564034373's lane 1 listed only its caller while it waited, no build TARGET job.
+        for name in ("build-machine-channel x86_64 lane 1", "build-machine-channel x86_64 lane 1 / select binary targets"):
+            api = Fake(runs=[{"id": 11, "head_sha": P1}], jobs={11: [{"name": name, "status": "pending", "conclusion": None}]})
+            self.assertEqual(find(api, {SHA: "k", P1: "k"}), 11, name)
+
+    def test_an_ended_lane_with_no_build_or_an_aarch64_lane_is_not_taken(self):
+        for j in ({"name": "build-machine-channel x86_64 lane 1 / select binary targets", "status": "completed",
+                   "conclusion": "skipped"},
+                  {"name": "build-machine-channel x86_64 lane 1", "status": "completed", "conclusion": "cancelled"},
+                  {"name": "build-machine-channel aarch64 lane 1", "status": "queued", "conclusion": None}):
+            api = Fake(runs=[{"id": 11, "head_sha": P1}], jobs={11: [j]})
+            self.assertIsNone(find(api, {SHA: "k", P1: "k"}), j)
+
     def test_job_reads_are_bounded(self):
         runs = [{"id": i, "head_sha": P1} for i in range(20)]
         api = Fake(runs=runs, jobs={i: [] for i in range(20)})
