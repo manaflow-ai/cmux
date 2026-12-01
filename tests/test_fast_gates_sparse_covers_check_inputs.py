@@ -10,6 +10,11 @@ check:motion-scale went dark: gen-motion-scale.py reads agent-chat/public/app.cs
 The detector: for each python script a check:* entry runs, read its INPUTS tuple statically (string constants and
 module-level names bound to strings) and match each literal path, globs included by their fixed prefix, against the
 sparse patterns.
+
+The same holds for the gates scripts/ci/cmux_next_fast_gates.py runs itself: every repository file a gate's
+`[py, ...]` command names must be in the list. The static capabilities gate (#70786) named
+tests/test_cmux_next_static_capability_runtime_only.py, which the list did not carry, so every fast-gates run failed
+on "can't open file" (run 46603838286, 2026-12-01), the base's too.
 """
 import ast
 import fnmatch
@@ -21,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github/workflows/cmux-next-fast-gates.yml"
 PACKAGE = ROOT / "webviews/package.json"
+GATES = ROOT / "scripts/ci/cmux_next_fast_gates.py"
 
 
 def sparse_patterns():
@@ -104,6 +110,21 @@ def fixed_part(path):
     return path
 
 
+def gate_files(source=None):
+    """Repository files named in the gate script's `[py, ...]` commands, with their line numbers."""
+    tree = ast.parse(source if source is not None else GATES.read_text())
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.List) and node.elts and isinstance(node.elts[0], ast.Name)
+                and node.elts[0].id == "py"):
+            continue
+        for element in node.elts[1:]:
+            if (isinstance(element, ast.Constant) and isinstance(element.value, str) and "/" in element.value
+                    and not element.value.startswith("-") and (ROOT / element.value).is_file()):
+                found.append((element.value, element.lineno))
+    return found
+
+
 class SparseCoversCheckInputs(unittest.TestCase):
     def test_every_declared_input_is_checked_out(self):
         patterns = sparse_patterns()
@@ -128,6 +149,20 @@ class SparseCoversCheckInputs(unittest.TestCase):
         self.assertTrue(covered("agent-chat/bun.lock", patterns))
         self.assertFalse(covered("agent-chat/public/app.css", patterns))
         self.assertTrue(covered("Resources/Localizable.xcstrings", patterns))
+
+    def test_every_file_a_gate_runs_is_checked_out(self):
+        patterns = sparse_patterns()
+        files = gate_files()
+        self.assertGreater(len(files), 5, "no gate command read: the detector is not looking at anything")
+        missing = ["%s:%d runs %s" % (GATES.relative_to(ROOT), line, path) for path, line in files
+                   if not covered(path, patterns)]
+        self.assertEqual(missing, [], "add these to &gates-sparse in %s" % WORKFLOW.relative_to(ROOT))
+
+    def test_the_gate_reader_finds_a_test_outside_the_list(self):
+        source = 'def table(py):\n    return [("x", [py, "tests/test_fast_gates_sparse_covers_check_inputs.py"])]\n'
+        files = gate_files(source)
+        self.assertEqual(files, [("tests/test_fast_gates_sparse_covers_check_inputs.py", 2)])
+        self.assertFalse(covered(files[0][0], ["/*", "!/*/", "/scripts/", "/tests/workflow_jobs.py"]))
 
     def test_motion_scale_reads_agent_chat_css(self):
         self.assertIn("agent-chat/public/app.css", declared_inputs("scripts/cmux-next/gen-motion-scale.py"))
