@@ -40,8 +40,13 @@ afterEach(() => {
 });
 
 describe("consent before sharing", () => {
+  test("crash reports and analytics ask before turning on", async () => {
+    const { CONSENT_ROWS } = await import("./components/ConsentPrompt");
+    expect(CONSENT_ROWS.has("app.sendAnonymousTelemetry")).toBe(true);
+  });
+
   test("turning install counts on shows the consent text first; Turn On writes true", async () => {
-    page = await renderPage({ path: "/settings/privacy" });
+    page = await renderPage({ path: `/settings/privacy?focus=${KEY}` });
     const row = () => rowElement(page!.container, KEY);
     await click(row().querySelector("[role=switch]")!);
     expect(ops(page.provider, "cmux.settings.set")).toEqual([]);
@@ -53,14 +58,14 @@ describe("consent before sharing", () => {
   });
 
   test("Cancel writes nothing; turning it off never asks", async () => {
-    page = await renderPage({ path: "/settings/privacy" });
+    page = await renderPage({ path: `/settings/privacy?focus=${KEY}` });
     const row = () => rowElement(page!.container, KEY);
     await click(row().querySelector("[role=switch]")!);
     await click(row().querySelector('[data-consent-action="cancel"]')!);
     expect(ops(page.provider, "cmux.settings.set")).toEqual([]);
     expect(row().querySelector("[data-consent-prompt]")).toBeNull();
     page.unmount();
-    page = await renderPage({ path: "/settings/privacy", mock: { values: { [KEY]: true } } });
+    page = await renderPage({ path: `/settings/privacy?focus=${KEY}`, mock: { values: { [KEY]: true } } });
     await click(rowElement(page.container, KEY).querySelector("[role=switch]")!);
     expect(rowElement(page.container, KEY).querySelector("[data-consent-prompt]")).toBeNull();
     expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: KEY, value: false }]);

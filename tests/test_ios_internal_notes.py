@@ -7,7 +7,9 @@ dispatch does not know it. Design: plans/cmux-next/ios-testflight-builder-DESIGN
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import re
 import subprocess
@@ -391,6 +393,19 @@ class GitRangeTests(unittest.TestCase):
         self.assertEqual(subjects, ["pkg", "tabs change", "fix(cnx-ios): app change (#7)"])
         self.assertEqual(notes.app_version(self.repo, self.head), "1.2.1")
 
+    def test_a_test_or_mac_only_commit_is_not_an_app_change(self):
+        """The range of build 20261130213252: a Rust test file and the macOS app. The note and the trigger's plan
+        read the same shipped set, so such a range neither builds nor lists anything."""
+        self.commit("cmux-next-ios/rust/crates/cmux-mobile-host/tests/host.rs", "t", "bound the services walk (#70257)")
+        self.commit("Packages/macOS/CmuxNext/Sources/T.swift", "t", "CmuxNext toast (#70133)")
+        head = self.git("rev-parse", "HEAD")
+        with contextlib.redirect_stderr(io.StringIO()):
+            prefixes = notes.app_prefixes(self.repo, head)
+        self.assertEqual(notes.app_commits(self.repo, [f"{self.head}..{head}"], prefixes), [])
+        app = self.commit("Packages/iOS/CmuxTabsKit/U.swift", "u", "tabs fix (#70300)")
+        subjects = [c["subject"] for c in notes.app_commits(self.repo, [f"{self.head}..{app}"], prefixes)]
+        self.assertEqual(subjects, ["tabs fix (#70300)"])
+
     def test_find_base_prefers_the_input_then_app_store_connect(self):
         self.assertEqual(notes.find_base(self.repo, self.head, self.base, None), (self.base, ""))
         self.assertEqual(notes.find_base(self.repo, self.head, None, self.base[:12]), (self.base, "from App Store Connect"))
@@ -443,9 +458,58 @@ class WorkflowTests(unittest.TestCase):
     def test_signer_reads_the_note_and_writes_none(self):
         upload = self.jobs()["upload"]
         self.assertIn("cnx-ios-internal-notes-${{ github.run_id }}", upload)
-        self.assertIn("needs: [archive, notes]", upload)
+        # The signer starts with the run and waits for the archive and note hand-offs itself.
+        self.assertNotIn("needs:", upload.split("steps:")[0])
+        self.assertIn("scripts/ci/ios_internal_wait_handoff.py", upload)
+        wait = upload.index("name: Wait for the archive")
+        self.assertLess(wait, upload.index("name: Download the archive"))
+        self.assertLess(wait, upload.index("name: Download the What to Test note"))
+        self.assertLess(wait, upload.index("name: Import iOS distribution certificate"))
         self.assertNotIn("git log", upload)
         self.assertNotIn("ios_internal_notes.py", upload)
+
+    def test_a_slow_note_fails_a_step_never_cancels_the_run(self):
+        """A job timeout reads as `cancelled`, which continue-on-error does not cover: runs 45580371273 and
+        45630066679 (2026-11-25) uploaded a build and still ended cancelled, and every reader skips a cancelled
+        run. Each notes step has its own bound, and the bounds fit under the job's."""
+        job = self.jobs()["notes"]
+        job_bound = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
+        steps = re.split(r"(?m)^      - ", job.split("\n    steps:\n", 1)[1])[1:]
+        bounds = []
+        for step in steps:
+            name = step.splitlines()[0]
+            if "upload-artifact" in step:  # the hand-off is a small file
+                bounds.append(3)
+                continue
+            m = re.search(r"(?m)^        timeout-minutes: (\d+)$", step)
+            self.assertIsNotNone(m, f"notes step has no timeout-minutes: {name}")
+            self.assertIn("continue-on-error: true", step, name)
+            bounds.append(int(m.group(1)))
+        self.assertLess(sum(bounds), job_bound)
+
+    def test_archive_checkout_is_bounded_under_the_job(self):
+        archive = self.jobs()["archive"]
+        step = archive.split("- name: Checkout the commit", 1)[1].split("\n      - ", 1)[0]
+        bound = int(re.search(r"timeout-minutes: (\d+)", step).group(1))
+        self.assertLess(bound, int(re.search(r"(?m)^    timeout-minutes: (\d+)$", archive).group(1)))
+
+
+class GhTimeoutTests(unittest.TestCase):
+    def test_a_hung_gh_is_a_called_process_error_the_callers_fall_back_from(self):
+        real = notes.subprocess.run
+
+        def hang(argv, **kwargs):
+            self.assertEqual(kwargs.get("timeout"), notes.GH_TIMEOUT_S)
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        notes.subprocess.run = hang
+        try:
+            with self.assertRaises(subprocess.CalledProcessError):
+                notes._gh(["repos/x/y"])
+            with self.assertRaises(subprocess.CalledProcessError):
+                notes._graphql(["a: pullRequest(number: 1) { number }"])
+        finally:
+            notes.subprocess.run = real
 
 
 if __name__ == "__main__":
