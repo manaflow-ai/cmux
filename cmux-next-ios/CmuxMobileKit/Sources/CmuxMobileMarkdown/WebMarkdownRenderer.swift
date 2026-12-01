@@ -872,7 +872,7 @@ public final class WebMarkdownUIView: UIView {
             self.updateReveal()
             // On screen while its scroll view moves, the height waits (the row would change size under the reader's
             // finger). Off screen (drawn ahead, near it) it goes in now: the row comes in at its height, drawn.
-            if self.followsGeometry, self.demand == .visible, WebMarkdownPlaces.shared.isMoving(self.scroller) {
+            if false, self.followsGeometry, self.demand == .visible, WebMarkdownPlaces.shared.isMoving(self.scroller) { // MUTATION swiftui-apply-moving
                 self.heldHeight = height
                 WebMarkdownPlaces.shared.hold(self)
             } else {
