@@ -172,6 +172,26 @@ in the app.",
         state: State::Works,
     },
     Verb {
+        id: "browser",
+        line: "Browse from this machine: the browser_repl_* tools (browser_repl_open, \
+browser_repl_eval, browser_repl_close) open and drive a headless browser on this Cloud machine; \
+pages reach servers running here.",
+        cli: &[],
+        // The browser host's catalog (`spec/browser-host-operations.json`); cmux-tui's
+        // `cli::mcp::tests` checks every catalog tool is listed here.
+        mcp: &[
+            "browser_repl_open",
+            "browser_repl_eval",
+            "browser_repl_close",
+            "browser_repl_reset",
+            "browser_repl_list",
+            "browser_repl_guide",
+        ],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
+    Verb {
         id: "apps",
         line: "Publish an app from this machine: `cmux app publish`, `versions`, `rollback`, `ls`.",
         cli: &["app publish", "app versions", "app rollback", "app ls"],
