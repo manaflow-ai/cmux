@@ -37,3 +37,6 @@ pub mod start;
 pub mod start_session;
 pub mod surface;
 pub mod vm_kind;
+
+#[cfg(test)]
+mod client_ops_catalog_tests;

@@ -1,3 +1,4 @@
+import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextSidebar
@@ -445,6 +446,7 @@ final class CloudMachineSession {
     }
 
     func disconnect() {
+        AcpmuxRemotePersonKeys.shared.drop(machine: machineID) // the next account on this team machine never signs with this one's key
         disconnected = true
         if linkPhase != .idle { linkPhase = .idle }
         connectHop?.cancel()
