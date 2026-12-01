@@ -10,8 +10,12 @@
 //!   the agent starts after a bind.
 //! - `update status|check|guard`: the Cloud machine's self-update
 //!   (`updater`); the `updater` role runs it by itself.
+//! - `package-upgraded`: the deb/rpm postinst's drain, then restart or "update pending"
+//!   (`package_upgrade`).
 //! - `cloud daemon-info | probe-activity`: bake and smoke evidence for the
 //!   Cloud agent role (the daemon block bind sends; the activity stream).
+//! - `cloud drop-page-cache [--deadline-ms N]`: sync, then drop the clean page
+//!   cache by a deadline; the platform runs it right before a pause.
 //!
 //! Exit codes follow `cmux server`: 0 ok, 1 internal, 2 usage, 3 not
 //! found, 4 rejected (unsupported platform).
@@ -27,7 +31,7 @@ use crate::config::{Config, Paths, STATUS_FILE};
 use crate::proc_roles::RolePaths;
 use crate::status;
 
-const USAGE: &str = "usage: cmux host run [--roles-only] [--mode user|system] | status [--json] [--root DIR] | roles [--json] | logs <role> [--bytes N] | cloud daemon-info|probe-activity|clone-mark [--root DIR] | cloud identity | cloud carrier-ticket | update status|check [--skip-resume-hold]|guard --to N | team-ssh apply|accounts-apply|principals <user>|session-open|reap|sync [--root DIR] | team restricted-shell|whoami | team-enroll --team T --epoch E --nonce N | --commit …";
+const USAGE: &str = "usage: cmux host run [--roles-only] [--mode user|system] | status [--json] [--root DIR] | roles [--json] | logs <role> [--bytes N] | cloud daemon-info|probe-activity|clone-mark [--root DIR] | cloud identity | cloud carrier-ticket | cloud drop-page-cache [--deadline-ms N] | update status|check [--skip-resume-hold]|guard --to N | package-upgraded [--wait-secs N] [--poll-secs N] | team-ssh apply|accounts-apply|principals <user>|session-open|reap|sync [--root DIR] | team restricted-shell|whoami | team-enroll --team T --epoch E --nonce N | git-cache serve|credential | --commit …";
 
 fn code(n: u8) -> u8 {
     n
@@ -93,18 +97,26 @@ fn status_verb(args: &[String]) -> u8 {
         [flag] if flag == "--json" => true,
         _ => return usage("status takes --json and --root only"),
     };
+    let pending = status::read_update_pending();
     match status::read(&paths.at(STATUS_FILE), pid_alive) {
-        Some(status) => {
+        Some(mut status) => {
+            status.update_pending = pending;
             println!("{}", if json { status.to_json() } else { status.summary() });
             code(0)
         }
         None => {
             if json {
-                println!(
-                    "{{\"error\":\"not_found\",\"message\":\"cmux host is not running on this machine\"}}"
-                );
+                let mut reply = serde_json::json!({
+                    "error": "not_found",
+                    "message": "cmux host is not running on this machine",
+                });
+                if let Some(p) = &pending {
+                    reply["update_pending"] = serde_json::json!(p);
+                }
+                println!("{reply}");
             } else {
-                eprintln!("cmux host is not running on this machine");
+                let note = pending.as_ref().map(status::pending_summary).unwrap_or_default();
+                eprintln!("cmux host is not running on this machine{note}");
             }
             code(3)
         }
@@ -147,9 +159,11 @@ pub fn run(args: &[String], self_argv: Vec<String>) -> u8 {
         "rekey" => rekey_verb(rest),
         "cloud" => cloud_verb(rest),
         "update" => update_verb(rest),
+        "package-upgraded" => package_upgraded_verb(rest),
         "team-ssh" => crate::team_ssh::cli::run(rest),
         "team" => crate::team_ssh::team_cli::run(rest),
         "team-enroll" => crate::team_ssh::enroll::run(rest),
+        "git-cache" => cmux_git_cache::cli::run(rest),
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
             code(0)
@@ -349,6 +363,12 @@ fn run_agent(mut cfg: Config) -> u8 {
             home: u.home,
         }
     });
+    // The machine's git cache: an agent's plain `git clone https://github.com/...` is served
+    // from this machine's mirror (git_cache.rs); never fatal, and git goes direct without it.
+    // SAFETY: geteuid has no preconditions.
+    if cfg.paths.is_system_root() && unsafe { libc::geteuid() } == 0 {
+        crate::git_cache::start(&cfg.self_argv, None, work_user.clone());
+    }
     // The Cloud agent role binds a cmux Cloud machine; it does nothing until
     // the driver writes bind.json (or bound.json exists from a past bind).
     // Creating the channel opens descriptors only. LinuxPlatform must block
@@ -371,9 +391,14 @@ fn run_agent(mut cfg: Config) -> u8 {
     // starts, so before the first bind.
     // When this start is that queued restart, the Cloud role reports the machine degraded
     // until the restarted session host answers (cloud/session.rs `Session::after_restart`).
+    // A gate that fails here leaves binds waiting for it (they retry).
     let restarted = cfg.paths.is_system_root()
         && crate::updater::gate::Gate::new(&cfg.paths)
-            .service_started_at(crate::cloud::role::wall_ms());
+            .service_started_at(crate::cloud::role::wall_ms())
+            .unwrap_or_else(|e| {
+                eprintln!("cmux host: the restart gate failed at start ({e}); binds wait for it");
+                false
+            });
     let cloud = crate::cloud::role::CloudRole::new(cfg.paths.clone())
         .with_root_bootstrap(bootstrap.clone())
         .after_queued_restart(restarted);
@@ -449,6 +474,22 @@ fn cloud_verb(args: &[String]) -> u8 {
     if args == ["carrier-ticket"] {
         return carrier_ticket();
     }
+    // The platform's pre-pause step (`cloud/page_cache.rs`): sync and drop the clean page cache, by a deadline.
+    if let Some(("drop-page-cache", rest)) = args.split_first().map(|(v, r)| (v.as_str(), r)) {
+        return match crate::cloud::page_cache::parse_deadline(rest) {
+            Ok(deadline) => {
+                let proc = crate::cloud::page_cache::Proc::system();
+                let answer = crate::cloud::page_cache::drop_page_cache(
+                    &proc,
+                    crate::cloud::page_cache::sync_all,
+                    deadline,
+                );
+                println!("{answer}");
+                code(0)
+            }
+            Err(e) => usage(&e),
+        };
+    }
     let (paths, rest) = match root_arg(args) {
         Ok(v) => v,
         Err(e) => return usage(&e),
@@ -460,7 +501,7 @@ fn cloud_verb(args: &[String]) -> u8 {
         [verb] if verb == "clone-mark" => clone_mark(&paths),
         _ => {
             return usage(
-                "cloud takes daemon-info, probe-activity, clone-mark, or identity or carrier-ticket (both without --root)",
+                "cloud takes daemon-info, probe-activity, clone-mark, or identity, carrier-ticket or drop-page-cache [--deadline-ms N] (without --root)",
             );
         }
     };
@@ -544,6 +585,17 @@ fn update_verb(args: &[String]) -> u8 {
 #[cfg(not(target_os = "linux"))]
 fn update_verb(_args: &[String]) -> u8 {
     eprintln!("cmux host update: Linux only");
+    code(4)
+}
+
+#[cfg(target_os = "linux")]
+fn package_upgraded_verb(args: &[String]) -> u8 {
+    crate::package_upgrade::verb(args)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn package_upgraded_verb(_args: &[String]) -> u8 {
+    eprintln!("cmux host package-upgraded: Linux only");
     code(4)
 }
 
