@@ -67,7 +67,7 @@ inputs=(cmux-tui/crates/cmux-rd-host cmux-tui/crates/cmux-codecs cmux-tui/crates
 stub_inputs=(scripts/ci/screen_sharing_helper_release.py Assets.xcassets/AppIcon-Nightly.appiconset)
 keyed=("${inputs[@]}" "${stub_inputs[@]}")
 size_profile=(CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_DEBUG=0)
-features="link computer-use"
+features="link computer-use browser-capture"
 key_material="${size_profile[*]} features=$features"$'\n'
 for input in "${keyed[@]}"; do
   key_material+="$(git -C "$repo_root" rev-parse "HEAD:$input" 2>/dev/null || echo "missing:$input")"$'\n'

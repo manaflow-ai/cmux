@@ -89,14 +89,16 @@ pub struct SyntheticFrames {
     name: String,
 }
 
-/// An IOSurface-backed NV12 pixel buffer this source owns.
-struct PixelBuffer(CVPixelBufferRef);
+/// An IOSurface-backed NV12 pixel buffer this source owns (also `__browser-capture`'s synthetic
+/// source, src/browser_capture.rs).
+pub(crate) struct PixelBuffer(CVPixelBufferRef);
 
-// SAFETY: the buffer is used by one thread at a time (the session's encode thread).
+// SAFETY: the buffer is used by one thread at a time (the session's encode thread, or one
+// browser capture's thread).
 unsafe impl Send for PixelBuffer {}
 
 impl PixelBuffer {
-    fn new(width: u32, height: u32) -> Res<Self> {
+    pub(crate) fn new(width: u32, height: u32) -> Res<Self> {
         cf_new::available()?;
         cv_new::available()?;
         let mut buffer: CVPixelBufferRef = null_mut();
@@ -148,7 +150,13 @@ impl PixelBuffer {
     }
 
     /// Paints one picture (`Painter::paint`) with the buffer locked for writing.
-    fn paint(&mut self, painter: &Painter, size: (u32, u32), counter: u32, phase: u32) -> Res<()> {
+    pub(crate) fn paint(
+        &mut self,
+        painter: &Painter,
+        size: (u32, u32),
+        counter: u32,
+        phase: u32,
+    ) -> Res<()> {
         let buffer = self.0;
         // SAFETY: our own pixel buffer, locked for the writes and unlocked before return;
         // the plane slices cover rows x bytes-per-row of each plane and end with the lock.
@@ -179,7 +187,7 @@ impl PixelBuffer {
         }
     }
 
-    fn io_surface(&self) -> Option<*mut c_void> {
+    pub(crate) fn io_surface(&self) -> Option<*mut c_void> {
         // SAFETY: a live pixel buffer.
         let surface = unsafe { cv::CVPixelBufferGetIOSurface(self.0) };
         (!surface.is_null()).then_some(surface)

@@ -12,6 +12,8 @@ pub(crate) mod cu_host;
 pub(crate) mod cu_record;
 pub(crate) mod cursor;
 mod display_pick;
+#[cfg(feature = "browser-capture")]
+pub(crate) mod frame_port;
 mod input;
 mod keys;
 #[cfg(feature = "bench")]

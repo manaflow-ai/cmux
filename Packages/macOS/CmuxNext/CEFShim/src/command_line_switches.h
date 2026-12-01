@@ -81,8 +81,15 @@ inline bool IsSandboxWeakeningSwitch(std::string_view name) {
 }
 
 // Features that must stay on: turning one off in `disable-features` weakens
-// process isolation or lets the GPU helper act with the app's macOS privacy
-// grants (MacDisclaimGpuTccResponsibility, CVE-2026-106378).
+// process isolation, or, for MacDisclaimGpuTccResponsibility
+// (CVE-2026-106378), the GPU helper's disclaim wherever Chromium's browser is
+// not its own responsible process. In-tree pages run Chromium's browser in
+// cmux, which is responsible for itself, so upstream
+// (gpu_process_host.cc:477-482) does not disclaim there and every Chromium
+// helper, GPU included, already carries cmux's grants. The guard keeps the
+// disclaim wherever the browser is not its own responsible process, and page
+// capture moves to the Screen Sharing helper
+// (plans/cmux-next/browser-permissions-shared-helper.md).
 inline bool IsGuardedFeature(std::string_view entry) {
   size_t end = entry.find_first_of("<:");
   if (end != std::string_view::npos) entry = entry.substr(0, end);

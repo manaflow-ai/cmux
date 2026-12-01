@@ -151,8 +151,8 @@ Channels:
 | What | Transport | Why |
 | --- | --- | --- |
 | Control: hello, sources list, start, stop, status, events | JSON lines on the inherited `socketpair(AF_UNIX, SOCK_STREAM)` | private by construction; the audit token is read from it |
-| Consent key | 32 random bytes on inherited fd 3, read once at start | never in argv, env or logs |
-| Screen and camera frames | Mach messages carrying `IOSurfaceCreateMachPort` send rights, on a port pair set up by a one-time rendezvous: the app checks in a random 128-bit bootstrap name before it spawns the worker, sends the name on the control socket, the worker looks it up and sends its receive port; the app accepts only a message whose audit token is the worker's pid and pid version, then destroys the named port | zero copy (Chromium's own way to give IOSurfaces to children, `base/apple/mach_port_rendezvous_mac.cc:46,156`); Unix sockets cannot carry Mach ports |
+| Consent key | 32 random bytes in the first control line (`hello`), made per worker | never in argv, env or logs; the socket pair is private |
+| Screen and camera frames | Mach messages carrying `IOSurfaceCreateMachPort` send rights (`cmux-rd-host/src/mac/frame_port.rs` has the layout). The app checks in a random 128-bit bootstrap name before it spawns the worker and names it in `hello`; the worker looks it up and sends a hello message first. The app accepts only messages whose audit trailer (`MACH_RCV_TRAILER_AUDIT`) names the worker's pid, pinned to the pid version of that first message. Sends never block (a full queue drops the frame). Receiver contract: queue limit 1, and a use count (`IOSurfaceIncrementUseCount`) on each surface as it arrives; the worker keeps its last 3 sent frames retained, so no reused surface is written while a message naming it is on its way | zero copy (Chromium's own way to give IOSurfaces to children, `base/apple/mach_port_rendezvous_mac.cc:46,156`); Unix sockets cannot carry Mach ports |
 | Microphone audio | a shared memory ring (one `shm_open` region, fd passed with `SCM_RIGHTS`): float32 frames, a 64-byte header with atomic write and read positions, 200 ms of audio; a byte on the control socket wakes a blocked reader at most every 10 ms | one copy into Chromium's own ring; no Mach port needed |
 | Location fixes | `position` events on the control socket | a few per second at most |
 
@@ -163,8 +163,10 @@ spawns the worker (`SignedHelperLaunch`, the same staging and disclaim) and hand
 
 - **Minted** in `cmux_shim_permission_continue` when the result is Allow for a capture kind: the one function
   through which cmux's prompt bar, or cmux's own site store answering for the person, grants a Chromium capture
-  request. `token = HMAC-SHA256(key, "cmux-capture-v1" | kind | browser id | origin | grant id | not_after)`,
-  `not_after` = now + 60 s, `grant id` 128 random bits. Kept in the shim, keyed by browser and kind.
+  request. `token = HMAC-SHA256(key, "cmux-capture-v1\n{kind}\n{source}\n{grant id}\n{browser id}\n{origin}\n{not_after_ms}")`
+  (newline-separated; `source` is the display or window the person picked, so a token for one window cannot capture
+  the whole screen), `not_after` = now + 60 s (the worker refuses more than 120 s), `grant id` 128 random bits as
+  32 lowercase hex digits. Kept in the shim, keyed by browser and kind.
 - **Bound to the request.** Display capture: the grant id becomes the device id Chromium opens
   (`cmux-external:<grant id>`, fork change in `libcef/browser/media_access_query.cc:206-218`), so the device
   start names its own grant. Camera and microphone: the fork passes the requesting frame's browser id at device
