@@ -50,6 +50,8 @@ final class ServerReachService {
     private var watchedLinkFiles: [String] = []
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.server-reach")
     private var observers: [Task<Void, Never>] = []
+    /// The return moments (activation, wake, network) servers reconnect on; tests pass their own.
+    private let returns: @MainActor () -> AsyncStream<ReturnSignal>
     private var reading: Task<Void, Never>?
     /// Another read was asked for while one ran: run once more after it.
     private var readAgain = false
@@ -64,7 +66,9 @@ final class ServerReachService {
     init(machines: MachineRegistry, mainWork: MainWorkScheduler, call: @escaping Call, signedInUser: @escaping @MainActor () -> String?, paths: SSHPaths,
          binary: URL?, local: @escaping @MainActor () -> ServerReachPlan.LocalServer? = { nil },
          linkPeers: @escaping @MainActor () async -> ServerReachPlan.LinkPeers? = { nil }, cli: URL? = nil,
-         linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher) {
+         linkSetupFile: String? = nil, makeWatcher: @escaping LocalServerSource.MakeWatcher = LocalServerSource.fileWatcher,
+         returns: @escaping @MainActor () -> AsyncStream<ReturnSignal> = { ReturnSignals.stream() }) {
+        self.returns = returns
         self.linkSetupFile = linkSetupFile
         self.makeWatcher = makeWatcher
         self.cli = cli
@@ -96,8 +100,9 @@ final class ServerReachService {
             }
         })
         // Activation and system wake: a Mac asleep with cmux frontmost wakes with no activation.
+        let returns = returns()
         observers.append(Task { [weak self] in
-            for await _ in ReturnSignals.stream() {
+            for await _ in returns {
                 self?.refresh()
                 guard let self, !self.policyDisabled else { continue }
                 for server in self.machines.servers where server.autoConnect { server.wake() }
