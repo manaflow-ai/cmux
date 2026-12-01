@@ -802,9 +802,14 @@ plus reply with --wait, or sent: false, ready_ms and daemon_tab (the
 chat tab's number on the machine's daemon, when start-session names one)
 with no prompt, and new_machine: true when this run made the machine.
 stages: the milliseconds from the command's start to each mark it reached
-(created, connect, session_start, session_ready, send, sent, first_text,
-reply) and total, by the names scripts/cmux-next/cloud-journey.ts uses;
-stages_ms: every step it ran.
+(created, running, daemon_up, connect, session_start, session_ready, send,
+sent, first_text, reply) and total, by the names
+scripts/cmux-next/cloud-journey.ts uses; stages_ms: every step it ran.
+created is the machine's record, not a machine that runs: running is when
+the provider reported it running (with --timings, for a machine this run
+made), daemon_up when its daemon registered, connect when the link was up.
+link: the connect as its own dials split it: attempts, machine_wait_ms (held
+for the machine's daemon) and link_ms (ticket, relay, handshake, mux stream).
 
 EXAMPLES
   cmux cloud start-chat --prompt 'Summarize README.md' --wait --json

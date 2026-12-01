@@ -527,6 +527,19 @@ pub(super) fn app_machines(global: &GlobalArgs) -> Result<Value, Value> {
     step_result(&ran)
 }
 
+/// When the provider reported machine `id` running, epoch ms: its row's `running_since_ms` in the app's list. None
+/// when the list has no such row or the row no such time (an app that does not send it, a machine not running).
+fn running_since_ms(runner: &mut dyn Runner, id: &str) -> Option<u64> {
+    let listed = step_result(&runner.cmux(&list_machines())).ok()?;
+    listed
+        .get("machines")?
+        .as_array()?
+        .iter()
+        .find(|row| row.get("machine_id").and_then(Value::as_str) == Some(id))?
+        .get("running_since_ms")?
+        .as_u64()
+}
+
 /// `cloud list-machines --json`, the step every start reads first.
 fn list_machines() -> Vec<String> {
     words(&["cloud", "list-machines", "--json"])
@@ -931,6 +944,16 @@ pub(super) trait Runner {
     /// The run reached the start mark `name` (start_stages.rs [`super::start_stages::MARKS`]); a runner that times
     /// nothing ignores it.
     fn stage(&mut self, _name: &str) {}
+    /// The dial's own split of `machine`'s connect since this run began: the wait for the machine's daemon apart
+    /// from the link ([`crate::carrier::link_split`]). None for a runner with no connect log (a test's).
+    fn link_split(&mut self, _machine: &str) -> Option<crate::carrier::link_split::Split> {
+        None
+    }
+    /// The wall clock, epoch ms: what a machine record's own times are read against. None for a runner whose clock
+    /// is its own (a test's).
+    fn wall_ms(&mut self) -> Option<u64> {
+        None
+    }
     /// A step starts (`cloud start-session`, `link send`, an app call), `at_ms` into the run: with `--json`, one
     /// `{"step", "at_ms"}` line on stderr (never part of the answer), so a start a caller kills mid-step left the
     /// step it stalled in as its last stderr line, never a silent wait. A runner that says nothing ignores it.
@@ -992,6 +1015,9 @@ pub(super) struct SelfRunner {
     /// The app's machine list just read for this start ([`app_machines`]): the answer to the start's first
     /// `cloud list-machines`, once, with no child. Every later read asks the app.
     listed: Option<Ran>,
+    /// Where the connect log ended when this runner was made: its start's own dials come after
+    /// ([`crate::carrier::link_split::mark`]).
+    dial_mark: Option<u64>,
 }
 
 impl SelfRunner {
@@ -1002,6 +1028,7 @@ impl SelfRunner {
             exe: None,
             until: None,
             listed: None,
+            dial_mark: crate::carrier::link_split::mark(),
         }
     }
 
@@ -1046,6 +1073,15 @@ impl SelfRunner {
 }
 
 impl Runner for SelfRunner {
+    fn link_split(&mut self, machine: &str) -> Option<crate::carrier::link_split::Split> {
+        crate::carrier::link_split::since(self.dial_mark, machine)
+    }
+
+    fn wall_ms(&mut self) -> Option<u64> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?;
+        u64::try_from(now.as_millis()).ok()
+    }
+
     fn cmux(&mut self, args: &[String]) -> Ran {
         if self.listed.is_some() && args == list_machines().as_slice() {
             return self.listed.take().unwrap_or_default();
@@ -1559,6 +1595,7 @@ fn machine_gone(error: &Value) -> bool {
 fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     let deadline = Deadline::of(request, runner.now());
     let mut progress = Progress::default();
+    let began_wall = runner.wall_ms();
     let mut timed = Timed::new(runner);
     let mut outcome = steps(&mut timed, request, deadline, &mut progress);
     // Rollback follows a definitive refusal. Its receipt must survive a deadline crossed
@@ -1598,10 +1635,26 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     match &mut outcome {
         Outcome::Done(answer) => {
             // The named marks, as cloud-journey.ts names them (start_stages.rs); `reply` once a turn's end was read.
-            let mut marks = super::start_stages::chat(&stages, &timed.marks, answer);
+            // The connect, as its own dials split it: the wait for the machine's daemon is not the link's time.
+            let machine = at(answer, "machine_id").as_str().map(str::to_owned);
+            let link = machine.as_deref().and_then(|id| timed.link_split(id));
+            let mut marks =
+                super::start_stages::chat(&stages, &timed.marks, answer, link.as_ref());
             let now = timed.now();
             if answer.get("turn").is_some() || answer.get("reply").is_some() {
                 marks.mark("reply", now);
+            }
+            // When the provider said a machine made here runs, read after the run's end (`now`), so the read is in
+            // no stage: `created` alone is the machine's record, not a machine that runs.
+            if request.timings
+                && answer.get("new_machine") == Some(&json!(true))
+                && let (Some(id), Some(began)) = (machine.as_deref(), began_wall)
+                && let Some(since) = running_since_ms(&mut timed, id)
+            {
+                marks.set("running", super::start_stages::running_at(since, began));
+            }
+            if let Some(link) = link {
+                answer.set("link", link.json());
             }
             answer.set("stages", marks.finish(now));
             answer.set("stages_ms", stages);
