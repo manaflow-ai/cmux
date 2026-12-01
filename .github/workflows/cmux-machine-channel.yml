@@ -189,7 +189,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
           # build-x86_64's linux_fat_runner, for its targets_matrix (tests/test_cmux_tui_select_targets.py).
-          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
+          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-build-jit-x64' }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -208,8 +208,9 @@ jobs:
           # runs 46312438440 and 46312907742, 2026-11-29). A push only: a dispatch's inputs pick their own sets.
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             for arch in x86_64 aarch64; do
-              fat_label=""
-              [[ "$arch" == x86_64 ]] && fat_label="$CHANNEL_X86_64_FAT_RUNNER"
+              # Both legs name their label: with none, the script's default (cmux-owned-build-x64 since #71130) has
+              # no runner until cmuxterm-hq#45129 registers it, and the leg would hold this ref's build group.
+              fat_label="$CHANNEL_X86_64_FAT_RUNNER"
               m="$(LINUX_FAT_RUNNER_LABEL="$fat_label" TARGET_SET="$(sed -n "s/^${arch}_target_set=//p" "$GITHUB_OUTPUT" | tail -1)" \
                 LTO="$(sed -n 's/^lto=//p' "$GITHUB_OUTPUT" | tail -1)" \
                 ARTIFACT_PREFIX="$(sed -n 's/^artifact_prefix=//p' "$GITHUB_OUTPUT" | tail -1)" \
@@ -310,11 +311,14 @@ jobs:
       lto: ${{ inputs.lto || needs.plan.outputs.lto }}
       artifact_prefix: ${{ inputs.artifact_prefix || needs.plan.outputs.artifact_prefix }}
       linux_runner: cmux-linux
-      # HIGHMEM_X86_64: acpmux peaks 18.3 GiB and cmux-tui-core 8 GiB (run 46214229641, job 141195175906); on the
-      # nightly JIT VM's 28 GiB MemAvailable cargo-groups.sh ran them one at a time and core waited 318 s. A
-      # highmem-8 (62-64 GB, hq runner_pool.py HIGHMEM_JIT_LABEL) holds both. CMUX_CHANNEL_X86_64_RUNNER switches it
-      # back with no PR; a rerun (attempt 2+) takes the build JIT VM, the label this leg used before.
-      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-highmem-jit-x64' }}
+      # HIGHMEM_X86_64 (off): acpmux peaks 18.3 GiB and cmux-tui-core 8 GiB (run 46214229641, job 141195175906); a
+      # highmem-8 holds both at once and saves about 318 s, but cmux-gcp-highmem-jit-x64 stopped serving: no job started
+      # on it for 85+ min on 2026-12-01 (ci-queue-why dead-label), and run 46595295810's x86_64 build sat queued from
+      # 07:07Z in this ref's lane-0 build group, so every newer channel run waited 'pending' behind it (a queued job
+      # never reaches its timeout) and the channel froze on 4c95b061. The build JIT VM serves (22 starts in the hour,
+      # NOW runner_queue 08:17Z) and fits both crates one at a time. CMUX_CHANNEL_X86_64_RUNNER picks another label with
+      # no PR. Detector: tests/test_cmux_tui_select_targets.py (the default is a label a leg already runs on).
+      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-gcp-build-jit-x64' }}
       linux_retry_runner: cmux-gcp-build-jit-x64
 
   build-aarch64:
