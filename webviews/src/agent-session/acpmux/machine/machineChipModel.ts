@@ -19,7 +19,12 @@ export type MachineChipState =
   | "partial"
   | "failed"
   | "paused"
-  | "reconnecting";
+  | "reconnecting"
+  // From the account's record of the Cloud machine, when no move and no app status says more
+  // (machineChipStateWith): on its way up, failed, or being deleted (grey, no word).
+  | "waking"
+  | "machineFailed"
+  | "leaving";
 
 /// The dot's tint: green, busy (pulses), grey, red.
 export type MachineChipDot = "live" | "busy" | "idle" | "error";
@@ -67,14 +72,31 @@ export function machineChipState(place: PlaceState | undefined): MachineChipStat
   }
 }
 
+/// `CloudMachineStage` names of a machine on its way up (machineCardModel.ts STARTING).
+const WAKING = new Set(["requesting", "creating", "booting", "connecting", "resuming"]);
+
+/// The chip's state once the account's record of the chat's Cloud machine (`stage`, cloudMachines.ts)
+/// is read too. A move or the app's own status wins; with neither, a machine that is asleep, waking,
+/// failed or being deleted says so on the chip, as its card does one click away, instead of a green
+/// dot over a card that reads Asleep.
+export function machineChipStateWith(state: MachineChipState, stage: string | undefined): MachineChipState {
+  if (state !== "ready" || !stage) return state;
+  if (stage === "paused" || stage === "pausing") return "paused";
+  if (WAKING.has(stage)) return "waking";
+  if (stage === "failed") return "machineFailed";
+  if (stage === "deleting") return "leaving";
+  return state;
+}
+
 export function machineChipDot(state: MachineChipState): MachineChipDot {
   if (state === "ready") return "live";
-  if (state === "paused") return "idle";
-  if (state === "failed" || state === "partial") return "error";
+  if (state === "paused" || state === "leaving") return "idle";
+  if (state === "failed" || state === "partial" || state === "machineFailed") return "error";
   return "busy";
 }
 
-export const STATE_WORDS: Readonly<Record<Exclude<MachineChipState, "ready">, StringKey>> = {
+/// The state's word; none for `ready` (the name says it) and `leaving` (a grey dot, no claim).
+export const STATE_WORDS: Readonly<Partial<Record<MachineChipState, StringKey>>> = {
   settingUp: "machineChip.state.settingUp",
   copying: "machineChip.state.copying",
   switching: "machineChip.state.switching",
@@ -84,7 +106,76 @@ export const STATE_WORDS: Readonly<Record<Exclude<MachineChipState, "ready">, St
   failed: "machineChip.state.failed",
   paused: "machineChip.state.paused",
   reconnecting: "machineChip.state.reconnecting",
+  waking: "machineCard.waking",
+  machineFailed: "machineCard.failed",
 };
+
+/// A name that is an id, not a name a person gave or would say: a UUID, or a run of 12 or more hex
+/// digits holding both a letter and a digit, alone or after one word ("chat-9e1847ba4db343bc").
+/// "build-20261201" and "atlas-box" are names.
+export function isRawMachineId(name: string): boolean {
+  const text = name.trim();
+  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text)) return true;
+  const run = /^(?:[a-z]+[-_])?([0-9a-f]{12,})$/i.exec(text)?.[1];
+  return run !== undefined && /\d/.test(run) && /[a-f]/i.test(run);
+}
+
+/// The machine's name as the chip may show it: none for a missing name or a raw id, so the chip says
+/// Cloud or This Mac (and the card its size) rather than "chat-9e1847ba4db343bc". The name is fixed at
+/// its source too; this is the chip's own floor.
+export function shownMachineName(name: string | undefined): string | undefined {
+  const text = name?.trim();
+  return text && !isRawMachineId(text) ? text : undefined;
+}
+
+/// Which rows the menu draws under the machine's head, from the move and what the app offers.
+export type MachineMenuRows = {
+  /// Cancel, while a move runs and can still be cancelled.
+  cancel: boolean;
+  /// Move to Cloud, on a device.
+  toCloud: boolean;
+  /// Move to a device, with its submenu, on Cloud.
+  devices: boolean;
+  /// On Cloud with no device the chat can move to: one line says so instead of an empty menu.
+  nowhere: boolean;
+  /// The last move failed: its reason line.
+  failed: boolean;
+  /// Retry, under the reason line.
+  retry: boolean;
+};
+
+export function machineMenuRows({
+  onCloud,
+  move,
+  canMoveToCloud,
+  canBringBack,
+  devices,
+}: {
+  onCloud: boolean;
+  move: Pick<MoveView, "state" | "canCancel" | "canRetry"> | undefined;
+  canMoveToCloud: boolean;
+  canBringBack: boolean;
+  devices: number;
+}): MachineMenuRows {
+  const moving = move?.state === "moving";
+  const failed = move?.state === "failed";
+  const retry = failed && move.canRetry;
+  const hasDevice = canBringBack || devices > 0;
+  return {
+    cancel: moving && move.canCancel,
+    // Retry stands in for Move to Cloud after a failed move: never two rows that start the same move.
+    toCloud: !moving && !retry && !onCloud && canMoveToCloud,
+    devices: !moving && onCloud && hasDevice,
+    nowhere: !moving && onCloud && !hasDevice,
+    failed,
+    retry,
+  };
+}
+
+/// Whether any row follows the head: the separator under it draws only then.
+export function anyMachineMenuRow(rows: MachineMenuRows): boolean {
+  return rows.cancel || rows.toCloud || rows.devices || rows.nowhere || rows.failed || rows.retry;
+}
 
 /// Where the chat runs now: a move in flight still runs where it was (`runsAt`) until it commits.
 export function machineWhere(place: PlaceState | undefined, machine: MachineChipWhere): MachineChipWhere {
