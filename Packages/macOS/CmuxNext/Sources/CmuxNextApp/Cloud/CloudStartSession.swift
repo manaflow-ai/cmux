@@ -500,6 +500,6 @@ struct CloudStartSession {
         guard up else { throw failure() }
     }
 
-    /// How long a machine has to come up (Move to Cloud's own wait).
-    static let connectWait: Duration = .seconds(180)
+    /// How long a machine has to come up (Move to Cloud's own wait). 300 s, not 180: a create through our API took p95 125 s and one 198 s (production 2026-12-01), then a boot; 180 s gave up on machines that were still coming.
+    static let connectWait: Duration = .seconds(300)
 }
