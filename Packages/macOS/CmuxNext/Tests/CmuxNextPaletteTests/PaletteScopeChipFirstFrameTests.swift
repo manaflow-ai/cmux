@@ -64,4 +64,34 @@ struct PaletteScopeChipFirstFrameTests {
         try #require(!palette.model.fieldScopeChips.isEmpty, "the Workspaces page has a scope chip to draw")
         #expect(!Self.drawnChips(palette).isEmpty, "the pill came in a pass after the page switch")
     }
+
+    // The two first-open tests above pass without the fix too: the first open builds the content view from the model
+    // as it is (`makePanel()`), so nothing is stale. Lawrence's Cmd-P is a re-open, where the hidden panel's view still
+    // shows the page it closed on until the observation Task's pass. These open, close and open again in one turn.
+
+    /// Cmd-K, closed, then Cmd-P: the reused panel draws the Workspaces chip in the re-open's own turn.
+    @Test func cmdPReopenDrawsTheWorkspacesChipInThePanelsFirstFrame() throws {
+        let palette = Self.palette()
+        defer { palette.closeForTest() }
+        #expect(palette.registry.perform("commandPalette"))
+        palette.hide()
+        #expect(!palette.isVisible)
+        #expect(palette.registry.perform("goToWorkspace"))
+        #expect(palette.isVisible)
+        try #require(!palette.model.fieldScopeChips.isEmpty, "the Workspaces page has a scope chip to draw")
+        #expect(!Self.drawnChips(palette).isEmpty, "the pill was not in the re-opened panel when it was ordered front")
+    }
+
+    /// Cmd-K, closed, then Cmd-Shift-A: the reused panel draws the Search chip in the re-open's own turn.
+    @Test func cmdShiftAReopenDrawsTheSearchChipInThePanelsFirstFrame() throws {
+        let palette = Self.palette()
+        defer { palette.closeForTest() }
+        #expect(palette.registry.perform("commandPalette"))
+        palette.hide()
+        #expect(!palette.isVisible)
+        #expect(palette.registry.perform("search.chats"))
+        #expect(palette.isVisible)
+        try #require(!palette.model.fieldScopeChips.isEmpty, "the Search page has a scope chip to draw")
+        #expect(!Self.drawnChips(palette).isEmpty, "the Search pill was not in the re-opened panel when it was ordered front")
+    }
 }
