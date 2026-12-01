@@ -2,6 +2,7 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCloudUI
+import CmuxNextCompat
 @testable import CmuxNextApp
 import CmuxNextDaemon
 import CmuxNextTabs
@@ -238,6 +239,29 @@ struct AgentTabRemoteStartTests {
         #expect(request["cwd"] as? String == expectedCwd)
         #expect(request["vm_kind"] as? String == "owner")
         return request
+    }
+
+    @Test func knownNoCwdSkipsListerAndKeepClientReturnsLiveStartClient() async throws {
+        let (tabs, key) = try makeTabs(seedCwd: nil)
+        let daemon = try RemoteStartDaemon(supportsNoCwd: true)
+        let dials = Mutex<Int>(0)
+        async let received = daemon.firstStart()
+        let started = try await tabs.startRemoteChat(
+            key, machine: "Cloud fixture", harness: "claude", model: nil,
+            ownerLink: { 1 }, knownNoCwd: { true }, keepClient: true,
+            endpoint: {
+                dials.withLock { $0 += 1 }
+                return DaemonEndpoint(socketPath: daemon.path)
+            }
+        )
+        #expect(started == AgentTabRemoteStart.Started(surface: 7, session: "remote-session"))
+        #expect(dials.withLock { $0 } == 1, "knownNoCwd skips the throwaway lister connection")
+        let kept = try #require(started.takeClient?(), "keepClient preserves the connected start client")
+        #expect(started.takeClient?() == nil, "kept start client is handed to at most one consumer")
+        await kept.close()
+        let data = try await received
+        let request = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(request["cwd"] == nil)
     }
 }
 

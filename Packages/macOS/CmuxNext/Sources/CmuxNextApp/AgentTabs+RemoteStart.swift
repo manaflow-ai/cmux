@@ -38,7 +38,7 @@ extension AgentTabStore {
     func startRemoteChat(_ key: String, machine: String, machineName: String? = nil, cwd: String? = nil, harness: String? = nil, model: String? = nil,
                          personKey: AgentSessionAttachClient.PersonKey? = nil, ownerLink: AgentSessionAttachClient.OwnerLink? = nil,
                          teammate: AgentSessionAttachClient.Teammate? = nil, reconnect: AgentSessionAttachClient.Reconnect? = nil,
-                         endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async throws
+                         knownNoCwd: @escaping @Sendable () async -> Bool = { false }, keepClient: Bool = false, endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async throws
         -> AgentTabRemoteStart.Started {
         let scoped = resolvedRemoteKey(AgentTabKey(machine: machine, key: key)) // a start under the provisional id outlives its dropped alias
         if let running = remoteStarts[scoped] { return try await running.value }
@@ -47,7 +47,7 @@ extension AgentTabStore {
         let task = Task<AgentTabRemoteStart.Started, any Error> { [weak self] in
             guard let self else { throw CancellationError() }
             return try await runRemoteStart(key, machine: machine, machineName: machineName, cwd: cwd, harness: harness, model: model, personKey: personKey,
-                                            ownerLink: ownerLink, teammate: teammate, reconnect: reconnect, endpoint: endpoint)
+                                            ownerLink: ownerLink, teammate: teammate, reconnect: reconnect, knownNoCwd: knownNoCwd, keepClient: keepClient, endpoint: endpoint)
         }
         remoteStarts[scoped] = task
         defer { for entry in remoteStarts.entries where entry.value == task { _ = remoteStarts.removeValue(forKey: entry.key) } } // wherever a rekey moved it
@@ -57,7 +57,7 @@ extension AgentTabStore {
     private func runRemoteStart(_ key: String, machine: String, machineName: String?, cwd chosen: String?, harness chosenHarness: String?, model chosenModel: String?,
                                 personKey: AgentSessionAttachClient.PersonKey?, ownerLink: AgentSessionAttachClient.OwnerLink?,
                                 teammate: AgentSessionAttachClient.Teammate?, reconnect: AgentSessionAttachClient.Reconnect?,
-                                endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async throws
+                                knownNoCwd: @escaping @Sendable () async -> Bool, keepClient: Bool, endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async throws
         -> AgentTabRemoteStart.Started {
         let scoped = resolvedRemoteKey(AgentTabKey(machine: machine, key: key))
         if let pending = remoteCreations[scoped] { _ = try await pending.value() }
@@ -80,8 +80,8 @@ extension AgentTabStore {
         let absolute = { (path: String?) in path.flatMap { $0.hasPrefix("/") ? $0 : nil } }
         // Non-Cloud hosts keep the folder fallback and refusal; a Cloud host gets no cwd and makes `~/chats/<id>` (its unread link fails as that).
         var fallback = absolute(chosen) ?? absolute(seed?.cwd) ?? (ownerLink == nil ? remoteFolderScoped?(scopedKey) ?? remoteFolder?(key) : nil)
-        var supportsNoCwd = false
-        if fallback == nil {
+        var supportsNoCwd = ownerLink != nil && await knownNoCwd()
+        if fallback == nil && !supportsNoCwd {
             let lister = AgentSessionAttachClient(surface: surface, reconnect: reconnect, endpoint: endpoint)
             do { if ownerLink != nil { supportsNoCwd = try await lister.supportsNoCwd() }; if !supportsNoCwd { fallback = try await lister.folders().work } } catch where ownerLink != nil {
                 await lister.close(); throw (error as? AgentSessionAttachError).map { AgentRemoteStartRefusal(code: $0.code, machine: machineName ?? machine, detail: $0.message) } ?? error
@@ -128,7 +128,7 @@ extension AgentTabStore {
             })
         } catch { result = .failure(error) }
         let phases = await client.startPhases
-        await client.close()
+        if !keepClient || (try? result.get()) == nil { await client.close() }
         switch result {
         case .success(let session):
             // The daemon bound the session on its tab (it is the record's writer); this is the view mirror.
@@ -138,7 +138,7 @@ extension AgentTabStore {
                                      ownerLink: ownerLink, reconnect: reconnect, endpoint: endpoint)
             }
             onRemoteChatStarted?(record.host, session, fallback, machineHarness)
-            return .init(surface: surface, session: session, phases: phases)
+            if keepClient { await client.resetRequestTimeout(); let kept = Mutex<AgentSessionAttachClient?>(client); return .init(surface: surface, session: session, phases: phases, takeClient: { kept.withLock { defer { $0 = nil }; return $0 } }) }; return .init(surface: surface, session: session, phases: phases)
         case .failure(let error as AgentSessionAttachError):
             // A start whose answer was lost already bound the tab: show that chat.
             if error.code == "agent_session.bound", let session = self.record(for: scopedKey)?.record.session {
@@ -210,10 +210,8 @@ nonisolated enum AgentTabRemoteStart {
     static let timeout: Duration = .seconds(75)
 
     struct Started: Sendable, Equatable {
-        let surface: UInt64
-        let session: String
-        /// The machine's own phases of the start (`timings_ms`), when its daemon sent them.
-        var phases: [String: Int]?
+        let surface: UInt64; let session: String; var phases: [String: Int]?; var takeClient: (@Sendable () -> AgentSessionAttachClient?)?
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.surface == rhs.surface && lhs.session == rhs.session && lhs.phases == rhs.phases }
     }
 }
 
