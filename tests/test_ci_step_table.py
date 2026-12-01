@@ -2913,7 +2913,8 @@ class PrChecksAdvisoryJobTest(unittest.TestCase):
 
     def test_it_runs_the_picked_steps_from_the_base_checkout(self) -> None:
         checkout = self.steps["Check out the advisory steps from the base"]
-        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
+        # The dispatched run reads the pull request into steps.ev (tests/test_ci_advisory_off_head.py).
+        self.assertEqual(checkout["with"]["ref"], "${{ steps.ev.outputs.base_sha }}")
         sparse = checkout["with"]["sparse-checkout"].split()
         for path in ("ci/steps.toml", "scripts/ci/ci_steps.py", "scripts/cmux-next/check-pr-split.py"):
             self.assertIn(path, sparse)
