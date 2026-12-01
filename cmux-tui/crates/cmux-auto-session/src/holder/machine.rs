@@ -58,6 +58,7 @@ fn take(out: &mut Out, kind: AssignmentKind, epoch: u64, now: u64) {
     out.chat.needs_run = false;
     out.chat.told_needs_run = false;
     out.chat.copy = CopyState::Stored;
+    out.import_reset();
     out.to(State::Taking { epoch, reason, failed: false });
     out.push(Effect::Import { reason, epoch });
     out.tick_in_a_period(now);
@@ -154,7 +155,7 @@ pub(super) fn taking(
         }
         Event::Tick => {
             if out.due(now) {
-                if failed {
+                if failed && out.import_due(now) {
                     out.to(State::Taking { epoch, reason, failed: false });
                     out.push(Effect::Import { reason, epoch });
                 }
@@ -169,6 +170,7 @@ pub(super) fn taking(
         // work until the chat's next change says otherwise.
         Event::ImportDone { epoch: done, snapshot } => {
             if done == epoch {
+                out.import_reset();
                 out.chat.snapshot = out.chat.snapshot.max(snapshot);
                 out.chat.needs_run = true;
                 out.to(State::Serving { epoch });
@@ -179,6 +181,7 @@ pub(super) fn taking(
         }
         Event::ImportFailed { epoch: tried } => {
             if tried == epoch {
+                out.import_failed(now);
                 out.to(State::Taking { epoch, reason, failed: true });
             }
         }
@@ -199,14 +202,10 @@ pub(super) fn taking(
 pub(super) fn serving(out: &mut Out, epoch: u64, event: Event, now: u64) {
     match event {
         Event::Assigned { kind, epoch: at } => assigned_while_running(out, epoch, kind, at, now),
-        // An idle chat whose last copy failed is copied again: until the store has it, the
-        // chat cannot go home.
+        // The machine needs a replica during a silent turn too, not only at turn end.
         Event::Tick => {
             if out.due(now) {
-                let failed = out.chat.copy == CopyState::Failed;
-                if failed && !out.chat.needs_run && !out.chat.too_large {
-                    out.copy(now);
-                }
+                out.checkpoint(now);
                 out.renew(now);
             }
         }
