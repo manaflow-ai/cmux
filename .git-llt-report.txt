@@ -1,0 +1,5 @@
+State: lag-app-linetransport-assist took bench cmux#70355. Fixed the compile at its cause: the Requests class contained an instance of itself; it now holds rtts and replies (421634978c). PR marked ready; cmux-gh land is armed and waits on the one pending check, the Swift and Rust compile.
+Why: the BEFORE number for #70642 (pooled LineTransport readers) needs this bench.
+Next: BEFORE bench is resubmitted to the fleet Mac light queue (local bg-d29a45d7de40). The first try sat 220 min with no worker and was cancelled when this session hibernated. I send the LINE_TRANSPORT_BENCH line to gcp-agent-lane-21/lag-app-linetransport when it lands.
+Blocked on: light Mac queue congestion (lane-21 counted 232 queued steps, median wait 160 min); scw-1 root disk hit 0 MB at ~04:53Z (now 3.1G free).
+Evidence: cmux#70355 head 421634978c; #70642 head 07bcf7e8 open; #70638 open.

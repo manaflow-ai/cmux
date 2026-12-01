@@ -1,0 +1,5 @@
+lane-gh send: to gcp-agent-lane-5/peer-coordinator-desk-b through the broker socket /home/cmux/.cache/lane-gh/broker.sock; bound 1440 s; reading the message from stdin (bound 120 s)
+lane-gh send: a report reads faster with its state: add --state working|waiting|blocked|done|failed|idle --intent I --next N [--blocked-on B] [--evidence PR|run|sha] (sent as is)
+lane-gh send: delivered to gcp-agent-lane-5/peer-coordinator-desk-b (01a23001-5424-72f2-bf52-64cbb4c6d361); it is in gcp-agent-lane-5/peer-coordinator-desk-b's inbox and wakes it only if it is busy or a prompt reaches it anyway: a relayed send with no class, or as an action or result, starts no turn in an idle session; send it as --class question (it needs an answer) or block to wake it
+01a23001-5424-72f2-bf52-64cbb4c6d361
+rc=0
