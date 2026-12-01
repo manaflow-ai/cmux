@@ -137,6 +137,7 @@ import {
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
+  type CloudPlanLimits,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -1219,6 +1220,12 @@ export class SettingsStore {
    * has no Billing part, the switch is off or the read failed. */
   async billingSummary(): Promise<Reply<BillingSummary>> {
     return this.request("cmux.settings.billing.summary", {});
+  }
+
+  /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
+  async cloudPlan(): Promise<CloudPlanLimits | null> {
+    const reply = await this.request("cmux.settings.cloud.plan.get", {});
+    return reply.ok ? reply.value : null;
   }
 
   /** Settings > Team > Compute: the team's Cloud allotment and the scheduler's proposal; null when
