@@ -86,6 +86,11 @@
         // (limits/create-admission.ts startSlots). Production 2026-11-29 07:45Z, paused-claim probe run 46239432160: the
         // resume waited 6371 ms for a slot held by creates. Staging first; production stays off until read back here.
         "PROVIDER_START_SLOTS": "2",
+        // 10 provider creates in flight for the environment, not the default 3 (limits/create-admission.ts): the 3 slots,
+        // shared by every create here, were the queue a person's create waited in (2026-12-01 measurements in the private
+        // cmuxterm-hq docs/findings/2026-12-01-create-latency-our-api.md). Leo, 2026-12-01: "normal cloud working is the
+        // gate to launch". Staging first; production after a read back here. Rollback: remove the line.
+        "PROVIDER_CREATE_CONCURRENCY": "10",
         "STACK_API_URL": "https://api.stack-auth.com",
         "UPSTREAM_API_URL": "https://api.freestyle.sh",
         // Immutable development images approved for the Cloud backend services (cloud-native: the root Native receiver, bake run 41315172830;
