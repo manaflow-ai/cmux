@@ -120,7 +120,7 @@ function items(container: Element): HTMLElement[] {
 /** The width `element` takes at `then`, from the width it takes now. */
 function widthAt(element: HTMLElement, then: Forms): number {
   if (element.classList.contains("acpmux-chips")) return row(element, then);
-  // A hidden item that may shrink (the composer status dot at rest, composerStatusDot.css) gives its
+  // A hidden item that may shrink (a footer item at rest) gives its
   // box up before a label goes: it counts at its min width, not the room it holds while there is some.
   const own = getComputedStyle(element);
   if (own.visibility === "hidden" && px(own.flexShrink) > 0) return px(own.minWidth);
@@ -131,6 +131,14 @@ function widthAt(element: HTMLElement, then: Forms): number {
     const parent = part.parentElement;
     const taken = part.getBoundingClientRect().width + (parent ? px(getComputedStyle(parent).columnGap) : 0);
     width += before ? -taken : taken;
+  }
+  // The mode chip hugs its label but the row keeps room for its longest mode (`.acpmux-mode-room`,
+  // AccessMenu), so a mode pick never changes the row's forms (cmux#53226) and no blank gap sits
+  // between the label and its chevron (cmux#68790).
+  for (const room of element.querySelectorAll<HTMLElement>(".acpmux-mode-room")) {
+    const label = room.closest<HTMLElement>("[data-fit-part]");
+    if (!label || !shows(label, then)) continue;
+    width += Math.max(0, room.getBoundingClientRect().width - label.getBoundingClientRect().width);
   }
   return width;
 }

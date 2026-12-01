@@ -60,8 +60,11 @@ class DispatchStepTest(unittest.TestCase):
         self.assertNotIn("--queue-timeout", cmd)
         self.assertEqual(run["result"], "fail")
 
-    def test_signed_in_step_waits(self) -> None:
-        _, cmd = self.dispatch(self.step("pair-e2e"), 0, 600, signed="agent")
+    def test_signed_in_step_waits_without_a_deadline(self) -> None:
+        # No JOB_END_EPOCH (a coordinator's run): the signed step waits as before. Under a deadline it is bounded
+        # (tests/test_ci_ios_verify_signed_bound.py).
+        with mock.patch.dict(ios_verify.os.environ, {"JOB_END_EPOCH": ""}):
+            _, cmd = self.dispatch(self.step("pair-e2e"), 0, 600, signed="agent")
         self.assertNotIn("--queue-timeout", cmd)
 
 
@@ -179,6 +182,32 @@ class RequeueDecideTest(unittest.TestCase):
         sent = next(c for c in calls if c[:2] == ("gh", "workflow"))
         self.assertIn(f"parked_since={rq.park_marks(e['key'])[0]}", sent)
         self.assertIn("park_n=3", sent)
+
+    def _main_calls(self, title_out: str, record: bool):
+        e = self.marked(3, 3, 1.5)
+        calls = []
+
+        def fake(*cmd, **kw):
+            calls.append(cmd)
+            if cmd[:2] == ("gh", "workflow"):
+                return done(0)
+            if "/runs" in " ".join(cmd):
+                return done(0, title_out)
+            return done(0)
+
+        with mock.patch.object(rq, "run", fake), mock.patch.object(rq, "parked", lambda repo: [e]), \
+                mock.patch.object(rq, "decide", lambda *a, **k: ("dispatch", "x")):
+            rq.main(["--repo", "o/r"])
+        return calls
+
+    def test_live_run_at_the_sha_is_not_dispatched_again(self) -> None:
+        calls = self._main_calls(f"cmux ios verify #65000 at {SHA}\n", False)
+        self.assertFalse([c for c in calls if c[:2] == ("gh", "workflow")])
+        self.assertFalse([c for c in calls if "DELETE" in c])  # the key stays for the next pass
+
+    def test_unread_runs_dispatch_as_before(self) -> None:
+        calls = self._main_calls("", False)
+        self.assertTrue([c for c in calls if c[:2] == ("gh", "workflow")])
 
     def test_pr_not_read_waits(self) -> None:
         bad = lambda *cmd, **kw: done(1)  # noqa: E731

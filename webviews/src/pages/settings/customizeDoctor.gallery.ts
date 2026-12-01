@@ -23,7 +23,7 @@ export default settingsPageEntry({
   height: 640,
   covers: [
     "pages/settings/components/CustomizeDoctorCard.tsx#CustomizeDoctorCard",
-    "pages/settings/components/CustomizeDoctorCard.tsx#DoctorNotice",
+    "pages/settings/components/DoctorNotice.tsx#DoctorNotice",
   ],
   anchors: [{ selector: '[data-card="customizeDoctor"]' }],
   variants: {

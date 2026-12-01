@@ -54,8 +54,12 @@ pub mod exec_conformance;
 pub mod exec_conformance_report;
 pub mod exec_conformance_tree;
 pub mod exec_router;
+pub mod fork_merge;
+pub mod local_share;
 pub(crate) mod move_targets;
 pub mod reach;
+mod role_holders;
+pub use role_holders::fold_role_holders;
 pub mod run_vm;
 pub mod run_vm_env;
 pub mod run_vm_rows;
@@ -84,6 +88,7 @@ pub fn auto_cloud_in(doc: &Value) -> bool {
     crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
 }
 
+use crate::host_drain_hold as hold;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -453,6 +458,15 @@ pub fn lane_hosts(registry: Option<&Value>) -> Option<Vec<(Vec<String>, Value)>>
 
 /// [`lane_hosts`] at `now_ms` (Unix ms), for the holds it reads.
 pub fn lane_hosts_at(registry: Option<&Value>, now_ms: u64) -> Option<Vec<(Vec<String>, Value)>> {
+    lane_hosts_with(registry, now_ms, &hold::read(&hold::path()))
+}
+
+/// [`lane_hosts_at`] with the machines a drain holds (`host_drain_hold.rs`), held like the rest.
+pub(crate) fn lane_hosts_with(
+    registry: Option<&Value>,
+    now_ms: u64,
+    drains: &[hold::Hold],
+) -> Option<Vec<(Vec<String>, Value)>> {
     let registry = registry?;
     let machines = registry.get("machines")?.as_object()?;
     Some(
@@ -461,9 +475,9 @@ pub fn lane_hosts_at(registry: Option<&Value>, now_ms: u64) -> Option<Vec<(Vec<S
             .map(|(name, m)| {
                 let names = machine_names(name, m);
                 let mut lanes = m.get("lanes").cloned().unwrap_or(Value::Null);
-                if let (Some(why), Some(l)) =
-                    (held_at(registry, m, &names, now_ms), lanes.as_object_mut())
-                {
+                let why = held_at(registry, m, &names, now_ms)
+                    .or_else(|| hold::of(drains, &names).map(hold::why));
+                if let (Some(why), Some(l)) = (why, lanes.as_object_mut()) {
                     l.insert(HELD.into(), json!(why));
                 }
                 (names, lanes)
@@ -648,8 +662,12 @@ pub fn with_down(mut verdict: Value, down: &[(String, String)]) -> Value {
 /// Why the registry holds `name` (by name or alias) now: its `hold` or an active reservation
 /// (`held_at`). `None`: not held, not listed, or no registry.
 pub fn held(registry: Option<&Value>, name: &str) -> Option<String> {
-    let registry = registry?;
     let want = canonical(name);
+    let drains = hold::read(&hold::path());
+    if let Some(h) = hold::of(&drains, std::slice::from_ref(&want)) {
+        return Some(hold::why(h));
+    }
+    let registry = registry?;
     let (_, machine, names) = registry
         .get("machines")?
         .as_object()?
@@ -713,33 +731,6 @@ pub fn load_registry() -> Option<Value> {
         serde_json::from_slice(&std::fs::read(registry_path()?).ok()?).ok()?;
     fold_role_holders(&mut registry);
     Some(registry)
-}
-
-/// Folds the registry's top-level `role_holders` (`{role: [host, ...]}`) into each machine's
-/// `roles`: a machine's roles are its own `roles` array plus every role whose holder list names
-/// it (by machine name), appended in sorted role order without duplicates. A holder that is no
-/// machine is ignored. Idempotent.
-pub fn fold_role_holders(registry: &mut Value) {
-    let Some(holders) = registry.get("role_holders").and_then(Value::as_object).cloned() else {
-        return;
-    };
-    let Some(machines) = registry.get_mut("machines").and_then(Value::as_object_mut) else {
-        return;
-    };
-    let mut roles: Vec<&String> = holders.keys().collect();
-    roles.sort();
-    for role in roles {
-        let Some(list) = holders.get(role).and_then(Value::as_array) else { continue };
-        for host in list.iter().filter_map(Value::as_str) {
-            let Some(m) = machines.get_mut(host).and_then(Value::as_object_mut) else { continue };
-            let entry = m.entry("roles").or_insert_with(|| json!([]));
-            if let Some(arr) = entry.as_array_mut()
-                && !arr.iter().any(|r| r.as_str() == Some(role))
-            {
-                arr.push(json!(role));
-            }
-        }
-    }
 }
 
 /// The providers `lane_place.placement_preference` may name besides machine names.
@@ -819,6 +810,8 @@ struct Weighed {
     /// Its AutoCloud enrollment block from the reading (`autocloud_enroll.rs`), as it said it;
     /// null from a machine on an older build: `place_mode`'s enrolled tier.
     auto_cloud: Value,
+    /// This machine's AutoCloud local share (`local_share.rs`): its row's `share`, a room term.
+    share: Option<local_share::Budget>,
 }
 
 impl Weighed {
@@ -876,6 +869,7 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
         why: String::new(),
         ram_free: None,
         auto_cloud: h.get("autoCloud").cloned().unwrap_or(Value::Null),
+        share: None,
     };
     let Some(lanes) = lanes else {
         w.refused = Some("not a lane host (no lanes entry in fleet-registry.json)".into());
@@ -919,6 +913,12 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     if let Some(free) = reading(h, "/disk/freeBytes") {
         parts.push(format!("{:.0} GB disk free", free / GB));
         rooms.push(("disk", (free / GB - lanes.free_gb_floor) / lanes.disk_per_lane_gb));
+    }
+    // AutoCloud's local share (`local_share.rs`): this machine only, while AutoCloud is on.
+    if let Some(budget) = local_share::of_candidate(c, &lanes, work) {
+        parts.push(budget.line());
+        rooms.extend(budget.room.map(|r| ("share", r)));
+        w.share = Some(budget);
     }
     // Headroom, as lane_admission's `headroom_short` judges it: the reading shows room for a lane
     // in RAM, CPU and disk, within its budget and its swap limit. Past `max_lanes` only it admits
@@ -969,7 +969,11 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     } else if let (Some((what, _)), Some(r)) = (tightest, room)
         && r < 1.0
     {
-        w.refused = Some(format!("no room: {what} is the limit"));
+        w.refused = match (what, &w.share) {
+            ("share", Some(b)) => b.refusal(),
+            _ => None,
+        }
+        .or_else(|| Some(format!("no room: {what} is the limit")));
         w.load = true;
     }
     w
@@ -1147,6 +1151,8 @@ pub fn place_demoting(
             "cost": cost::host_cost(registry, &w.name, w.local, work),
             // Its remote chain's recent refusal: it goes after every other host (`place_demoting`).
             "demoted": w.demoted,
+            // This machine's AutoCloud local share; null when off or another host.
+            "share": w.share.as_ref().map(local_share::Budget::to_json),
         })).collect::<Vec<_>>(),
     })
 }
@@ -1154,6 +1160,9 @@ pub fn place_demoting(
 #[path = "placement_cost.rs"]
 mod cost;
 
-#[cfg(test)]
+#[path = "placement_sign_in.rs"]
+pub mod sign_in;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "placement_tests.rs"]
 mod tests;

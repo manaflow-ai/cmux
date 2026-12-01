@@ -64,6 +64,7 @@ const CLOUD_API_CALLS = [
   "cloud.machine.chat_access",
   "cloud.machine.io",
   "cloud.machine.share_chat",
+  "cloud.machine.chat_secrets",
   "cloud.machine.chief_start",
   "cloud.machine.chief_resize",
   "cloud.machine.setup_desktop",

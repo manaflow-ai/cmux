@@ -190,12 +190,16 @@ export const BENCHES: readonly Bench[] = [
   },
   // One orchestrator chat with 16 sub-sessions (8 local worktrees, 8 Cloud) all streaming (RFD 0167 row 12, goal
   // competitive-orchestrator-16): every frame's work at 60 Hz; the p99 is NOW's
-  // competitive.orchestrator.p99_frame_ms_16_children. perf-cron.py's web-ui-orchestrator part runs it.
+  // competitive.orchestrator.p99_frame_ms_16_children. perf-cron.py's web-ui-orchestrator part runs it. Three rounds,
+  // rows from the median quiet one (the bench's ORCH_ROUNDS): one round on the shared Linux pool published 14.2 ms at
+  // idle 4.0 ms with 285 dropped frames (2026-11-29 22:40Z, tip 7c2156353, which has both RFD 0167 cuts), where quiet
+  // rounds of that code read 5.3 to 6.2 ms, and NOW reads the worst host's newest row. Each round is 35 s more.
   {
     name: "orchestrator-16",
     file: "orchestrator-16.bench.ts",
     args: ["16", "30"],
-    timeoutMs: 300_000,
+    env: { ORCH_ROUNDS: "3" },
+    timeoutMs: 420_000,
     ownPart: true,
   },
   // A chat at any length (goal chats-flat-at-any-length): a 100k-row chat opened and grown live, one and 20 at once,
@@ -258,13 +262,15 @@ export const BENCHES: readonly Bench[] = [
   // The ladder at the scale of goal sim-fidelity-flat-ladder-500-tabs: browser tabs at 50, 200 and 500 beside the
   // focused chat, frozen once hidden as the NIGHTLY freezes a hidden tab after 30 s (HiddenChatPages.swift), so the
   // cost per tab from 200 to 500 over 50 to 200 (sim_ladder_500.ratio_max). perf-cron.py's web-ui-ladder-500 part runs
-  // it, alone on the runner: 500 tabs are 500 renderers (each tab its own site).
+  // it, alone on the runner: 500 tabs are 500 renderers (each tab its own site). Its workspaces axis adds 10, 50
+  // and 200 workspaces of 1 chat and 2 tabs each, the oldest closing past the 32 the app keeps live
+  // (ParkedWorkspaceBudget.standard), so the cost per workspace from 50 to 200 over 10 to 50.
   {
     name: "sim-ladder-500",
     file: "sim-ladder.bench.ts",
     args: [
       "--axes",
-      "tabs",
+      "tabs,workspaces",
       "--tabs-rungs",
       "50,200,500",
       "--freeze-tabs",

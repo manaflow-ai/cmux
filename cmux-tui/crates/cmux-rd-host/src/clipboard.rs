@@ -1,4 +1,5 @@
-//! The host's half of clipboard text sync (cap `clipboard.text`, cmux-rd-proto `clipboard`).
+//! The host's half of clipboard sync (caps `clipboard.text` and `clipboard.media`,
+//! cmux-rd-proto `clipboard`): text, and with `clipboard.media` PNG images and files.
 //!
 //! Only a control session touches the shared machine's clipboard: a viewer's `clipboard`
 //! in a view session is refused and counted, and the host reads its own clipboard only
@@ -16,7 +17,9 @@
 // Off macOS and Linux no real pasteboard constructs a channel; the tests' fake one does.
 #![cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 
-use cmux_rd_proto::clipboard::{ClipboardPart, ClipboardSync, Offer, MAX_CLIPBOARD_TEXT};
+use cmux_rd_proto::clipboard::{
+    ClipboardItem, ClipboardPart, ClipboardSync, Offer, MAX_CLIPBOARD_MEDIA, MAX_CLIPBOARD_TEXT,
+};
 use cmux_rd_proto::control::Control;
 
 /// How often a control session reads the pasteboard's change count (4 Hz).
@@ -32,6 +35,18 @@ pub enum TextRead {
     TooLarge(usize),
 }
 
+/// What a pasteboard read of an image or files found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaRead {
+    /// No image or files, or a copy whose text is what was copied
+    /// (`cmux_rd_proto::clipboard::preferred`): send the text instead.
+    None,
+    /// A PNG image or files (each one read whole).
+    Item(ClipboardItem),
+    /// An image or files over the bound, of this many bytes; not read.
+    TooLarge(usize),
+}
+
 /// The shared machine's clipboard (a fake one in tests).
 pub trait Pasteboard {
     /// Grows on every change of the clipboard, by any app.
@@ -40,6 +55,21 @@ pub trait Pasteboard {
     fn read_text(&mut self, max: usize) -> TextRead;
     /// Replaces the clipboard with `text`.
     fn write_text(&mut self, text: &str) -> Result<(), String>;
+    /// Whether this pasteboard reads and writes images and files (`clipboard.media`).
+    fn media(&self) -> bool {
+        false
+    }
+    /// The clipboard's image or files when they are the copy, refused unread over `max` bytes.
+    fn read_media(&mut self, max: usize) -> MediaRead {
+        let _ = max;
+        MediaRead::None
+    }
+    /// Replaces the clipboard with an image or files (files staged on disk first,
+    /// `clipboard_files::stage`).
+    fn write_media(&mut self, item: &ClipboardItem) -> Result<(), String> {
+        let _ = item;
+        Err("this clipboard takes text only".into())
+    }
 }
 
 /// Whether this host offers `clipboard.text`: only when the app that approved the session
@@ -80,12 +110,14 @@ pub fn open(negotiated_caps: &[String], display: &str, now_us: u64) -> Option<Cl
     {
         let _ = display;
         let board = crate::mac::pasteboard::MacPasteboard::open()?;
-        Some(ClipboardChannel::new(Box::new(board), now_us))
+        Some(ClipboardChannel::with_caps(Box::new(board), negotiated_caps, now_us))
     }
     #[cfg(target_os = "linux")]
     {
         match crate::x11_clipboard::X11Clipboard::open(display) {
-            Ok(board) => Some(ClipboardChannel::new(Box::new(board), now_us)),
+            Ok(board) => {
+                Some(ClipboardChannel::with_caps(Box::new(board), negotiated_caps, now_us))
+            }
             Err(e) => {
                 eprintln!("cmux-rd host: no clipboard on {display}: {e}");
                 None
@@ -102,7 +134,7 @@ pub fn open(negotiated_caps: &[String], display: &str, now_us: u64) -> Option<Cl
 /// What became of one received `clipboard` message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Received {
-    /// The text `seq` is on the shared machine's clipboard now.
+    /// The item `seq` is on the shared machine's clipboard now.
     Applied(u64),
     /// A part of a longer text; more follow.
     Partial,
@@ -117,6 +149,8 @@ pub struct Counters {
     pub view_refused: u64,
     pub write_failed: u64,
     pub local_too_large: u64,
+    /// Local images or files over [`MAX_CLIPBOARD_MEDIA`].
+    pub local_media_too_large: u64,
 }
 
 impl Counters {
@@ -124,8 +158,8 @@ impl Counters {
     pub fn log_line(&self) -> Option<String> {
         (*self != Self::default()).then(|| {
             format!(
-                "cmux-rd host: clipboard: {} refused in view, {} writes failed, {} local texts over {MAX_CLIPBOARD_TEXT} bytes",
-                self.view_refused, self.write_failed, self.local_too_large
+                "cmux-rd host: clipboard: {} refused in view, {} writes failed, {} local texts over {MAX_CLIPBOARD_TEXT} bytes, {} local images or files over {MAX_CLIPBOARD_MEDIA} bytes",
+                self.view_refused, self.write_failed, self.local_too_large, self.local_media_too_large
             )
         })
     }
@@ -143,11 +177,25 @@ pub struct ClipboardChannel {
 impl ClipboardChannel {
     /// A channel that sends only changes after `now_us`, not what the clipboard holds at the
     /// session's start.
-    pub fn new(mut board: Box<dyn Pasteboard>, now_us: u64) -> Self {
+    #[cfg(test)]
+    pub fn new(board: Box<dyn Pasteboard>, now_us: u64) -> Self {
+        Self::with_media(board, false, now_us)
+    }
+
+    /// A channel that carries images and files too when both sides listed `clipboard.media`
+    /// and the pasteboard can.
+    pub fn with_caps(board: Box<dyn Pasteboard>, negotiated_caps: &[String], now_us: u64) -> Self {
+        let media =
+            negotiated_caps.iter().any(|c| c == cmux_rd_core::service::caps::CLIPBOARD_MEDIA);
+        Self::with_media(board, media, now_us)
+    }
+
+    pub fn with_media(mut board: Box<dyn Pasteboard>, media: bool, now_us: u64) -> Self {
         let seen_change = board.change_count();
+        let media = media && board.media();
         Self {
             board,
-            sync: ClipboardSync::new(),
+            sync: ClipboardSync::with_media(media),
             seen_change,
             next_poll_us: now_us.saturating_add(POLL_INTERVAL_US),
             counters: Counters::default(),
@@ -161,7 +209,7 @@ impl ClipboardChannel {
             return Received::Refused("view");
         }
         match self.sync.receive(part) {
-            Ok(Some((seq, text))) => match self.board.write_text(&text) {
+            Ok(Some((seq, item))) => match self.write(&item) {
                 Ok(()) => {
                     // Our own write is not a change to send back.
                     self.seen_change = self.board.change_count();
@@ -201,7 +249,32 @@ impl ClipboardChannel {
         self.sync.next_part(now_us).map(Control::from)
     }
 
+    fn write(&mut self, item: &ClipboardItem) -> Result<(), String> {
+        match item {
+            ClipboardItem::Text(text) => self.board.write_text(text),
+            media => self.board.write_media(media),
+        }
+    }
+
     fn offer_current(&mut self) {
+        if self.sync.media() {
+            match self.board.read_media(MAX_CLIPBOARD_MEDIA) {
+                MediaRead::Item(item) => {
+                    if self.sync.offer_item(item) == Offer::TooLarge {
+                        self.counters.local_media_too_large += 1;
+                    }
+                    return;
+                }
+                MediaRead::TooLarge(len) => {
+                    self.counters.local_media_too_large += 1;
+                    eprintln!(
+                        "cmux-rd host: clipboard image or files of {len} bytes not sent (over {MAX_CLIPBOARD_MEDIA})"
+                    );
+                    return;
+                }
+                MediaRead::None => {}
+            }
+        }
         match self.board.read_text(MAX_CLIPBOARD_TEXT) {
             TextRead::Text(text) => {
                 if self.sync.offer(&text) == Offer::TooLarge {

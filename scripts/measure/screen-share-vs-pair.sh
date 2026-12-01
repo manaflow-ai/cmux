@@ -135,7 +135,11 @@ if [[ "$mode" == encode-ab ]]; then
   tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls encode-gap-ab.jsonl encode-gap-ab.log 2>/dev/null)
   exit "$ab"
 fi
-[[ "$partner" =~ ^[a-z0-9-]+$ ]] || { echo "screen-share-vs-pair.sh: partner= is a fleet Mac name" >&2; exit 2; }
+# A fleet worker name as cmux-ci lists it: some carry a .local suffix and capitals (2026-11-30: a clip half waited
+# 90 min in the queue, then exited 2 here on one). The Mac answers `hostname -s` without the suffix, so matches use
+# partner_short, and the ssh tries add .local only to a name without it.
+[[ "$partner" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "screen-share-vs-pair.sh: partner= is a fleet Mac name" >&2; exit 2; }
+partner_short=${partner%.local}
 [[ -z "$partner_ip" || "$partner_ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "partner-ip= is an IPv4 address" >&2; exit 2; }
 [[ "$loss" =~ ^[0-9]{1,2}([.][0-9]{1,3})?$ ]] || { echo "loss= is a percentage below 100" >&2; exit 2; }
 [[ "$fps_trials" =~ ^[0-9]{1,2}$ && "$trials" =~ ^[0-9]{1,3}$ && "$samples" =~ ^[0-9]{1,3}$ ]] \
@@ -184,6 +188,21 @@ pack() { tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls run.jsonl run.
 {
   echo "SSVP self $self ip=${self_ip:-?} user=$(id -un)"
   echo "SSVP keys $(ls ~/.ssh 2>/dev/null | grep -v -E '^known_hosts' | tr '\n' ' ')"
+  # The main display's mode and every refresh rate it offers at that pixel size: a 60 Hz-only display
+  # floors the key-to-frame time near 40 ms (capture plus present wait a refresh each), and max-refresh=1
+  # can only raise to a rate listed here. `offered=60` on the host means a faster display, not a flag.
+  echo "SSVP display $(perl -e 'alarm 120; exec @ARGV' xcrun swift - 2>&1 <<'SWIFT' | tail -1
+import CoreGraphics
+import Foundation
+let id = CGMainDisplayID()
+let opts = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+guard let cur = CGDisplayCopyDisplayMode(id) else { print("none"); exit(0) }
+let modes = (CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode]) ?? []
+let hz = Set(modes.filter { $0.pixelWidth == cur.pixelWidth && $0.pixelHeight == cur.pixelHeight }
+  .map { Int($0.refreshRate.rounded()) }).sorted()
+print("\(cur.pixelWidth)x\(cur.pixelHeight)@\(Int(cur.refreshRate.rounded()))Hz offered=\(hz.map(String.init).joined(separator: ","))")
+SWIFT
+)"
 } | tee "$work/probe.txt"
 vs=cmux-tui/crates/cmux-rd-host/scripts/screen-share-vs.py
 # tcp_check ADDR PORT: one TCP connect from this step, printed as `ok` or the errno and its name.
@@ -314,21 +333,21 @@ except urllib.error.HTTPError as e:  # the relay's 502 carries the dial's own er
 print(res["out"].strip() if res.get("rc") == 0 else "rc=%s" % res.get("rc"))
 PY
     )
-    [[ "$got" == "$partner"* ]] && break
+    [[ "$got" == "$partner_short"* ]] && break
     # EHOSTUNREACH a minute running is not a viewer still queued: the dial itself is refused, every try alike.
     if [[ "$got" == *"Errno 65"* ]]; then unreach=$((unreach + 1)); else unreach=0; fi
     [[ "$unreach" -ge 12 ]] && break
     sleep 5
   done
   echo "SSVP peer $url out=${got:0:300}" | tee -a "$work/probe.txt"
-  [[ "$got" == "$partner"* ]] && target="$partner" viewer_url="$url" \
-    via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token")
+  [[ "$got" == "$partner_short"* ]] && target="$partner" viewer_url="$url" \
+    via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token" --peer-lan-ip "$partner_ip")
 fi
-[[ -n "$peer_token" ]] || for t in "$partner" "$partner.local" ${partner_ip:+"$partner_ip"}; do
+[[ -n "$peer_token" ]] || for t in "$partner_short" "$partner_short.local" ${partner_ip:+"$partner_ip"}; do
   got=$(ssh -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new "$t" 'hostname -s' 2>&1 | tail -1)
   rc=$?
   echo "SSVP ssh $t rc=$rc out=${got:0:160}" | tee -a "$work/probe.txt"
-  [[ -z "$target" && "$got" == "$partner"* ]] && target="$t"
+  [[ -z "$target" && "$got" == "$partner_short"* ]] && target="$t"
 done
 if [[ -z "$target" ]]; then
   echo "SSVP unreachable: no ssh route from $self to $partner" | tee -a "$work/probe.txt"
