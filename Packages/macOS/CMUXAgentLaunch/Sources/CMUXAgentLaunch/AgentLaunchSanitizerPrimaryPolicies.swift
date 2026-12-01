@@ -209,26 +209,37 @@ extension AgentLaunchSanitizer {
     )
 
     static let piPolicy = Policy(
+        // Every Pi flag that takes a value (from `pi --help`, Pi 1.7). One
+        // missing here is read as a boolean, its value as the prompt, and the
+        // scan stops there, so the flag is replayed bare and the rest is lost.
         valueOptions: [
+            "--agent-dir",
             "--append-system-prompt",
             "--api-key",
+            "--exclude-tools",
             "--extension",
             "--fork",
             "--model",
             "--models",
+            "--name",
             "--prompt-template",
             "--provider",
             "--resume",
             "--session",
             "--session-dir",
+            "--session-id",
             "--skill",
             "--system-prompt",
             "--theme",
             "--thinking",
             "--tools",
+            "--tui-mode",
+            "--use-theme",
             "-e",
+            "-n",
             "-r",
-            "-t"
+            "-t",
+            "-xt"
         ],
         nonRestorableCommands: [
             "config",
@@ -247,6 +258,7 @@ extension AgentLaunchSanitizer {
             "--fork",
             "--resume",
             "--session",
+            "--session-id",
             "-c",
             "-r"
         ],
