@@ -724,7 +724,8 @@ def main():
         ask_ok = restart_ok = uploaded = live_ok = reconnect_ok = flaps_ok = True
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     screens_ok = not a.screens
-    a.grid_parity = a.grid_parity or commit_trailer("Pair-E2E-Grid-Parity") == "1"
+    # A held pair runs no leg (its grid is read on demand: ios_grid_parity.py --dump).
+    a.grid_parity = not a.hold and (a.grid_parity or commit_trailer("Pair-E2E-Grid-Parity") == "1")
     grid_ok = not a.grid_parity
     home_session = None
     keychain = RigKeychain(a.mac_app)
