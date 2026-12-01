@@ -455,25 +455,16 @@ final class PaneController: SurfacePresenter, PresentablePane {
         // A stale strip takes its record first, as `select` does: its selection can name a tab the record dropped (a new chat's provisional tab, just replaced), and showing that hid the chat until the strip's apply a turn later (SPLIT OPEN CHAT).
         if stripIsStale, workspace?.isApplying != true { syncStripFromStore(); services.presentation.cancel(self); if stripIsStale { return } } // this call shows it: a show that apply queued would stay in a draining scheduler; still stale: the layout removed this pane
         let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey
-        // Before withdrawing this pane or rebinding Chromium's window: the source may still need
-        // the moving view while its cold replacement waits for the shared presentation budget.
-        if let key, key != takesHere, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty),
-           paneShowingElsewhere(key) == nil,
-           !canTakeContent(key) {
-            services.presentation.setNeedsShowSelected(self)
-            return
-        }
-        // May replace a stale surface, displacing the view shown here.
-        let elsewhere = key.flatMap { $0 == takesHere ? nil : paneShowingElsewhere($0) } != nil // its one view draws in another window
+        // Before withdrawing this pane or rebinding Chromium's window: the source may still need the moving view while its cold replacement waits for the shared presentation budget.
+        if let key, key != takesHere, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty), paneShowingElsewhere(key) == nil, !canTakeContent(key) { services.presentation.setNeedsShowSelected(self); return }
+        let elsewhere = key.flatMap { $0 == takesHere ? nil : paneShowingElsewhere($0) } != nil // its one view draws in another window; the content below may replace a stale surface, displacing the view shown here
         let content = BenchSpans.measure("switch.content") { () -> TabContent? in
             guard let key else { return nil }
             return elsewhere ? self.elsewhereContent(key) : self.content(for: key, preparesPresentation: false)
         }
-        // Creating a page may finish asynchronously. Until it exists, keep the outgoing
-        // view and its rendering ownership: withdrawing it already hides Chromium's window.
+        // Creating a page may finish asynchronously. Until it exists, keep the outgoing view and its rendering ownership: withdrawing it already hides Chromium's window.
         // No selected tab still clears the pane, and an initially empty pane keeps its launch path.
-        if let selected = stripModel.selectedID, stripModel.tab(selected) != nil,
-           content == nil, view.hostsContent { return }
+        if let selected = stripModel.selectedID, stripModel.tab(selected) != nil, content == nil, view.hostsContent { return }
         if key != currentTabKey {
             InputJournal.shared.append(window: state?.id, .content(tab: key ?? "-", event: "show pane=\(paneKey) from=\(currentTabKey ?? "-")"))
             // Another tab's last page from the launch must not stay under this one.
