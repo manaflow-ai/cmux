@@ -1940,6 +1940,18 @@ class ScriptBehavior(unittest.TestCase):
             self.assertTrue((log_dir / "crash-ratchet.log").read_text())
             self.assertTrue((log_dir / "webviews-checks.log").read_text())
 
+    def test_gate_batch_survives_its_log_dir_being_removed(self):
+        # Run 46535905824: gate-logs/ vanished mid-run and the reread by path raised FileNotFoundError.
+        module = load(SCRIPT)
+        with tempfile.TemporaryDirectory(prefix="fast-gates-logs-") as tmp:
+            log_dir = Path(tmp) / "gate-logs"
+            gate = [sys.executable, "-c",
+                    f"import shutil; print('webviews checks', flush=True); shutil.rmtree({str(log_dir)!r})"]
+            results = module.run_gate_batch([[("webviews checks", gate)]], Path(tmp), None, log_dir)
+            code, _seconds, output, _cpu = results["webviews checks"]
+            self.assertEqual(code, 0, output)
+            self.assertIn("webviews checks", output)
+
     def test_no_web_change_skips_web_lint_only(self):
         work, out = self.prepared()
         result = self.script(work, "run", "--base", self.tip, "--web", "false", "--checks", "true")
@@ -2356,9 +2368,23 @@ class WebviewsChecksGate(unittest.TestCase):
         return commit(self.repo, files, message)
 
     def gate(self, base: str) -> subprocess.CompletedProcess:
-        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"}
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "CMUX_HEAVY_POOL_DIR": str(self.tmp / "pool")}
         return subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
                               capture_output=True, text=True, env=env)
+
+    def test_a_tool_killed_on_the_merge_and_the_base_is_an_infra_red_not_a_finding(self):
+        # #68407's push, 2026-11-30: the cgroup's OOM killer stopped tsgolint on the merge and on the base; the two
+        # crash texts differed (paths, pids), and the gate charged one as "adds, over the base".
+        def killed(where):
+            return (f"error: Linting could not start\nError: Command failed: {where}/tsgolint headless\n"
+                    f"  pid: {len(where)},\n  signal: 'SIGKILL',\n")
+        base = self.findings({"typecheck": killed("/tmp/base")}, "base, killed")
+        self.findings({"typecheck": killed("/tmp/merge-tree")}, "the merge, killed")
+        result = self.gate(base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("title=webviews typecheck (infra)::", result.stdout)
+        self.assertIn("not a finding of this change", result.stdout)
+        self.assertNotIn("adds, over the base", result.stdout)
 
     def test_a_check_the_pull_request_breaks_fails(self):
         base = self.findings({}, "base, green")
@@ -3106,3 +3132,4 @@ class MergedTreeCompile(unittest.TestCase):
                                  capture_output=True, text=True, check=True).stdout
             return out.strip().splitlines()[-1].removeprefix("STATE=")
         return verdict
+
