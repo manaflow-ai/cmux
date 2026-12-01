@@ -241,7 +241,9 @@
         "ci/steps.d/lifecycle-accounts-walk.toml",
         "scripts/lifecycle/accounts-walk.*",
         ".github/workflows/pr-pipeline.yml",
-        ".github/workflows/cmux-next-pr-pipeline-mac-batch.yml"
+        ".github/workflows/cmux-next-pr-pipeline-mac-batch.yml",
+        "ci/steps.d/lifecycle-accounts-walk.toml",
+        "scripts/lifecycle/accounts-walk.*"
       ],
       "jobs": {"mac": "mac"}
     },
