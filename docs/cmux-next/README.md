@@ -7,6 +7,7 @@ cmux-next is the rewrite of cmux on the `feat-cmux-next` branch: a Swift shell, 
 |---|---|---|---|---|
 | **cmux NEXT DEV** | Daily dogfood, runs beside classic | `cmux NEXT DEV.app` | `com.cmuxterm.app.debug.next` | Rebuilt after each green `feat-cmux-next` push; update with one command |
 | **nightly-next** | The future nightly; *replaces* classic cmux NIGHTLY | `cmux NIGHTLY.app` | `com.cmuxterm.app.nightly` (same as classic nightly) | Sparkle, about every 30-60 min, Apple Silicon only |
+| **Release candidate** | Testing the next stable cmux, and the classic → cmux-next update | `cmux.app` | `com.cmuxterm.app` (same as classic stable) | Cut on demand; [release candidates](release-candidates.md) |
 
 Pick DEV if you also want to keep classic NIGHTLY. Pick nightly-next only if you're ready for it
 to take classic NIGHTLY's place, because both use the same bundle id and socket.
