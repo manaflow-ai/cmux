@@ -67,7 +67,15 @@ workspace="${CMUX_POOL_WARM_TARGET_WORKSPACE:-cmux-tui}"
 [[ "$workspace" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$workspace" != *..* ]] || { echo "invalid workspace: $workspace" >&2; exit 2; }
 [[ "$max_gib" =~ ^[0-9]+$ && "$min_free_gib" =~ ^[0-9]+$ ]] || { echo "the GiB bounds must be integers" >&2; exit 2; }
 
-pool_runner() { [[ "${RUNNER_NAME:-}" == cmux-runner-pool-* && -n "${HOME:-}" ]]; }
+# A persistent runner is a pool-startup.sh slot (cmuxterm-hq build-fleet/swift-linux-builder/gha-runners): it
+# keeps HOME across jobs. GCP pool VMs name theirs cmux-runner-pool-*; owned dedicated servers run the same
+# script under their host's own name and every slot's .env sets the job-done
+# hook below. Keyed on the name alone, the aarch64-apple-darwin leg of Chip run 46640264235 (2026-12-01, on an
+# owned server) found no warm target and rebuilt every workspace crate: 65 min.
+pool_runner() {
+  [[ -n "${RUNNER_NAME:-}" && -n "${HOME:-}" ]] || return 1
+  [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]]
+}
 # CMUX_POOL_WARM_TARGET_TEST_MOUNTED names a directory the test treats as a mounted disk.
 disk_mounted() {
   [[ -n "$disk" && "$disk" == /* && -d "$disk" ]] || return 1
