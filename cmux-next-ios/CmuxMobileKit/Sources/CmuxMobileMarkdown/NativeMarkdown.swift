@@ -481,6 +481,14 @@ public final class NativeMarkdownView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// The drawn text a hold can select in place: paragraphs, quotes, code and table cells
+    /// (each label in the view that holds it, so a selection in a code card scrolls with it).
+    public var selectableLabels: [UILabel] {
+        labels.filter { !$0.isHidden }
+            + codes.filter { !$0.isHidden }.map(\.codeLabel)
+            + tables.filter { !$0.isHidden }.flatMap(\.cellLabels)
+    }
+
     /// The link at `point` (in this view), if a label's text has one there.
     public func link(at point: CGPoint) -> URL? {
         for label in labels where !label.isHidden && label.frame.contains(point) {
@@ -596,10 +604,12 @@ final class NativeCodeCardView: UIView, UIScrollViewDelegate {
     private let scroll = UIScrollView()
     private let code = UILabel()
     private let fade = CAGradientLayer()
+    /// The code's label (in the scroll area), for in-place selection.
+    var codeLabel: UILabel { code }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .cmuxMobileCodeBackground
+        backgroundColor = CmuxMobileContentSurface.fill(.card)
         layer.cornerRadius = 16
         layer.cornerCurve = .continuous
         clipsToBounds = true
@@ -651,10 +661,13 @@ final class NativeCodeCardView: UIView, UIScrollViewDelegate {
     }
 }
 
-/// A markdown table (markdown.css `table`) in a horizontal scroll area.
+/// A markdown table (markdown.css `table`) in a horizontal scroll area: centered when narrower
+/// than the column, scrolling sideways in its own box when wider (Leo 2026-11-22).
 final class NativeTableView: UIScrollView {
     private var labels: [UILabel] = []
     private var rules: [UIView] = []
+    /// The shown cells' labels, for in-place selection.
+    var cellLabels: [UILabel] { labels.filter { !$0.isHidden } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -668,7 +681,9 @@ final class NativeTableView: UIScrollView {
     func apply(_ block: NativeMarkdownLayout.TableBlock) {
         frame = block.frame
         contentSize = block.contentSize
+        contentInset = .zero
         contentOffset = .zero
+        centerIfNarrow()
         while labels.count < block.cells.count {
             let label = UILabel()
             label.numberOfLines = 1
@@ -692,62 +707,19 @@ final class NativeTableView: UIScrollView {
             if index < block.rules.count { rule.frame = block.rules[index] }
         }
     }
-}
 
-/// The web renderer as a plain UIKit view, for bodies only it can draw
-/// (math): a pooled web view, its content height reported as it measures.
-public final class WebMarkdownUIView: UIView {
-    private var web: PooledWebView?
-    private var shown: String?
-    public var onHeight: ((CGFloat) -> Void)?
-    public var onTap: (() -> Void)?
-
-    public override init(frame: CGRect) {
-        super.init(frame: frame)
-        clipsToBounds = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    /// Shows `markdown` (a JavaScript render into a pooled view; nothing when it already shows it).
-    public func show(_ markdown: String, contentHeight: CGFloat) {
-        let view: PooledWebView
-        if let web {
-            view = web
-        } else {
-            view = WebMarkdownRenderer.shared.dequeue()
-            addSubview(view)
-            web = view
-        }
-        view.onHeight = { [weak self] height in
-            guard let self, let shown = self.shown else { return }
-            WebMarkdownRenderer.shared.store(height: height, markdown: shown, style: .body, width: self.bounds.width)
-            self.onHeight?(height)
-        }
-        view.onTap = { [weak self] in self?.onTap?() }
-        view.contentHeight = contentHeight
-        view.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, bounds.height))
-        if shown != markdown {
-            shown = markdown
-            view.render(markdown: markdown, style: .body)
-        }
-    }
-
-    /// Gives the web view back to the pool (a placeholder shows instead).
-    public func release() {
-        guard let web else { return }
-        web.onHeight = nil
-        WebMarkdownRenderer.shared.enqueue(web)
-        self.web = nil
-        shown = nil
-    }
-
-    public var isShowing: Bool { web != nil }
-
-    public override func layoutSubviews() {
+    override func layoutSubviews() {
         super.layoutSubviews()
-        if let web { web.frame.size.width = bounds.width }
+        centerIfNarrow()
+    }
+
+    /// A table narrower than the view: an even inset on its leading side centers it (and it does
+    /// not scroll); a wider one keeps no inset and scrolls from its leading edge.
+    private func centerIfNarrow() {
+        let slack = max(0, ((bounds.width - contentSize.width) / 2).rounded(.down))
+        guard contentInset.left != slack else { return }
+        contentInset = UIEdgeInsets(top: 0, left: slack, bottom: 0, right: 0)
+        contentOffset = CGPoint(x: -slack, y: 0)
     }
 }
 #endif
