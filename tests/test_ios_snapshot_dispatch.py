@@ -82,14 +82,21 @@ class ConditionTests(unittest.TestCase):
     def test_unknown_until_deadline_is_no_verdict(self):
         reader = Mock(return_value={"known": False, "terminal": False})
         with self.assertRaises(snapshot.NoVerdict):
-            snapshot.wait_run("http://fleet", 42, PRODUCER, read=reader, clock=Mock(side_effect=[0, 0, 300, 600]))
-        self.assertEqual(reader.call_count, 2)
+            snapshot.wait_run("http://fleet", 42, PRODUCER, read=reader, clock=Mock(side_effect=[0, 0, 300, 600, 900, 1200, 1500]))
+        self.assertEqual(reader.call_count, 5)
+
+    def test_a_producer_queued_ten_minutes_still_gives_a_verdict(self):
+        # Run 46591679593 attempt 2: the JIT runner picked the producer up 10 min after the dispatch.
+        queued = {"known": True, "terminal": False, "run": run(controller=True, status="queued")}
+        reader = Mock(side_effect=[queued, queued, {"known": True, "terminal": True, "run": run(controller=True)}])
+        snapshot.wait_run("http://fleet", 42, PRODUCER, read=reader, clock=Mock(side_effect=[0, 0, 300, 607]))
+        self.assertEqual(reader.call_count, 3)
 
     def test_fast_nonterminal_endpoint_cannot_spin(self):
         reader = Mock(return_value={"known": False, "terminal": False})
         with self.assertRaises(snapshot.NoVerdict):
             snapshot.wait_run("http://fleet", 42, PRODUCER, read=reader, clock=lambda: 0)
-        self.assertEqual(reader.call_count, 3)
+        self.assertEqual(reader.call_count, 6)
 
     def test_wrong_run_attempt_repository_and_failed_conclusion_stop(self):
         for changes in ({"id": 43}, {"attempt": 2}, {"repo": "fork/cmux"}, {"head_sha": HEAD},

@@ -4,7 +4,9 @@
 Only a metadata job checked out at a protected main SHA may execute this helper with
 actions:write. The PR pairing job receives numeric run metadata, never that token.
 The existing fleet controller holds each read until completion (maximum 300 seconds).
-Renewals share one ten-minute deadline; any transport refusal ends the request.
+Renewals share one 25-minute deadline: the producer runs at most 6 minutes, and the rest
+covers its JIT runner's queue (cmux#62287 run 46591679593 attempt 2: dispatched 07:45:56Z,
+started 07:56:03Z, six seconds past a ten-minute deadline). Any transport refusal ends the request.
 """
 from __future__ import annotations
 
@@ -65,14 +67,14 @@ def check_run(run, run_id, producer_sha, *, controller=False):
         raise NoVerdict("snapshot producer run identity/attempt does not match the protected dispatch")
 
 
-def wait_run(controller, run_id, producer_sha, *, read=read_json, clock=time.monotonic, seconds=600):
+def wait_run(controller, run_id, producer_sha, *, read=read_json, clock=time.monotonic, seconds=1500):
     parsed = urllib.parse.urlsplit(controller)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ("", "/"):
         raise NoVerdict("missing or invalid existing CMUX_FLEET_CONTROLLER route")
     deadline = clock() + seconds
-    # Two server-held reads normally span the deadline. The small hard cap also
+    # Five server-held reads span the deadline. The small hard cap also
     # refuses a broken endpoint returning nonterminal snapshots immediately.
-    for _ in range(3):
+    for _ in range(6):
         remaining = deadline - clock()
         if remaining <= 0:
             break
@@ -88,7 +90,7 @@ def wait_run(controller, run_id, producer_sha, *, read=read_json, clock=time.mon
             return
         if doc.get("note") or doc.get("evicted_open"):
             raise NoVerdict("snapshot producer is unavailable from the existing controller route")
-    raise NoVerdict("snapshot producer condition wait exhausted its ten-minute deadline")
+    raise NoVerdict("snapshot producer condition wait exhausted its 25-minute deadline (producer queued or running past it)")
 
 
 def dispatch(head_sha, request_id, producer_sha, controller, token, *, read=read_json, waiter=wait_run):
