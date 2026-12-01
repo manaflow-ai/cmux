@@ -6,6 +6,10 @@ path = "tests/test_ci_acpmux_job_home.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_acpmux_test_shards.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_acpmux_tests_full_ci_own_paths.py"
 lane = "linux-guard"
 
@@ -48,11 +52,14 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_app_build_manifest.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_app_build_manifest.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_app_input_digest.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_app_store_shelf_cargo_cache.py"
 lane = "linux-guard"
 
 [[test]]
@@ -62,6 +69,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow g
 
 [[test]]
 path = "tests/test_ci_apt_skips_baked_packages.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_base_linux_failed_twice.py"
 lane = "linux-guard"
 
 [[test]]
@@ -111,7 +122,19 @@ path = "tests/test_ci_cargo_delta_matched_entry.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_cargo_lock_members.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_cargo_mem_env_sourced.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_cdn_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_cef_shim_compile_route.py"
 lane = "linux-guard"
 
 [[test]]
@@ -124,7 +147,15 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Pins that scripts/ci/chat-probe.sh passes its prompt to acpmux after -- (a prompt like --cwd=/etc stays text); run python3 tests/test_ci_chat_probe_args.py after changing that script (under 1 s, no build)."
 
 [[test]]
+path = "tests/test_ci_check_huge_files.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_check_repo_variables.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_check_test_struct_literals.py"
 lane = "linux-guard"
 
 [[test]]
@@ -196,6 +227,10 @@ path = "tests/test_ci_compile_preflight.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_compile_rust_inputs_key.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_compile_test_plan.py"
 lane = "linux-guard"
 
@@ -205,6 +240,19 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_daemon_pr_member_steps.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_db_expand_contract.py"
+lane = "manual"
+reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
+
+[[test]]
+path = "tests/test_ci_dead_label_reaper.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_degenerate_lab_once_a_day.py"
 lane = "linux-guard"
 
 [[test]]
@@ -273,6 +321,10 @@ path = "tests/test_ci_fast_checks_warm_checkout.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fast_gate_static_checks.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fast_tier_current_base.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fast_tier_current_base.py"
@@ -287,7 +339,19 @@ path = "tests/test_ci_fetch_complexity_base.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fixit_cargo_dispatch.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fixit_handoff.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fixit_lint.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_client_fetch.py"
 lane = "linux-guard"
 
 [[test]]
@@ -307,7 +371,19 @@ path = "tests/test_ci_fleet_rule_lints.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fleet_rust_target_slots.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fleet_test_products.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_vs_base.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_fleet_waits_fit_the_job.py"
 lane = "linux-guard"
 
 [[test]]
@@ -345,6 +421,10 @@ reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow g
 
 [[test]]
 path = "tests/test_ci_gh_http.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_gh_wait_within_job_timeout.py"
 lane = "linux-guard"
 
 [[test]]
@@ -386,6 +466,11 @@ path = "tests/test_ci_guard_workflow_structure.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_guards_reached_base_verdicts.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_guards_reached_base_verdicts.py"
+
+[[test]]
 path = "tests/test_ci_guards_read_through_workflow_jobs.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Fails on any guard under tests/ that reads a job's runs-on, environment, env or secrets raw, or copies a job with {**job} or dict(job), instead of through tests/workflow_jobs.py; run python3 tests/test_ci_guards_read_through_workflow_jobs.py yourself after changing a workflow guard (a few seconds, no build)."
@@ -403,11 +488,19 @@ path = "tests/test_ci_health_report.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_heavy_builds_own_vm.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_helper_prebuild_lifecycle.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_homebrew_untrusted_input.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_hot_verify_checkout_bounded.py"
 lane = "linux-guard"
 
 [[test]]
@@ -420,6 +513,18 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_hot_verify_mirror_seed.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_hot_verify_paths_cover_visual.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_hot_verify_posts_proof_record.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_hot_verify_record_post_token.py"
 lane = "linux-guard"
 
 [[test]]
@@ -436,6 +541,18 @@ path = "tests/test_ci_ios_conventions_diff.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_fast_cold_mac.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_fast_dispatch.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_sim_udid.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_fast_verdict.py"
 lane = "linux-guard"
 
@@ -444,12 +561,62 @@ path = "tests/test_ci_ios_kit_base_red.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_launch_tti_intent.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_loading_placeholders.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_iroh_apple_suites_have_mac_home.py"
+path = "tests/test_ci_ios_presence_claims.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_sim_public_requeue.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_sim_public_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_at_land.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_mint_proxy.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_request.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_detach.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_fetch_bound.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_queue_park.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_slim_refused.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_ci_ios_verify_slim_refused.py after changing run_step or the slim words in scripts/ci/ios_verify.py (seconds, no build)."
+
+[[test]]
+path = "tests/test_ci_ios_verify_stale_tooling.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_work_dropped.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_ci_ios_verify_work_dropped.py after changing main's work folder in scripts/ci/ios_verify.py or OUT in scripts/ci/web-bundle-matrix.sh (seconds, no build)."
 
 [[test]]
 path = "tests/test_ci_job_inputs.py"
@@ -462,7 +629,15 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Proves each job-list fixture goes red with the pre-fix secret, job-header and environment reader and green with tests/workflow_jobs.py; run python3 tests/test_ci_job_list_fixture_mutations.py yourself after changing workflow_jobs.py or a job-list guard (no build)."
 
 [[test]]
+path = "tests/test_ci_job_own_home.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_killpg_tolerates_eperm.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_kit_sim_fleet.py"
 lane = "linux-guard"
 
 [[test]]
@@ -479,6 +654,10 @@ path = "tests/test_ci_land_tier_status_post.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_lane_host_heavy_jobs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_late_placement.py"
 lane = "linux-guard"
 
@@ -486,6 +665,11 @@ lane = "linux-guard"
 path = "tests/test_ci_launch_budget_gate.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_launch_budget_gate.py"
+
+[[test]]
+
+path = "tests/test_ci_layout_reducer_warm_target.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_light_jobs_pool_mirror_checkout.py"
@@ -553,6 +737,14 @@ path = "tests/test_ci_merge_queue_required_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_mobile_old_phones.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_motion_frames_dispatch.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_needs_skip_propagation.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_ci_needs_skip_propagation.py yourself after changing the workflow or script it reads."
@@ -560,6 +752,11 @@ reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow g
 [[test]]
 path = "tests/test_ci_next_macos_cascade.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_nightly_bundle_time_fallback.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_nightly_bundle_time_fallback.py"
 
 [[test]]
 path = "tests/test_ci_nightly_cmux_tui_client_download.py"
@@ -588,6 +785,10 @@ path = "tests/test_ci_nightly_push_throttle.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_nightly_source.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_nightly_tree_wait_follows_owner.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_ci_nightly_tree_wait_follows_owner.py yourself after changing the workflow steps it reads."
@@ -601,7 +802,15 @@ path = "tests/test_ci_no_github_hosted_macos.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_no_github_token_own_run_reads.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_no_github_token_polling.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_no_repo_script_before_checkout.py"
 lane = "linux-guard"
 
 [[test]]
@@ -709,6 +918,10 @@ path = "tests/test_ci_paid_queue_pin.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_palette_coverage_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_parallel_artifact_transport.py"
 lane = "linux-guard"
 
@@ -729,9 +942,12 @@ path = "tests/test_ci_piece_swap.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pool_checkout_keyed_by_sparse.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pool_checkout_reuse_sparse.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs; run python3 tests/test_ci_pool_checkout_reuse_sparse.py yourself after changing a 'Pool mirror: Checkout' step's reuse or sparse lines."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_pool_make_room.py"
@@ -743,6 +959,10 @@ path = "tests/test_ci_pool_snapshot_job_cache.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pool_token_pick.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pool_tokens.py"
 lane = "linux-guard"
 
@@ -751,11 +971,23 @@ path = "tests/test_ci_post_merge_batch.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_post_merge_batch_gallery_states.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_post_merge_call_concurrency.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_post_merge_checks.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_diff_first_parent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_dispatch_pool.py"
 lane = "linux-guard"
 
 [[test]]
@@ -779,7 +1011,15 @@ path = "tests/test_ci_pr_ran_line.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_reads_pool.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_receipt.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_router_areas.py"
 lane = "linux-guard"
 
 [[test]]
@@ -804,6 +1044,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_private_names_fetch_wait.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_private_names_local.py"
 lane = "linux-guard"
 
 [[test]]
@@ -872,6 +1116,10 @@ path = "tests/test_ci_r2_canary.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_r2_ephemeral_token.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_r2_storage_census.py"
 lane = "linux-guard"
 
@@ -919,6 +1167,14 @@ path = "tests/test_ci_reload_build_cache_keys.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_reload_build_no_cold_wait.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_repo_scripts_after_checkout.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_repo_variable_defaults.py"
 lane = "linux-guard"
 
@@ -952,6 +1208,10 @@ path = "tests/test_ci_reusable_job_name_lookups.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_reusable_route_key_passed.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_reusable_workflow_permissions.py"
 lane = "linux-guard"
 
@@ -974,6 +1234,14 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_router_checkout_mirror.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_router_ios_fast_skip.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_router_web_exact.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1007,11 +1275,19 @@ path = "tests/test_ci_runs_on_fallback.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_runs_on_live_set.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_runs_on_values.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_rust_cache_keeps_runner_bin.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_rust_cache_never_saves_a_linked_target.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1023,11 +1299,39 @@ path = "tests/test_ci_rust_targets_installed_first.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rust_workspaces_disk.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_rust_workspaces_jobs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_rust_workspaces_land_head.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_rust_workspaces_reads_past_post_merge.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_rust_workspaces_test_stall.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_same_head_compile_wait.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_same_head_job.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_same_repo_linux_owned_first.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_same_tree_status_pool_tokens.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1110,11 +1414,27 @@ path = "tests/test_ci_source_lint_guard_structure.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_sparse_cargo_path_deps.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_sparse_checkout_imports.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_sparse_checkout_runs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_spec_checks.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_staging_journey_builds_bounded.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_standalone_files.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1147,6 +1467,14 @@ lane = "linux-guard"
 path = "tests/test_ci_swiftpm_prefetch_shared_cache.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_swiftpm_prefetch_shared_cache.py"
+
+[[test]]
+path = "tests/test_ci_tailnet_oidc_identity_scope.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tailscale_action_keeps_host_identity.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_target_graph.py"
@@ -1187,6 +1515,10 @@ path = "tests/test_ci_tip_test_compile.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_toolchain_r2_darwin.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tooling_steps.py"
 lane = "linux-guard"
 
@@ -1206,6 +1538,42 @@ reason = "Unit tests of scripts/ci/transcript_replay_report.py, the per-kind sum
 
 [[test]]
 path = "tests/test_ci_tree_result.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_build_first_attempt_cap.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_pool_warm.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_red_skips_ratchet.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_seed_marker_rerun.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_skipped_stops_job.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_darwin_on_linux_fat_runner.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_fat_legs_never_one_shot.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_focused_dev_profile.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_lib_changed_tests.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1237,6 +1605,10 @@ path = "tests/test_ci_upload_artifact_retention.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_visual_baseline.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_vm_image_qcow2.py"
 lane = "linux-guard"
 
@@ -1249,12 +1621,21 @@ path = "tests/test_ci_warm_sources.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_web_bundles_compiler_cache.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_web_test_failure_census.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_web_test_verdict.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_web_tests_affected.py"
+lane = "manual"
+reason = "Pins scripts/ci/web_tests_affected.py's selection for the web-tests-affected step on pull requests; run python3 tests/test_ci_web_tests_affected.py yourself after changing it (about 10 s, no build)."
 
 [[test]]
 path = "tests/test_ci_webviews_affected.py"
@@ -1319,6 +1700,10 @@ lane = "linux-guard"
 path = "tests/test_ci_workflow_start_lint.py"
 lane = "manual"
 reason = "Unit tests of scripts/ci/workflow_start_lint.py, the lint cmux-next-guards.yml workflow-start-lint runs on every pull request that touches .github/; its end-to-end cases need actionlint (ACTIONLINT=PATH). Run python3 tests/test_ci_workflow_start_lint.py after changing the lint (seconds, no build)."
+
+[[test]]
+path = "tests/test_ci_workflow_step_id_grep_guarded.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_workflow_tailnet_oidc_pr_gate.py"

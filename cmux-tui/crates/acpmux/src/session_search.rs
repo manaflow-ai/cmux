@@ -74,6 +74,8 @@ impl Projector {
             return;
         }
         match rec.kind.as_str() {
+            // A line the harness wrote into a turn: not the person's words.
+            "user_message" if crate::adopt_replay::harness_row(&rec.msg) => {}
             "user_message" => {
                 self.open = None;
                 if let Some(text) = rec.msg.get("text").and_then(Value::as_str) {
@@ -292,10 +294,10 @@ pub(crate) fn search_messages(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "session_search_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "session_search_bench_tests.rs"]
 mod bench_tests;

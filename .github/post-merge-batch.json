@@ -97,6 +97,7 @@
       "jobs": {"windows-gnu-check": "cargo check (x86_64-pc-windows-gnu)"}
     },
     "acpmux-sim-sweep": {
+      "every_hours": 20,
       "workflow": "acpmux-sim-sweep.yml",
       "paths": [
         "cmux-tui/crates/acpmux/**",
@@ -105,11 +106,26 @@
       ],
       "jobs": {"sweep": "acpmux simulation sweep"}
     },
+    "chat-size-ladder": {
+      "every_hours": 20,
+      "workflow": "chat-size-ladder.yml",
+      "paths": [
+        "cmux-tui/crates/acpmux/**",
+        "cmux-tui/crates/coord-sim/**",
+        "cmux-tui/Cargo.lock",
+        "scripts/measure/chat-size-sweep.sh",
+        "scripts/measure/chat-size-compare.py",
+        ".github/workflows/chat-size-ladder.yml"
+      ],
+      "jobs": {"ladder": "chat-size ladder, base vs head (advisory)"}
+    },
     "swift-acpmux-protocol": {
       "workflow": "swift-acpmux-protocol.yml",
       "paths": [
         "Packages/macOS/CmuxNext/Sources/**",
         "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+        "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
+        "scripts/cmux-next/gen-agent-pane-policy-swift.py",
         "scripts/ci/check-swift-acpmux-protocol.py",
         "scripts/ci/swift-acpmux-protocol-allowlist.txt",
         "tests/test_check_swift_acpmux_protocol.py",
@@ -120,7 +136,8 @@
     "rust-workspaces": {
       "workflow": "rust-workspaces.yml",
       "paths": [],
-      "jobs": {"workspace": "workspace"}
+      "jobs": {"workspace": "workspace"},
+      "root_probe": "workspace"
     },
     "web": {
       "workflow": "ci-web.yml",
@@ -133,8 +150,10 @@
         "web-instant-navigation": "web-instant-navigation",
         "react-apps-check-shard": "react-apps-check",
         "diff-sidecar-check": "diff-sidecar-check",
-        "web-db-migrations": "web-db-migrations"
-      }
+        "web-db-migrations": "web-db-migrations",
+        "webviews-typecheck": "webviews-typecheck"
+      },
+      "leg_probes": ["web-tests"]
     },
     "fast-tier": {
       "workflow": "cmux-next-fast-tier-batch.yml",
@@ -170,7 +189,8 @@
     "pr-pipeline-linux": {
       "workflow": "cmux-next-pr-pipeline-linux-batch.yml",
       "paths": [],
-      "jobs": {"linux": "linux"}
+      "jobs": {"linux": "linux"},
+      "leg_probes": ["linux"]
     },
     "pr-pipeline-mac": {
       "workflow": "cmux-next-pr-pipeline-mac-batch.yml",
@@ -258,6 +278,7 @@
         "scripts/ci/ios_link_ffi.sh",
         "scripts/ci/ios_sim_udid.py",
         "scripts/ci/ios-sim-pool.sh",
+        "scripts/ci/ios-sim-linux-test.sh",
         ".github/actions/setup-cmux-tui-rust/**",
         ".github/actions/runner-cargo-home/**",
         "cmux-tui/rust-toolchain.toml",
@@ -275,6 +296,9 @@
         "cmux-tui/crates/cmux-transport/**",
         "cmux-tui/vendor/smoltcp/**",
         "scripts/ci/ios_reliability_matrix.py",
+        "scripts/ci/fleet_ios_build.py",
+        "scripts/ci/ios_sim_public.py",
+        "scripts/ci/fleet_client_fetch.py",
         "ci/steps.toml",
         "ci/run",
         "scripts/ci/ci_steps.py",
@@ -297,9 +321,11 @@
         "cmux-tui/crates/cmux-egress/**",
         "cmux-tui/crates/cmux-felt/**",
         "cmux-tui/crates/cmux-follow-cam/**",
+        "cmux-tui/crates/cmux-local-url/**",
         "cmux-tui/crates/cmux-mobile-core/**",
         "cmux-tui/crates/cmux-mobile-last-place/**",
         "cmux-tui/crates/cmux-process/**",
+        "cmux-tui/crates/cmux-proxy/**",
         "cmux-tui/crates/cmux-rd-core/**",
         "cmux-tui/crates/cmux-rd-ffi/**",
         "cmux-tui/crates/cmux-rd-link/**",
@@ -311,15 +337,21 @@
         "cmux-tui/crates/cmux-scope/**",
         "cmux-tui/crates/cmux-share-approval/**",
         "cmux-tui/crates/cmux-tab-snapshots/**",
+        "cmux-tui/crates/cmux-tailnet-join/**",
+        "cmux-tui/crates/cmux-tailnet/**",
         "cmux-tui/crates/cmux-terminal-prediction/**",
         "cmux-tui/crates/cmux-terminal-sizing/**",
         "cmux-tui/crates/cmux-unix-socket/**",
+        "cmux-tui/crates/cmux-vault-e2e/**",
         "cmux-tui/crates/cmux-vnc/**",
         "cmux-tui/crates/cmux-window-rules/**",
         "cmux-tui/vendor/crossterm/**",
-        "cmux-tui/vendor/terminput-crossterm/**"
+        "cmux-tui/vendor/terminput-crossterm/**",
+        "cmux-tui/crates/cmux-local-url/**",
+        "cmux-tui/crates/cmux-proxy/**",
+        "scripts/ci/ios-sim-linux-test.sh"
       ],
-      "jobs": {"ios": "ios"}
+      "jobs": {"ios": "ios", "ios-macos": "ios macos"}
     },
     "tip-test-compile": {
       "workflow": "cmux-next-tip-test-compile.yml",
@@ -456,6 +488,7 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextResources/Resources/Localizable.xcstrings",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Resources/Localizable.xcstrings",
         "web/data/model-catalog/**",
+        "web/services/upstreamError.ts",
         "release-notes/next/highlights/**",
         "first-party-apps/*/preview/scenes.json"
       ],
@@ -466,8 +499,10 @@
       "paths": [
         ".github/workflows/base-coalesce.yml",
         "scripts/ci/cmux_tui_tree_key.py",
+        "scripts/ci/cmux-next-daemon-tests.sh",
         "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/**",
         "schemas/agent-pane/stylesheet-guard.json",
+        "schemas/deeplinks/web-routes.json",
         "schemas/settings/source/general.json",
         "webviews/src/apps/scene/extTemplateScenes.json",
         "schemas/type-scale/scene-type.json",
@@ -638,11 +673,16 @@
         "schemas/motion-scale/motion-scale.json",
         "schemas/type-scale/type-scale.json",
         "schemas/design-scale/scene-scale.json",
+        "schemas/sidebar-layout-engine/vectors.json",
+        "schemas/sidebar-layout-fold/vectors.json",
         "schemas/sidebar-hover-card-rules/vectors.json",
         "schemas/sidebar-item-info/vectors.json",
         "schemas/sidebar-drag-geometry/vectors.json",
         "schemas/sidebar-region-layout/vectors.json",
+        "schemas/sidebar-row-rules/vectors.json",
+        "schemas/sidebar-drag-geometry/vectors.json",
         "backend/catalog/cloud-relay-operations.json",
+        "Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h",
         "schemas/settings/source/notifications.json",
         "schemas/settings/source/page-layout.json",
         "docs/mdm/cmux-example.mobileconfig",
@@ -652,7 +692,10 @@
         "docs/mdm/managed-preferences.md",
         "schemas/settings/source/row-facts.json",
         "schemas/settings/source/samples.json",
-        "schemas/window-registry/vectors.json"
+        "schemas/window-registry/vectors.json",
+        "scripts/ci/cmux-next-daemon-tests.sh",
+        "schemas/window-registry-store/vectors.json",
+        ".github/actions/cargo-build-r2/**", "scripts/ci/cargo_target_strip.py", "scripts/ci/toolchain-r2.sh", "scripts/ci/warnings_policy.py"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },
