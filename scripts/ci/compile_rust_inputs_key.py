@@ -12,12 +12,15 @@ selects (`--selected-out`: the changed workspace members and every member that d
 dependency and the files its sources name (scripts/ci/cargo_test_verdict.py tested_crate_inputs, the reader
 affected_jobs.py routes by), the workspace files (affected-jobs.json `workspace_inputs`: manifest, lock, toolchain,
 cargo and clippy config), every submodule's commit, cargo-hakari's workspace-hack member (named beside the selection over a seeded target),
-and the job's own scripts and workflow. The key hashes the sorted package names and the
-object id of each of those paths at HEAD. Two merged trees with the same key give the compile the same files, so a
+and the job's own scripts and workflow. The job's own files are the step's declared inputs in the step table
+(ci/steps.d/compile-rust-changed.toml); the rest are added here per change. The key is the one result key
+(scripts/ci/result_key.py, cmuxterm-hq RFD 0217 part 2) over the sorted package names and the object id of each of
+those paths at HEAD. Two merged trees with the same key give the compile the same files, so a
 green result of one is the result of the other; a base commit that touches any of them changes the key and the job
 compiles.
 
-Anything unread (no names, an unknown package, an unreadable manifest or blob) prints no key, and no key is no reuse.
+Anything unread (no names, an unknown package, an unreadable manifest or blob, a step table that does not load) prints
+no key, and no key is no reuse.
 Only a pull request run reuses (.github/actions/tree-result): a push to the base, and so every nightly input, compiles.
 
     compile_rust_inputs_key.py --names FILE [--repo ROOT] [--rev HEAD]
@@ -27,7 +30,6 @@ Tests: tests/test_ci_compile_rust_inputs_key.py.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import posixpath
@@ -38,26 +40,27 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import cargo_test_verdict  # noqa: E402
+import ci_steps  # noqa: E402
 import git_tree  # noqa: E402
+import result_key  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = "cmux-tui"
-KEY_VERSION = "compile-rust-inputs-1"
+# The step's name in the step table, where its own files are declared (`inputs`).
+STEP = "compile-rust-changed"
+KEY_VERSION = "compile-rust-inputs-2"
 # cargo-hakari's member: the compile names it beside the selection when the target holds the base seed
 # (cmux-tui-clippy-changed.py seeded_scope), so its manifest is always an input.
 HACK = "cmux-workspace-hack"
-# The job's own files: a change to how it compiles or judges is a change to its result.
-JOB_FILES = (
-    ".github/workflows/cmux-next-fast-gates.yml",
-    ".github/scripts/cmux-tui-clippy-changed.py",
-    ".github/scripts/cmux-tui-fmt-changed.py",
-    "scripts/cmux-next/rust_panic_ratchet.py",
-    "scripts/ci/compile_rust_inputs_key.py",
-    "scripts/ci/cargo_test_verdict.py",
-    "scripts/ci/affected-jobs.json",
-    ".github/actions/tree-result/",
-    "scripts/ci/tree_result.py",
-)
+
+
+def job_files(table: Path = ci_steps.TABLE) -> list[str]:
+    """The job's own files: the step's declared inputs (a change to how it compiles or judges is a change to its
+    result). Raises ci_steps.TableError or ValueError when the table or the step cannot be read."""
+    step = ci_steps.load(table).steps.get(STEP)
+    if step is None or not step.workflow:
+        raise ValueError(f"the step table declares no {STEP} step run by its workflow")
+    return result_key.literal_paths(step.inputs)
 
 
 def package_dirs(tree: git_tree.GitTree) -> dict[str, str]:
@@ -72,10 +75,12 @@ def package_dirs(tree: git_tree.GitTree) -> dict[str, str]:
     return found
 
 
-def inputs(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str]) -> list[str]:
-    """Every path the compile of NAMES reads at TREE. Raises KeyError for a name no package has."""
+def inputs(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str],
+           declared: list[str] | None = None) -> list[str]:
+    """Every path the compile of NAMES reads at TREE: the step's DECLARED inputs (job_files) and what this change
+    selects. Raises KeyError for a name no package has."""
     dirs = package_dirs(tree)
-    found = set(workspace_inputs) | set(JOB_FILES)
+    found = set(workspace_inputs) | set(job_files() if declared is None else declared)
     # Every submodule's commit: a build script that reads one (ghostty-vt-sys, ghostty-next) reads files the tree
     # lists only as the gitlink, so a bump of any submodule is a new key.
     found |= {path for path, (mode, _oid) in tree.entries().items() if mode == git_tree.SUBMODULE}
@@ -84,18 +89,12 @@ def inputs(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str]
     return sorted(found)
 
 
-def key(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str]) -> str:
-    entries = tree.entries()
+def key(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str],
+        declared: list[str] | None = None) -> str:
+    """The one result key (result_key.result_key) of the step over what the compile of NAMES reads at TREE."""
     names = sorted(set(names))
-    digest = hashlib.sha256(f"{KEY_VERSION}\0{','.join(names)}\0".encode())
-    for entry in inputs(tree, names, workspace_inputs):
-        path = entry.rstrip("/")
-        found = entries.get(path)
-        if found is not None and found[0] == git_tree.SYMLINK:
-            found = tree.resolve(path)
-            found = found[1:] if found is not None else None
-        digest.update(f"{path}\0{found[0] + ' ' + found[1] if found else 'absent'}\n".encode())
-    return digest.hexdigest()
+    files = result_key.tree_files(tree, inputs(tree, names, workspace_inputs, declared))
+    return result_key.result_key(STEP, files, version=KEY_VERSION, extra={"packages": names})
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -112,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("no selected packages")
         with git_tree.GitTree(args.repo, args.rev) as tree:
             value = key(tree, names, workspace_inputs)
-    except (OSError, ValueError, KeyError, git_tree.Unreadable) as why:  # TOMLDecodeError is a ValueError
+    except (OSError, ValueError, KeyError, git_tree.Unreadable) as why:  # TOMLDecodeError, TableError: ValueError
         print(f"compile_rust_inputs_key: no key ({type(why).__name__}: {why}); the job compiles", file=sys.stderr)
         return 0
     print(f"{len(names)} selected packages; key {value}")

@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""The one result key (scripts/ci/result_key.py, cmuxterm-hq RFD 0217 part 2).
+
+ci_steps.step_key and compile_rust_inputs_key.py key with it, so one encoding covers the `ci/run` steps and the
+fast-gates compile. Moving step_key onto it keeps every stored key; the compile's declared inputs (its step in
+ci/steps.d) are the job files compile_rust_inputs_key.py listed in code before.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+
+
+def load(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / f"scripts/ci/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+result_key = load("result_key")
+ci_steps = load("ci_steps")
+compile_key = load("compile_rust_inputs_key")
+git_tree = compile_key.git_tree
+
+# compile_rust_inputs_key.py's JOB_FILES before its inputs moved into the step table (#70885).
+JOB_FILES_BEFORE = (
+    ".github/workflows/cmux-next-fast-gates.yml",
+    ".github/scripts/cmux-tui-clippy-changed.py",
+    ".github/scripts/cmux-tui-fmt-changed.py",
+    "scripts/cmux-next/rust_panic_ratchet.py",
+    "scripts/ci/compile_rust_inputs_key.py",
+    "scripts/ci/cargo_test_verdict.py",
+    "scripts/ci/affected-jobs.json",
+    ".github/actions/tree-result",
+    "scripts/ci/tree_result.py",
+)
+
+
+class DigestTest(unittest.TestCase):
+    def test_the_encoding_is_step_keys_own(self):
+        # ci_steps.step_key hashed exactly this before it moved here: the store's keys stay valid.
+        doc = {"v": 1, "step": {"name": "x", "inputs": ("a/**",)}, "files": [["a/b", "100644", "f" * 40]],
+               "changed": None, "machine": {"RUNNER_OS": "Linux"}}
+        raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=list)
+        self.assertEqual(result_key.digest(doc), hashlib.sha256(raw.encode("utf-8", "surrogateescape")).hexdigest())
+
+    def test_literal_paths(self):
+        self.assertEqual(result_key.literal_paths(["a/b.py", "dir/**", "d/"]), ["a/b.py", "dir", "d"])
+        for bad in ("a/*.py", "**", "a/[x]"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                result_key.literal_paths([bad])
+
+    def test_every_part_of_the_key_moves_it(self):
+        files = [["a", "100644", "1" * 40]]
+        base = result_key.result_key("s", files, version="1")
+        for other in (result_key.result_key("t", files, version="1"),
+                      result_key.result_key("s", [["a", "100644", "2" * 40]], version="1"),
+                      result_key.result_key("s", files, version="2"),
+                      result_key.result_key("s", files, version="1", extra={"packages": ["p"]}),
+                      result_key.result_key("s", files, version="1", machine={"RUNNER_ARCH": "ARM64"})):
+            self.assertNotEqual(other, base)
+
+
+class TreeFilesTest(unittest.TestCase):
+    def test_a_symlink_is_its_targets_content_and_a_missing_path_is_absent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True)  # noqa: E731
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "t")
+            (root / "target.txt").write_text("one\n")
+            (root / "link").symlink_to("target.txt")
+            git("add", "-A")
+            git("commit", "-q", "-m", "x")
+            with git_tree.GitTree(root) as tree:
+                before = result_key.tree_files(tree, ["link", "gone"])
+            self.assertEqual(before[0][0], "gone")
+            self.assertEqual(before[0][1], "absent")
+            self.assertEqual(before[1][1], "100644")
+            (root / "target.txt").write_text("two\n")
+            git("commit", "-q", "-am", "y")
+            with git_tree.GitTree(root) as tree:
+                self.assertNotEqual(result_key.tree_files(tree, ["link", "gone"]), before)
+
+
+class DeclaredStepTest(unittest.TestCase):
+    def test_the_compile_step_declares_the_job_files_it_listed_in_code(self):
+        declared = set(compile_key.job_files())
+        self.assertLessEqual(set(JOB_FILES_BEFORE), declared)
+        self.assertEqual(declared - set(JOB_FILES_BEFORE), {"scripts/ci/result_key.py"})
+
+    def test_the_compile_step_is_its_workflows_and_names_a_real_job(self):
+        step = ci_steps.load().steps[compile_key.STEP]
+        self.assertEqual(step.workflow, ".github/workflows/cmux-next-fast-gates.yml")
+        self.assertIn("compile-rust:", (ROOT / step.workflow).read_text(encoding="utf-8"))
+        for path in result_key.literal_paths(step.inputs):
+            self.assertTrue((ROOT / path).exists(), path)
+
+    def test_a_table_that_does_not_load_is_no_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "steps.toml"
+            bad.write_text("[jobs]\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compile_key.job_files(bad)
+
+
+if __name__ == "__main__":
+    unittest.main()
