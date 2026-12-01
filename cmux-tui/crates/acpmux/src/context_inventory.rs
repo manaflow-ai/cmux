@@ -206,7 +206,7 @@ pub fn redact_for_remote(inventory: &mut ContextInventory) {
 /// Build an inventory from the latest harness report and cmux-owned state.
 pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let mut parts = Vec::new();
-    let breakdown = meta.context_breakdown.as_ref();
+    let breakdown = meta.context_breakdown.as_deref();
     if let Some(breakdown) = breakdown {
         push_breakdown(&mut parts, breakdown);
     }
@@ -288,12 +288,15 @@ pub fn override_block(text: &str, scope: &str) -> Value {
 /// Capture preset bytes as well as the injected addition so later config edits do not
 /// change the effective text reported for an existing chat.
 pub fn snapshot_session(meta: &SessionMeta, cfg: &Config) -> Vec<ContextPart> {
-    let mut parts = snapshot_for(cfg, &meta.cwd, &meta.harness, meta.remote_origin);
+    let auto = meta.auto_session.as_ref().is_some_and(|a| a.auto);
+    let mut parts = snapshot_with(cfg, &meta.cwd, &meta.harness, meta.remote_origin, auto);
     // A folder set up for another harness: its instructions, which this one does not read itself.
     let family = family_for_folder(cfg, &meta.harness);
     parts.extend(crate::folder_instructions::part(&family, &meta.cwd));
     // A partial copy of a Mac folder (a Cloud chat's first pass): what stayed on the Mac.
     parts.extend(crate::left_on_mac::part(&meta.cwd));
+    // A Cloud machine whose create found GitHub not usable here: why, and how to connect it.
+    parts.extend(crate::github_arrival::part());
     if let Some(default) = verified_prompt_text(meta, cfg) {
         let text = meta.cmux_preset_prompt.clone().unwrap_or(default);
         parts.push(ContextPart {
@@ -422,8 +425,16 @@ fn rules_text(parts: &[ContextPart], channel: &str) -> Option<String> {
 /// Whether `part` is one of cmux's rules: the default rule or the person's override of it,
 /// or the chat guidance.
 fn is_rule(part: &ContextPart) -> bool {
-    matches!(part.source.as_str(), "cmux-default" | "cmux-user" | "cmux-project" | GUIDANCE_SOURCE)
+    RULE_SOURCES.contains(&part.source.as_str())
 }
+
+/// Every `contextSource` of a hidden cmux block: each goes out as `<SOURCE-context>` and the
+/// transcript hides it. The acpmux test fakes strip exactly these, from each fake's own
+/// `GUIDANCE_SOURCES` line; `context_inventory_tests` fails when one differs, so a new
+/// block cannot reach the fakes unstripped (cmux#56653 added `cmux-card` and the session-move
+/// matrix went red after merge).
+pub const RULE_SOURCES: [&str; 5] =
+    ["cmux-default", "cmux-user", "cmux-project", GUIDANCE_SOURCE, crate::agent_card::SOURCE];
 
 /// The words a spawn of `profile` (as resolved for this start: its presets, route and
 /// expanded env) in `cwd` adds for the captured rules on a system-level channel
@@ -522,7 +533,8 @@ pub fn append_snapshot(parts: Option<&[ContextPart]>, blocks: &mut Vec<Value>) {
             p.included
                 && (is_rule(p)
                     || p.source == crate::folder_instructions::SOURCE
-                    || p.source == crate::left_on_mac::SOURCE)
+                    || p.source == crate::left_on_mac::SOURCE
+                    || p.source == crate::github_arrival::SOURCE)
                 && p.channel.as_deref().is_none_or(|channel| channel == USER_CONTEXT)
         }),
         blocks,
@@ -554,16 +566,30 @@ pub const GUIDANCE_SOURCE: &str = "cmux-guidance";
 /// the `agents.guidance.*` settings turn it off.
 /// Both take the channel [`rules_channel`] picks for the harness, or the first message when
 /// they are longer than one launch argument may carry ([`MAX_LAUNCH_RULES_BYTES`]).
+/// The "where you are" card ([`crate::agent_card`]) comes last, so its numbers end the text.
 pub fn snapshot_for(
     cfg: &Config,
     cwd: &Path,
     harness: &str,
     remote_origin: bool,
 ) -> Vec<ContextPart> {
+    snapshot_with(cfg, cwd, harness, remote_origin, false)
+}
+
+/// [`snapshot_for`] for a chat whose Auto is `auto` (an AutoCloud chat's card says so).
+pub fn snapshot_with(
+    cfg: &Config,
+    cwd: &Path,
+    harness: &str,
+    remote_origin: bool,
+    auto: bool,
+) -> Vec<ContextPart> {
     let guidance = crate::agent_guidance::for_session(cfg, harness, remote_origin);
+    let card = crate::agent_card::for_session(cfg, harness, cwd, remote_origin, auto);
     let on = |channel: &str| {
         let mut parts = snapshot_on(cfg, cwd, channel);
         parts.extend(guidance.clone().map(|t| guidance_part_on(t, channel)));
+        parts.extend(card.clone().map(|t| crate::agent_card::part_on(t, channel)));
         parts
     };
     let channel = rules_channel(cfg, cwd, harness);
@@ -640,6 +666,6 @@ fn snapshot_on(cfg: &Config, cwd: &Path, channel: &str) -> Vec<ContextPart> {
     }]
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "context_inventory_tests.rs"]
 mod tests;

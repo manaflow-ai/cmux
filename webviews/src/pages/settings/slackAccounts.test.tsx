@@ -60,14 +60,29 @@ test("OAuth callback reads the server and confirms without trusting the URL's te
   }
 });
 
-test("failed connection read shows an actionable error", async () => {
+test("signed out state is calm with no red alert, Refresh, or own-bot button", async () => {
   const page = await renderPage({
     path: "/settings/accounts",
     mock: { failing: { "cmux.settings.slack.request": "slack.unauthorized" } },
   });
   try {
     const row = page.container.querySelector('[data-card="slack-connection"]')!;
-    expect(row.querySelector('[role="alert"]')?.textContent).toBe("Sign in to cmux to connect Slack.");
+    expect(row.textContent).toContain("Sign in to cmux first to connect to Slack");
+    expect(row.querySelector('[role="alert"]')).toBeNull();
+    expect(row.querySelector("button")).toBeNull();
+  } finally {
+    page.unmount();
+  }
+});
+
+test("failed connection read shows an actionable error", async () => {
+  const page = await renderPage({
+    path: "/settings/accounts",
+    mock: { failing: { "cmux.settings.slack.request": "slack.network_error" } },
+  });
+  try {
+    const row = page.container.querySelector('[data-card="slack-connection"]')!;
+    expect(row.querySelector('[role="alert"]')).not.toBeNull();
     expect(row.querySelector("button")?.textContent).toBe("Refresh");
   } finally {
     page.unmount();
@@ -112,6 +127,41 @@ test("own bot door links to where Slack shows the token", async () => {
     const link = [...card.querySelectorAll("form button")].find((b) => b.textContent === "api.slack.com/apps")!;
     await click(link);
     expect(ops(page.provider, "cmux.settings.slack.open")).toEqual([{ url: "https://api.slack.com/apps" }]);
+  } finally {
+    page.unmount();
+  }
+});
+
+test("a connected Slack shows the Chief's awake allowance and resets it to the default", async () => {
+  const page = await renderPage({
+    path: "/settings/accounts",
+    setup(provider) {
+      provider.slack = connection;
+      provider.slackAllowance = 3600;
+    },
+  });
+  try {
+    await settle();
+    const card = () => page.container.querySelector('[data-card="slack-awake"]')!;
+    expect(card().textContent).toContain("Slack awake time");
+    expect(card().textContent).toContain("Others can keep your Chief awake 1 h a day.");
+    expect(card().textContent).toContain("Nobody has woken your Chief from Slack today.");
+    const reset = [...card().querySelectorAll("button")].find((b) => b.textContent === "Use default")!;
+    await click(reset);
+    expect(ops(page.provider, "cmux.settings.slack.awake")).toEqual([{}, { allowance_seconds: null }]);
+    expect(card().textContent).toContain("Others can keep your Chief awake 2 h a day.");
+    expect([...card().querySelectorAll("button")].some((b) => b.textContent === "Use default")).toBe(false);
+  } finally {
+    page.unmount();
+  }
+});
+
+test("a disconnected Slack never asks for the awake allowance", async () => {
+  const page = await renderPage({ path: "/settings/accounts" });
+  try {
+    await settle();
+    expect(page.container.querySelector('[data-card="slack-awake"]')).toBeNull();
+    expect(ops(page.provider, "cmux.settings.slack.awake")).toHaveLength(0);
   } finally {
     page.unmount();
   }

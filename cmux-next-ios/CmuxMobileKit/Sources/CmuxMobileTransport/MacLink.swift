@@ -4,11 +4,16 @@ import Foundation
 public enum TransportKind: String, CaseIterable, Codable, Sendable {
     case webRTC = "webrtc"
     case wireGuard = "wireguard"
+    /// Tailscale only: plain TCP over the person's tailnet, through the
+    /// Tailscale app's VPN (PROTOCOL.md "Tailscale-only links"). The built-in
+    /// WireGuard never runs.
+    case tailnet = "tailnet"
 
     public var displayName: String {
         switch self {
         case .webRTC: "WebRTC"
         case .wireGuard: "WireGuard"
+        case .tailnet: "Tailscale"
         }
     }
 }
@@ -79,6 +84,9 @@ public enum LinkState: Equatable, Sendable {
 /// (Rust cmux-mobile-link over WebRTC or WireGuard) and `MockMacLink`.
 public protocol MacLink: AnyObject, Sendable {
     var transport: TransportKind { get }
+    /// The Rust core's `LinkHandle` under this link (as AnyObject: this file
+    /// builds without the FFI), nil for any other link.
+    var ffiLinkHandle: AnyObject? { get }
     var states: AsyncStream<LinkState> { get }
     /// Opens a named service channel (`daemon`, `acpmux`, `file`, `echo`).
     func openChannel(service: String, args: [String: String]) async throws -> any LinkChannel
@@ -149,6 +157,9 @@ public struct TunnelKeys: Sendable, Equatable {
 }
 
 extension MacLink {
+    /// The Rust link under this one, for engines that take it whole (the
+    /// attachment uploads); nil for a link that is not the Rust core's.
+    public var ffiLinkHandle: AnyObject? { nil }
     public func openChannel(service: String, argsJSON: String) async throws -> any LinkChannel {
         let object = try? JSONSerialization.jsonObject(with: Data(argsJSON.utf8))
         guard let args = object as? [String: String] else {
@@ -197,10 +208,27 @@ public extension ParkableMacLink {
     var resumeHedge: Duration? { nil }
 }
 
+/// A single outgoing message. Its deadline observes accepted chunks from this write and,
+/// while it waits for an earlier serialized writer, that writer. Cancellation stops the send.
+public struct LinkWrite: Sendable {
+    public let send: @Sendable () async throws -> Void
+    public let takeProgress: (@Sendable () -> Bool)?
+    public let cancel: @Sendable () -> Void
+
+    public init(send: @escaping @Sendable () async throws -> Void,
+                takeProgress: (@Sendable () -> Bool)? = nil,
+                cancel: @escaping @Sendable () -> Void = {}) {
+        self.send = send
+        self.takeProgress = takeProgress
+        self.cancel = cancel
+    }
+}
+
 /// One multiplexed channel inside a link.
 public protocol LinkChannel: AnyObject, Sendable {
     var id: UInt32 { get }
     func send(_ data: Data) async throws
+    func observedWrite(_ data: Data) -> LinkWrite
     /// The next message, or nil once the channel is closed.
     func receive() async throws -> Data?
     func close(code: String, reason: String) async
@@ -213,6 +241,7 @@ public protocol LinkChannel: AnyObject, Sendable {
 }
 
 public extension LinkChannel {
+    func observedWrite(_ data: Data) -> LinkWrite { LinkWrite(send: { try await self.send(data) }) }
     var closedBy: LinkError? { nil }
     var sentBytes: UInt64? { nil }
 }
@@ -228,6 +257,23 @@ public struct LinkError: Error, Equatable, Sendable {
     /// known (`cmux_mobile_link_ffi::NETWORK_BLOCKED`); the message is the
     /// record as JSON (``NetworkBlock``).
     public static let networkBlocked = "network_blocked"
+    /// Tailscale only: this iPhone has no tailnet address (the Tailscale app is off).
+    public static let tailscaleOffPhone = "tailscale_off_phone"
+    /// Tailscale only: the Mac has no tailnet address.
+    public static let tailscaleOffMac = "tailscale_off_mac"
+    /// Tailscale only: the Mac's tailnet addresses did not answer.
+    public static let tailscaleUnreachable = "tailscale_unreachable"
+    /// Tailscale only: the Mac never answered the dial (an older cmux, or it slept).
+    public static let tailscaleNoAnswer = "tailscale_no_answer"
+    /// Tailscale only: the cmux service does not relay the dial yet.
+    public static let tailscaleUnsupported = "tailscale_unsupported"
+
+    /// Whether this failure means Tailscale itself is not usable for this dial (the
+    /// built-in transport may still reach the Mac): what the fallback switch acts on.
+    public var isTailscaleUnavailable: Bool {
+        [Self.tailscaleOffPhone, Self.tailscaleOffMac, Self.tailscaleNoAnswer, Self.tailscaleUnsupported,
+         Self.tailscaleUnreachable].contains(code)
+    }
 
     public init(code: String, message: String) {
         self.code = code
@@ -255,6 +301,21 @@ extension LinkError: LocalizedError {
         case LinkError.networkBlocked:
             let block = NetworkBlock(json: message)
             return (reason: block.reason, sentence: block.sentence)
+        case LinkError.tailscaleOffPhone:
+            return (reason: "Tailscale is off on this iPhone",
+                    sentence: "Tailscale isn't connected on this iPhone. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport.")
+        case LinkError.tailscaleOffMac:
+            return (reason: "Tailscale is off on the Mac",
+                    sentence: "Tailscale isn't running on your Mac. Connect Tailscale on the Mac, or turn off Tailscale Only in Settings → Transport.")
+        case LinkError.tailscaleUnreachable:
+            return (reason: "the Mac isn't reachable on your tailnet",
+                    sentence: "Your Mac isn't reachable on your tailnet. Make sure both devices are on the same tailnet and the Mac is awake.")
+        case LinkError.tailscaleNoAnswer:
+            return (reason: "the Mac's cmux can't take Tailscale Only yet",
+                    sentence: "Your Mac can't take a Tailscale Only connection yet. Update cmux on your Mac and make sure it's awake, then try again.")
+        case LinkError.tailscaleUnsupported:
+            return (reason: "Tailscale Only isn't available yet",
+                    sentence: "The cmux service doesn't support Tailscale Only yet. Turn it off in Settings → Transport for now.")
         default:
             return nil
         }

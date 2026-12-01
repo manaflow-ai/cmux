@@ -28,7 +28,7 @@
 //
 // The saved report-disclosure look keeps its inline Markdown report. Its row toggles the report;
 // the agent name opens the agent's view (doneReport.experiment.ts).
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, useEffect } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { AgentTag } from "../conversation/AgentTag";
@@ -46,8 +46,16 @@ import { useSenderIconLook } from "./senderIconLook";
 import { agentTone } from "./agentTones";
 import type { AcpmuxRow } from "../model";
 import { canRestart, STOP_REASON_LABEL } from "./restart";
-import { useResume } from "./ResumeControl";
-import { retryLabel, subagentRetry, untilNotBusy, type RetryNote, type SessionRetryFields } from "./retryState";
+import { useResume } from "./useResume";
+import {
+  subagentRetry,
+  type RetryNote,
+  type SessionRetryFields,
+  retryWords,
+  subagentRetryKey,
+  untilNotBusy,
+} from "./retryState";
+import { useConnectionQuietKeys } from "../../../ui/lasting";
 import { elapsed, SubagentHarnessContext, SubagentNavContext, SubagentPaneContext } from "./subagentGroupModel";
 import {
   subagentDisplayName,
@@ -136,6 +144,8 @@ function DoneLine({
   const reportLook = useContext(DoneReportLookContext) ?? reportArm;
   const [reportOpen, setReportOpen] = useState(false);
   const reportId = useId();
+  // A retry waits out the shared bound before the line says so (retryState.ts ``retryWords``).
+  const connectionQuiet = useConnectionQuietKeys();
   const open = pane ?? nav;
   // The report whole while it shows (wholeReport.ts): `lastMessage` is only acpmux's preview.
   const shownReport = useWholeReport(
@@ -168,7 +178,8 @@ function DoneLine({
   const label = t(labelKey, { name });
   const reasonKey = agent.state === "cancelled" && agent.stopReason ? STOP_REASON_LABEL[agent.stopReason] : undefined;
   // Its own time once ended; none when its start and end were stamped at one moment.
-  const time = spanDuration(t, elapsed(agent, agent.endedAt ?? row.at));
+  // None when its start is unknown (subagent.ts `startUnknown`).
+  const time = agent.startUnknown ? undefined : spanDuration(t, elapsed(agent, agent.endedAt ?? row.at));
   // A sub-session's failure is on its own session row.
   const error = agent.state === "failed" ? (agent.error ?? child?.error) : undefined;
   // While acpmux retries it, or settles whether it will, Restart would run it a second time.
@@ -184,8 +195,9 @@ function DoneLine({
     affordance,
     refused,
   });
-  const head = waiting
-    ? [name, retryLabel(t, waiting)]
+  const waitingText = retryWords(t, waiting, subagentRetryKey(agent), connectionQuiet);
+  const head = waitingText
+    ? [name, waitingText]
     : [
         label,
         ...(reasonKey ? [t(reasonKey)] : []),
@@ -356,6 +368,8 @@ function DoneLine({
           "data-state": waiting ? "retrying" : agent.state,
           ...(look && { "data-look": look }),
           ...(compact && { "data-report-look": "compact" }),
+          // Its sentence ends on the name chip: the clip box keeps the chip's end pad (SubagentDoneLine.css).
+          ...(!quiet && !after && parts.length < 2 && { "data-name-ends": "" }),
         }}
       >
         {/* A quiet failed line that opens the view is that control, edge to edge, and lifts as

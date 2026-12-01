@@ -5,6 +5,7 @@
 //! `reconnecting` with its last-known sessions, never dropped.
 
 use crate::rpc::RpcError;
+use acpmux_list_types::resume::ResumeErrorClass;
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -26,15 +27,26 @@ pub struct LinkTimings {
     pub handshake: Duration,
     /// A ping goes out this often; any byte from the peer counts as an answer.
     pub ping_every: Duration,
+    /// A quiet link (`Peer::link_quiet`: ready, nothing waiting on it, unused for
+    /// `peer_demand::QUIET_AFTER`) waits this long after each answered ping for its next one,
+    /// not `ping_every` (`ACPMUX_PEER_QUIET_PING_MS`, 0 off). The wait past `ping_every` is not
+    /// counted as the peer's silence, and any use, frame or request puts the link back on
+    /// `ping_every` at once: a link in use is checked exactly as before. Under `DOUBT_AFTER`
+    /// (`peer_paths.rs`) with room for a round trip, so the path never reads in doubt.
+    pub quiet_ping_every: Option<Duration>,
     /// The link is dropped after this many intervals without a byte from the peer, at first:
     /// a link to a peer that answers late gets more (`SilenceBudget`).
     pub ping_misses: u32,
     /// `ACPMUX_PEER_PING_SECS` was set: the silence budget stays `silence_budget()`.
     pub fixed_silence: bool,
+    /// The checks of a silent link scale with its measured round trip
+    /// (`peer_link_quality::probe_wait`, `silence_floor`): on in every daemon. Off, they keep the
+    /// fixed constants, which the link-quality tests measure against.
+    pub rtt_adaptive: bool,
     /// `ACPMUX_PEER_REPLACE_SECS`: a silent link dials its replacement (while it still reads)
     /// after this much silence, when that is under the silence budget. Off (`None`) by
-    /// default: the replacement dials when the budget runs out. The link is still dropped at
-    /// twice the budget, as without it.
+    /// default: the replacement dials when the budget runs out. The link is still dropped when
+    /// a probe's wait past the budget passes with no replacement open (`dial_replacement!`).
     pub replace_after: Option<Duration>,
     /// The link is dropped when one send cannot go out for this long (a peer that stops
     /// reading). Longer than the silence budget: a large frame on a slow uplink takes a while.
@@ -53,6 +65,9 @@ pub struct LinkTimings {
     // timeout: a remote handler that stays connected but never answers needs a finite forwarding
     // hazard bound; a dead peer is detected by the transport keepalive.
     pub start: Duration,
+    /// How long a request waits for a link that is coming back (`Peer::await_reconnect`) before
+    /// it is refused as `peer_unreachable`. Zero refuses at once.
+    pub reconnect_wait: Duration,
 }
 
 /// The peer's whole `session/new` budget (`hub::SESSION_NEW_BUDGET`), plus room for the link.
@@ -64,17 +79,29 @@ impl Default for LinkTimings {
         Self {
             connect: Duration::from_secs(30),
             handshake: Duration::from_secs(90),
-            // A dead link (a dropped network, a computer that slept) is found within 6 to 8 s,
-            // not 80, so its redial starts while the person still waits. A ping is a few bytes
-            // over the tunnel each 2 s, answered by the peer's connection reader.
-            ping_every: Duration::from_secs(2),
-            ping_misses: 3,
+            // A dead link (a dropped network, a computer that slept, a host that died) is found
+            // within 2 to 2.5 s, not 80, so its redial starts while the person still waits and a
+            // dead host's chats move from their copies (`session move --from-snapshot`) at once.
+            // A ping is a few bytes over the tunnel each 500 ms, answered by the peer's
+            // connection reader. 2 s is the same silence a request's probe already allows
+            // (`NETWORK_PROBE`); a peer that answers late raises its own budget (`SilenceBudget`).
+            // Leo, 2026-11-24: "I thought we literally measured stuff within, like, you know,
+            // sub-second type things". At 6 s, detection was 93% of a dead host's recovery
+            // (scripts/measure/fleet-recovery-bench.py, N=20: detect 6256 of 6761 ms p50).
+            ping_every: Duration::from_millis(500),
+            // Each ping costs this daemon about 150 us of CPU (sessions_scale, cmux#66462): at
+            // 500 ms that was 6.2% idle CPU at 200 machines nobody used. A quiet link pings each
+            // 2 s instead; one in use, at 500 ms.
+            quiet_ping_every: Some(Duration::from_secs(2)),
+            ping_misses: 4,
             fixed_silence: false,
+            rtt_adaptive: true,
             replace_after: None,
             send: Duration::from_secs(80),
             stable_after: Duration::from_secs(60),
             request: Duration::from_secs(600),
             start: START_DEFAULT,
+            reconnect_wait: Duration::from_secs(5),
         }
     }
 }
@@ -92,7 +119,16 @@ impl LinkTimings {
         if let Some(n) = secs("ACPMUX_PEER_PING_SECS") {
             t.ping_every = Duration::from_secs(n);
             t.fixed_silence = true;
+            // A fixed ping is the ping: no quieter one unless that is set too.
+            t.quiet_ping_every = None;
         }
+        if let Some(ms) = std::env::var("ACPMUX_PEER_QUIET_PING_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            t.quiet_ping_every = (ms > 0).then(|| Duration::from_millis(ms));
+        }
+        t.quiet_ping_every = t.quiet_ping_every.filter(|every| *every > t.ping_every);
         if let Some(n) = std::env::var("ACPMUX_PEER_REPLACE_SECS")
             .ok()
             .and_then(|v| v.trim().parse::<f64>().ok())
@@ -105,6 +141,12 @@ impl LinkTimings {
         }
         if let Some(n) = secs("ACPMUX_PEER_START_SECS") {
             t.start = Duration::from_secs(n);
+        }
+        if let Some(ms) = std::env::var("ACPMUX_PEER_RECONNECT_WAIT_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            t.reconnect_wait = Duration::from_millis(ms);
         }
         t
     }
@@ -122,8 +164,21 @@ impl LinkTimings {
     }
 }
 
+static FRAMES_HEARD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A peer link read a frame.
+pub fn heard_frame() {
+    FRAMES_HEARD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Frames read on any peer link of this process: one that grew while a link was down means the
+/// network was up ([`SilenceBudget::dial_struggled`]).
+pub fn frames_heard() -> u64 {
+    FRAMES_HEARD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// How long one peer's links may stay silent before they are dropped. It starts at
-/// `LinkTimings::silence_budget` (6 s), so a dead link is found in seconds, and grows for a peer
+/// `LinkTimings::silence_budget` (2 s), so a dead link is found in seconds, and grows for a peer
 /// that answers late but answers (a loaded host): an answer that came after more than half the
 /// budget raises it to twice that gap, and a link dropped for silence that opens again within a
 /// connect deadline (the peer was slow, not gone) doubles it. Never past `CAP`, the 80 s of
@@ -135,6 +190,12 @@ impl LinkTimings {
 /// network was gone, which a slow peer's redial is not) opens with the budget back at the start,
 /// never doubled. Run 43783279032 grew it 6 -> 12 -> 20 s from 10 s network drops, and each drop
 /// after that took the grown budget to be noticed.
+///
+/// A redial that failed while this daemon's other peer links kept hearing frames
+/// ([`frames_heard`]) was not a network loss: the network was up, and the peer was too slow to
+/// answer its first dial. That is a slow peer, as a clean reopen is. A coordinator at
+/// 2026-11-28 21:33Z reset a loaded lane's budget 7 s -> 2 s that way on each redial, so it
+/// dropped the link about once a minute, each a new `initialize` and a 1.3 MB session list.
 #[derive(Debug, Clone)]
 pub struct SilenceBudget {
     floor: Duration,
@@ -149,8 +210,11 @@ pub struct SilenceBudget {
     dropped_at: Option<tokio::time::Instant>,
     reopen: Duration,
     stable_after: Duration,
-    /// A dial since the last link failed or was started over (`dial_struggled`).
+    /// A dial since the last link failed or was started over while no other link heard a frame
+    /// (`dial_struggled`).
     struggled: bool,
+    /// [`frames_heard`] when the last link was dropped for silence or by a probe.
+    frames_at_drop: Option<u64>,
     /// The last link was dropped by a request that got no answer (`probe_dropped`).
     probe_dropped: bool,
     /// A link a request probe dropped opened again at the first try: the peer is slow, not
@@ -166,6 +230,10 @@ pub struct SilenceBudget {
 impl SilenceBudget {
     /// The old fixed budget: 4 pings 20 s apart.
     pub const CAP: Duration = Duration::from_secs(80);
+    /// The least a link gets once it opened straight back after a drop: the peer is live and
+    /// slow. The 2 s floor finds a dead host fast; a live one that answers 7 s late gets the 12 s
+    /// it had after its first drop when the floor was 6 s, so it flaps once, not three times.
+    pub const SLOW_PEER: Duration = Duration::from_secs(12);
 
     pub fn new(timings: &LinkTimings) -> Self {
         let floor = timings.silence_budget();
@@ -180,6 +248,7 @@ impl SilenceBudget {
             reopen: timings.connect,
             stable_after: timings.stable_after,
             struggled: false,
+            frames_at_drop: None,
             probe_dropped: false,
             slow_proven: false,
             srtt: None,
@@ -245,21 +314,26 @@ impl SilenceBudget {
         floor.max(self.rto()).min(self.current.max(floor))
     }
 
-    /// The link is dropped for silence.
-    pub fn dropped(&mut self, now: tokio::time::Instant) {
+    /// The link is dropped for silence; `frames` is [`frames_heard`] now.
+    pub fn dropped(&mut self, now: tokio::time::Instant, frames: u64) {
         self.dropped_at = Some(now);
+        self.frames_at_drop = Some(frames);
     }
 
     /// A dial opened no path, or was started over (a client asked while it was still
-    /// connecting): the network was gone. Not a link that opened and then dropped in its
+    /// connecting), and `frames` is [`frames_heard`] now: the network was gone unless another
+    /// link heard a frame since this one dropped. Not a link that opened and then dropped in its
     /// handshake, which a slow peer does too.
-    pub fn dial_struggled(&mut self) {
-        self.struggled = true;
+    pub fn dial_struggled(&mut self, frames: u64) {
+        let heard_elsewhere = self.frames_at_drop.is_some_and(|at| frames > at);
+        self.struggled |= !heard_elsewhere;
     }
 
-    /// The link is dropped because a request on it got no answer within `NETWORK_PROBE`.
-    pub fn probe_dropped(&mut self) {
+    /// The link is dropped because a request on it got no answer within `NETWORK_PROBE`;
+    /// `frames` is [`frames_heard`] now.
+    pub fn probe_dropped(&mut self, frames: u64) {
         self.probe_dropped = true;
+        self.frames_at_drop = Some(frames);
     }
 
     /// Whether a request on a silent link may check it at once (`NETWORK_PROBE`) rather than wait
@@ -271,6 +345,7 @@ impl SilenceBudget {
     /// A new link's WebSocket opened: the peer's daemon answers.
     pub fn opened(&mut self, now: tokio::time::Instant) {
         let struggled = std::mem::take(&mut self.struggled);
+        self.frames_at_drop = None;
         let probed = std::mem::take(&mut self.probe_dropped);
         let dropped = self.dropped_at.take();
         if struggled {
@@ -286,9 +361,9 @@ impl SilenceBudget {
         }
         if probed {
             self.slow_proven = true;
-            self.raise(self.current * 2, now);
+            self.raise((self.current * 2).max(Self::SLOW_PEER), now);
         } else if dropped.is_some_and(|at| now.saturating_duration_since(at) <= self.reopen) {
-            self.raise(self.current * 2, now);
+            self.raise((self.current * 2).max(Self::SLOW_PEER), now);
         }
     }
 
@@ -334,11 +409,45 @@ impl Backoff {
     /// `delay` for a peer a client waits on: unchanged when it is within `WANTED_CAP`, else
     /// drawn again from that cap's upper half with `jitter` (in `0.0..1.0`).
     pub fn wanted(delay: Duration, jitter: f64) -> Duration {
-        if delay <= Self::WANTED_CAP {
+        Self::wanted_after(delay, jitter, 0)
+    }
+
+    /// Failed attempts in a row a wanted peer still retries within `WANTED_CAP`: a restart or one
+    /// failed handshake. Past them the bound doubles per failure up to `WANTED_SLOW_CAP`.
+    pub const WANTED_FAST_FAILURES: u32 = 3;
+    /// The longest step for a wanted peer that keeps failing. Dozens of peers whose machines are
+    /// off or unreachable (connect timed out, no route), each wanted by some list or watch, were
+    /// redialed once a second apiece: the daemon held 130-220% CPU and a Mac's load stood at 76
+    /// (2026-11-28). Each failed attempt is an ssh login, so the bound grows with the failures.
+    pub const WANTED_SLOW_CAP: Duration = Duration::from_secs(15);
+
+    /// How long into an outage a wanted peer is still retried within `WANTED_CAP` whatever its
+    /// failures: a network gone for a minute (a train tunnel, a lid closed on Wi-Fi) is back on
+    /// the next try about a second after it returns, not up to `WANTED_SLOW_CAP` later. The
+    /// machines the slow cap was for are off or gone for good, so their outages outlast this.
+    pub const WANTED_FAST_OUTAGE: Duration = Duration::from_secs(90);
+
+    /// The failures `wanted_cap` counts for an outage `down_for` old: none while it is younger
+    /// than `WANTED_FAST_OUTAGE`.
+    pub fn outage_failures(failures: u32, down_for: Option<Duration>) -> u32 {
+        if down_for.is_some_and(|d| d < Self::WANTED_FAST_OUTAGE) { 0 } else { failures }
+    }
+
+    /// The bound on a wanted peer's wait after `failures` failed attempts in a row.
+    pub fn wanted_cap(failures: u32) -> Duration {
+        let doublings = failures.saturating_sub(Self::WANTED_FAST_FAILURES).min(8);
+        Self::WANTED_CAP.saturating_mul(1u32 << doublings).min(Self::WANTED_SLOW_CAP)
+    }
+
+    /// `wanted` for a peer that has failed `failures` attempts in a row: the bound is
+    /// `wanted_cap(failures)`, the delay drawn from its upper half.
+    pub fn wanted_after(delay: Duration, jitter: f64, failures: u32) -> Duration {
+        let cap = Self::wanted_cap(failures);
+        if delay <= cap {
             return delay;
         }
-        let half = Self::WANTED_CAP.mul_f64(0.5);
-        half.saturating_add(Self::WANTED_CAP.mul_f64(jitter.clamp(0.0, 1.0) / 2.0))
+        let half = cap.mul_f64(0.5);
+        half.saturating_add(cap.mul_f64(jitter.clamp(0.0, 1.0) / 2.0))
     }
 
     /// The delay before the next attempt; `jitter` is in `0.0..1.0`.
@@ -366,6 +475,25 @@ impl Backoff {
         let doublings = refusals.saturating_sub(1).min(8);
         let step =
             Self::LOGIN_REFUSED_BASE.saturating_mul(1u32 << doublings).min(Self::LOGIN_REFUSED_CAP);
+        step + step.mul_f64(jitter.clamp(0.0, 1.0) / 5.0)
+    }
+
+    /// The first wait after ssh refused the machine's host key.
+    pub const HOST_KEY_REFUSED_BASE: Duration = Duration::from_secs(15);
+    /// The longest wait between refused host keys.
+    pub const HOST_KEY_REFUSED_CAP: Duration = Duration::from_secs(2 * 60);
+
+    /// The least wait after the `refusals`-th refused host key in a row (1 for the first):
+    /// doubling from `HOST_KEY_REFUSED_BASE` to `HOST_KEY_REFUSED_CAP`, plus up to a fifth more
+    /// with `jitter`. ssh stops before it logs in, so no attempt counts against a ban tool, and
+    /// the cause is often brief: a peer whose ssh works again links within minutes. Under the
+    /// refused login's hour a host-key error held cosmic-gray's link down for about 2 h after
+    /// ssh worked again (Air-Blue, 2026-11-26).
+    pub fn host_key_refused(refusals: u32, jitter: f64) -> Duration {
+        let doublings = refusals.saturating_sub(1).min(8);
+        let step = Self::HOST_KEY_REFUSED_BASE
+            .saturating_mul(1u32 << doublings)
+            .min(Self::HOST_KEY_REFUSED_CAP);
         step + step.mul_f64(jitter.clamp(0.0, 1.0) / 5.0)
     }
 
@@ -738,6 +866,25 @@ impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for HeardStream<S> 
     }
 }
 
+/// What one connect attempt's end means to the link's resume (`acpmux_list_types::resume`),
+/// from typed facts, never its error text: `clean` when it ended with no error (a restart's
+/// Close 1012, a move to another path, a stop), `refused` when the remote refused the ssh login
+/// or the token (`login_refused`, HTTP 401/403), `timed_out` when the connect or the handshake
+/// ran past its [`LinkTimings`] deadline. Any other failure is the network's or the socket's.
+/// The class goes to the log only: the link's bound is its park schedule
+/// ([`Link::park_at_start`], [`Link::retry_delay`]).
+pub fn link_end_class(clean: bool, refused: bool, timed_out: bool) -> ResumeErrorClass {
+    if refused {
+        ResumeErrorClass::Auth
+    } else if clean {
+        ResumeErrorClass::CleanClose
+    } else if timed_out {
+        ResumeErrorClass::DeadlineExceeded
+    } else {
+        ResumeErrorClass::Transient
+    }
+}
+
 /// A fresh jitter in `0.0..1.0` from the OS generator (0.5 if it fails).
 pub fn jitter() -> f64 {
     #[cfg(test)]
@@ -830,6 +977,28 @@ impl PeerState {
     }
 }
 
+/// How recent a hub heartbeat must be to say the machine is up: a few heartbeats
+/// (`mesh_book::PUSHED_FRESH_MS`).
+pub const BEAT_FRESH_MS: u64 = 2 * 60_000;
+
+/// Whether this daemon may tell a watcher the peer is offline. Two independent signals must
+/// agree: the link (two failed dials in a row, not one, since it was last ready) and the hub
+/// (no heartbeat from that machine in [`BEAT_FRESH_MS`]). A link closed because nothing used it
+/// (`Link::idle`), or a daemon restart, starts no outage and is never offline here.
+///
+/// Until 2026-11-29 one failed ssh dial set `down_since` and a watch said "Peer HOST is offline"
+/// at once: a lane VM whose ssh stalled for a few minutes while its daemon still heartbeat to the
+/// hub, its helpers still ran, and `machine doctor` said connected, was called offline every few
+/// minutes.
+pub fn offline_verdict(link: &Link, hub_beat: Option<u64>, now: u64) -> bool {
+    let link_down = !link.is_ready() && link.down_since.is_some() && link.attempts >= 2;
+    let hub_silent = hub_beat.is_none_or(|at| now.saturating_sub(at) > BEAT_FRESH_MS);
+    link_down && hub_silent
+}
+
+/// A link whose peer was heard less than this ago is taken to be on its way back (`Link::coming_back`).
+pub const COMING_BACK_MS: u64 = 30_000;
+
 /// How long a link stays down before its automatic retries park on an hourly schedule.
 pub const PARK_AFTER_MS: u64 = 24 * 60 * 60 * 1_000;
 
@@ -880,6 +1049,17 @@ impl Link {
 
     pub fn is_ready(&self) -> bool {
         self.open && self.ready
+    }
+
+    /// Whether a request should wait for this link (`Peer::await_reconnect`): it is open and
+    /// finishing its handshake, its daemon is restarting, its first attempt has not ended, or the
+    /// peer was heard less than [`COMING_BACK_MS`] ago. A peer never reached, or not heard for
+    /// longer, is not waited for.
+    pub fn coming_back(&self, now: u64) -> bool {
+        self.open
+            || self.restarting
+            || (self.attempts == 0 && self.down_since.is_none())
+            || self.last_seen.is_some_and(|at| now.saturating_sub(at) < COMING_BACK_MS)
     }
 
     /// Whether an unforced reconnect leaves this link alone (`Hub::reconnect_peer_with`): it is
@@ -1055,7 +1235,7 @@ pub fn describe(name: &str, link: &Link, error: Option<&str>, now: u64) -> Strin
 /// request was not sent, so retrying it never runs it twice.
 pub fn unreachable_error(name: &str, link: &Link, error: Option<&str>, now: u64) -> RpcError {
     RpcError::internal(format!(
-        "peer_unreachable: {}; the request was not sent; run `acpmux machine ls` and retry after the peer reconnects",
+        "peer_unreachable: {}; the request was not sent; `acpmux machine ls` shows when it reconnects",
         describe(name, link, error, now)
     )).with_data(
         json!({
@@ -1087,432 +1267,6 @@ pub fn state_label(peer: &Value, now: u64) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_sleep_is_the_wall_clock_running_ahead_of_the_monotonic_one() {
-        let start = tokio::time::Instant::now();
-        let mut watch = SleepWatch::new(1_000_000, start);
-        // Awake: both clocks moved 5 s.
-        assert_eq!(watch.check_at(1_005_000, start + Duration::from_secs(5)), None);
-        // Scheduling noise under the slack is no sleep.
-        assert_eq!(watch.check_at(1_015_000, start + Duration::from_secs(9)), None);
-        // Asleep for 10 minutes: the wall clock moved 10 min 5 s, the monotonic one 5 s.
-        let slept = watch.check_at(1_620_000, start + Duration::from_secs(14));
-        assert_eq!(slept, Some(Duration::from_secs(600)));
-        // The watch counts from the wake on.
-        assert_eq!(watch.check_at(1_625_000, start + Duration::from_secs(19)), None);
-    }
-
-    #[test]
-    fn an_unforced_reconnect_keeps_a_ready_link_and_a_young_handshake() {
-        let young = Duration::from_secs(30);
-        let mut link = Link::default();
-        assert!(!link.keeps_on_reconnect(1_000, young), "a link that never opened is replaced");
-        link.opened(1_000);
-        assert!(link.keeps_on_reconnect(20_000, young), "a handshake 19 s old is left to finish");
-        assert!(!link.keeps_on_reconnect(40_000, young), "a handshake 39 s old may never finish");
-        link.ready(40_000);
-        link.overdue();
-        assert!(link.keeps_on_reconnect(500_000, young), "a ready link slow to answer is kept");
-        link.down(600_000, STABLE);
-        assert!(!link.keeps_on_reconnect(600_001, young), "a link that is down is replaced");
-    }
-
-    #[test]
-    fn a_wall_clock_set_back_is_no_sleep() {
-        let start = tokio::time::Instant::now();
-        let mut watch = SleepWatch::new(2_000_000, start);
-        assert_eq!(watch.check_at(1_000_000, start + Duration::from_secs(5)), None);
-        assert_eq!(watch.check_at(1_005_000, start + Duration::from_secs(10)), None);
-    }
-
-    #[test]
-    fn a_write_during_a_wake_probe_gives_up_at_the_probes_deadline() {
-        let now = std::time::Instant::now();
-        let budget = Duration::from_secs(80);
-        assert_eq!(write_deadline(now, budget, None), now + budget);
-        let probe = now + WAKE_PROBE;
-        assert_eq!(write_deadline(now, budget, Some(probe)), probe);
-        // A probe further off than the budget leaves the budget.
-        assert_eq!(
-            write_deadline(now, Duration::from_secs(5), Some(probe)),
-            now + Duration::from_secs(5)
-        );
-    }
-
-    const STABLE: Duration = Duration::from_secs(60);
-
-    #[test]
-    fn a_link_goes_connected_then_reconnecting_then_connected() {
-        let mut link = Link::default();
-        assert_eq!(link.state(), PeerState::Connecting);
-        link.opened(1_000);
-        assert_eq!(link.state(), PeerState::Degraded, "handshaking");
-        link.ready(2_000);
-        assert_eq!(link.state(), PeerState::Connected);
-        link.overdue();
-        assert_eq!(link.state(), PeerState::Degraded, "a ping went unanswered");
-        link.heard(3_000);
-        assert_eq!(link.state(), PeerState::Connected);
-        assert!(!link.down(10_000, STABLE), "ready 8s: not stable");
-        assert_eq!(link.state(), PeerState::Reconnecting);
-        assert_eq!(
-            (link.last_seen, link.down_since, link.attempts),
-            (Some(3_000), Some(10_000), 1)
-        );
-        link.down(40_000, STABLE);
-        assert_eq!(link.state(), PeerState::Reconnecting, "attempts go on");
-        assert_eq!((link.down_since, link.attempts), (Some(10_000), 2), "down since the first");
-        link.opened(50_000);
-        link.ready(51_000);
-        assert_eq!(link.state(), PeerState::Connected);
-        assert_eq!((link.down_since, link.attempts), (None, 0));
-        assert!(link.down(51_000 + 61_000, STABLE), "ready 61s: stable");
-    }
-
-    #[test]
-    fn a_peer_never_reached_is_offline_and_a_saved_one_is_reconnecting() {
-        let mut link = Link::default();
-        link.down(1_000, STABLE);
-        assert_eq!(link.state(), PeerState::Offline);
-        let mut saved = Link::default();
-        saved.seed(Some(500));
-        assert_eq!(saved.state(), PeerState::Reconnecting);
-        saved.down(1_000, STABLE);
-        assert_eq!(saved.state(), PeerState::Reconnecting);
-        saved.seed(Some(1));
-        assert_eq!(saved.last_seen, Some(500), "a seed never overrides what this run saw");
-    }
-
-    #[test]
-    fn retry_parking_survives_cache_seed_and_ends_at_a_successful_handshake() {
-        let mut link = Link::default();
-        let mut backoff = Backoff::default();
-        let day = 86_400_000;
-        link.seed(Some(1_000));
-        assert!(link.retry_delay(&mut backoff, 1_000 + day, 0.0) <= Backoff::CAP);
-        link.seed_outage(Some(1_000));
-        assert!(link.retry_delay(&mut backoff, 1_000 + day - 1, 0.0) <= Backoff::CAP);
-        assert_eq!(link.retry_delay(&mut backoff, 1_000 + day, 0.0), Duration::from_secs(3_600));
-        assert_eq!(link.retry_delay(&mut backoff, 1_000 + day, 1.0), Duration::from_secs(3_660));
-        link.opened(day + 2_000);
-        link.down(day + 2_001, STABLE);
-        assert!(link.retry_delay(&mut backoff, day + 2_001, 0.0) >= Duration::from_secs(3_600));
-        link.opened(day + 3_000);
-        link.ready(day + 3_001);
-        link.down(day + 3_002, STABLE);
-        assert!(link.retry_delay(&mut backoff, day + 3_002, 0.0) <= Backoff::CAP);
-    }
-
-    #[test]
-    fn parked_schedule_retains_only_the_remaining_wait_and_recovery_clears_it() {
-        let now = 86_400_001;
-        let mut link = Link::default();
-        link.seed_outage(Some(0));
-        let delay = link.schedule_retry(&mut Backoff::default(), now, 0.0);
-        assert_eq!(delay, Duration::from_secs(3_600));
-        assert_eq!(link.parked_retry_wait(now + 120_000), Some(Duration::from_secs(3_480)));
-        assert_eq!(link.parked_retry_wait(now + 3_600_000), None);
-        assert_eq!(
-            link.parked_retry_wait(0),
-            Some(Duration::from_secs(3_660)),
-            "clock correction is bounded"
-        );
-        link.opened(now + 2_000);
-        link.ready(now + 2_001);
-        assert_eq!(link.next_retry_at, None);
-        assert_eq!(link.parked_retry_wait(now + 2_001), None);
-    }
-
-    #[test]
-    fn a_peer_parked_when_the_daemon_starts_reports_its_next_retry_and_is_parked() {
-        // 2026-11-14: four lane VMs, stopped for a week; after a daemon restart
-        // `machine ls` showed nextRetryAt null with a countdown frozen in the error text.
-        let day = PARK_AFTER_MS;
-        let mut link = Link::default();
-        link.seed_outage(Some(0));
-        link.schedule_retry(&mut Backoff::default(), day + 1, 0.0);
-        let mut restarted = Link::default();
-        restarted.seed_outage(link.down_since);
-        restarted.next_retry_at = link.next_retry_at;
-        let now = day + 1 + 600_000;
-        assert_eq!(restarted.park_at_start(now), Some(Duration::from_secs(3_000)));
-        assert_eq!(restarted.retry_at, Some(now + 3_000_000), "nextRetryAt is reported");
-        assert!(restarted.parked(now));
-        assert!(!restarted.parked(day - 1), "under a day down is not parked");
-        restarted.opened(now + 1);
-        restarted.ready(now + 2);
-        assert!(!restarted.parked(now + 3), "a handshake ends the parking");
-        assert_eq!(Link::default().park_at_start(now), None, "never down: nothing parked");
-    }
-
-    #[test]
-    fn a_parked_peer_retrying_now_is_not_parked_while_its_handshake_runs() {
-        let day = PARK_AFTER_MS;
-        let mut link = Link::default();
-        link.seed_outage(Some(0));
-        assert!(link.parked(day + 1));
-        link.opened(day + 2);
-        assert!(!link.parked(day + 3), "the hourly retry's handshake is running");
-        link.down(day + 4, Duration::from_secs(60));
-        assert!(link.parked(day + 5), "the retry failed: parked again");
-    }
-
-    #[test]
-    fn backoff_doubles_within_jittered_bounds_up_to_the_cap() {
-        let mut low = Backoff::default();
-        let mut high = Backoff::default();
-        let mut step = Backoff::BASE;
-        for _ in 0..12 {
-            let (lo, hi) = (low.next(0.0), high.next(0.999_999));
-            assert_eq!(lo, step / 2);
-            assert!(hi <= step && hi > step.mul_f64(0.99), "{hi:?} for {step:?}");
-            step = (step * 2).min(Backoff::CAP);
-        }
-        assert_eq!(low.next(0.0), Backoff::CAP / 2, "capped, never zero");
-        assert!(high.next(1.0) <= Backoff::CAP);
-        low.reset();
-        assert_eq!(low.next(0.0), Backoff::BASE / 2);
-        let j = jitter();
-        assert!((0.0..1.0).contains(&j));
-    }
-
-    #[test]
-    fn a_wanted_peer_retries_within_seconds_however_long_the_backoff_grew() {
-        // The schedule a failed handshake starts: 0.25-0.5 s, 0.5-1 s, 1-2 s, 2-4 s, ...
-        let mut backoff = Backoff::default();
-        let steps: Vec<_> = (0..4).map(|_| backoff.next(0.999_999)).collect();
-        for (step, cap) in steps.iter().zip([500, 1_000, 2_000, 4_000]) {
-            assert!(*step <= Duration::from_millis(cap), "{steps:?}");
-        }
-        assert_eq!(Backoff::wanted(Duration::from_millis(300), 0.0), Duration::from_millis(300));
-        for _ in 0..12 {
-            let delay = backoff.next(0.999_999);
-            let wanted = Backoff::wanted(delay, 0.999_999);
-            assert!(wanted <= Backoff::WANTED_CAP && wanted <= delay, "{wanted:?} for {delay:?}");
-        }
-        assert_eq!(Backoff::wanted(Backoff::CAP, 0.0), Backoff::WANTED_CAP / 2, "never zero");
-        let parked = Duration::from_secs(3_600);
-        assert!(Backoff::wanted(parked, 1.0) <= Backoff::WANTED_CAP, "a parked peer too");
-    }
-
-    #[test]
-    fn the_unreachable_error_names_the_state_age_and_last_error() {
-        let mut link = Link::default();
-        link.opened(0);
-        link.ready(0);
-        link.down(1_000, STABLE);
-        let e = unreachable_error("huge-blue", &link, Some("connect timed out"), 40_000);
-        assert!(
-            e.message.contains("huge-blue (reconnecting, last seen 40s ago: connect timed out)")
-        );
-        assert!(e.message.contains("acpmux machine ls"));
-        let data = e.data.unwrap();
-        assert_eq!(data["reason"], "peer_unreachable");
-        assert_eq!(data["retryable"], true);
-        assert_eq!(data["try"], "acpmux machine ls");
-        assert_eq!(data["peerState"], "reconnecting");
-        assert_eq!(data["lastSeen"], 0);
-        let never = describe("gone", &Link::default(), None, 5);
-        assert_eq!(never, "gone (connecting, never reached)");
-    }
-
-    #[test]
-    fn host_ls_labels_old_and_new_daemons() {
-        assert_eq!(state_label(&json!({"connected": true}), 0), "connected");
-        assert_eq!(state_label(&json!({"connected": false}), 0), "offline");
-        let down = json!({"connected": false, "state": "reconnecting", "lastSeen": 1_000});
-        assert_eq!(state_label(&down, 181_000), "reconnecting (seen 3m ago)");
-        assert_eq!(ago(59_000), "59s");
-        assert_eq!(ago(3 * 3_600_000), "3h");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_late_answering_peer_gets_more_silence_and_gives_it_back_once_calm() {
-        let t = LinkTimings::default();
-        let mut budget = SilenceBudget::new(&t);
-        let start = tokio::time::Instant::now();
-        let secs = Duration::from_secs;
-        assert_eq!(budget.current(), secs(6));
-        budget.answered_after(secs(2), start);
-        assert_eq!(budget.current(), secs(6), "an answer within half the budget changes nothing");
-        budget.answered_after(secs(5), start);
-        assert_eq!(budget.current(), secs(10), "twice the late gap");
-        budget.dropped(start);
-        budget.opened(start + t.connect + secs(1));
-        assert_eq!(budget.current(), secs(10), "a peer gone for longer than a connect was gone");
-        budget.dropped(start);
-        budget.opened(start + secs(1));
-        assert_eq!(budget.current(), secs(20), "one that opens straight back was slow: doubled");
-        budget.opened(start + secs(2));
-        assert_eq!(budget.current(), secs(20), "once per drop");
-        for _ in 0..4 {
-            budget.dropped(start);
-            budget.opened(start);
-        }
-        assert_eq!(budget.current(), SilenceBudget::CAP, "never past the old 80 s");
-        // Calm: answers 3 s apart, then a step down each `stable_after`, to the start.
-        budget.answered_after(secs(3), start);
-        budget.settle(start + t.stable_after - secs(1));
-        assert_eq!(budget.current(), SilenceBudget::CAP, "not calm for long enough yet");
-        let mut at = start + t.stable_after;
-        budget.settle(at);
-        assert_eq!(budget.current(), secs(40));
-        for want in [20, 10, 6, 6] {
-            at += t.stable_after;
-            budget.settle(at);
-            assert_eq!(budget.current(), secs(want));
-        }
-        // A step down never goes under twice the longest gap meanwhile.
-        budget.answered_after(secs(9), at);
-        assert_eq!(budget.current(), secs(18));
-        budget.answered_after(secs(8), at);
-        budget.settle(at + t.stable_after);
-        assert_eq!(budget.current(), secs(16));
-    }
-
-    /// cosmic-gray at load 80 to 100: its pongs came 2 to 5 s late, and a request's probe gave up
-    /// after a fixed 2 s. The measured round trip sets the probe's wait and keeps the budget up
-    /// while the peer stays late; a fast peer keeps the 2 s probe and the 6 s budget.
-    #[tokio::test(start_paused = true)]
-    async fn a_measured_slow_round_trip_widens_the_probe_and_keeps_the_budget() {
-        let t = LinkTimings::default();
-        let probe = Duration::from_secs(2);
-        let ms = Duration::from_millis;
-        let secs = Duration::from_secs;
-        let start = tokio::time::Instant::now();
-        let mut fast = SilenceBudget::new(&t);
-        for _ in 0..20 {
-            fast.answered_in(ms(40), start);
-        }
-        assert_eq!(fast.probe_wait(probe), probe, "a fast peer: a dead network still found in 2 s");
-        assert_eq!(fast.current(), secs(6));
-
-        let mut slow = SilenceBudget::new(&t);
-        assert_eq!(slow.probe_wait(probe), probe, "nothing measured yet");
-        for late in [3_000, 4_500, 2_500, 5_000, 3_500, 4_000] {
-            slow.answered_in(ms(late), start);
-        }
-        let wait = slow.probe_wait(probe);
-        assert!(wait >= secs(6), "a probe waits past the peer's late answers: {wait:?}");
-        assert!(wait <= slow.current(), "never past the budget: {wait:?}");
-        assert!(slow.current() >= secs(12), "{:?}", slow.current());
-        // Calm for a while, still late: the budget does not fall back under what it needs.
-        let mut at = start;
-        for _ in 0..5 {
-            at += t.stable_after;
-            slow.answered_in(ms(4_000), at);
-            slow.settle(at);
-        }
-        assert!(slow.current() >= slow.rto() * 2, "{:?} < 2 x {:?}", slow.current(), slow.rto());
-        // The load goes: answers fast again, and it comes back down to the start.
-        for _ in 0..60 {
-            slow.answered_in(ms(40), at);
-        }
-        for _ in 0..6 {
-            at += t.stable_after;
-            slow.settle(at);
-        }
-        assert_eq!(slow.current(), secs(6));
-        assert_eq!(slow.probe_wait(probe), probe);
-        // A fixed `ACPMUX_PEER_PING_SECS` keeps both.
-        let fixed = LinkTimings { fixed_silence: true, ..t };
-        let mut fixed = SilenceBudget::new(&fixed);
-        fixed.answered_in(secs(5), start);
-        assert_eq!((fixed.current(), fixed.probe_wait(probe)), (secs(6), probe));
-    }
-
-    /// Run 43783279032: 10 s network drops grew the budget 6 -> 12 -> 20 s, and each later drop
-    /// took the grown budget to be noticed. A redial that failed first was a network loss.
-    #[tokio::test(start_paused = true)]
-    async fn a_network_loss_neither_grows_the_budget_nor_keeps_a_grown_one() {
-        let t = LinkTimings::default();
-        let mut budget = SilenceBudget::new(&t);
-        let start = tokio::time::Instant::now();
-        let secs = Duration::from_secs;
-        budget.answered_after(secs(5), start);
-        assert_eq!(budget.current(), secs(10));
-        budget.dropped(start);
-        budget.dial_struggled();
-        budget.opened(start + secs(1));
-        assert_eq!(
-            budget.current(),
-            secs(6),
-            "a redial that failed first: back at the start, not doubled"
-        );
-        budget.dropped(start);
-        budget.dial_struggled();
-        budget.opened(start + secs(1));
-        assert_eq!(
-            budget.current(),
-            secs(6),
-            "a connect started over while the network was down: same"
-        );
-        budget.dropped(start);
-        budget.opened(start + secs(1));
-        assert_eq!(budget.current(), secs(12), "a clean reopen still reads as a slow peer");
-    }
-
-    /// A request probe that dropped a link which opened again at once found a slow peer: the
-    /// budget doubles and requests stop probing it until the budget is back at the start.
-    #[tokio::test(start_paused = true)]
-    async fn a_slow_peer_found_by_a_request_probe_is_not_probed_again() {
-        let t = LinkTimings::default();
-        let mut budget = SilenceBudget::new(&t);
-        let start = tokio::time::Instant::now();
-        let secs = Duration::from_secs;
-        assert!(budget.may_probe());
-        budget.probe_dropped();
-        budget.opened(start);
-        assert_eq!(budget.current(), secs(12));
-        assert!(!budget.may_probe(), "slow, not gone");
-        budget.settle(start + t.stable_after);
-        assert_eq!(budget.current(), secs(6));
-        assert!(budget.may_probe(), "calm again: requests may check the link");
-        budget.probe_dropped();
-        budget.dial_struggled();
-        budget.opened(start);
-        assert!(
-            budget.may_probe() && budget.current() == secs(6),
-            "a probe drop whose redial failed was a network loss"
-        );
-    }
-
-    #[test]
-    fn the_replace_setting_is_off_by_default_and_never_past_the_budget() {
-        let t = LinkTimings::default();
-        assert_eq!(t.replace_after, None);
-        assert_eq!(t.replace_at(Duration::from_secs(6)), Duration::from_secs(6));
-        let early = LinkTimings { replace_after: Some(Duration::from_secs(5)), ..t };
-        assert_eq!(early.replace_at(Duration::from_secs(6)), Duration::from_secs(5));
-        assert_eq!(early.replace_at(Duration::from_secs(4)), Duration::from_secs(4));
-    }
-
-    #[test]
-    fn a_set_ping_interval_keeps_the_silence_budget_fixed() {
-        let t = LinkTimings {
-            ping_every: Duration::from_secs(5),
-            fixed_silence: true,
-            ..LinkTimings::default()
-        };
-        let mut budget = SilenceBudget::new(&t);
-        let now = tokio::time::Instant::now();
-        budget.answered_after(Duration::from_secs(14), now);
-        budget.dropped(now);
-        budget.opened(now);
-        assert_eq!(budget.current(), Duration::from_secs(15));
-        let slow = LinkTimings { ping_every: Duration::from_secs(40), ..LinkTimings::default() };
-        assert_eq!(SilenceBudget::new(&slow).current(), Duration::from_secs(120), "over the cap");
-    }
-
-    #[test]
-    fn env_sets_the_connect_handshake_and_ping_deadlines() {
-        let t = LinkTimings::default();
-        assert_eq!(t.silence_budget(), Duration::from_secs(6));
-        assert_eq!(t.send, Duration::from_secs(80));
-        assert!(t.connect >= Duration::from_secs(30) && t.handshake >= t.connect);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_link_tests.rs"]
+mod tests;
