@@ -118,7 +118,7 @@ impl Hub {
                 return;
             }
             let host = crate::pairing::machine_name();
-            let name = Some(session.meta().name).filter(|n| !n.is_empty());
+            let name = Some(session.read_meta(|m| m.name.clone())).filter(|n| !n.is_empty());
             let name = name.unwrap_or_else(|| session.id.clone());
             let line = format!("model-reroute: {host}/{name} {from} -> {to}, turn retried");
             tracing::info!(session = %session.id, "{line}");
@@ -135,6 +135,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_reroute_tests.rs"]
 mod tests;

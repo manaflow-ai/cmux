@@ -5,6 +5,7 @@
 
 use super::ax::{Ax, ax_error};
 use super::input::{self, Route};
+use super::locked_keys::{FOCUS_UNREAD, focus_unread, locked, locked_key_route};
 use super::sys::Cf;
 use super::{MacDesktop, Target, keymap, readback, roles, workspace};
 use crate::desktop::*;
@@ -119,14 +120,15 @@ impl MacDesktop {
         )))
     }
 
-    /// The route for pointer events into a window.
+    /// The route for pointer events into a window: its process, never the
+    /// HID tap, which moves the person's pointer (input.rs).
     fn pointer_route(&self, t: &Target, delivery: Delivery) -> DResult<Route> {
         self.require_input()?;
         match delivery {
             Delivery::Foreground => {
                 super::refuse_if_locked("foreground input")?;
                 self.raise(t)?;
-                Ok(Route::Hid)
+                Ok(Route::Pid { pid: t.window.pid, window: t.window.id })
             }
             Delivery::Background if t.window.on_screen => {
                 Ok(Route::Pid { pid: t.window.pid, window: t.window.id })
@@ -231,7 +233,10 @@ impl MacDesktop {
             }
             return Ok(Route::Hid);
         }
-        let (app, win) = self.ax_window(t)?;
+        let (app, win) = match self.ax_window(t) {
+            Err(DesktopError::TargetNotFound(_)) if locked() => return locked_key_route(t),
+            found => found?,
+        };
         // Read strictly: which window has the keys must be known.
         let focused = app.try_element("AXFocusedWindow").map_err(|_| focus_unread(t))?;
         let is_key = focused.as_ref().is_some_and(|f| f.same(&win));
@@ -478,17 +483,6 @@ fn menu_role_once(el: &Ax) -> DResult<Option<String>> {
     let has_menu = menu_of(el).ok_or_else(unread)?.is_some();
     Ok(roles::opens_menu(&role, in_web, has_menu).then_some(role))
 }
-
-/// The refusal when which window has the keys cannot be read.
-fn focus_unread(t: &Target) -> DesktopError {
-    DesktopError::Unsupported(format!(
-        "{FOCUS_UNREAD} for over a second, so no keys were sent to window {}; take a screenshot of the app, or use set_value or perform_action",
-        t.window.id
-    ))
-}
-
-/// The start of [`focus_unread`]'s text, which [`MacDesktop::key_route`] reads again on.
-const FOCUS_UNREAD: &str = "which window of the app has the keys did not answer";
 
 /// Whether the element is, or sits inside, web content (an `AXWebArea`),
 /// read strictly: a read that fails on the way, or a walk past its bound,
@@ -3178,8 +3172,6 @@ pub(super) fn move_pointer(
         PointerTarget::Point { point, .. } => d.point_in(&t, *point)?,
         PointerTarget::Element { element_id, .. } => d.element_center(&t, element_id)?,
     };
-    // Background: the window must be on screen (pointer_route refuses
-    // otherwise); foreground raises it and posts at the HID tap.
     let route = d.pointer_route(&t, delivery)?;
     unprimed(route, |p| input::move_to(p, at))?;
     Ok(ActionOutcome::delivered(route.name()).at(at))

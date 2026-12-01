@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextDesign
+import CmuxNextWakeups
 
 // Every build: Release shows it only for a Cloud machine's desktop over its Native link
 // (RemoteViewAvailability).
@@ -13,6 +14,23 @@ public final class RemoteDesktopPaneView: NSView {
     let banner = RemoteLatencyBanner()
     let card = RemoteStateCard()
     let upstreamIndicator = RemoteUpstreamIndicator()
+    /// The handle a faded bar leaves at the top center (``RemoteTopBarRules/handle``): it says the bar is there.
+    let handle = RemoteTopBarHandle()
+    /// How the bar comes back, Rust's answer for the default reveal (`best`), shared with Screen Sharing's viewer.
+    static let topBar = RemoteTopBarRules.of("")
+    /// The person chose More › Keep Toolbar Shown: the bar stays up over the live picture (this pane only).
+    var keepsToolbarShown = false {
+        didSet {
+            guard keepsToolbarShown != oldValue else { return }
+            toolbar.keepsShown = keepsToolbarShown
+            updateToolbarVisibility(animated: true)
+        }
+    }
+    /// The handle or a keyboard release brought the bar back while the pointer is elsewhere: it stays until the idle delay.
+    private var revealedUntilIdle = false
+    private let revealTimer = DemandTimer(owner: "remote-desktop.toolbar-reveal")
+    /// How long a bar brought back without the pointer stays before it fades again.
+    static let revealHold = Duration.milliseconds(2500)
     private var colors = RemotePaneColors()
     private var state: RemotePaneState?
     private var settings = RemoteDesktopSettings()
@@ -39,11 +57,16 @@ public final class RemoteDesktopPaneView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        for view in [video, capture, toolbar, banner, upstreamIndicator, card] as [NSView] {
+        for view in [video, capture, toolbar, handle, banner, upstreamIndicator, card] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
         toolbar.alphaValue = 0
+        handle.isHidden = true
+        handle.onReveal = { [weak self] in self?.revealToolbar() }
+        toolbar.showsKeepShown = Self.topBar.pin
+        toolbar.leavesStopApart = Self.topBar.leaveApart
+        toolbar.onKeepShown = { [weak self] in self?.keepsToolbarShown.toggle() }
         banner.isHidden = true
         card.isHidden = true
         upstreamIndicator.isHidden = true
@@ -78,6 +101,7 @@ public final class RemoteDesktopPaneView: NSView {
         banner.isHidden = !state.showsLatencyBanner || !showsChrome
         if state.showsLatencyBanner { banner.update(state: state, colors: colors) }
         upstreamIndicator.update(kinds: state.upstreamIndicator, colors: colors)
+        handle.tint = colors.textSecondary
         if state.overlay != shownOverlay || state.overlay == nil {
             shownOverlay = state.overlay
             showConnectingCard(state.overlay == .connecting && showsChrome ? state : nil)
@@ -153,8 +177,42 @@ public final class RemoteDesktopPaneView: NSView {
         updateToolbarVisibility(animated: true)
     }
 
+    /// The handle (or a keyboard release) brings the bar back; it stays up for ``revealHold``, or while the pointer is in.
+    func revealToolbar() {
+        revealedUntilIdle = true
+        revealTimer.schedule(after: Self.revealHold) { @MainActor [weak self] in
+            guard let self else { return }
+            // A toolbar menu open: keep the bar a while longer.
+            if RunLoop.main.currentMode == .eventTracking {
+                revealToolbar()
+                return
+            }
+            revealedUntilIdle = false
+            updateToolbarVisibility(animated: true)
+        }
+        updateToolbarVisibility(animated: true)
+    }
+
+    /// ⌃⌥⎋ released the keyboard: the bar comes back when the reveal brings it back on a release.
+    func revealToolbarAfterRelease() {
+        guard Self.topBar.releaseReveals else { return }
+        revealToolbar()
+    }
+
+    /// Whether the bar stays up now (Rust's `viewerLook.toolbarPinned`): a card, the pointer over the pane, Keep
+    /// Toolbar Shown, or a reveal that never hides.
+    private var toolbarPinned: Bool {
+        guard let state else { return true }
+        return RemoteTopBarRules.pinned(reveal: "", isLive: state.sessionState == .streaming, hasFrame: state.hasFrame,
+                                        hasCard: state.pinsToolbar, pointerAtTop: isHovering,
+                                        keptShown: keepsToolbarShown) ?? true
+    }
+
     private func updateToolbarVisibility(animated: Bool) {
-        let visible = showsChrome && (isHovering || (state?.pinsToolbar ?? true))
+        let visible = showsChrome && (revealedUntilIdle || toolbarPinned)
+        // The handle shows while the bar is faded over a live picture, where the reveal has one.
+        handle.isHidden = visible || !showsChrome || !Self.topBar.handle || state?.sessionState != .streaming
+        if !handle.isHidden { needsLayout = true }
         let target: CGFloat = visible ? 1 : 0
         // A transparent toolbar must not take clicks meant for the host, but it is never hidden:
         // a hidden view leaves the Accessibility tree, and VoiceOver could not reach Take over.
@@ -182,6 +240,9 @@ public final class RemoteDesktopPaneView: NSView {
         toolbar.frame = CGRect(
             x: ((bounds.width - toolbarWidth) / 2).rounded(), y: inset,
             width: max(toolbarWidth, 0), height: RemoteHoverToolbar.height)
+        let handleSize = RemoteTopBarHandle.size
+        handle.frame = CGRect(x: ((bounds.width - handleSize.width) / 2).rounded(), y: Metrics.space1,
+                              width: handleSize.width, height: handleSize.height)
         let bannerSize = banner.fittingContentSize
         let bannerWidth = min(bannerSize.width, bounds.width - inset * 2)
         banner.frame = CGRect(

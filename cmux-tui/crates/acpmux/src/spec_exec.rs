@@ -321,6 +321,7 @@ pub fn main(words: &[String]) -> i32 {
     status.ok().and_then(|s| s.code()).unwrap_or(1)
 }
 
-#[cfg(all(test, unix))] // its stand-in cargo is a /bin/sh script
+// unix only: the stand-in cargo is a /bin/sh script.
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "spec_exec_tests.rs"]
 mod tests;
