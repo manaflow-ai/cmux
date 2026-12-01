@@ -1446,7 +1446,7 @@ pub struct Hub {
     /// spawns wait for it; every other request is answered at once.
     pub(super) startup_ready: tokio::sync::watch::Sender<bool>,
     /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
-    /// after startup: background model probes, list kept or missing, wait (`model_probe.rs`).
+    /// after startup: background probes of lists already served wait for it (`model_probe.rs`).
     pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
     /// When `kept_list_probes` opens unread: a deadline the waiting probes sleep to, not a task.
     pub(super) kept_list_probe_bound: StdMutex<Option<tokio::time::Instant>>,
@@ -2677,11 +2677,15 @@ impl Hub {
             queue: StdMutex::new(Vec::new()),
             prepared: StdMutex::new(std::collections::VecDeque::new()),
             prepared_done: StdMutex::new(std::collections::VecDeque::new()),
-            cloud_generation: AtomicU64::new(session::cloud_generation_env()),
+            cloud_generation: AtomicU64::new(
+                std::env::var("CMUX_CLOUD_GENERATION")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0),
+            ),
             team_information: Default::default(),
             queue_moved: Notify::new(),
             moving: StdMutex::new(moving),
-            move_waits: Default::default(),
             ownership_epoch: AtomicU64::new(0),
             ownership_epoch_valid: AtomicBool::new(true),
             transfer_authority: StdMutex::new(Some((0, false))),

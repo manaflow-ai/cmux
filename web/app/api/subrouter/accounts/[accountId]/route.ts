@@ -3,9 +3,9 @@ import {
 } from "../../../../../services/vms/routeHelpers";
 import {
   normalizeAccountId,
-  modelPoolErrorResponse,
-} from "../../../../../services/modelPool/routeHelpers";
-import { resolveModelPoolRequestContext } from "../../../../../services/modelPool/requestContext";
+  subrouterErrorResponse,
+} from "../../../../../services/subrouter/routeHelpers";
+import { resolveSubrouterRequestContext } from "../../../../../services/subrouter/requestContext";
 import { captureCoderouterEvent } from "../../../../../services/coderouter/analytics";
 
 
@@ -20,7 +20,7 @@ export async function DELETE(request: Request, context: RouteContext): Promise<R
     return jsonResponse({ error: "invalid_request" }, 400);
   }
 
-  const resolved = await resolveModelPoolRequestContext(request);
+  const resolved = await resolveSubrouterRequestContext(request);
   if (!resolved.ok) return resolved.response;
   const { team, accessToken, client } = resolved.value;
 
@@ -35,6 +35,6 @@ export async function DELETE(request: Request, context: RouteContext): Promise<R
     });
     return jsonResponse({ ok: true, teamId: team.teamId });
   } catch (err) {
-    return modelPoolErrorResponse(err);
+    return subrouterErrorResponse(err);
   }
 }

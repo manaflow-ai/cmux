@@ -204,7 +204,7 @@ extension LiveCoordinator {
         case .whole?, .unchanged?:
             let data = Data((answer.workspacesJson ?? "{}").utf8)
             let applied = await session.workspaces.applyCatchUp(
-                data, unchanged: answer.tree == .unchanged, coveredThrough: start.coveredThrough, line: start.line)
+                data, unchanged: answer.tree == .unchanged, coveredThrough: start.coveredThrough)
             if !applied { await session.workspaces.refresh() }
         case .delta?, nil:
             await session.workspaces.refresh()

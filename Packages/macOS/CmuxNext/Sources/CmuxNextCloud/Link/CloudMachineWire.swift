@@ -182,16 +182,11 @@ public final class CloudMachineWire {
         return UInt64(seconds) * 1_000_000_000 + UInt64(max(0, attoseconds) / 1_000_000_000)
     }
 
-    /// `cmux cloud wire-watch`'s stdin: the API, the access token, the team and this build's version, encoded off the main actor.
-    @concurrent nonisolated private static func wireStdin(api: String, access: String, team: String?, version: String?) async throws -> Data {
-        try JSONSerialization.data(withJSONObject: ["api": api, "access": access, "team": team, "version": version].compactMapValues { $0 })
-    }
-
     private func session(_ generation: Int, loop: Int, only: String?, sink: (@MainActor (CloudPortChange) -> Void)?,
                          onSubscribed: () -> Void) async throws {
         let selectedTeam = if let only { only } else { await team() }
-        let stdin = try await Self.wireStdin(api: apiBaseURL.absoluteString, access: try await token(), team: selectedTeam,
-                                             version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let stdin = try JSONSerialization.data(withJSONObject: ["api": apiBaseURL.absoluteString, "access": try await token(), "team": selectedTeam,
+            "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String].compactMapValues { $0 })
         _ = try buildSpace.headers() // a misconfigured dev build mints no ticket and opens no socket
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_BUILD_SPACE"] = buildSpace.childEnvironmentValue

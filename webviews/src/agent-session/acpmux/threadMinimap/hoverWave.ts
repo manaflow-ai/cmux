@@ -10,7 +10,6 @@
 // next move asks for it again. `leave()` (the pointer leaving the ticks, Reduce Motion, unmount)
 // cancels a pending frame and clears every property it wrote.
 import { reducedMotion } from "./scrollMotion";
-import { listOrigin } from "./listOrigin";
 import {
   ROW_PITCH,
   waveAmplitude,
@@ -68,7 +67,8 @@ export class HoverWave {
     // Reduce Motion read live as the pointer arrives (the rail's own state updates on the tick's
     // enter, which comes after this): the stepped fisheye, which switches at once, draws instead.
     if (!this.active && reducedMotion()) return;
-    const row = (clientY - listOrigin(list)) / this.pitch;
+    const box = list.getBoundingClientRect();
+    const row = (clientY - box.top + list.scrollTop) / this.pitch;
     this.target = Math.max(0, Math.min(this.rows(), row));
     const now = performance.now();
     if (!this.active) {
@@ -192,7 +192,8 @@ export class ZipperWave {
     if (!this.on && reducedMotion()) return;
     const rows = this.rows();
     if (rows <= 0) return;
-    const row = Math.max(0, Math.min(rows - 1, Math.floor((clientY - listOrigin(list)) / this.pitch)));
+    const box = list.getBoundingClientRect();
+    const row = Math.max(0, Math.min(rows - 1, Math.floor((clientY - box.top + list.scrollTop) / this.pitch)));
     if (!this.on) {
       this.on = true;
       rail.setAttribute(WAVE_ATTRIBUTE, "");
