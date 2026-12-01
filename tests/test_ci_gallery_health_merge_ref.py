@@ -670,7 +670,7 @@ class GalleryHealthPathRouting(unittest.TestCase):
         # touched.ts routes a catalog gen-strings.mjs lists, and a What's New highlight, through the table built
         # from it (cmux#49853): exact, so it renders the entries that import that table and none when no entry
         # does, never every entry (a Settings catalog edit rendered all ~13,000 cases).
-        paths = triggers()["push"]["paths"]
+        paths = routed_paths()
         catalog = "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Resources/Localizable.xcstrings"
         highlight = "release-notes/next/highlights/prompt-rail-shows.md"
         touched = {"all": False, "entries": [], "reasons": {}, "derived": [catalog, highlight]}
