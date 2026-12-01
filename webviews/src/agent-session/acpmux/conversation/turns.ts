@@ -2646,13 +2646,28 @@ function shapeTurn(
       body.some((row) => row.kind === "assistant") &&
       steerDialogue.size === 0 &&
       work.every(isDialogue);
-    if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader) {
+    // The person's prompt whose stretch a steer ended before the agent drew anything (a model overload's
+    // retries, then "Keep it to three lines.") keeps its "Worked for" too: its "Working for" stood from the
+    // first frame (`livesUnderHeader`), and dropping it when the steer landed hid the turn's header
+    // mid-turn and moved the steer up into its place (sim `overload-storm`, rule b). The running turn's
+    // stretch before the steer (`live`, `steeredLiveTurn`) and the ended turn's first fold draw it alike, so
+    // the end moves nothing.
+    const heldBeforeSteer =
+      !foldsPrompt &&
+      first &&
+      (live || segments.length > 1) &&
+      style.conclusion &&
+      headsOwnTurn(user) &&
+      work.length === 0 &&
+      said === undefined &&
+      !before.some((row) => row.kind === "assistant");
+    if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader || heldBeforeSteer) {
       if (!promptOnly) folded = style.conclusion;
     } else if (lone) {
       // Its footer says no count or time under the subagent's row either (`footerSays`).
       folded = style.conclusion;
     }
-    if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader) {
+    if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader || heldBeforeSteer) {
       const from = segment.anchor.at;
       // The `header` arm names the work on the line ("Worked for 5m 15s · Finished 2 background tasks
       // and ran 8 commands"), as every workedLine arm but `time` does. Its arms count edits too, so
