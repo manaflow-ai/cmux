@@ -20,11 +20,6 @@ name: first run setup check
 
 # Started by pr-router.yml (scripts/ci/pr_router.json holds its pull_request types and paths).
 on:
-  # Registers the file (a dispatch of an unregistered workflow answers 404); walk-fleet's `if` skips a push run.
-  push:
-    branches: [feat-cmux-next]
-    paths:
-      - .github/workflows/first-run-setup-check.yml
   workflow_call:
   workflow_dispatch:
     inputs:
@@ -32,20 +27,30 @@ on:
         description: Commit to walk (40 hex); its scheme-debug app must exist
         required: true
         type: string
+  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
+  # answer 404 (tests/test_ci_workflows_registered.py); that run starts no job (walk-fleet takes a dispatch or a pull request).
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/first-run-setup-check.yml]
 
 permissions:
   contents: read
 
 concurrency:
-  group: first-run-setup-check-${{ github.event.pull_request.number || github.run_id }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: first-run-setup-check-${{ github.event.pull_request.number || github.run_id }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: true
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   walk-fleet:
     name: first run setup walk submit (advisory)
     if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_FIRST_RUN_SETUP_CHECK || '1') != '0' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
-    runs-on: ${{ vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
     # The scheme-debug read waits up to 10 min for the head's app; the submit then ends in about a minute.
     timeout-minutes: 20
     env:
@@ -59,7 +64,10 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/fleet_compile_result.py
+            .gitmodules
+            scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
       - name: Read the head's app from the build fleet
         id: app
@@ -87,19 +95,7 @@ jobs:
             # (as nightly-pr-build.yml and fleet-scheme-app.sh do).
             [[ -n "$CONTROLLER" ]] || { echo "::warning title=first run setup::no cmux-ci client and no controller; not judged"; exit 0; }
             fresh="$RUNNER_TEMP/fleet-client"; mkdir -p "$fresh"
-            curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$fresh/manifest.json"
-            python3 -I - "$fresh" "$CONTROLLER" <<'PY'
-          import hashlib, json, sys, urllib.request
-          from pathlib import Path
-          root, controller = Path(sys.argv[1]), sys.argv[2]
-          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
-              if "/" in name or name.startswith("."):
-                  raise SystemExit(f"bad client file name {name!r}")
-              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
-              if hashlib.sha256(data).hexdigest() != digest:
-                  raise SystemExit(f"{name}: sha256 mismatch")
-              (root / name).write_bytes(data)
-          PY
+            python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"
             printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I %q "$@"\n' "$CONTROLLER" "$fresh/ci-client.py" > "$fresh/cmux-ci"
             chmod +x "$fresh/cmux-ci"
             client="$fresh/cmux-ci"

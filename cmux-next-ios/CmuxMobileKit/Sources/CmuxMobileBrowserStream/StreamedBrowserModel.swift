@@ -217,9 +217,7 @@ public final class StreamedBrowserModel: BrowserTabState {
     /// ``maxStallReconnects`` the page waits for Reopen instead of cycling.
     @ObservationIgnored private var stallReconnects = 0
     static let maxStallReconnects = 3
-    static var reconnectingText: String { String(localized: "Loading…") }
-    /// The page waits for the Mac's link to come back (drawn as a chip, ``linkChip(for:)``).
-    static var linkReconnectingText: String { String(localized: "Loading…") }
+    static var reconnectingText: String { String(localized: "Reconnecting browser…") }
     /// A Back or Forward sent and not yet committed on the Mac (finding 5 of
     /// verify/parity-mac.md): the browser reports the old history while the page loads, so
     /// until the history moved the buttons follow the step, and a second step waits for it.
@@ -542,7 +540,7 @@ public final class StreamedBrowserModel: BrowserTabState {
                 ? String(localized: "This page is open on another device.")
                 : String(localized: "Your Mac stopped this page."))
         case .waitForLink:
-            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : String(localized: "Loading…"))
+            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : String(localized: "Reconnecting to the Mac…"))
         }
     }
 

@@ -3,6 +3,7 @@
 //! `tests/<family>.rs`.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::{
     BrowserFrame, BrowserStatus, JournalProducer, JournalReplayPolicy, JournalSubject,
     ProviderWorkspaceAuthority, SessionJournalRecord, SidebarPluginOptions, SurfaceOptions,
@@ -529,7 +530,7 @@ pub(super) fn attach_test_view(
     writer: &MessageWriter,
 ) {
     let stream = writer.start_stream(&attach_overflow_json(surface)).unwrap();
-    mux.control_clients.attach_surface(client, surface, stream.clone()).unwrap();
+    mux.control_clients().attach_surface(client, surface, stream.clone()).unwrap();
     commit_client_attach(mux, client, surface, stream.id, None, None).unwrap();
 }
 
@@ -580,6 +581,8 @@ mod socket_and_render;
 mod stop_if_idle;
 mod subscribe_cap;
 mod subscribe_scroll_on_attach;
+#[cfg(unix)]
+mod team_policy_fetch;
 mod terminal_close_if_unplaced;
 mod terminal_progress_follower;
 #[cfg(unix)]

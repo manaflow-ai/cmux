@@ -167,8 +167,9 @@ fn the_plan_struct_has_the_headers_layout() {
     // cmux_launch_shell.h's CmuxLaunchShellPlan; launch_shell_header.rs asserts the same size in C.
     assert_eq!(std::mem::size_of::<CmuxLaunchShellPlan>(), 1200);
     assert_eq!(std::mem::offset_of!(CmuxLaunchShellPlan, shows_bare), 44);
-    assert_eq!(std::mem::offset_of!(CmuxLaunchShellPlan, window_id), 45);
-    assert_eq!(std::mem::offset_of!(CmuxLaunchShellPlan, image_path), 174);
+    assert_eq!(std::mem::offset_of!(CmuxLaunchShellPlan, pins_frame), 45);
+    assert_eq!(std::mem::offset_of!(CmuxLaunchShellPlan, window_id), 46);
+    assert_eq!(std::mem::offset_of!(CmuxLaunchShellPlan, image_path), 175);
 }
 
 #[test]
@@ -194,6 +195,7 @@ fn a_record_of_another_session_plans_no_stage_zero_window() {
     // #62017: stage 0 never opens a window for the plain shell (no opaque
     // cover); the reason and default frame still say why.
     assert_eq!(
+        // Another session's record makes no window at stage 0 (#62017: never the plain shell's cover).
         (p.reason, p.shows_window, p.uses_default_frame, p.shows_bare),
         (11, false, true, false)
     );
