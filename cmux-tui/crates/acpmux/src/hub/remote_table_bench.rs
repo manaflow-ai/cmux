@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! What a peer notice costs while another thread reads every peer row (cmux#40935's class): a
 //! Mac linked to ~30 peers listing 12,000 sessions answered lookups that walked every row under
 //! the one lock each peer notice needs, so a notice waited out a whole walk. Here 30 peers of 400

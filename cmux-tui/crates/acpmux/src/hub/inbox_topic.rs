@@ -70,6 +70,6 @@ fn pull_topic(word: &str) -> Option<String> {
     Some(format!("topic:pr/{}/{number}", repo.to_ascii_lowercase()))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "inbox_topic_tests.rs"]
 mod tests;

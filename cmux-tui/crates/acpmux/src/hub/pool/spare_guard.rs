@@ -73,6 +73,6 @@ impl SpareGuard {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "spare_guard_tests.rs"]
 mod tests;

@@ -44,13 +44,11 @@ pub struct App {
 
 impl App {
     fn fields(&self) -> Value {
-        let mut fields = serde_json::Map::new();
-        fields.insert("id".into(), json!(self.id));
-        fields.insert("name".into(), json!(self.name));
+        let mut fields = json!({"id": self.id, "name": self.name});
         if let Some(pid) = self.pid {
-            fields.insert("pid".into(), json!(pid));
+            fields["pid"] = json!(pid);
         }
-        Value::Object(fields)
+        fields
     }
 }
 
@@ -140,18 +138,17 @@ impl ActivityReporter {
         entry.sent_label.clone_from(&entry.label);
         entry.sent_app.clone_from(&entry.app);
         entry.sent_stopped = entry.stopped;
-        let mut line = serde_json::Map::new();
-        line.insert("type".into(), json!("activity"));
-        line.insert("session".into(), json!(session));
-        line.insert("label".into(), json!(entry.label));
-        line.insert("at_ms".into(), json!(entry.acted_ms.unwrap_or(now)));
+        let mut line = json!({
+            "type": "activity", "session": session, "label": entry.label,
+            "at_ms": entry.acted_ms.unwrap_or(now),
+        });
         if let Some(app) = &entry.app {
-            line.insert("app".into(), app.fields());
+            line["app"] = app.fields();
         }
         if entry.stopped {
-            line.insert("stopped".into(), json!(true));
+            line["stopped"] = json!(true);
         }
-        Some(Value::Object(line))
+        Some(line)
     }
 
     fn send(&self, line: Option<Value>) {

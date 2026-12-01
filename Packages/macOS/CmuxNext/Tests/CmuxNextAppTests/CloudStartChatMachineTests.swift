@@ -15,41 +15,28 @@ import Testing
 struct CloudStartChatMachineTests {
     private static let me = "user-leo"
 
-    @Test func automaticPlacementNeverProbesExistingMachinesAndPinnedOnlyProbesWhenUnserved() async throws {
+    @Test func automaticPlacementPrefersAReadyClaudeMachineOnlyWhenReadinessUsesItsLogin() async throws {
         let session = CloudTestLink.session(id: "vm_ready", name: "dev")
         let setup = CloudSetup(read: { .init(personal: [], organization: []) })
         setup.claudeMachines = { [session.machine] }
-        var probed: [String] = []
-        setup.readClaudeMachineLogin = { probed.append($0); return $0 == session.machineID }
+        setup.readClaudeMachineLogin = { $0 == session.machineID }
         let start = try #require(AgentPaneCloudStart(params: ["task": "t", "harness": "claude", "key": UUID().uuidString]))
 
-        // Automatic placement (`machine == nil`) always creates a new VM and never probes existing VMs.
-        setup.gateway = { ["claude"] }
-        let gatewayReadiness = await setup.plannerReadiness(for: start)
-        #expect(gatewayReadiness.choice == .gateway(family: "claude"))
-        #expect(probed.isEmpty)
-        let gatewayJSON = CloudStartChat.planRequest(key: start.key, account: [Self.me, "team-a"], workspace: nil,
-                                                     user: Self.me, machines: [session], stored: [], readiness: gatewayReadiness)
-        let gatewayRequest = try #require(JSONSerialization.jsonObject(with: Data(gatewayJSON.utf8)) as? [String: Any])
-        #expect(gatewayRequest["machine"] == nil)
-        #expect(gatewayRequest["claude_machine_login"] as? Bool == false)
-
-        setup.gateway = { [] }
-        let unservedReadiness = await setup.plannerReadiness(for: start)
-        #expect(unservedReadiness.choice == .setup(family: "claude", model: nil))
-        #expect(probed.isEmpty)
-
-        // Pinned machine skips probing when a route already serves Claude, and probes only itself when none does.
-        let pinned = start.onMachine(session.machineID)
-        setup.gateway = { ["claude"] }
-        #expect(await setup.plannerReadiness(for: pinned).choice == .gateway(family: "claude"))
-        #expect(probed.isEmpty)
-
-        setup.gateway = { [] }
-        let pinnedReadiness = await setup.plannerReadiness(for: pinned)
-        #expect(pinnedReadiness.choice == .claudeMachineLogin)
-        #expect(pinnedReadiness.machines == [session.machineID])
-        #expect(probed == [session.machineID])
+        let cases: [(Set<String>, CloudSetup.Choice)] = [
+            (["claude"], .gateway(family: "claude")), ([], .claudeMachineLogin),
+        ]
+        for (families, expected) in cases {
+            setup.gateway = { families }
+            let readiness = await setup.plannerReadiness(for: start)
+            #expect(readiness.choice == expected)
+            let json = CloudStartChat.planRequest(key: start.key, account: [Self.me, "team-a"], workspace: nil,
+                                                  user: Self.me, machines: [session], stored: [], readiness: readiness)
+            let request = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            let candidates = try #require(request["machines"] as? [[String: Any]])
+            #expect(candidates.first?["claude_ready"] as? Bool == true)
+            #expect(request["machine"] == nil)
+            #expect(request["claude_machine_login"] as? Bool == (expected == .claudeMachineLogin))
+        }
     }
 
     @Test func aStatusReadPreservesTheVerifiedEnvironmentAcrossDerivedAndOmittedIDs() throws {

@@ -694,6 +694,6 @@ pub(crate) fn policy_with(machine: Option<Secret>, entries: Vec<Given>) -> Polic
     )
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "egress_tests.rs"]
 mod tests;

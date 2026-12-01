@@ -172,9 +172,6 @@ public final class LinkController {
         accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String
     ) {
         machine = LinkMachine(transport: transport, relayOnly: relayOnly, blockUDP: blockUDP)
-        if UserDefaults.standard.bool(forKey: LinkMachine.fastForegroundRetryKey) {
-            machine.useFastForegroundRetry(seed: UInt64.random(in: .min ... .max))
-        }
         self.dialer = dialer
         self.clock = clock
         self.beat = beat

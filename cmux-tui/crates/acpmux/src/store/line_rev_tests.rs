@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! `for_each_line_rev` over a real file (`store/log_line.rs`).
 
 use super::*;

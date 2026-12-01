@@ -154,7 +154,7 @@ pub(crate) async fn call_on(
         return Some(per_call(&pool.scope, &sh.spec, &env, cwd, init, message, progress).await);
     }
     let client = pool.next_client.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (tx, mut rx) = mpsc::unbounded_channel::<std::sync::Arc<str>>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let attached = Attached { pool, sh: sh.clone(), id: client };
     let mut waiting_init = false;
     {
@@ -304,6 +304,6 @@ async fn run_once(
     Ok(answer)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "hub_tests.rs"]
 mod tests;

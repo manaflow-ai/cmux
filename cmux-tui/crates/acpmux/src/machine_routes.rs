@@ -191,29 +191,6 @@ impl Routes {
         listed
     }
 
-    /// Windows has no route sockets yet (a route is a unix socket the app connects to): each
-    /// machine is listed, unavailable, with why. The host side (this PC answering another
-    /// machine's Open Terminal) does not need a route.
-    #[cfg(not(unix))]
-    pub async fn reconcile(
-        &self,
-        _hub: &Arc<Hub>,
-        _daemon_socket: &Path,
-        machines: &[(String, String)],
-    ) -> Vec<Value> {
-        machines
-            .iter()
-            .map(|(key, host)| {
-                json!({
-                    "host": host, "daemonId": key, "via": "hub", "route": null,
-                    "state": "unavailable",
-                    "refusal": {"reason": "route.platform", "error":
-                        "machine routes need a unix socket, which this platform has none of yet"},
-                })
-            })
-            .collect()
-    }
-
     /// Every route, dropped (the daemon stops, or the carrier left with the join).
     pub fn clear(&self) {
         let all = std::mem::take(&mut *self.routes.lock().unwrap_or_else(|e| e.into_inner()));
@@ -313,6 +290,6 @@ async fn serve(
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "machine_routes_tests.rs"]
 mod tests;

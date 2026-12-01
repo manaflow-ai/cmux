@@ -235,6 +235,6 @@ impl MeshRelayConfig {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "mesh_relay_config_tests.rs"]
 mod tests;

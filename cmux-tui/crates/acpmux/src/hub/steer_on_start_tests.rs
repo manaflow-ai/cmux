@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! The person's steer that comes while another prompt holds the chat's turn and has not shown it
 //! yet (its agent starting, its uploads read: `Session::turn_claimed`) queues behind it and
 //! steers into that turn once it shows (`queue.rs` `QueuedPrompt::steer_on_start`). Before, it

@@ -58,7 +58,6 @@ import {
   initialOf,
   leadRoute,
   menuSizeNames,
-  otherTabRoutes,
   runsOffers,
   searchGroups,
   symbolOf,
@@ -1196,8 +1195,7 @@ function Columns({
     (shown && !shown.starred ? shown : undefined) ??
     (query ? byId(families.current) : undefined);
   const ownerTab = owner ? tabs.find((entry) => entry.routes.some((route) => route.id === owner.id)) : undefined;
-  const otherRoutes = otherTabRoutes(ownerTab, owner?.id);
-  const hasOtherRoutes = otherRoutes.length > 0;
+  const routes = ownerTab ? ownerTab.routes : [];
   const onChatTab = owner?.id === families.current;
   const activeAccount = onChatTab
     ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
@@ -1210,7 +1208,7 @@ function Columns({
   const authNote = auth ? authText(auth.verdict, t) : undefined;
   // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
   const avatarShown = !!owner && !owner.setUp;
-  const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
+  const routeFace: Face | undefined = routes.length > 1 && owner ? { id: owner.id, name: owner.name } : undefined;
   const face: Face | undefined = signedOut
     ? undefined
     : onChatTab && activeAccount
@@ -1229,7 +1227,7 @@ function Columns({
     ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
     : onChatTab && activeAccount
       ? activeAccount.name
-      : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+      : (signIn ?? (routes.length > 1 && owner ? owner.name : login));
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
@@ -1280,13 +1278,17 @@ function Columns({
   // The card lists only accounts the harness is not on: its other routes (transports, logins, launch setups), and on the chat's own harness the chat's other accounts, CLI login included.
   type Other = { key: string; face: Face; name: string; detail?: string; disabled?: boolean; pick(): void };
   const others: Other[] = [
-    ...otherRoutes.map((route) => ({
-      key: `route:${route.id}`,
-      face: { id: route.id, name: route.name },
-      name: route.name,
-      ...(route.note ? { detail: route.note } : {}),
-      pick: () => showRoute(route),
-    })),
+    ...(routes.length > 1
+      ? routes
+          .filter((route) => route.id !== owner?.id && !route.notInstalled && !route.setUp)
+          .map((route) => ({
+            key: `route:${route.id}`,
+            face: { id: route.id, name: route.name },
+            name: route.name,
+            ...(route.note ? { detail: route.note } : {}),
+            pick: () => showRoute(route),
+          }))
+      : []),
     // A signed-out or expired login still lists the chat's saved accounts: switching is the way out.
     ...(onChatTab && accounts.list
       ? [

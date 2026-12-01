@@ -620,6 +620,6 @@ fn outcome_text(outcome: &OpenOutcome) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "chats_tests.rs"]
 mod tests;

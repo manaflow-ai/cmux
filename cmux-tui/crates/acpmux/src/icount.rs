@@ -40,14 +40,6 @@ pub fn mcp_connect() -> usize {
 const INITIALIZE: &[u8] = br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"roots":{"listChanged":true}},"clientInfo":{"name":"claude-code","version":"2.1.0"}}}"#;
 const TOOLS_LIST: &[u8] = br#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "icount_tests.rs"]
 mod tests;
-
-/// A harness's stderr cleaned line by line as `StderrTail` takes it (`cli/harness.rs`): each
-/// line through one [`crate::stderr::StderrStream`]. Returns the kept bytes, so nothing is
-/// optimized out. Used by `benches/stderr_clean.rs`.
-pub fn stderr_clean_stream(lines: &[&str]) -> usize {
-    let mut stream = crate::stderr::StderrStream::default();
-    lines.iter().map(|line| stream.clean_line(line).len()).sum()
-}

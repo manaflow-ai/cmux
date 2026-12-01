@@ -5771,9 +5771,7 @@ def test_package_lane_fleet_step_is_opt_in_and_restates_its_runner() -> None:
     assert cells is not None, "swift-package-tests: runs-on matrix does not resolve"
     runs_on = "\n".join(cells)
     assert "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository" in runs_on
-    # A fork head takes the hosted macos-15 label: blacksmith labels are retired
-    # (.github/live-runner-labels.txt), and this job asserts an SDK 15 helper.
-    assert "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-15'" in runs_on
+    assert "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-15'" in runs_on
     assert via_step + " && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" in runs_on
     assert workflow_jobs.resolve(job).env["PACKAGE_TESTS_VIA_STEP"] == (
         "${{ github.repository_owner == 'manaflow-ai' && "
@@ -5966,13 +5964,7 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     # pull-request lane, where
     # seed-derived-data.yml builds the seed admission adopts
     # (tests/test_seed_derived_data.py evaluates both against the seeder).
-    # #67486 moved compile admission onto the macOS 26 pool for same-repo runs
-    # (it requires SDK 26, and no fleet Mac runs macOS 15), so its pin takes
-    # the macOS 26 Xcode unless paid overflow sends it to the hosted macos-15
-    # pool; it no longer waits for the macos_15 pool to fail over.
     admission_pin = PR_LANE_XCODE_PIN.replace(
-        "endsWith(fromJSON(vars.RUNNER_POOLS).macos_15, 'vcpu-macos-26') && ", ""
-    ).replace(
         "github.event_name == 'pull_request'",
         "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')",
         1,
@@ -5987,9 +5979,9 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     ]:
         block = workflow_job_block(job_name, MACOS_WORKFLOW)
         assert f"CMUX_CI_XCODE_APP: {pin}" in block, job_name
-        # The macOS 26 pin appears only where paid overflow is off.
+        # The macOS 26 pin appears only where the macos_15 pool has failed over to macOS 26.
         assert block.count("vars.CMUX_CI_XCODE_APP_MACOS_26") == block.count(
-            "vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26"
+            "endsWith(fromJSON(vars.RUNNER_POOLS).macos_15, 'vcpu-macos-26') && vars.CMUX_CI_XCODE_APP_MACOS_26"
         ), job_name
         assert 'CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"' in block
 
@@ -6004,8 +5996,7 @@ def test_macos_jobs_use_lane_specific_xcode_pin_vars() -> None:
     # The macos_15 pool can fail over to macOS 26 (.github/runners.json), which has no SDK 15 helper Xcode, so this
     # job names the macOS 15 label itself, never the pool (2026-11-28).
     assert "RUNNER_POOLS).macos_15" not in package_block
-    # Blacksmith labels are retired (#68244, .github/live-runner-labels.txt): hosted macos-15.
-    assert "|| 'macos-15') }}" in package_block
+    assert "|| 'blacksmith-6vcpu-macos-15') }}" in package_block
     assert (
         "CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && "
         "(github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || "

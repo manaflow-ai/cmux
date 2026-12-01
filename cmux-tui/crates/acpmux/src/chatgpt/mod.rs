@@ -22,7 +22,7 @@ mod import;
 mod jwt;
 pub(crate) mod oauth;
 pub(crate) mod store;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;

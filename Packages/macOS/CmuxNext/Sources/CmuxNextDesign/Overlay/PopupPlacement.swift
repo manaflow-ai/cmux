@@ -16,11 +16,29 @@ public nonisolated struct PopupPlacement {
     /// it on the anchor, as an `NSPopover` sits under the control it opens from.
     public static func frame(anchor: CGRect, size: CGSize, preferred: Side, trailing: Bool = false, centered: Bool = false,
                              screen: CGRect, gap: CGFloat = 4, margin: CGFloat = 6) -> (frame: CGRect, side: Side) {
-        let request = PopupGeometry(anchor: WireRect(anchor), size: WireSize(size), screen: WireRect(screen),
-                                    preferred: preferred.rawValue, trailing: trailing, centered: centered, gap: gap, margin: margin)
-        let placed = DesignCore.value("popup.placement", request, as: Placed.self,
-                                      else: Placed(frame: WireRect(CGRect(origin: anchor.origin, size: size)), side: preferred.rawValue))
-        return (placed.frame.rect, Side(rawValue: placed.side) ?? preferred)
+        let roomBelow = anchor.minY - gap - (screen.minY + margin)
+        let roomAbove = (screen.maxY - margin) - (anchor.maxY + gap)
+        let order: [Side] = preferred == .below ? [.below, .above] : [.above, .below]
+        let room: (Side) -> CGFloat = { $0 == .below ? roomBelow : roomAbove }
+        let side = order.first { room($0) >= size.height } ?? (roomBelow >= roomAbove ? .below : .above)
+        let height = min(size.height, max(0, screen.height - 2 * margin))
+        let width = min(size.width, max(0, screen.width - 2 * margin))
+        let originY = side == .below ? anchor.minY - gap - height : anchor.maxY + gap
+        let y = min(max(screen.minY + margin, originY), screen.maxY - margin - height)
+        // A centered card starts on a whole point, so `integral` never widens it past its content.
+        let leading = centered ? (anchor.midX - width / 2).rounded() : trailing ? anchor.maxX - width : anchor.minX
+        var originX = leading
+        if anchor.size == .zero, !centered {
+            // At a pointer the other corner is just as good, and keeps the click on the edge.
+            let other = trailing ? anchor.minX : anchor.maxX - width
+            if leading < screen.minX + margin || leading + width > screen.maxX - margin,
+               other >= screen.minX + margin, other + width <= screen.maxX - margin {
+                originX = other
+            }
+        }
+        let x = min(max(screen.minX + margin, originX), screen.maxX - margin - width)
+        let frame = CGRect(x: x, y: y, width: width, height: height)
+        return (anchor.size == .zero ? frame : frame.integral, side)
     }
 
     /// The gap between a submenu and the row it opens beside (``sideBySideFrame(anchor:size:screen:gap:margin:)``).
@@ -31,10 +49,16 @@ public nonisolated struct PopupPlacement {
     /// is clamped to the visible screen. The returned side is useful for diagnostics and tests.
     public static func sideBySideFrame(anchor: CGRect, size: CGSize, screen: CGRect, gap: CGFloat = sideGap,
                                        margin: CGFloat = 6) -> (frame: CGRect, side: HorizontalSide) {
-        let request = PopupGeometry(anchor: WireRect(anchor), size: WireSize(size), screen: WireRect(screen), gap: gap, margin: margin)
-        let placed = DesignCore.value("popup.sideBySide", request, as: Placed.self,
-                                      else: Placed(frame: WireRect(CGRect(origin: anchor.origin, size: size)), side: "right"))
-        return (placed.frame.rect, HorizontalSide(rawValue: placed.side) ?? .right)
+        let width = min(size.width, screen.width - 2 * margin)
+        let roomRight = screen.maxX - margin - anchor.maxX - gap
+        let roomLeft = anchor.minX - gap - (screen.minX + margin)
+        let side: HorizontalSide = roomRight >= width || roomRight >= roomLeft ? .right : .left
+        let rawX = side == .right ? anchor.maxX + gap : anchor.minX - gap - width
+        let x = min(max(screen.minX + margin, rawX), screen.maxX - margin - width)
+        let height = min(size.height, screen.height - 2 * margin)
+        let rawY = anchor.maxY - height
+        let y = min(max(screen.minY + margin, rawY), screen.maxY - margin - height)
+        return (CGRect(x: x, y: y, width: width, height: height).integral, side)
     }
 
     /// A point anchor is the pointer: keep a corner at the click, inside the window on its display.
@@ -57,8 +81,15 @@ public nonisolated struct PopupPlacement {
 
     /// The space AppKit may track a pointer menu in, including menus WebKit presents itself.
     static func pointerConfinement(at point: CGPoint, size: CGSize, viewport: CGRect) -> CGRect {
-        let request = PopupGeometry<WireRect>(point: WirePoint(point), size: WireSize(size), viewport: WireRect(viewport))
-        return DesignCore.value("popup.pointerConfinement", request, as: WireRect.self, else: WireRect(viewport)).rect
+        let anchor = CGRect(origin: point, size: .zero)
+        let placed = frame(anchor: anchor, size: size, preferred: .below, screen: viewport, gap: 0, margin: 0)
+        if placed.side == .below, point.y - viewport.minY >= size.height {
+            return CGRect(x: viewport.minX, y: viewport.minY, width: viewport.width, height: point.y - viewport.minY)
+        }
+        if placed.side == .above, viewport.maxY - point.y >= size.height {
+            return CGRect(x: viewport.minX, y: point.y, width: viewport.width, height: viewport.maxY - point.y)
+        }
+        return viewport
     }
 
     /// The screen a popup at `anchor` belongs on: the one holding the anchor's center, else
@@ -68,28 +99,4 @@ public nonisolated struct PopupPlacement {
         let center = CGPoint(x: anchor.midX, y: anchor.midY)
         return NSScreen.screens.first { $0.frame.contains(center) } ?? fallback?.screen ?? NSScreen.main
     }
-}
-
-/// A frame and the side it went on, as cmux-design-core's `popup.placement` and `popup.sideBySide` answer.
-private nonisolated struct Placed: Decodable {
-    let frame: WireRect
-    let side: String
-}
-
-/// The geometry `popup.*` placement and anchor ops read (cmux-design-core
-/// `overlay::popup_model`); each op reads its own fields and an absent one takes the op's default.
-nonisolated struct PopupGeometry<Anchor: Encodable>: Encodable {
-    var anchor: Anchor?
-    var point: WirePoint?
-    var size: WireSize
-    var screen: WireRect?
-    var viewport: WireRect?
-    var visible: WireRect?
-    var window: WireRect?
-    var preferred: String?
-    var trailing: Bool?
-    var centered: Bool?
-    var flipped: Bool?
-    var gap: CGFloat?
-    var margin: CGFloat?
 }

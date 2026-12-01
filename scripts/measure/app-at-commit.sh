@@ -116,26 +116,6 @@ measure_app_at_commit() {
     ./scripts/reload.sh --tag "$tag" \
     --derived-data "$root/.build/DerivedData/cmux-measure-at" "$@") 2>&1 | tee "$tree.reload.log" >&2 \
     && status="${PIPESTATUS[0]}" || status="${PIPESTATUS[0]}" # reload.sh's status, not tee's (no pipefail here)
-  # An older commit can fail to compile under the worker's newer Xcode: the Swift compiler there enforces checks the
-  # commit predates (a titlebar proof's head at b65d60b0, 2026-11-27, built under Xcode 27.2 on 2026-11-30: "main
-  # actor-isolated static property 'curatedThemes' can not be referenced from a nonisolated context", step 2b3100f7).
-  # Retry once under each other installed Xcode, newest first, in its own DerivedData (modules do not cross
-  # compilers). MEASURE_AT_XCODE_FALLBACK=0 turns this off.
-  if [[ "$status" != 0 && "${MEASURE_AT_XCODE_FALLBACK:-1}" != 0 ]] \
-    && grep -qE "error: |BUILD FAILED" "$tree.reload.log"; then
-    local current alt
-    current="$(cd "${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null)}/../.." 2>/dev/null && pwd -P)"
-    while IFS= read -r alt; do
-      [[ -n "$alt" && -d "$alt/Contents/Developer" ]] || continue
-      [[ "$(cd "$alt" && pwd -P)" == "$current" ]] && continue
-      echo "app-at-commit: the build at ${full:0:12} failed under ${current:-the selected Xcode}; retrying under $alt" >&2
-      (cd "$tree" && DEVELOPER_DIR="$alt/Contents/Developer" CMUX_DEV_BACKEND_MODE=local CMUX_STRINGS_BEST_EFFORT=1 \
-        CMUX_RELOAD_NATIVE_ARCH="${CMUX_RELOAD_NATIVE_ARCH:-1}" ./scripts/reload.sh --tag "$tag" \
-        --derived-data "$root/.build/DerivedData/cmux-measure-at-$(basename "$alt" .app)" "$@") 2>&1 \
-        | tee "$tree.reload.log" >&2 && status="${PIPESTATUS[0]}" || status="${PIPESTATUS[0]}"
-      [[ "$status" == 0 ]] && break
-    done < <(ls -d /Applications/Xcode*.app 2>/dev/null | sort -rV)
-  fi
   kill "$progress" 2>/dev/null || true
   wait "$progress" 2>/dev/null || true
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$tree.reload.log" | tail -n 1)"

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A long chat's turns cost their own records, not the chat's length (Leo, 2026-11-06: "we need
 //! to be able to work with a 1 million event chat ... it's not like you're reading 1 million
 //! events on each turn"). Each read below runs per turn, per prompt or per open; each read the

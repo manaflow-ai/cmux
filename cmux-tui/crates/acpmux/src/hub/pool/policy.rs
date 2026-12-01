@@ -642,6 +642,6 @@ impl<T> Pool<T> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "policy_tests.rs"]
 mod tests;

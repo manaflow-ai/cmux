@@ -362,6 +362,6 @@ fn lookup(_pid: u32) -> Option<ProcArgs> {
     None
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sender_program_tests.rs"]
 mod tests;

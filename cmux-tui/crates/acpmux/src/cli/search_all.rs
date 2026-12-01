@@ -161,6 +161,6 @@ fn text(answer: &Value) -> String {
     out
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "search_all_tests.rs"]
 mod tests;

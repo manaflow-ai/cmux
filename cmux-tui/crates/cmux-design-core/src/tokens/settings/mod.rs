@@ -6,16 +6,12 @@
 //! `settings_scale`, `settings_composer_script`, `settings_tunables`, `settings_tunable` (alias `tunable`),
 //! `settings_metric_default`, `settings_resolve_glyph`, `settings_icon_families`,
 //! `settings_updated_card_modes`, `settings_border_width`, `settings_type_scale`,
-//! `settings_typography` (alias `type_scale`), `settings_format_g`, `settings_swift_double`,
-//! `settings_density_family`, `settings_density_for_family`, `settings_available_densities`,
-//! `settings_density_by_id`, `settings_derived`, `settings_borders`, `settings_change_effects`,
-//! `settings_metric_value`.
-//! Live values (density, overrides, zoom) come in the request.
+//! `settings_typography` (alias `type_scale`), `settings_format_g`, `settings_swift_double`. Live values (density,
+//! overrides, zoom) come in the request.
 
 pub mod defaults;
 pub mod format;
 pub mod keys;
-pub mod live;
 pub mod script;
 pub mod tunables;
 pub mod type_scale;
@@ -126,76 +122,6 @@ struct TypographyRequest {
     /// The interface scale while Interface Size is on, else 1.
     #[serde(default = "one")]
     interface_scale: f64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MetricValueRequest {
-    key: String,
-    #[serde(flatten)]
-    density: DensityInput,
-    #[serde(flatten)]
-    live: tunables::Live,
-    #[serde(default, rename = "override")]
-    debug_override: Option<f64>,
-    #[serde(default = "one")]
-    interface_scale: f64,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct MetricValueReply {
-    value: f64,
-    explicit_value: Option<f64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct FamilyRequest {
-    family: crate::tokens::density::tokens::Family,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CustomDensitiesRequest {
-    #[serde(default)]
-    id: Option<String>,
-    #[serde(default)]
-    custom_densities: Vec<DensityTokens>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct BordersRequest {
-    #[serde(default)]
-    mode: live::BorderMode,
-    #[serde(default, rename = "override")]
-    debug_override: Option<live::BorderMode>,
-    #[serde(default)]
-    width: Option<f64>,
-    #[serde(default)]
-    alpha: Option<f64>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct BordersReply {
-    #[serde(flatten)]
-    borders: live::Borders,
-    width: Option<f64>,
-    alpha: Option<f64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ChangeRequest {
-    key: String,
-    #[serde(default)]
-    old: Value,
-    #[serde(default)]
-    new: Value,
-    #[serde(default)]
-    state: Value,
 }
 
 #[derive(Serialize)]
@@ -351,71 +277,6 @@ pub fn call(name: &str, request: &Value) -> OpResult {
         "settings_swift_double" => {
             let r: ValueRequest = parse(request)?;
             reply(&format::swift_double(r.value))
-        }
-        // {density|tokens} -> "compact" | "comfortable"
-        "settings_density_family" => {
-            let r: DensityInput = parse(request)?;
-            reply(&r.resolve().family())
-        }
-        // {family} -> the built-in the `density` setter picks
-        "settings_density_for_family" => {
-            let r: FamilyRequest = parse(request)?;
-            reply(&live::preset_for_family(r.family).tokens())
-        }
-        "settings_available_densities" => {
-            let r: CustomDensitiesRequest = parse(request)?;
-            reply(&live::available_densities(&r.custom_densities))
-        }
-        // {id, customDensities} -> the density or null
-        "settings_density_by_id" => {
-            let r: CustomDensitiesRequest = parse(request)?;
-            let id = r.id.ok_or_else(|| OpError::Invalid("id is required".into()))?;
-            reply(&live::density_by_id(&id, &r.custom_densities))
-        }
-        // LiveState -> every effective value
-        "settings_derived" => {
-            let r: live::LiveState = parse(request)?;
-            reply(&live::derive(&r))
-        }
-        // {mode, override?, width?, alpha?} -> {mode, drawsLines, width, alpha}
-        "settings_borders" => {
-            let r: BordersRequest = parse(request)?;
-            let b = live::Borders::current(r.mode, r.debug_override);
-            reply(&BordersReply {
-                borders: b,
-                width: r.width.map(|w| b.width(w)),
-                alpha: r.alpha.map(|a| b.alpha(a)),
-            })
-        }
-        // {key: metric name, density|tokens, ...live, override?, interfaceScale?} -> {value, explicitValue}
-        "settings_metric_value" => {
-            let r: MetricValueRequest = parse(request)?;
-            let metric = tunables::METRICS
-                .iter()
-                .find(|m| m.name == r.key)
-                .ok_or_else(|| OpError::Invalid(format!("unknown metric {}", r.key)))?;
-            let tokens = r.density.resolve();
-            reply(&MetricValueReply {
-                value: live::metric_value(
-                    metric,
-                    &tokens,
-                    &r.live,
-                    r.debug_override,
-                    r.interface_scale,
-                ),
-                explicit_value: live::metric_explicit_value(
-                    metric,
-                    &tokens,
-                    &r.live,
-                    r.debug_override,
-                    r.interface_scale,
-                ),
-            })
-        }
-        // {key, old, new, state?} -> the didSet's effects, in order
-        "settings_change_effects" => {
-            let r: ChangeRequest = parse(request)?;
-            reply(&live::change_effects(&r.key, &r.old, &r.new, &r.state))
         }
         _ => Err(OpError::Unknown),
     }

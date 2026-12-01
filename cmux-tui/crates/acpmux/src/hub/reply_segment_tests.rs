@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A reply's segment (`before_agent_update`, stamped as `_meta.acpmux.segment`) is one per message: a turn
 //! that starts under a message still streaming (the person's prompt ending a background turn) keeps it, and
 //! only another message or a step the pane cuts a reply at (`cuts_reply`) starts a new one.

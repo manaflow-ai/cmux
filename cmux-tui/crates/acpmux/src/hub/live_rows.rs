@@ -162,7 +162,7 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod slot_size {
     use super::*;
 

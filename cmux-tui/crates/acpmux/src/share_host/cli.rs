@@ -389,6 +389,6 @@ async fn session() -> Result<()> {
     anyhow::bail!("the share host runs on macOS")
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cli_link_tests.rs"]
 mod link_tests;

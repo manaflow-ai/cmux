@@ -119,13 +119,6 @@ def main() -> int:
                 if (str(got.get("ref", "")) != str(want.get("ref", "")) or norm(got.get("path") or ".") != norm(want.get("path") or ".")
                         or norm(got.get("sparse")) != norm(want.get("sparse-checkout"))):
                     failures.append(f"{where}: step {k}'s mirror step serves other ref, path or sparse paths than the checkout")
-                # A fallback that fetches history (fetch-depth 0) means later steps run git; a sparse serve without
-                # keep-git leaves no .git (cmux-tui-tree-request.yml, job 142050009756: every request refused).
-                # Non-cone patterns (a glob or a "!" exclude) cannot take keep-git's cone sparse-checkout; skip them.
-                if (got.get("sparse") and str(want.get("fetch-depth", "1")) == "0"
-                        and not any(c in str(got.get("sparse")) for c in "*?[!")
-                        and str(got.get("keep-git", "")).lower() != "true"):
-                    failures.append(f"{where}: step {k} keeps git history but its sparse mirror step has no keep-git: true")
                 gated.add(k)
             if not any(s.get("name") == "Drop the mirror-borrowing git store" and "always()" in str(s.get("if", ""))
                        for s in steps) and (any(not (steps[k].get("with") or {}).get("sparse-checkout") for k in checkouts)

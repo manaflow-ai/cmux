@@ -88,7 +88,6 @@
     "ci-web.yml:agent-pane-real-acpmux": {"class": "webview", "warm": ["actions-cache"]},
     "cloud-chat-proof.yml:flow": {"class": "linux-rust", "warm": ["actions-cache"]},
     "cmux-chat-index-bench.yml:bench": {"class": "linux-rust", "warm": [], "exempt": "cold: one crate (cmux-chat-index: rusqlite, serde, serde_json, tempfile) built release in about a minute; the 1 GB corpus run is the job, not the compile"},
-    "cmux-relay-bench.yml:bench": {"class": "linux-rust", "warm": [], "exempt": "cold: one crate (cmux-relay: axum, tokio, serde, cmux-remote-protocol) built release; the test itself runs under a second"},
     "cmux-next-pr-autofix.yml:repair": {"class": "linux-rust", "warm": ["actions-cache"]},
     "screen-share-drop-gate.yml:drop-gate": {"class": "linux-rust", "warm": [], "exempt": "cold: one cargo build of the cmux-rd bench binary for the drop gate; nothing it builds is kept between runs"},
     "fast-checks.yml:checks-mac": {"class": "mac-build", "warm": [], "exempt": "cold: the one dispatched check command on a side mini; its binary artifacts come from the host's seeded SwiftPM cache (swiftpm_prefetch_binary_artifacts.py), not a kept build"},

@@ -32,17 +32,3 @@ fn a_line_is_written_only_up_to_its_cap() {
     assert!(refused.contains("message.too_large"), "{refused}");
     assert!(refused.len() < 1024, "{} bytes", refused.len());
 }
-
-/// A big line waits in a slow reader's queue counted by its length, so it holds no more than
-/// that: the doubling buffer it was written into gives its slack back.
-#[test]
-fn a_big_line_holds_little_more_than_its_length() {
-    let big = json!({ "text": "x".repeat(1_100_000) });
-    let line = Message::ok(json!(1), big).line_within(4 << 20).unwrap();
-    assert!(
-        line.capacity() <= line.len() + line.len() / 8,
-        "{} of {}",
-        line.capacity(),
-        line.len()
-    );
-}

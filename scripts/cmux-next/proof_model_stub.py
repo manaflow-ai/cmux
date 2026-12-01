@@ -49,9 +49,7 @@ def codex_login(now: float | None = None) -> str:
     def b64(o: object) -> str:
         return base64.urlsafe_b64encode(json.dumps(o, separators=(",", ":")).encode()).decode().rstrip("=")
 
-    # aud: the Codex app's client id; the app's chatgpt import refuses an id_token for another client
-    # (cmux-tui/crates/acpmux/src/chatgpt/mod.rs CODEX_CLIENT_ID).
-    claims = {"aud": "app_EMoamEEZ73f0CkXaXp7hrann", "email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
+    claims = {"email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
               "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct_proofstub",
                                               "chatgpt_user_id": f"user_{seed[:8]}"}}
 
@@ -69,8 +67,7 @@ def bearer(claude: bool, login: str) -> str:
     return login if claude else json.loads(login)["tokens"]["access_token"]
 
 
-def script(browser_url: str, marker: str, folder_file: str | None,
-           empty_file: str | None = None, empty_word: str | None = None) -> dict:
+def script(browser_url: str, marker: str, folder_file: str | None) -> dict:
     """The turn a real agent makes for the proof's prompt, as stub steps: the folder's file read by shell (Claude's
     Bash, Codex's exec_command), the page opened and read with agent-browser, then the one-line reply built only from
     those tool results. A folder that never arrived or a browser that never ran leaves the word or the title out of
@@ -78,14 +75,6 @@ def script(browser_url: str, marker: str, folder_file: str | None,
     steps: list[dict] = []
     if folder_file:
         steps.append({"shell": f"cat {shlex.quote(folder_file)}"})
-    if empty_file:
-        # --empty-folder: what a real agent does for its this_folder ask: learn its working folder, call this_folder
-        # (the cmux-cloud-repos MCP tool) with it, write the word's file there, and say projected= as the tool said.
-        steps.append({"shell": "pwd"})
-        steps.append({"tool": {"name_match": "this_folder$", "input": {"path": "{{result.0~^\\s*(/\\S*)}}"}}})
-        steps.append({"shell": f"printf '%s\\n' {shlex.quote(empty_word or '')} > {shlex.quote(empty_file)} && "
-                               "grep -q 'is a live projection' <<'CMUX_THIS_FOLDER'\n{{result.1}}\nCMUX_THIS_FOLDER\n"
-                               "[ $? -eq 0 ] && echo projected=true || echo projected=false"})
     url = shlex.quote(browser_url)
     steps.append({"shell": f"agent-browser open {url} >/dev/null && agent-browser get title && agent-browser get text h1"})
     b = len(steps) - 1
@@ -93,8 +82,6 @@ def script(browser_url: str, marker: str, folder_file: str | None,
              f" h1={{{{result.{b}~\\n\\s*([^\\n]*?)\\s*$}}}}")
     if folder_file:
         reply += " folder={{result.0~(folder[0-9a-f]+)}}"
-    if empty_file:
-        reply += "\n{{result.2~(projected=(?:true|false))}} {{result.1~^\\s*(.*?)\\s*$}}"
     steps.append({"text": reply})
     return {"version": 1, "steps": steps}
 

@@ -280,6 +280,6 @@ impl<C: AutoCloud + 'static> Ctx<C> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "moves_tests.rs"]
 mod tests;

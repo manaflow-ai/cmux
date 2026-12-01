@@ -14,19 +14,16 @@
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
-#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
-#[cfg(unix)]
 use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
 use crate::link::LinkError;
-#[cfg(unix)]
 use crate::provider::socks;
 use crate::provider::tailnet::{
     TailnetCarrierMode, TailnetHints, direct_candidates, merge_direct_candidates,
@@ -166,7 +163,6 @@ pub const PER_ADDRESS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// the rest of the caller's deadline (a cold tunnel's first WireGuard
 /// handshake retries at 5 s, so the only address must not be cut at 5 s).
 /// `Err(())` means the bound passed.
-#[cfg(unix)]
 async fn bounded_unless_last<T>(last: bool, connect: impl Future<Output = T>) -> Result<T, ()> {
     if last {
         Ok(connect.await)
@@ -313,7 +309,6 @@ impl HubClientToken {
         &self.0
     }
 
-    #[cfg(unix)]
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.0.as_bytes()
     }
@@ -329,14 +324,12 @@ impl fmt::Debug for HubClientToken {
 /// (`cmux-tui wg hub`). Used by sidecars that share one WireGuard tunnel: the
 /// hub owns the key, the sidecar owns nothing but this path. Names are
 /// resolved here and sent as literal addresses, because the hub dials
-/// literals only. Unix only: the hub listens on a Unix socket.
-#[cfg(unix)]
+/// literals only.
 pub struct SocksDialer {
     path: PathBuf,
     token: Option<HubClientToken>,
 }
 
-#[cfg(unix)]
 impl SocksDialer {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self { path: path.into(), token: None }
@@ -354,14 +347,12 @@ impl SocksDialer {
     }
 }
 
-#[cfg(unix)]
 impl fmt::Debug for SocksDialer {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("SocksDialer").field("path", &self.path).finish()
     }
 }
 
-#[cfg(unix)]
 #[async_trait]
 impl Dialer for SocksDialer {
     fn name(&self) -> &'static str {

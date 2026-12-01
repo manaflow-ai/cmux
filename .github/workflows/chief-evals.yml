@@ -3,9 +3,9 @@
 # manaflow-ai selects a GitHub-hosted runner, so a GitHub billing block or a
 # hosted queue never stops it (tests/test_ci_self_hosted_guard.sh,
 # check_no_github_hosted_runners). Deterministic cases (tests/eval_*.rs) gate;
-# model cases (evals/cases/*.json) run through the team account gateway on the tailnet
+# model cases (evals/cases/*.json) run through the team subrouter on the tailnet
 # and are reported in the job summary. When the model route is down they are
-# skipped with a warning, so an account gateway outage never reads as a Chief failure.
+# skipped with a warning, so a subrouter outage never reads as a Chief failure.
 #
 # CI cut 2026-11-24 (goal ci-runner-min-per-day-50k): pull requests no longer run this advisory check; it gated
 # nothing (no ruleset requires it, land-judge skips "(advisory)" names). Landings on feat-cmux-next and dispatch

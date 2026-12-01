@@ -1417,8 +1417,8 @@ async fn read_until_allocation(
                 return Err(AllocationError::Terminal(relay_version_refusal(&message)));
             }
             RelayControl::Error { code, message, retryable } => {
-                return Err(if relay_credential_refusal(&code) {
-                    AllocationError::Authentication(relay_credential_rejection(&code))
+                return Err(if relay_authentication_error(&code) {
+                    AllocationError::Authentication(relay_rejection())
                 } else if retryable {
                     AllocationError::Reconnect(relay_unavailable_detail(
                         "relay allocation is temporarily unavailable",
@@ -1426,7 +1426,7 @@ async fn read_until_allocation(
                         &message,
                     ))
                 } else {
-                    AllocationError::Terminal(relay_rejection(&code))
+                    AllocationError::Terminal(relay_rejection())
                 });
             }
             RelayControl::Ping { nonce } => {

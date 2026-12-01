@@ -1140,9 +1140,9 @@ fn ls_result(all: &Value, args: &Value) -> Value {
 }
 
 // The proxy stands in front of the daemon on a unix socket.
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "acpmux_mcp_restart_tests.rs"]
 mod restart_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_tests.rs"]
 mod tests;

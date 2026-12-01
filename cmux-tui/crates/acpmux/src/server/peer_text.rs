@@ -144,6 +144,6 @@ fn mask_field(field: Option<&mut Value>) -> bool {
     true
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "peer_text_tests.rs"]
 mod tests;

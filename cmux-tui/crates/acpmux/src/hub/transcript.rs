@@ -324,6 +324,6 @@ impl TranscriptBuilder {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transcript_tests.rs"]
 mod tests;

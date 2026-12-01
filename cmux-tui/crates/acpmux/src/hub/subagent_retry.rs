@@ -28,13 +28,9 @@
 //!   (`queue_removed`), and refused if it would start later (`Hub::start_turn` asks
 //!   [`Retries::start`], under the lock a skip takes). One that started already is the agent's
 //!   to answer (it says to do nothing when the subagent already runs).
-//! - Once its prompt's turn ends well (`end_turn`) with the subagent still failed, the agent
-//!   read it and left the subagent stopped (one it dismissed on purpose): its automatic attempts
-//!   end (`declined`, still `retryable` for a person), so a helper a chat ended on purpose is
-//!   asked about once, not every few minutes for an outage's 6 h (one chat, 2026-11-30: 14
-//!   prompts for each of two dismissed helpers). A turn that failed, was cut or cancelled did
-//!   not answer it: as when the subagent fails again, the next attempt waits; after the
-//!   configured attempts it is given up (`exhausted`). An outage (capacity, a refused connection) is waited out instead, as a cut
+//! - Once its prompt's turn ends with the subagent still failed (the agent did not resume it),
+//!   or it fails again, the next attempt waits; after the configured attempts it is given up
+//!   (`exhausted`). An outage (capacity, a refused connection) is waited out instead, as a cut
 //!   turn's is: capped, jittered waits until `outage::OUTAGE_HORIZON_MS` after the failure
 //!   (`subagent_retry_outage.rs`). A person's retry (`_acpmux/retry {sessionId, subagentId}`) fires a waiting
 //!   attempt now, or sends one more (`subagent_retry/manual.rs`).
@@ -45,7 +41,7 @@
 //!   subagent runs again, ended, was replaced or was forgotten. The same update is logged again
 //!   when the retry fires (`retry: null`), is skipped or is given up, and each step logs `subagent_retry {subagentId, agentId, attempt,
 //!   of, reason, outcome, nextAt?, promptId?, skipped?}`, `outcome` one of `scheduled`, `fired`,
-//!   `skipped`, `declined` or `exhausted`.
+//!   `skipped` or `exhausted`.
 //! - From an attempt's fire (automatic or a person's) until the subagent runs again or the
 //!   attempt is over, its entry carries `retryInFlight: {attempt, of, reason, firedAt, promptId,
 //!   manual}` (`firedAt` in Unix ms; capability `subagent-retry-v2`), and `null` on every other
@@ -289,12 +285,6 @@ pub(super) fn listed(
     })
 }
 
-/// Whether a retry prompt's `result` says its turn ended well (`end_turn`): its agent answered
-/// it. A turn that failed (an error), was cut or cancelled did not: its attempt is retried.
-fn declined(result: &Result<Value, RpcError>) -> bool {
-    matches!(result, Ok(v) if v.get("stopReason").and_then(Value::as_str) == Some("end_turn"))
-}
-
 /// The prompt the parent's agent gets.
 fn retry_text(name: Option<&str>, agent_id: &str, error: &str) -> String {
     let name = name.map(|n| format!("\"{n}\" ")).unwrap_or_default();
@@ -303,8 +293,7 @@ fn retry_text(name: Option<&str>, agent_id: &str, error: &str) -> String {
         "Your subagent {name}(agent id {agent_id}) failed on a transient upstream error \
          ({error}). Resume it with SendMessage to \"{agent_id}\": it picks up from its \
          transcript. Start a new subagent for its task only if that resume fails. If it is \
-         already running again, you already resumed or replaced it, or you stopped it on \
-         purpose, do nothing: you are not asked again."
+         already running again, or you already resumed or replaced it, do nothing."
     )
 }
 
@@ -995,48 +984,10 @@ impl Hub {
         let opts = PromptOptions { provenance: Some(provenance), ..PromptOptions::default() };
         let result =
             self.send_attempt(session, id, wait, &failure, name.as_deref(), opts, None).await;
-        if let Err(e) = &result {
+        if let Err(e) = result {
             tracing::warn!(session = %session.id, subagent = id, "subagent retry: {}", e.message);
         }
-        if declined(&result) {
-            self.end_declined(session, id, wait);
-            return false;
-        }
         self.end_attempt(session, id, wait)
-    }
-
-    /// The sent `wait`'s turn ended well with its subagent still failed: the agent read the
-    /// prompt and left it stopped (on purpose: a helper it dismissed or no longer needs). Its
-    /// automatic attempts end there (`declined`), as after a Stop; a person's retry still
-    /// works. Not when the wait is no longer the subagent's (it ran again, or failed anew).
-    fn end_declined(&self, session: &Arc<Session>, id: &str, wait: &Wait) {
-        let _steps = self.subagent_retries.steps();
-        let taken = {
-            let mut all = self.subagent_retries.lock();
-            all.sent.remove(&(session.id.clone(), wait.prompt_id.clone()));
-            let failed = all
-                .subs
-                .get_mut(&session.id)
-                .and_then(|s| s.get_mut(id))
-                .and_then(|s| s.failed.as_mut())
-                .filter(|f| f.wait.as_ref().is_some_and(|w| w.is(wait)));
-            failed.map(|f| {
-                f.wait = None;
-                f.idle = true;
-                f.clone()
-            })
-        };
-        let Some(failure) = taken else { return };
-        let extra = json!({"attempt": wait.attempt, "of": wait.of, "promptId": wait.prompt_id});
-        let step = Step {
-            outcome: "declined",
-            state: "failed",
-            retry: Value::Null,
-            retryable: true,
-            extra,
-        };
-        self.log_step(session, id, &failure, step);
-        self.forget_past_limit(session);
     }
 
     /// The sent `wait`'s prompt answered: no longer refused at its start. Whether the wait is
@@ -1268,11 +1219,11 @@ impl Hub {
 #[path = "subagent_retry_manual.rs"]
 mod manual;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "subagent_retry_tests.rs"]
 mod race_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1284,16 +1235,6 @@ mod tests {
         assert!(text.contains("only if that resume fails"), "{text}");
         let long = "x".repeat(1000);
         assert!(retry_text(None, "a", &long).len() < 700);
-    }
-
-    #[test]
-    fn only_a_turn_that_ended_well_declines_a_retry() {
-        assert!(declined(&Ok(json!({"stopReason": "end_turn"}))));
-        for other in ["cancelled", "steered", "max_tokens"] {
-            assert!(!declined(&Ok(json!({"stopReason": other}))), "{other}");
-        }
-        assert!(!declined(&Ok(json!({"stopReason": null}))));
-        assert!(!declined(&Err(RpcError::internal("API Error: 529 overloaded"))));
     }
 
     #[test]

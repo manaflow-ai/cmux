@@ -634,7 +634,7 @@ import { chatWaitsOn, WaitingOnContext } from "./conversation/waitingOn";
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
-import { type PaneFolds, readWakeFolds } from "./conversation/wakeFolds";
+import { type PaneFolds } from "./conversation/wakeFolds";
 import { type ClosedTurn, TurnEndWatch } from "./conversation/turnEndClose";
 import { type HarnessHealth, type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { HarnessUpdatesContext, useHarnessUpdateList } from "./harnessUpdateList";

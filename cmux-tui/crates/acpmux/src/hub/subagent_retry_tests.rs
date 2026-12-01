@@ -11,23 +11,8 @@ use tokio::sync::mpsc;
 /// A hub with one chat (a stand-in agent) and `delays` as `autoResumeDelaysMs`.
 async fn chat(delays: Vec<u64>) -> (Arc<Hub>, Arc<Session>, mpsc::Sender<String>) {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-    chat_argv(delays, json!(["python3", fake])).await
-}
-
-/// A chat whose every prompt fails (a bad request, which no turn retry takes up): a retry's turn
-/// that never answered it, so its next attempt comes (an answered one declines the retries).
-async fn failing_chat(delays: Vec<u64>) -> (Arc<Hub>, Arc<Session>, mpsc::Sender<String>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-    let error = "FAKE_PROMPT_ERROR=API Error: 400 invalid_request_error";
-    chat_argv(delays, json!(["env", error, "python3", fake])).await
-}
-
-async fn chat_argv(
-    delays: Vec<u64>,
-    argv: Value,
-) -> (Arc<Hub>, Arc<Session>, mpsc::Sender<String>) {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": argv}},
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -641,7 +626,7 @@ fn none_in_flight(entry: &Value) -> bool {
 /// failed ends it (here: given up, the attempts used up).
 #[tokio::test]
 async fn an_automatic_attempt_is_in_flight_from_its_fire_until_its_turn_ends() {
-    let (hub, session, _conn) = failing_chat(vec![0]).await;
+    let (hub, session, _conn) = chat(vec![0]).await;
     hub.observe_subagents(&session, &[dropped("s/t1")]);
     for _ in 0..100 {
         if outcomes(&hub, &session).iter().any(|o| o == "exhausted") {
@@ -668,7 +653,7 @@ async fn an_automatic_attempt_is_in_flight_from_its_fire_until_its_turn_ends() {
 /// coordinator resumed it by hand.
 #[tokio::test]
 async fn an_outage_failed_subagent_is_retried_past_the_configured_attempts() {
-    let (hub, session, _conn) = failing_chat(vec![0]).await;
+    let (hub, session, _conn) = chat(vec![0]).await;
     hub.observe_subagents(&session, &[failed("s/t1")]);
     for _ in 0..100 {
         if outcomes(&hub, &session).iter().filter(|o| *o == "fired").count() >= 3 {
@@ -685,30 +670,6 @@ async fn an_outage_failed_subagent_is_retried_past_the_configured_attempts() {
         .expect("a third attempt in flight");
     assert_eq!(third["retryInFlight"]["of"], json!(3), "{third}");
     hub.stop_subagent_retries(&session, true);
-}
-
-/// A retry its chat's agent answered (the turn ended well) with the subagent still failed: the
-/// agent left it stopped on purpose. Its attempts end (`declined`), even an outage's, and its
-/// entry stays failed and retryable for a person: one prompt, not one every few minutes.
-#[tokio::test]
-async fn an_answered_retry_with_the_subagent_left_failed_declines_the_rest() {
-    let (hub, session, _conn) = chat(vec![0]).await;
-    hub.observe_subagents(&session, &[failed("s/t1")]);
-    for _ in 0..100 {
-        if outcomes(&hub, &session).iter().any(|o| o == "declined") {
-            break;
-        }
-        settle().await;
-    }
-    for _ in 0..5 {
-        settle().await;
-    }
-    assert_eq!(outcomes(&hub, &session), ["scheduled", "fired", "declined"]);
-    let last = entries(&hub, &session, "s/t1").pop().unwrap();
-    assert_eq!((&last["state"], &last["retryable"]), (&json!("failed"), &json!(true)), "{last}");
-    assert!(none_in_flight(&last), "{last}");
-    assert!(last["retry"].is_null(), "{last}");
-    assert!(!retry_open(&session), "nothing left open for a load to settle");
 }
 
 /// A person's attempt is in flight from its fire (a second retry meanwhile is busy) until the

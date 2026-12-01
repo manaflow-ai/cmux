@@ -191,27 +191,3 @@ fn page_source_summary_lists_sources_and_reasons() {
     );
     assert!(!ja.contains('{'), "{ja}");
 }
-
-/// The summary lists React's commits and the most re-rendered components (webviews renderCounts.ts), and a
-/// WebKit page's sampled layout shifts with what moved; an older page says it does not count renders.
-#[test]
-fn summary_lists_rerenders_and_sampled_layout_shifts() {
-    let text = human(&report(), &english().app_control);
-    assert!(text.contains("Layout shift: 0.02 over 1 shifts"), "{text}");
-    assert!(text.contains("Renders: this chat page does not count them"), "{text}");
-    let mut sampled = report();
-    sampled["layout_shift"] = json!({"source": "sampled", "count": 3, "max_px": 41, "frames": 2,
-        "top": [{"what": "tool", "count": 2, "max_px": 41}]});
-    sampled["renders"] = json!({"commits": 12, "renders": 90, "mounts": 6, "other": 0, "minified": true,
-        "top": [{"component": "y <div.acpmux-row>", "renders": 40, "mounts": 2}]});
-    let text = human(&sampled, &english().app_control);
-    assert!(
-        text.contains("Layout shift (sampled): 3 moves of 8 px or more with no input, in 2 frames, largest 41 px"),
-        "{text}"
-    );
-    assert!(text.contains("  tool: 2, largest 41 px"), "{text}");
-    assert!(text.contains("Renders: 12 commits, 90 component renders (6 mounts)"), "{text}");
-    assert!(text.contains("  y <div.acpmux-row>: 38 re-renders, 2 mounts"), "{text}");
-    let ja = human(&sampled, &crate::localization::catalog_for_locale("ja_JP.UTF-8").app_control);
-    assert!(!ja.contains('{'), "{ja}");
-}

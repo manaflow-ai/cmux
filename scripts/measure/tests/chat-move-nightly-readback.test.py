@@ -67,11 +67,6 @@ class NoChatVerdict(unittest.TestCase):
         root = Path(tmp.name)
         app = make_app(root, {"CMUX_NEXT_SOCKET_PATH": "/side/control.sock"})
         out = root / "out"
-        # The copy has traded its refresh token (#68981's sign-in wait): the start is what fails here.
-        out.mkdir()
-        store = root / "token-store.json"
-        store.write_text(json.dumps({"accessToken": "a"}))
-        (out / "token-store-path").write_text(str(store))
 
         def fake_call(cli, env, words, timeout=660):
             if words[:2] == ["app", "health"]:

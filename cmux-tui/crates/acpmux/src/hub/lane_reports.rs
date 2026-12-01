@@ -1170,6 +1170,6 @@ fn replace_ready_seen(mut newer: Report, queued: Option<Report>, reported: &[Str
 #[path = "lane_links_file.rs"]
 mod links_file;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "lane_reports_tests.rs"]
 mod tests;

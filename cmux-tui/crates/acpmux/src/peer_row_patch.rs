@@ -173,6 +173,6 @@ impl HeldRows {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_row_patch_tests.rs"]
 mod tests;

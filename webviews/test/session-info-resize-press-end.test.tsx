@@ -6,8 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { importWithDom } from "./support/importWithDom";
-const { SessionInfoPanel } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
+import { SessionInfoPanel } from "../src/agent-session/acpmux/session-info/SessionInfo";
 import { settleReact } from "./support/domTeardown";
 
 let dom: JSDOM | undefined;

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! A machine that joined after this one's Register answer was minted is admitted at once: its
 //! circuit asks the platform for the peers again instead of being refused until this machine
 //! re-registers (own-machine parity r11b: every port call refused "not one of this person's

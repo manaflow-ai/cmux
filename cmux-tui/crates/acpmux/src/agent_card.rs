@@ -565,6 +565,6 @@ pub fn cli(what: &str, json: bool, cwd: &Path) -> String {
 #[path = "agent_card_can_get.rs"]
 pub mod can_get;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "agent_card_tests.rs"]
 mod tests;

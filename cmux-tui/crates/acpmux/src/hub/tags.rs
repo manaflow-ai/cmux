@@ -90,6 +90,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "meta_line_order_tests.rs"]
 mod meta_line_order_tests;

@@ -260,7 +260,6 @@ pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
         }
         "service_wait" => crate::service_wait::call(request).ok_or(ERR_INVALID),
         "page_request" => crate::page_request::call(request).ok_or(ERR_INVALID),
-        "path_check" => crate::path_policy::call(request).ok_or(ERR_INVALID),
         "handshake_reply" => crate::handshake_reply::call(request).ok_or(ERR_INVALID),
         "prompt_scrub" => {
             let value = request.get("text").and_then(Value::as_str).ok_or(ERR_INVALID)?;

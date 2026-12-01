@@ -50,6 +50,6 @@ pub fn scoped() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "tool_env_tests.rs"]
 mod tests;

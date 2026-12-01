@@ -188,6 +188,6 @@ fn same_less(shape: &Value, value: &Value, skip: &[&str], path: &[&str]) -> bool
     kept == s.len()
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "chunk_deltas_tests.rs"]
 mod tests;

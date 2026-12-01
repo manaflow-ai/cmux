@@ -1267,7 +1267,7 @@ impl Drop for AnsweringGuard {
 #[path = "peer_path_book.rs"]
 mod book;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_carriers_tests.rs"]
 mod tests;
 

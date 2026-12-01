@@ -132,6 +132,6 @@ fn resolve(
     })
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "cmux_forward_tests.rs"]
 mod tests;

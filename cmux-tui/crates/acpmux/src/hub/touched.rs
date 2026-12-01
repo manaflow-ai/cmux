@@ -403,6 +403,6 @@ fn set(v: &mut Value, key: &str, value: Value) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "touched_tests.rs"]
 mod tests;

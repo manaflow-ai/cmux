@@ -171,9 +171,8 @@ impl TurnHold {
             }
             Slot::Making { task, waiter } => {
                 let mut cell = waiter.lock().unwrap_or_else(PoisonError::into_inner);
-                if cell.as_ref().is_some_and(|sender| !sender.is_closed()) {
-                    // Another dial waits for this one already (a cancelled
-                    // dial's wait is gone, and the next dial takes its place).
+                if cell.is_some() {
+                    // Another dial waits for this one already.
                     drop(cell);
                     state.slot = Slot::Making { task, waiter };
                     return None;

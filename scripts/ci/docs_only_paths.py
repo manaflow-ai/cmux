@@ -324,7 +324,6 @@ concurrency:
             scripts/ci/deadline_http.py
             scripts/ci/check_reusable_workflow_permissions.py
             .gitmodules
-            scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
       - name: List the workflows that should have started and did not
         id: plan

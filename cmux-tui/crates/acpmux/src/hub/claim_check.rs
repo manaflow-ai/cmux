@@ -620,6 +620,6 @@ fn mask_code(sentence: &str) -> String {
         .collect()
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "claim_check_tests.rs"]
 mod tests;

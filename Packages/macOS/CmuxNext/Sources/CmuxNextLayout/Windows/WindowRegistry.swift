@@ -170,13 +170,26 @@ public struct WindowRegistry: Equatable, Sendable {
         return workspaceIDs.contains { owner(of: $0).map { isIncognito($0) != target } ?? false }
     }
 
-    /// Descriptions of broken invariants (empty when consistent): Rust's `registry_apply` `violations` reads them
-    /// (`window_registry.rs` `Registry::violations`), so `WindowInvariants` checks the rules the transitions keep.
-    /// A registry Rust did not answer about reports that as its one problem.
+    /// Descriptions of broken invariants (empty when consistent).
     public func violations() -> [String] {
-        var copy = self
-        let reply: (changes: Changes, value: [String])? = copy.apply(Action(kind: "violations"))
-        return reply?.value ?? ["registry_apply gave no violations answer"]
+        var seen: [String: String] = [:]
+        var problems: [String] = []
+        for window in windows {
+            for id in window.ownedIDs {
+                if let other = seen[id] { problems.append("\(id) owned by \(other) and \(window.id)") }
+                seen[id] = window.id
+            }
+            if !window.guests.isSubset(of: window.workspaceIDs) { problems.append("\(window.id) has a guest it does not list") }
+        }
+        for window in windows {
+            for id in window.guests where seen[id] == nil || seen[id] == window.id { problems.append("\(id) is a guest of \(window.id) with no other owner") }
+        }
+        if Set(windows.map(\.id)).count != windows.count { problems.append("duplicate window ids") }
+        if Set(recency) != Set(windows.map(\.id)) || recency.count != windows.count { problems.append("recency out of sync") }
+        for window in windows where window.workspaceIDs.isEmpty {
+            problems.append("\(window.id) has no workspaces")
+        }
+        return problems
     }
 
     // MARK: Transitions (cmux-layout-reducer `window_registry.rs`, op `registry_apply`; schemas/window-registry/vectors.json)

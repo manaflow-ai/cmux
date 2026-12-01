@@ -225,6 +225,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "pool_pressure_tests.rs"]
 mod tests;
