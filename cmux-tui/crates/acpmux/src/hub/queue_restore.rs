@@ -34,7 +34,17 @@ impl Hub {
         from: Option<(u64, &QueueCarry)>,
     ) -> Option<QueueCarry> {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
-            return None;
+            // A closed chat restores no queue, so what its point carries is none: it waits for
+            // nothing and holds nothing (the point is then saved at the first load, and the
+            // next start does not fold its log). A partial read says nothing.
+            if only.is_some() {
+                return None;
+            }
+            return Some(QueueCarry {
+                git_branch: session.read_meta(|m| m.git_branch.clone()),
+                order: serde_json::to_value(queue_waiting::Order::default()).unwrap_or_default(),
+                ..Default::default()
+            });
         }
         let after = from.map_or(0, |(seq, _)| seq);
         let carried = from.map(|(_, carry)| carry);
