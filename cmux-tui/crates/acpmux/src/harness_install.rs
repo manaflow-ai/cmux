@@ -7,9 +7,9 @@
 //! - `codex`: cmux's managed Codex runtime (`managed_codex`: the pinned official release, its
 //!   SHA-256 checked), on macOS and Linux.
 //! - `antigravity`: Google's own Antigravity CLI installer, which puts `agy` in `~/.local/bin`.
-//! - `opencode`, `gemini`, `pi`: their npm packages with `npm install -g` where npm is on this
-//!   machine; without npm, OpenCode's own installer script and Homebrew's `gemini-cli`. Pi is two
-//!   packages: the `pi` CLI and the `pi-acp` adapter its profile starts.
+//! - `opencode`, `pi`: their npm packages with `npm install -g` where npm is on this machine;
+//!   without npm, OpenCode's own installer script. Pi is two packages: the `pi` CLI and the
+//!   `pi-acp` adapter its profile starts.
 //!
 //! Each step is one JSON line on stdout with `--json` (`{"step", "state", "detail"}`), so a caller
 //! can draw progress; the last line is the result (`{"id", "installed", "path", "version"}`), or the
@@ -27,7 +27,6 @@ pub const AGENTS: &[(&str, &str, &str)] = &[
     // Google Antigravity's CLI, `agy` (speaks ACP as `agy acp`), not the Gemini CLI.
     ("antigravity", "Antigravity CLI", "https://antigravity.google/docs"),
     ("opencode", "OpenCode", "https://opencode.ai/docs"),
-    ("gemini", "Gemini CLI", "https://github.com/google-gemini/gemini-cli"),
     ("pi", "Pi", "https://github.com/earendil-works/pi"),
 ];
 
@@ -36,7 +35,6 @@ pub const AGENTS: &[(&str, &str, &str)] = &[
 pub fn npm_packages(id: &str) -> &'static [(&'static str, &'static str)] {
     match id {
         "opencode" => &[("opencode", "opencode-ai")],
-        "gemini" => &[("gemini", "@google/gemini-cli")],
         // pi-acp spawns `pi --mode rpc`: the adapter alone does not run.
         "pi" => &[("pi", "@mariozechner/pi-coding-agent"), ("pi-acp", "pi-acp")],
         _ => &[],
@@ -114,7 +112,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
             step("install", "done", &path.display().to_string());
             result_line(id, &path)
         }
-        "opencode" | "gemini" | "pi" => {
+        "opencode" | "pi" => {
             let packages = npm_packages(id);
             let (program, _) = packages[packages.len() - 1];
             if packages.iter().all(|(bin, _)| local_bin_path(bin).is_some())
@@ -139,13 +137,6 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
                 step("download", "done", &format!("{} bytes", script.len()));
                 step("install", "running", "the official installer");
                 run_installer(&script).await.map_err(|e| fail(format!("{e:#}")))?;
-            } else if id == "gemini"
-                && let Some(brew) = local_bin_path("brew")
-            {
-                step("install", "running", "brew install gemini-cli");
-                run_program(&brew, &["install", "gemini-cli"])
-                    .await
-                    .map_err(|e| fail(format!("{e:#}")))?;
             } else {
                 return Err(fail(
                     "it installs with npm, and this machine has no npm (install Node.js first)"

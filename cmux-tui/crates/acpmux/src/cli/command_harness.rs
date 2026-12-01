@@ -19,10 +19,10 @@ pub enum HarnessCmd {
     },
     /// Install a coding agent's CLI through its vendor's own installer (claude: Claude Code's
     /// official installer; codex: the pinned official Codex release; antigravity: Google's agy
-    /// installer; opencode, gemini, pi: their npm packages), then reload the daemon.
+    /// installer; opencode, pi: their npm packages), then reload the daemon.
     /// Runs only when asked; with --json each step is a JSON line, the last one the result.
     Install {
-        /// claude, codex, antigravity, opencode, gemini or pi.
+        /// claude, codex, antigravity, opencode or pi.
         id: String,
     },
     /// Install or inspect cmux's opt-in managed Codex runtime.

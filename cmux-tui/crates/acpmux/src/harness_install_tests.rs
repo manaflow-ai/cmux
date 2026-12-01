@@ -4,16 +4,18 @@ use super::*;
 fn only_the_known_agents_install() {
     assert_eq!(agent("claude").unwrap().0, "Claude Code");
     assert_eq!(agent("codex").unwrap().0, "Codex");
-    assert_eq!(agent("gemini").unwrap().0, "Gemini CLI");
+    assert_eq!(agent("antigravity").unwrap().0, "Antigravity CLI");
+    let err = agent("gemini").unwrap_err().to_string();
+    assert!(err.contains("installs claude, codex, antigravity, opencode, pi"), "{err}");
     let err = agent("aider").unwrap_err().to_string();
-    assert!(err.contains("installs claude, codex, antigravity, opencode, gemini, pi"), "{err}");
+    assert!(err.contains("installs claude, codex, antigravity, opencode, pi"), "{err}");
 }
 
-/// Every harness the model picker offers an Install for has one here (lifecycle audit part 1:
-/// opencode, gemini and pi had none, so `acpmux harness install` refused them).
+/// Every supported harness the model picker offers an Install for has one here (lifecycle audit
+/// part 1: opencode and pi had none, so `acpmux harness install` refused them).
 #[test]
 fn every_picker_harness_installs() {
-    for id in ["claude", "codex", "antigravity", "opencode", "gemini", "pi"] {
+    for id in ["claude", "codex", "antigravity", "opencode", "pi"] {
         assert!(agent(id).is_ok(), "{id}");
     }
 }
@@ -24,10 +26,10 @@ fn every_picker_harness_installs() {
 fn npm_installs_end_on_the_program_discovery_runs() {
     let last = |id| npm_packages(id).last().unwrap().0;
     assert_eq!(last("opencode"), "opencode");
-    assert_eq!(last("gemini"), "gemini");
     assert_eq!(last("pi"), "pi-acp");
     assert!(npm_packages("pi").iter().any(|(bin, _)| *bin == "pi"));
     assert!(npm_packages("claude").is_empty());
+    assert!(npm_packages("gemini").is_empty());
 }
 
 #[cfg(unix)]
