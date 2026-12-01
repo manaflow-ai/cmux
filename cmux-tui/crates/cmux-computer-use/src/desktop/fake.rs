@@ -53,6 +53,13 @@ pub enum Event {
         from: Point,
         to: Point,
     },
+    /// A pointer move with no press (a hover).
+    Move {
+        window: String,
+        point: Option<Point>,
+        element: Option<String>,
+        delivery: Delivery,
+    },
     SetValue {
         window: String,
         element: String,
@@ -541,6 +548,13 @@ impl Desktop for FakeDesktop {
     fn window(&self, id: &str) -> DResult<Option<Window>> {
         Ok(self.windows.iter().find(|w| w.id == id).cloned().map(|w| self.reframe(w)))
     }
+    fn raise_window(&self, window_id: &str) -> DResult<u32> {
+        self.windows
+            .iter()
+            .find(|w| w.id == window_id)
+            .map(|w| w.pid)
+            .ok_or_else(|| DesktopError::TargetNotFound(format!("window {window_id}")))
+    }
     fn watch(&self, _window_id: &str) -> Option<Box<dyn Watch>> {
         Some(Box::new(FakeWatch(self.signals.clone())))
     }
@@ -803,6 +817,15 @@ impl Desktop for FakeDesktop {
     fn scroll(&self, target: &PointerTarget, dx: f64, dy: f64) -> DResult<ActionOutcome> {
         self.known(target.window_id())?;
         self.push(Event::Scroll { window: target.window_id().into(), dx, dy });
+        Ok(self.delivered())
+    }
+    fn move_pointer(&self, target: &PointerTarget, delivery: Delivery) -> DResult<ActionOutcome> {
+        self.known(target.window_id())?;
+        let (point, element) = match target {
+            PointerTarget::Point { point, .. } => (Some(*point), None),
+            PointerTarget::Element { element_id, .. } => (None, Some(element_id.clone())),
+        };
+        self.push(Event::Move { window: target.window_id().into(), point, element, delivery });
         Ok(self.delivered())
     }
     fn drag(

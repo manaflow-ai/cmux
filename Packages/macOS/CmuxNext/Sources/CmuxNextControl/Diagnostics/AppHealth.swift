@@ -51,14 +51,15 @@ public final class AppHealth: Sendable {
 
     /// What the host does to a part (the contract's `action`).
     public enum Repair: String, Sendable {
-        case reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
+        case probePage, reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
     }
 
     /// The contract's events (`event {id, event}`). `navigationStarted`: the host started loading a page's
     /// document (a reload, crash recovery, a repair), so the page loads and is not hung until `loaded` (a
-    /// model older than ABI 3 ignores it).
+    /// model older than ABI 3 ignores it). `busy`: a visible page drew a long frame, so its thread runs (an older
+    /// model ignores it).
     public enum Event: String, Sendable {
-        case crashed, loaded, navigationStarted, unresponsive, responsive, connected, disconnected, loadFailed, listenerMissing
+        case busy, crashed, loaded, navigationStarted, unresponsive, responsive, connected, disconnected, loadFailed, listenerMissing
         case started, ready, exited, restoreProgress, restoreStarted, restoreFinished
     }
 
@@ -112,7 +113,6 @@ public final class AppHealth: Sendable {
     public static let sessionDaemonID = "sessionDaemon"
     public static let acpmuxID = "acpmux"
     public static let pageHostID = "pageHost"
-    public static let rosterID = "roster"
 
     private struct Box {
         let model = Model()
@@ -373,7 +373,10 @@ public final class AppHealth: Sendable {
             if reply["actions"]?.arrayValue?.contains(where: { $0["action"]?.stringValue == Repair.holdReplace.rawValue }) == true {
                 box.holdReplaceAt = now
             }
-            if reply["nextTickMs"] != nil { arm(&box, next: reply["nextTickMs"]?.doubleValue.flatMap { $0 > 0 ? UInt64(exactly: $0.rounded(.up)) : 0 }, now: now) }
+            if reply["nextTickMs"] != nil {
+                arm(&box, next: reply["nextTickMs"]?.doubleValue.flatMap { $0 > 0 ? UInt64(exactly: $0.rounded(.up)) : 0 },
+                    part: reply["nextTickId"]?.stringValue, now: now)
+            }
             // Compared by value: the first op's quiet snapshot equals the initial one and publishes nothing.
             guard let data = box.model.call("snapshot", Data()), let snapshot = try? JSONValue.parse(data),
                   snapshot != box.snapshot else { return (reply, nil) }
@@ -396,7 +399,8 @@ public final class AppHealth: Sendable {
 
     /// The one timer: armed to `next` (model ms), replaced only when the deadline moved; cancelled
     /// when the model has none.
-    private func arm(_ box: inout Box, next: UInt64?, now: UInt64) {
+    /// `part`: the part the deadline is for (the model's `nextTickId`), which the wakeup ledger names.
+    private func arm(_ box: inout Box, next: UInt64?, part: String? = nil, now: UInt64) {
         guard box.armedAt != next || (next != nil && !timer.isScheduled) else { return }
         box.armedAt = next
         guard let next else {
@@ -405,7 +409,16 @@ public final class AppHealth: Sendable {
         }
         let delay = Duration.milliseconds(Int64(clamping: next > now ? next - now : 0))
         // wakeup-allow: one one-shot deadline at the model's next expiry; cancelled when it has none.
-        timer.schedule(after: delay) { [weak self] in self?.tick() }
+        timer.schedule(after: delay, reason: part.map { "deadline " + Self.ledgerName($0) } ?? "deadline") { [weak self] in
+            self?.tick()
+        }
+    }
+
+    /// A part id for the ledger: its kind and a short name (`page:4F2A…` keeps 8 characters after the kind).
+    static func ledgerName(_ id: String) -> String {
+        let parts = id.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let kind = parts.first, let name = parts.last else { return String(id.prefix(24)) }
+        return kind + ":" + name.prefix(8)
     }
 
     private func tick() {

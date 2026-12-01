@@ -206,14 +206,17 @@ pub async fn run(
 
 fn freestyle_client(env: &dyn Fn(&str) -> Option<String>) -> Result<Freestyle, String> {
     let key = freestyle_key(env)?;
-    let base =
-        nonblank(env("FREESTYLE_API_URL")).unwrap_or_else(|| freestyle::DEFAULT_BASE.to_owned());
+    let base = nonblank(env("FREESTYLE_API_URL"))
+        .map(http::named)
+        .unwrap_or_else(|| freestyle::DEFAULT_BASE.to_owned());
     Ok(Freestyle::new(&base, key.expose().to_owned(), runner::PURPOSE))
 }
 
 fn jit_client(args: &Args, env: &dyn Fn(&str) -> Option<String>) -> Result<Jit, String> {
     let token = github_token(env, &gh_auth_token)?;
-    let base = nonblank(env("GITHUB_API_URL")).unwrap_or_else(|| crate::github::API.to_owned());
+    let base = nonblank(env("GITHUB_API_URL"))
+        .map(http::named)
+        .unwrap_or_else(|| crate::github::API.to_owned());
     Ok(Jit::new(&base, token, &args.org))
 }
 
@@ -662,17 +665,5 @@ async fn park(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::wait_news;
-
-    #[test]
-    fn wait_news_names_each_change_once() {
-        assert_eq!(wait_news(false, false, true, false), Some("online, waiting for a job"));
-        assert_eq!(wait_news(true, false, true, true), Some("took a job"));
-        assert_eq!(wait_news(false, false, true, true), Some("took a job"));
-        assert_eq!(wait_news(true, true, true, false), Some("job finished"));
-        assert_eq!(wait_news(true, false, true, false), None);
-        assert_eq!(wait_news(true, true, true, true), None);
-        assert_eq!(wait_news(false, false, false, false), None);
-    }
-}
+#[path = "runner_cli_tests.rs"]
+mod tests;

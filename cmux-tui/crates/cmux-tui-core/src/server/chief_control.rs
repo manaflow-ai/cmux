@@ -290,7 +290,7 @@ fn disabled_unless_answered(
 
 /// The owner rule of `chief-inspect`, as an `origin.forbidden` refusal.
 pub(super) fn require_owner(mux: &Mux, client: u64) -> Result<(), ResourceError> {
-    let unix = matches!(mux.control_clients.transport_of(client), Some(ClientTransport::Unix));
+    let unix = matches!(mux.control_clients().transport_of(client), Some(ClientTransport::Unix));
     let principal = mux.conversation_principal(client);
     if unix && !mux.is_remote_client(client) && principal == LOCAL_USER {
         return Ok(());
@@ -324,6 +324,8 @@ pub(super) fn tool_line(
                 "classifier_model",
                 "classifier_prompt",
                 "reactions_can_wake",
+                // The Cloud machine the Chief does computer use on (optchat-chief engine.rs, cmux issue 36047).
+                "computer",
                 // The Chief turns' permission mode (optchat-chief engine.rs, cmux#37392).
                 "permission_mode",
             ] {
@@ -346,8 +348,8 @@ pub(super) fn tool_line(
         ResourceOperation::ChiefContinue => json!({"tool": "continue"}),
         ResourceOperation::ChiefRetry => {
             let mut line = json!({"tool": "retry"});
-            if let Some(value) = fields.get("message") {
-                line["message"] = value.clone();
+            if let (Some(value), Some(line)) = (fields.get("message"), line.as_object_mut()) {
+                line.insert("message".into(), value.clone());
             }
             line
         }

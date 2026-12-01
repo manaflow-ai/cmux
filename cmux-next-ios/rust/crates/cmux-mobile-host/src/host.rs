@@ -67,6 +67,29 @@ pub fn set_fetch_after_wake(on: bool) {
     FETCH_AFTER_WAKE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The timelines of this process's latest answers, newest last, so a test
+/// can read why an answer took its time from its marks (where the ICE
+/// servers came from, whether `wg-resp` waited for the STUN gather) and
+/// not from a stopwatch that a busy machine stretches.
+static ANSWER_TIMELINES: std::sync::Mutex<std::collections::VecDeque<(String, Timeline)>> =
+    std::sync::Mutex::new(std::collections::VecDeque::new());
+const ANSWER_TIMELINES_KEPT: usize = 32;
+
+fn keep_answer_timeline(session_id: &str, timeline: &Timeline) {
+    let mut kept = ANSWER_TIMELINES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if kept.len() == ANSWER_TIMELINES_KEPT {
+        kept.pop_front();
+    }
+    kept.push_back((session_id.to_owned(), timeline.clone()));
+}
+
+/// The Mac-side timeline of the answer to session `session_id`, while it
+/// is one of the latest [`ANSWER_TIMELINES_KEPT`] answers.
+pub fn answer_timeline(session_id: &str) -> Option<Timeline> {
+    let kept = ANSWER_TIMELINES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    kept.iter().rev().find(|(id, _)| id == session_id).map(|(_, timeline)| timeline.clone())
+}
+
 /// Where an answer's ICE servers came from (its timeline mark).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IceOrigin {
@@ -90,6 +113,27 @@ impl IceOrigin {
 }
 
 impl IceSource {
+    /// cmux's WebSocket relay for an answer of `device_id` (PROTOCOL.md
+    /// "WebSocket relay"): on the backend this source asks for ICE servers,
+    /// with a current access token at each join. `None` for fixed servers
+    /// (tests, tools) and when `CMUX_MOBILE_RELAY=0` turns it off.
+    pub fn relay(&self, device_id: &str) -> Option<cmux_mobile_link::dial::relay::RelayEndpoint> {
+        let Self::Api { base_url, build_space, tokens, .. } = self else { return None };
+        if std::env::var("CMUX_MOBILE_RELAY").is_ok_and(|value| value == "0") {
+            return None;
+        }
+        let tokens = Arc::clone(tokens);
+        Some(cmux_mobile_link::dial::relay::RelayEndpoint::new(
+            base_url.clone(),
+            build_space.clone(),
+            device_id,
+            move || {
+                let tokens = Arc::clone(&tokens);
+                Box::pin(async move { tokens.access_token().await.ok() })
+            },
+        ))
+    }
+
     pub fn api(base_url: String, build_space: Option<BuildSpace>, tokens: Arc<Tokens>) -> Self {
         Self::Api {
             base_url,
@@ -213,13 +257,38 @@ fn registration_lookup(
     })
 }
 
-/// Run until the process is stopped, reconnecting with backoff. Returns `Ok` only when
-/// the owner removed this Mac (`removed`): registering again would undo that.
-pub async fn run(config: HostConfig) -> Result<()> {
+/// Why [`run`] returned: hostd stops for good and exits with the matching status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The owner removed this Mac (`removed`): registering again would undo that ([`EXIT_REMOVED`]).
+    Removed,
+    /// The service refused this Mac's device id: another account registered it (`403 not_owner`).
+    /// Retrying with the same id never helps; the app makes a new id ([`EXIT_NOT_OWNED`]).
+    DeviceNotOwned,
+}
+
+impl Stopped {
+    /// The process exit status a supervisor reads.
+    pub fn exit_status(self) -> i32 {
+        match self {
+            Self::Removed => EXIT_REMOVED,
+            Self::DeviceNotOwned => EXIT_NOT_OWNED,
+        }
+    }
+}
+
+/// Run until the process is stopped, reconnecting with backoff. Returns only when
+/// retrying cannot help ([`Stopped`]).
+pub async fn run(config: HostConfig) -> Result<Stopped> {
     run_with_changes(config, crate::netwatch::changes()).await
 }
 
-async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::Receiver<u64>) -> Result<()> {
+async fn run_with_changes(
+    config: HostConfig,
+    mut changes: tokio::sync::watch::Receiver<u64>,
+) -> Result<Stopped> {
+    // Off the first keystroke's path (services::warm_contract).
+    let _ = crate::services::warm_contract();
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
     if let Some(pairing) = services.pairing.as_mut() {
@@ -256,7 +325,23 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
     } else {
         None
     };
+    // The relay cache's copy of this Mac's chats for phones to read while it sleeps
+    // (`relay_feed.rs`); only with `LINK_RELAY_CACHE=on` and the app's identity key.
+    let _relay_feed = (crate::relay_feed::enabled() && services.pairing.is_some()).then(|| {
+        AbortTask(tokio::spawn(crate::relay_feed::run(
+            Arc::clone(&services),
+            crate::relay_feed::cache_base_url(&config.base_url),
+            config.build_space.clone(),
+            config.device_id.clone(),
+            Arc::clone(&tokens),
+            config.session_exposure.clone(),
+            crate::relay_feed::FeedTiming::default(),
+        )))
+    });
     let mailbox = mailbox_for(&services, config.session_exposure.clone());
+    // Phones beside this Mac link through its local hub with no Worker and
+    // no internet (local_link.rs); it outlives every Worker reconnect.
+    let _local_link = crate::local_link::start(&config, &services, &mailbox).await;
     // This Mac reaching the person's other machines through the same warm
     // socket (`link_socket.rs`); only with the app, which holds the identity key.
     let (signaling_now, signaling_watch) = tokio::sync::watch::channel(None::<SignalingClient>);
@@ -272,6 +357,7 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
             identity: pairing.identity.clone(),
             activity: Arc::clone(&pairing.activity),
             links: Default::default(),
+            pairing: Some(pairing.clone()),
         });
         let path = crate::link_socket::socket_path(&services.daemon_socket());
         AbortTask(tokio::spawn(async move {
@@ -284,6 +370,11 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
     let _traffic = AbortTask(tokio::spawn(crate::traffic::run_sampler()));
     // Phones keep their WireGuard sessions when the Mac changes networks.
     let _network_watch = AbortTask(tokio::spawn(crate::netwatch::run()));
+    // NAT port mapping (portmap.rs): sessions answered from now on ask the
+    // home router for a public port, in the background; off with
+    // CMUX_MOBILE_PORTMAP=0. A network change roams each session, which maps
+    // its new socket and deletes the old mapping.
+    crate::portmap::install();
     // Live tunnels can roam even while signaling is unreachable. Rehome resends
     // their latest endpoint announcements once the replacement socket connects.
     let _endpoint_refresh = AbortTask(tokio::spawn(crate::netwatch::refresh_endpoints(changes.clone())));
@@ -293,6 +384,12 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
         tracing::warn!("test signals on (SIGUSR1 media black hole, SIGUSR2 media kill)");
         crate::media_session::spawn_test_signals();
     }
+    // The LAN direct path (lan.rs): runs whether or not signaling is up, so a
+    // phone on this Mac's network reaches it with the internet down.
+    let _lan =
+        crate::lan::start(Arc::clone(&services), config.include_loopback, config.session_exposure.clone())
+            .await
+            .map(AbortTask);
     let mut backoff = Duration::from_secs(1);
     loop {
         control::emit(&Event::Connecting);
@@ -312,7 +409,7 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
                 // Registering again would undo the owner's removal: stop for good.
                 tracing::warn!(reason, "this Mac was removed from the account's devices; stopping");
                 control::emit(&Event::Removed);
-                return Ok(());
+                return Ok(Stopped::Removed);
             }
             Ok(reason) => {
                 tracing::warn!(reason, "signaling ended; reconnecting");
@@ -322,6 +419,13 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
                 backoff =
                     if started.elapsed() > LONG_LIVED { QUICK_RECONNECT } else { Duration::from_secs(1) };
                 reason
+            }
+            Err(error) if not_owner(&error) => {
+                // Another account registered this device id (an id an older build kept for
+                // whoever signed in first, say): the same id is refused every time.
+                tracing::warn!("the service says another account owns this Mac's device id; stopping");
+                control::emit(&Event::DeviceNotOwned);
+                return Ok(Stopped::DeviceNotOwned);
             }
             Err(error) => {
                 tracing::warn!("connection attempt failed: {error:#}");
@@ -365,6 +469,7 @@ async fn connect_once(
         .register_device(&DeviceRegistration {
             device_id: config.device_id.clone(),
             kind: "mac".into(),
+            model_kind: config.device_kind.clone(),
             name: config.device_name.clone(),
             team_id: config.team_id.clone(),
             wg_public_key: None,
@@ -383,6 +488,8 @@ async fn connect_once(
     )
     .await
     .context("signaling connect")?;
+    // Relay first (the answers' default): a phone's early `wg-relay` opens its session.
+    signaling.accept_early_relay_cue(DialOptions::default().relay_first);
     // Cancellation on wake/network change must close the old socket and stop
     // its auxiliary tasks; dropping a SignalingClient alone does neither.
     signaling_now.send_replace(Some(signaling.clone()));
@@ -436,10 +543,28 @@ impl Drop for ConnectionLifetime {
 /// hostd's exit status after the owner removed this Mac (`removed`): a supervisor must not restart it.
 pub const EXIT_REMOVED: i32 = 78;
 
+/// hostd's exit status after the service refused this Mac's device id (`not_owner`): the app
+/// forgets that id for the account and starts hostd with a new one.
+pub const EXIT_NOT_OWNED: i32 = 79;
+
 /// Whether the signaling socket closed because the owner removed this device
-/// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md).
+/// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md). Only that
+/// reason: a hub before 2026-11-29 also closed a Mac it had not heard from in a while
+/// with 4002 `silent` (cmux#52200), which is a lost connection, not a removal; reading
+/// it as one stopped hostd for good and left the Mac offline until Allow Again.
 pub fn removed(reason: &str) -> bool {
-    reason.starts_with("signaling closed by server: 4002 ")
+    reason.trim_end() == "signaling closed by server: 4002 removed"
+}
+
+/// Whether registering this device was refused because another account owns its id
+/// (`POST /v1/devices` answered `403 not_owner`, PROTOCOL.md).
+pub fn not_owner(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<cmux_mobile_link::api::ApiError>(),
+            Some(cmux_mobile_link::api::ApiError::Status { status: 403, body }) if body.contains("\"not_owner\"")
+        )
+    })
 }
 
 /// Whether `error` is the backend refusing the access token (HTTP 401 from the API or
@@ -474,6 +599,8 @@ fn mailbox_for(
         trust: pairing.trust.clone(),
         identity: pairing.identity.clone(),
         spent: Arc::clone(&pairing.spent_replies),
+        cursor: Arc::clone(&pairing.mailbox_cursor),
+        order: Default::default(),
         key_wait: crate::pairing::TRUST_WAIT,
         applier: Arc::new(crate::mailbox_apply::LiveApplier {
             acpmux: services.acpmux.clone(),
@@ -530,6 +657,43 @@ pub fn answer_mailbox(
             }
         }
     });
+}
+
+/// Whether this Mac takes relay-held sends (RFD 0142 R8; `CMUX_MOBILE_RELAY_HOLD=1`, off by default).
+fn relay_hold() -> bool {
+    std::env::var("CMUX_MOBILE_RELAY_HOLD").is_ok_and(|v| v == "1")
+}
+
+/// Relay-held sends on answered session `session_id` (RFD 0142 R8): each `held_item` the relay drains to this
+/// Mac's socket goes through the mailbox like a mailbox frame (its spent ids apply an id once, whichever
+/// route carried it), and every settled one is acked over the relay. Ends with the session.
+pub fn drain_relay_held(session_id: &str, mailbox: Arc<crate::mailbox::Mailbox>) {
+    let Some(ports) = cmux_mobile_link::dial::wireguard::relay_hold_port(session_id, false) else { return };
+    let session = session_id.to_owned();
+    tokio::spawn(cmux_mobile_link::hold_route::drain_held(ports, move |items| {
+        let (mailbox, session) = (Arc::clone(&mailbox), session.clone());
+        async move {
+            let items: Vec<_> = items
+                .into_iter()
+                .map(|item| cmux_mobile_link::signaling::MailboxItem {
+                    id: item.id,
+                    from: item.from,
+                    sealed: item.sealed,
+                    at: None,
+                    seq: None,
+                })
+                .collect();
+            let count = items.len();
+            let handled = mailbox.handle(items, crate::mailbox::now()).await;
+            tracing::info!(
+                session_id = session,
+                held = count,
+                settled = handled.results.len(),
+                "relay-held items"
+            );
+            handled.results.into_iter().map(|result| result.id).collect()
+        }
+    }));
 }
 
 /// Answer every admitted dial on `signaling` until it closes; returns the
@@ -638,22 +802,29 @@ async fn answer_session(
     kind: TransportKind,
     context: AnswerContext,
 ) {
-    let mut peer = Peer {
+    // Before anything that waits (the ICE fetch): a LAN link that comes up
+    // meanwhile still ends this answer.
+    let lan_up = lan_link_up_of(&first.from);
+    let peer = Peer {
         device_id: first.from.clone(),
         session_id: first.session_id.clone(),
         video: None,
         session_exposure: context.session_exposure.clone(),
+        route: None,
         path: None,
+        viewport: None,
     };
     let session_id = first.session_id.clone();
     let timeline = Timeline::new();
     timeline.mark("offer_received");
+    keep_answer_timeline(&session_id, &timeline);
     let baseline = std::env::var_os("CMUX_MOBILE_BASELINE").is_some();
     let (ice_servers, origin) =
         if baseline { context.ice.servers_uncached().await } else { context.ice.servers().await };
     timeline.mark(origin.mark());
     let options = DialOptions {
         ice_servers,
+        relay: context.ice.relay(signaling.device_id()),
         include_loopback: context.include_loopback,
         exclude_cgnat: context.exclude_cgnat,
         timeline: timeline.clone(),
@@ -669,20 +840,119 @@ async fn answer_session(
         // video while it works (media_session.rs; CMUX_MOBILE_WEBRTC_MEDIA=0 turns
         // it off).
         webrtc_media: std::env::var("CMUX_MOBILE_WEBRTC_MEDIA").map_or(true, |v| v != "0"),
+        // The corporate network simulations, as on the phone (PROTOCOL.md
+        // "Corporate networks"): CMUX_MOBILE_DEV_DROP_WIREGUARD=1 drops every
+        // WireGuard-shaped UDP datagram, CMUX_MOBILE_DEV_PROXY_ONLY=1 lets
+        // TURN over TLS out only through the system's proxy.
+        drop_wireguard_udp: std::env::var_os("CMUX_MOBILE_DEV_DROP_WIREGUARD").is_some(),
+        egress: cmux_mobile_link::egress::Egress {
+            require_proxy: std::env::var_os("CMUX_MOBILE_DEV_PROXY_ONLY").is_some(),
+            ..Default::default()
+        },
+        block_udp: std::env::var_os("CMUX_MOBILE_DEV_PROXY_ONLY").is_some(),
+        // The reliable link (per-channel seq/ack/replay; a dropped carrier
+        // resumes): off unless CMUX_MOBILE_RELIABLE=1, and on only when the
+        // phone offers it too.
+        reliable: reliable_link(),
+        resume_registry: reliable_link().then(|| resume_registry(&peer.device_id)),
         ..DialOptions::default()
     };
-    let connected = match dial::answer(&signaling, first, events, &options, LinkConfig::default()).await {
+    let answer = dial::answer(&signaling, first, events, &options, LinkConfig::default());
+    let Some(answered) = unless_lan_wins(lan_up, answer).await else {
+        // The phone raced this relayed dial against its LAN one and kept the
+        // LAN link; it drops the relayed dial without a `bye`, so this
+        // answer would hold the relay and TURN allocations until its timeout
+        // and then log a failure that was a lost race.
+        tracing::info!(session_id, ?kind, phone = peer.device_id, timings = %timeline.summary(), "answer dropped: the phone's LAN link came up");
+        signaling.unsubscribe(&session_id);
+        let _ = signaling.send_signal(
+            &peer.device_id,
+            &session_id,
+            SignalPayload::Bye { reason: "lan_won".into() },
+        );
+        return;
+    };
+    let connected = match answered {
         Ok(connected) => connected,
         Err(error) => {
             tracing::warn!(session_id, ?kind, %error, timings = %timeline.summary(), "answer failed");
             return;
         }
     };
+    if let Some(mailbox) = context.mailbox.clone().filter(|_| relay_hold()) {
+        drain_relay_held(&session_id, mailbox);
+    }
+    if connected.resumed {
+        // A new carrier under a link this phone already has: its channels
+        // and services run on, served where it was first answered.
+        tracing::info!(session_id, ?kind, phone = peer.device_id, timings = %timeline.summary(), "link resumed");
+        return;
+    }
+    serve_link(connected, kind, peer, timeline, context.services).await;
+}
+
+/// Each phone's LAN link coming up (`lan.rs`, lowercased device ids). The
+/// phone dials its Mac on the LAN and through signaling at once and keeps
+/// the first link up (`cmux-mobile-link-ffi` `lan::race`), dropping the
+/// other dial without a word, so an answer to that phone still running
+/// ends when its LAN link comes up ([`unless_lan_wins`]).
+static LAN_UPS: std::sync::LazyLock<tokio::sync::broadcast::Sender<String>> =
+    std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(64).0);
+
+/// `device_id`'s LAN link is up (`lan.rs`).
+pub(crate) fn lan_link_up(device_id: &str) {
+    let _ = LAN_UPS.send(device_id.to_lowercase());
+}
+
+/// Resolves when `device_id`'s LAN link comes up after this call (it
+/// subscribes at once, not when first polled); never otherwise.
+fn lan_link_up_of(device_id: &str) -> impl std::future::Future<Output = ()> + Send + 'static {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut ups = LAN_UPS.subscribe();
+    let device = device_id.to_lowercase();
+    async move {
+        loop {
+            match ups.recv().await {
+                Ok(id) if id == device => return,
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => std::future::pending::<()>().await,
+            }
+        }
+    }
+}
+
+/// `answer`'s result, or `None` when `lan_up` resolves first.
+async fn unless_lan_wins<T>(
+    lan_up: impl std::future::Future<Output = ()>,
+    answer: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        answered = answer => Some(answered),
+        () = lan_up => None,
+    }
+}
+
+/// Serve a link that is up (answered through signaling, or accepted on the
+/// LAN mesh, `lan.rs`) until it closes.
+pub(crate) async fn serve_link(
+    connected: dial::Connected,
+    kind: TransportKind,
+    mut peer: Peer,
+    timeline: Timeline,
+    service_config: Arc<ServiceConfig>,
+) {
+    let session_id = peer.session_id.clone();
     let path = *connected.path.borrow();
+    peer.route =
+        Some(crate::services::LinkRoute { path: connected.path.clone(), peer: connected.peer.clone() });
     peer.path = Some(connected.path.clone());
     if let Some(cmux_mobile_link::media::MediaLane::Out(video)) = connected.link.media() {
         peer.video = Some(video);
     }
+    // The overlay's viewport sync port, bound on the first channel that syncs.
+    peer.viewport =
+        connected.overlay.clone().map(|overlay| Arc::new(crate::viewport_link::LinkHub::new(overlay)));
     tracing::info!(session_id, ?kind, ?path, phone = peer.device_id, video = peer.video.is_some(), timings = %timeline.summary(), "link up");
     control::emit(&Event::PhoneUp {
         session_id: session_id.clone(),
@@ -704,7 +974,25 @@ async fn answer_session(
             });
         }
     });
-    let auth = Arc::new(crate::pairing::LinkAuth::default());
+    // Path and srtt on every path change and every 10 s (path_report.rs): a
+    // relay link, its resets and its round trip, readable from this log.
+    let report_session = session_id.clone();
+    let path_report = tokio::spawn(cmux_mobile_link::path_report::run(
+        connected.path.clone(),
+        connected.link.rtt(),
+        move |line| {
+            tracing::info!(
+                session_id = report_session,
+                path = ?line.path,
+                srtt_ms = ?line.srtt_ms(),
+                rtt_ms = ?line.rtt_ms(),
+                changes = line.changes,
+                reason = ?line.reason,
+                "link path rtt"
+            );
+        },
+    ));
+    let auth = Arc::new(crate::pairing::LinkAuth::with_tunnel_keys(connected.tunnel_keys.clone()));
     // The phone may open a WebRTC media session for this link's video.
     let _hybrid = match (&peer.video, connected.webrtc_media) {
         (Some(video), true) => Some(crate::media_session::register(
@@ -712,7 +1000,7 @@ async fn answer_session(
             &peer.device_id,
             video.clone(),
             Arc::clone(&auth),
-            context.services.pairing.is_some(),
+            service_config.pairing.is_some(),
             connected.link.closed_state(),
         )),
         _ => None,
@@ -742,25 +1030,54 @@ async fn answer_session(
         }
         // In open order: a channel opened after `auth` waits for it. One
         // `auth` runs at a time per link.
-        if incoming.service == "auth" && context.services.pairing.is_some() && !auth.try_begin() {
+        if incoming.service == "auth" && service_config.pairing.is_some() && !auth.try_begin() {
             tokio::spawn(services::refuse(incoming, "busy", "this iPhone's pairing is already running"));
             continue;
         }
-        if incoming.service == "auth" && context.services.pairing.is_none() {
+        if incoming.service == "auth" && service_config.pairing.is_none() {
             auth.begin();
         }
-        tokio::spawn(services::serve(
-            Arc::clone(&context.services),
-            peer.clone(),
-            Arc::clone(&auth),
-            incoming,
-        ));
+        tokio::spawn(services::serve(Arc::clone(&service_config), peer.clone(), Arc::clone(&auth), incoming));
     }
     let reason = connected.link.closed().await;
     path_watch.abort();
+    path_report.abort();
     drop_watch.abort();
-    tracing::info!(session_id, reason, "link down");
+    let quiet = connected.link.received_ago();
+    let parked = connected.link.is_parked();
+    let cause = drop_cause(&reason, quiet, parked);
+    let quiet_ms = u64::try_from(quiet.as_millis()).unwrap_or(u64::MAX);
+    tracing::info!(session_id, reason, cause, quiet_ms, parked, "link down");
     control::emit(&Event::PhoneDown { session_id, reason });
+}
+
+/// How long a phone link may go unheard before its close counts as the phone
+/// having gone silent: the phone pings every 15 s and its tunnel keeps alive
+/// every 10 s, so two missed pings.
+const PHONE_SILENT: Duration = Duration::from_secs(30);
+
+/// Why a phone link dropped, from the Mac's side, for the `link down` line.
+/// A close reason alone ("read failed: the tunnel connection was reset,
+/// timed out or lost its peer") reads the same for a phone that went quiet a
+/// minute ago and one that reset a link it was still talking on.
+/// - `parked_phone_silent`: the phone parked the link (it left the
+///   foreground) and the hold or the transport ran out.
+/// - `phone_silent`: nothing from the phone for [`PHONE_SILENT`] or more on a
+///   link it never parked: it was suspended without a park, or lost the path.
+/// - `reset_while_heard`: the transport failed while the phone was still
+///   heard: a reset, the phone's replacement link taking the tunnel, or the
+///   Mac's own side.
+/// - `closed`: an orderly close (the phone closed, removed, replaced).
+fn drop_cause(reason: &str, quiet: Duration, parked: bool) -> &'static str {
+    if parked {
+        "parked_phone_silent"
+    } else if quiet >= PHONE_SILENT {
+        "phone_silent"
+    } else if reason.starts_with("read failed") || reason.starts_with("write failed") {
+        "reset_while_heard"
+    } else {
+        "closed"
+    }
 }
 
 #[cfg(test)]
@@ -768,12 +1085,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_link_down_says_whether_the_phone_went_silent_or_was_reset() {
+        let lost = "read failed: the tunnel connection was reset, timed out or lost its peer";
+        // The office Wi-Fi drops: a minute of nothing from the phone, then the
+        // tunnel's timeout. Not a reset, though the reason says one.
+        assert_eq!(drop_cause(lost, Duration::from_secs(60), false), "phone_silent");
+        assert_eq!(drop_cause("keepalive timed out", Duration::from_secs(60), false), "phone_silent");
+        // A new link from the same phone took the tunnel while this one was heard.
+        assert_eq!(drop_cause(lost, Duration::from_secs(1), false), "reset_while_heard");
+        assert_eq!(drop_cause(lost, PHONE_SILENT - Duration::from_millis(1), false), "reset_while_heard");
+        assert_eq!(drop_cause(lost, Duration::from_secs(60), true), "parked_phone_silent");
+        assert_eq!(drop_cause("park expired", Duration::from_secs(600), true), "parked_phone_silent");
+        assert_eq!(drop_cause("removed", Duration::from_secs(1), false), "closed");
+    }
+
+    #[test]
     fn a_4002_close_is_a_removal() {
         assert!(removed("signaling closed by server: 4002 removed"));
+        // The hub's reaper of a quiet Mac is a lost connection: reconnect, never stop.
+        assert!(!removed("signaling closed by server: 4002 silent"));
+        assert!(!removed("signaling closed by server: 4005 silent"));
         assert!(!removed("signaling closed by server: 4000 replaced"));
         assert!(!removed("signaling closed by server: 4001 moved"));
         assert!(!removed("signaling read failed: 4002"));
         assert!(!removed("signaling socket closed"));
+    }
+
+    #[test]
+    fn only_a_not_owner_refusal_of_the_registration_stops_hostd() {
+        let refused = anyhow::Error::new(cmux_mobile_link::api::ApiError::Status {
+            status: 403,
+            body: r#"{"error":{"code":"not_owner","message":"this deviceId belongs to another user"}}"#
+                .into(),
+        })
+        .context("POST /v1/devices");
+        assert!(not_owner(&refused));
+        let member = anyhow::Error::new(cmux_mobile_link::api::ApiError::Status {
+            status: 403,
+            body: r#"{"error":{"code":"not_member","message":"not a member"}}"#.into(),
+        })
+        .context("POST /v1/devices");
+        assert!(!not_owner(&member));
+        assert!(!not_owner(&anyhow::anyhow!("signaling connect")));
+        assert_eq!(Stopped::DeviceNotOwned.exit_status(), 79);
+        assert_eq!(Stopped::Removed.exit_status(), 78);
     }
 
     #[test]
@@ -794,6 +1149,30 @@ mod tests {
         assert!(!unauthorized(&anyhow::Error::new(cmux_mobile_link::api::ApiError::Http("dns".into()))));
         assert!(!unauthorized(&anyhow::anyhow!("the app sent no access token")));
     }
+
+    /// A phone that won its LAN race drops the relayed dial without a `bye`;
+    /// the Mac's answer to it ended only at its timeout ("answer failed ...
+    /// timed out" with TURN allocations held 25 s, 2026-12-01).
+    #[tokio::test]
+    async fn the_phones_lan_link_ends_its_relayed_answer() {
+        let mine = lan_link_up_of("LAN-RACE-PHONE-A");
+        let other = lan_link_up_of("lan-race-phone-b");
+        let answer = unless_lan_wins(mine, std::future::pending::<()>());
+        lan_link_up("lan-race-phone-a");
+        let answered = tokio::time::timeout(Duration::from_secs(5), answer).await;
+        assert_eq!(answered, Ok(None), "the phone's own LAN link ends the answer");
+        let theirs = unless_lan_wins(other, std::future::pending::<()>());
+        let still = tokio::time::timeout(Duration::from_millis(50), theirs).await;
+        assert!(still.is_err(), "another phone's LAN link does not");
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_finishes_is_kept_and_a_later_lan_link_is_not_counted() {
+        lan_link_up("lan-race-phone-c");
+        // Subscribed after that LAN link: only a later one counts.
+        let lan_up = lan_link_up_of("lan-race-phone-c");
+        assert_eq!(unless_lan_wins(lan_up, async { 7 }).await, Some(7));
+    }
 }
 
 /// Scope a process watcher to the host loop, including removal and cancellation.
@@ -807,3 +1186,18 @@ impl Drop for AbortTask {
 #[cfg(test)]
 #[path = "host_recovery_tests.rs"]
 mod recovery_tests;
+
+/// Whether this Mac accepts the reliable link (CMUX_MOBILE_RELIABLE=1).
+fn reliable_link() -> bool {
+    std::env::var("CMUX_MOBILE_RELIABLE").is_ok_and(|v| v == "1")
+}
+
+/// The resume registry of one paired phone: its links wait there for its
+/// resume, and no other device's carrier can resume them.
+fn resume_registry(device_id: &str) -> Arc<cmux_mobile_link::ResumeRegistry> {
+    static REGISTRIES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<String, Arc<cmux_mobile_link::ResumeRegistry>>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let mut registries = REGISTRIES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(registries.entry(device_id.to_lowercase()).or_default())
+}
