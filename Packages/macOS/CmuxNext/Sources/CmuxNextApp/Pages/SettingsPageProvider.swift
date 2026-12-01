@@ -28,6 +28,7 @@ final class SettingsPageProvider: PageProvider {
     /// The Accounts part of the page (R82 commit 3): its state, and one gesture; nil in tests
     /// without an app.
     var accountsState: (@MainActor () -> JSONValue)?
+    var loadSignInAccounts: (@MainActor () async -> Void)?
     var accountsRun: (@MainActor (JSONValue) async throws -> JSONValue)?
     /// Settings > Agents (BRING-YOUR-OWN-HARNESS): the harness list and its gestures; nil in tests
     /// without an app.
@@ -164,11 +165,11 @@ final class SettingsPageProvider: PageProvider {
             guard let value = params["value"] else { throw PageError.invalidParams("value is required") }
             let descriptor = try descriptor(params)
             try requirePerson(context, for: descriptor)
-            return try await mutation(params) { try await self.write(descriptor, value == .null ? nil : value, by: Self.writer(context)); return [descriptor.id] }
+            return try await mutation(params) { try await self.write(descriptor, value == .null ? nil : value, by: Self.writer(context)); self.sounds?.wrote(descriptor.id, self.settings.snapshot.notifications); return [descriptor.id] }
         case "cmux.settings.reset":
             let descriptor = try descriptor(params)
             try requirePerson(context, for: descriptor)
-            return try await mutation(params) { try await self.write(descriptor, nil, by: Self.writer(context)); return [descriptor.id] }
+            return try await mutation(params) { try await self.write(descriptor, nil, by: Self.writer(context)); self.sounds?.wrote(descriptor.id, self.settings.snapshot.notifications); return [descriptor.id] }
         case "cmux.settings.reset_all":
             try requirePerson(context) // Reset All rewrites computerUse.* too
             return try await mutation(params) {
@@ -218,14 +219,14 @@ final class SettingsPageProvider: PageProvider {
             // On lets that machine take the VM boundary again (its remote chains run without the sandbox): ``widen``.
             let reason = RemoteStrings.vmHostConfirmReason
             return try await widen("vmHost", id, reason: reason, on: on, context, Self.host(setMachineVmHost, "machines")).map { ["error": .string($0)] } ?? .object([:])
-        case "cmux.settings.accounts.state": return try Self.host(accountsState, "accounts")()
+        case "cmux.settings.accounts.state": await loadSignInAccounts?(); return try Self.host(accountsState, "accounts")()
         case "cmux.settings.accounts.run": return try await Self.host(accountsRun, "accounts")(params)
         case "cmux.settings.agents.state": return try Self.host(agents, "agents").pageState
         case "cmux.settings.agents.run": return try await Self.host(agents, "agents").runPage(params)
         case "cmux.settings.harnesses.state": return try Self.host(harnessesState, "harnesses")()
         case "cmux.settings.harnesses.run": return try await Self.host(harnessesRun, "harnesses")(params, context)
         case "cmux.settings.models.state", "cmux.settings.models.run": return try await Self.host(models, "models").call(op, params: params, context: context)
-        case "cmux.settings.environments.state": return try Self.host(environments, "environments").pageState
+        case "cmux.settings.environments.state": return try await Self.host(environments, "environments").pageState()
         case "cmux.settings.environments.run": return try await Self.host(environments, "environments").runPage(params)
         case "cmux.settings.cloud.allotment.get": return try await Self.host(allotment, "allotment").read()
         case "cmux.settings.devices.state": return try Self.host(devicesState, "devices")()

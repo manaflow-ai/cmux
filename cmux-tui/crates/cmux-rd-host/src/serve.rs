@@ -9,7 +9,8 @@
 //!    "stun":["host:port",..],"display":"main","max_fps":60,"max_width":null,
 //!    "max_kbps":null,"cursor":null (the viewer's Customize wishes, src/serve_wish.rs),
 //!    "window":null (or a window id from the `windows` line: share that one window),
-//!    "capture":"x11"|"portal" (Linux, optional)}
+//!    "capture":"x11"|"portal" (Linux, optional),
+//!    "raise_refresh":false (macOS: the display's fastest refresh while sharing, opt-in)}
 //! On Linux the display is the session's X display (`--display`, else `$DISPLAY`, else
 //! `:0`; `--xauthority` or `XAUTHORITY` for its cookie) and the capture backend is
 //! `capture_backend::CaptureBackend` (`--capture`, else portal in a Wayland session).
@@ -67,6 +68,9 @@ struct Setup {
     /// The hub's TURN relays, for a relayed path when no direct one works.
     #[serde(default)]
     turn: Vec<crate::carrier::TurnSetup>,
+    /// TCP and TLS relays, used after the UDP ones, for a network that blocks UDP.
+    #[serde(default)]
+    turn_stream: Vec<crate::carrier::TurnSetup>,
     #[serde(default)]
     display: Option<String>,
     #[serde(default)]
@@ -88,12 +92,19 @@ struct Setup {
     /// Linux: `x11` or `portal` (else `--capture`, else the session type decides).
     #[serde(default)]
     capture: Option<String>,
-    /// The person sharing turned clipboard text sync on for this session (default off).
+    /// The app asks for clipboard text sync (the app and `linux-host` do for every control
+    /// session; absent: off, as from an app before it).
     #[serde(default)]
     clipboard: bool,
     /// The profile the viewer asks for (`standard` or `ultra`, the person's choice).
     #[serde(default)]
     encode_profile: Option<String>,
+    /// macOS: the person sharing asked for the display's fastest refresh while sharing (default
+    /// off). The window server shows a commit about one refresh late, so key to screen halves at
+    /// 120 Hz; the mode is this process's only and goes back when it exits.
+    #[serde(default)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    raise_refresh: bool,
 }
 
 /// The session's profile: the viewer's choice, else `--encode-profile`, else standard. A
@@ -370,6 +381,8 @@ pub fn run(opts: &Opts) -> Res<()> {
     io::stdin().lock().read_line(&mut first)?;
     let setup: Setup = serde_json::from_str(&first).map_err(|e| format!("setup line: {e}"))?;
     let peer_key = unhex32(&setup.peer_key).ok_or("peer_key must be 64 hex characters")?;
+    #[cfg(target_os = "macos")]
+    crate::mac::capture::set_raise_refresh(setup.raise_refresh);
     let (stun, stun_later) = crate::carrier::stun_servers(&setup.stun, setup.relay_only);
     // Linux: the X cookie (`--xauthority`, else the session's XAUTHORITY, which x11rb reads),
     // the capture backend and the display, before any X connection.
@@ -421,7 +434,7 @@ pub fn run(opts: &Opts) -> Res<()> {
         // address, so a Mac with Ethernet and Wi-Fi on one subnet sends from Wi-Fi when asked
         // (scripts/screen-share-vs.py --link wifi). The app never passes it.
         bind: opts.str_or("link-bind", "0.0.0.0:0").parse()?,
-        turn: crate::carrier::turn_servers(&setup.turn),
+        turn: crate::carrier::turn_servers_with_stream(&setup.turn, &setup.turn_stream),
         relay_only: setup.relay_only,
     })?;
     if let Some(later) = stun_later {
@@ -642,13 +655,13 @@ fn serve_session(
                         Ok(h @ Control::Hello { .. }) => hello = Some(h),
                         Ok(s @ Control::Start { .. }) => start = Some(s),
                         Ok(Control::Stop | Control::Ended { .. } | Control::Refused { .. }) => {
-                            return Ok("viewer stopped or refused the session".into())
+                            return Ok("viewer stopped or refused the session".into());
                         }
                         _ => {}
                     }
                 }
                 NetEvent::Endpoint(EndpointEvent::Link(Event::Closed)) => {
-                    return Ok("viewer closed the link".into())
+                    return Ok("viewer closed the link".into());
                 }
                 NetEvent::Endpoint(path @ EndpointEvent::PathChanged { .. }) => {
                     // The path's class picks the start bitrate.
@@ -716,11 +729,14 @@ fn serve_session(
     }
     // The session clock (C8; the engine answers every ping) and the stage ledger (D8).
     host_caps.extend([cmux_rd_core::service::caps::CLOCK, cmux_rd_core::service::caps::LEDGER]);
-    // Clipboard text only when the app's setup turned it on and this host has a clipboard it
-    // can watch (macOS). A `view` scope session still never applies or sends one: it never
-    // holds control (clipboard.rs).
-    if crate::clipboard::offered(setup.clipboard) {
+    // Clipboard text when the app's setup asks for it and this host has a clipboard it can
+    // watch (macOS, an X display). A `view` scope session never offers it, and could never
+    // apply or send one anyway: it never holds control (clipboard.rs).
+    if crate::clipboard::offered(setup.clipboard && !view_only, display) {
         host_caps.push(cmux_rd_core::service::caps::CLIPBOARD_TEXT);
+        // Images and files too, under the same control-only rule (clipboard.rs): both
+        // clipboards it watches carry them.
+        host_caps.push(cmux_rd_core::service::caps::CLIPBOARD_MEDIA);
     }
     let negotiated = match negotiate(&service, &caps, &[SERVICE_DESKTOP], &host_caps) {
         Ok(n) => n,

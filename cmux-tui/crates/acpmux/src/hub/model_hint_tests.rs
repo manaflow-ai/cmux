@@ -35,13 +35,22 @@ fn harness_profile_gets_no_claude_model_suggestion() {
 fn a_missing_harness_names_its_next_step() {
     let codex = hint_text("unknown harness \"codex\"".into(), "codex", &[], None);
     assert!(codex.contains("`cmux harness install codex`"), "{codex}");
+    // Installable from the Harnesses page since #69805, as codex is.
+    let agy = hint_text("unknown harness \"antigravity\"".into(), "antigravity/x", &[], None);
+    assert!(agy.contains("`cmux harness install antigravity`"), "{agy}");
     let gemini = hint_text("unknown harness \"gemini\"".into(), "gemini", &[], None);
     assert!(gemini.contains("`cmux harness add gemini --example gemini`"), "{gemini}");
-    for agent in ["grok", "cursor", "antigravity"] {
+    for (agent, next) in [
+        ("grok", "`cmux harness add ID --registry`"),
+        ("cursor", "`cmux harness add cursor --example cursor`"),
+    ] {
         let out = hint_text(format!("unknown harness {agent:?}"), &format!("{agent}/x"), &[], None);
         assert!(out.contains(&format!("{agent:?} is not set up here")), "{out}");
-        assert!(out.contains("`cmux harness add ID --registry`"), "{out}");
+        assert!(out.contains(next), "{out}");
     }
+    let grok = hint_text("unknown harness \"grok\"".into(), "grok/x", &[], None);
+    assert!(grok.contains("\"grok\" is not set up here"), "{grok}");
+    assert!(grok.contains("`cmux harness add ID --registry`"), "{grok}");
     assert_eq!(hint_text("bad".into(), "a b", &[], None), "bad");
 }
 

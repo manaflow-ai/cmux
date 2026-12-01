@@ -20,7 +20,6 @@
 //! A home too long for a unix socket's path gets no options: the ssh config decides, as before.
 
 use super::Peer;
-use crate::home_fs::OpenOptions;
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fs::TryLockError;
@@ -45,12 +44,15 @@ pub(crate) struct SshMux {
     pub(crate) program: OsString,
     /// None: no master options (the ssh config decides).
     pub(crate) dir: Option<PathBuf>,
+    /// Streams ride the master as channels, with no ssh process each (`peer_ssh_channel.rs`);
+    /// false: each is an `ssh -W` client.
+    pub(crate) channels: bool,
 }
 
 impl SshMux {
     /// The daemon's: `ssh`, its masters under `<home>/run/ssh`.
     pub(crate) fn for_home(home: &Path) -> Self {
-        Self { program: "ssh".into(), dir: Some(home.join("run").join("ssh")) }
+        Self { program: "ssh".into(), dir: Some(home.join("run").join("ssh")), channels: true }
     }
 
     /// The socket of `destination`'s master; None when the path would not fit a socket.
@@ -93,16 +95,22 @@ pub(crate) fn options(path: &Path) -> Option<[String; 10]> {
     ])
 }
 
+#[path = "peer_ssh_channel.rs"]
+mod channel;
+pub(crate) use channel::Tunnel;
+
 impl Peer {
     /// This peer's ssh program and socket directory.
     pub(in crate::peer) fn ssh_mux(&self) -> SshMux {
         #[cfg(test)]
         {
-            // A test that set none runs no master options: no socket under a real home.
-            self.ssh_mux_override
-                .get()
-                .cloned()
-                .unwrap_or(SshMux { program: "ssh".into(), dir: None })
+            // A test's own ssh, on this peer alone (`Peer::ssh_mux_override`); one that set none
+            // runs no master options: no socket under a real home.
+            self.ssh_mux_override.get().cloned().unwrap_or(SshMux {
+                program: "ssh".into(),
+                dir: None,
+                channels: false,
+            })
         }
         #[cfg(not(test))]
         SshMux::for_home(&crate::config::home())
@@ -117,7 +125,10 @@ impl Peer {
     /// `ssh` with this host's master options, when they fit.
     pub(in crate::peer) fn ssh_with_master(&self) -> tokio::process::Command {
         let mux = self.ssh_mux();
-        let mut ssh = tokio::process::Command::new(&mux.program);
+        // In its own low-weight scope, with its ProxyCommand hops (`agent_host/scope.rs`).
+        let (program, lead) = crate::agent_host::scope::low_weight(&mux.program);
+        let mut ssh = tokio::process::Command::new(program);
+        ssh.args(lead);
         if let Some((destination, _)) = self.ssh_parts()
             && let Some(path) = mux.control_path(&destination)
             && let Some(options) = options(&path)
@@ -140,7 +151,7 @@ impl Peer {
         let Some(path) = path.filter(|path| !path.exists()) else {
             return Ok(None);
         };
-        let lock = match OpenOptions::new()
+        let lock = match crate::home_fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
@@ -208,6 +219,6 @@ impl MasterLogin {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_ssh_master_tests.rs"]
 mod tests;
