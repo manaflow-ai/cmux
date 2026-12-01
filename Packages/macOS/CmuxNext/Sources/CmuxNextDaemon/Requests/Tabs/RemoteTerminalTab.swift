@@ -1,7 +1,6 @@
 import Foundation
 
-/// `new-remote-terminal-tab`: a remote-terminal tab in `pane` (default: the active pane of the active workspace). The
-/// request is generated (swift_app/bindings.json); its reply and the `RemoteTerminalRef` init are here.
+/// `new-remote-terminal-tab` (generated, swift_app bindings.json): what the daemon answers.
 extension NewRemoteTerminalTabRequest {
     public struct Response: Decodable, Sendable, Equatable {
         public var surface: SurfaceID
@@ -10,13 +9,6 @@ extension NewRemoteTerminalTabRequest {
             case surface
             case tabResourceID = "tab_resource_id"
         }
-    }
-
-    public init(_ ref: RemoteTerminalRef, pane: PaneID? = nil, title: String? = nil, size: CellSize? = nil) {
-        self.init(
-            sessionID: ref.sessionID, terminalID: ref.terminalID, sessionName: ref.sessionName,
-            pane: pane, title: title, cols: size?.cols, rows: size?.rows
-        )
     }
 }
 

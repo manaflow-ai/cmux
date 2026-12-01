@@ -9,7 +9,7 @@ public final class Protocol {
     public static final String SDK_VERSION = "1.0.0";
     public static final int VERSION = 12;
     public static final int SCHEMA_VERSION = 2;
-    public static final String IR_SHA256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+    public static final String IR_SHA256 = "306da632bfcc6d96a53a98739f0d4663b08199ea52a0324c8e592f77a58ac417";
     private Protocol() {}
 
     public static ProtocolEvent decodeEvent(Object value) {

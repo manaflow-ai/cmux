@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+pub const ir_sha256 = "306da632bfcc6d96a53a98739f0d4663b08199ea52a0324c8e592f77a58ac417";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -585,9 +585,18 @@ pub const ColumnMoveDirection = enum {
 };
 
 pub const ColumnPin = struct {
+    allow_tabs: ?bool = null,
     edge: []const u8,
     mode: []const u8,
+    permanent: ?bool = null,
+    pinned: ?bool = null,
     role: wire.Field([]const u8) = .absent,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "allow_tabs",
+        "permanent",
+        "pinned",
+    };
 };
 
 pub const ColumnSide = enum {

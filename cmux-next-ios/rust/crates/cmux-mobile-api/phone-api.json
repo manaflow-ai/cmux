@@ -17274,11 +17274,29 @@
     "daemon.ColumnPin": {
       "additionalProperties": false,
       "properties": {
+        "allow_tabs": {
+          "default": false,
+          "type": "boolean",
+          "x-capability": "pinned-dock-v1",
+          "x-since": 12
+        },
         "edge": {
           "type": "string"
         },
         "mode": {
           "type": "string"
+        },
+        "permanent": {
+          "default": false,
+          "type": "boolean",
+          "x-capability": "permanent-dock-v1",
+          "x-since": 12
+        },
+        "pinned": {
+          "default": false,
+          "type": "boolean",
+          "x-capability": "pinned-dock-v1",
+          "x-since": 12
         },
         "role": {
           "anyOf": [
