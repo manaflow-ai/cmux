@@ -3,8 +3,10 @@
 //! and the client verbs that find and dial such hosts.
 //!
 //! `cmux host enable|disable|status|serve|allow|deny|list|dial`, on macOS,
-//! Linux and Windows. `cmux host ticket|join` (Unix) are acpmux's pairing
-//! verbs (`cmux acp host ticket|join`, acpmux `src/pairing/`). `cmux host status` on a cmux Cloud machine (its
+//! Linux and Windows. `cmux host join` (Unix) joins this machine to the cmux
+//! hub with a join line's `cmj_` token (crate cmux-share-host, `join`), the
+//! record Share This Mac serves with; `cmux host ticket` (the old agent
+//! daemon's peer tickets) refuses. `cmux host status` on a cmux Cloud machine (its
 //! supervisor status file exists) stays the supervisor's status; pass
 //! `--remote` there for remote hosting.
 
@@ -63,9 +65,8 @@ const USAGE: &str = "usage: cmux host enable [--owner LOGIN] [--session NAME] [-
        cmux host list [--json] [--all] [--port N]
        cmux host dial HOST [--port N]
        cmux host serve [--dir DIR]
-       cmux host ticket new [--role daemon|client|read-only] [--ttl 15m] [--url WSS_URL] [--label TEXT] [--json]
-       cmux host ticket ls [--json] | ticket revoke ID [--json]
-       printf '%s\\n' TICKET | cmux host join [--name NAME] [--peer-name NAME] [--advertise WSS_URL] [--serve] [--json]";
+       printf '%s\\n' cmj_TOKEN | cmux host join [--name NAME] [--platform URL] [--replace] [--serve] [--json]
+       cmux host join --status [--platform URL] [--json]";
 
 const VERBS: &[&str] = &[
     "enable",
@@ -84,8 +85,8 @@ const VERBS: &[&str] = &[
     "shares",
 ];
 
-/// Pairing verbs, forwarded to acpmux (`cmux acp host …`), which runs in
-/// this process on Unix only.
+/// The machine join verbs (`join` joins this machine to the hub; `ticket`
+/// refuses), Unix only.
 const PAIRING_VERBS: &[&str] = &["ticket", "join"];
 
 /// Whether `cmux host <rest>` is a remote hosting verb (the other `host`
@@ -157,16 +158,182 @@ pub(crate) fn run(rest: &[String]) -> i32 {
     }
 }
 
-/// `cmux host ticket|join …` were the old agent daemon's machine pairing (`cmux acp host`),
-/// which this build does not have (engine port pending): both refuse.
+/// `cmux host ticket|join …`. `join` redeems a join line's `cmj_` token (on stdin, never in
+/// argv) for this machine's own credential in its node home, which `cmux share-host serve` then
+/// serves Share This Mac with, app open or not. `join --serve` first turns remote hosting on
+/// (`cmux host enable`, which needs a signed-in tailnet and changes nothing in it) and, on a Mac,
+/// installs the share host's LaunchAgent; their reports go to stderr, so stdout stays the join's
+/// one JSON object, and a failure there never stops the join. `ticket` (and a `cmxt1.` ticket on
+/// `join`) refuses: those were the old agent daemon's peer tickets, which paired one agent daemon
+/// to drive another's chats over its own listener, and this build runs no such daemon.
 #[cfg(unix)]
-fn pairing(verb: &str, _args: &[String]) -> i32 {
-    eprintln!("cmux host {verb}: machine pairing is not available in this build");
-    1
+fn pairing(verb: &str, args: &[String]) -> i32 {
+    if verb == "ticket" {
+        eprintln!("cmux host ticket: {PEER_TICKETS_GONE}");
+        return 1;
+    }
+    match join_cli(args) {
+        Ok(code) => code,
+        Err(e) if e.downcast_ref::<Usage>().is_some() => {
+            eprintln!("cmux host join: {e}\n{USAGE}");
+            2
+        }
+        Err(e) => {
+            eprintln!("cmux host join: {e:#}");
+            1
+        }
+    }
+}
+
+/// Why `cmux host ticket` and a `cmxt1.` ticket refuse.
+#[cfg(unix)]
+const PEER_TICKETS_GONE: &str = "pair tickets let one machine's agent daemon drive another's chats, and this build runs no agent daemon. Join a machine with a join line instead: run `cmux machine add` on a signed-in machine and paste its line on the new one, or run `cmux device add HOST --yes --hub` to join it over ssh";
+
+/// `cmux host join [--status]`: the exit code.
+#[cfg(unix)]
+fn join_cli(args: &[String]) -> anyhow::Result<i32> {
+    let flags = Flags::parse(
+        args,
+        &["name", "platform", "hub", "peer-name", "advertise"],
+        &["serve", "json", "replace", "status"],
+    )?;
+    let json_out = flags.has("json");
+    let hub = flags.value("platform").or(flags.value("hub")).map(str::to_owned);
+    let home = crate::node_home::path().ok_or_else(|| {
+        anyhow!("no cmux app home here: run the join with an installed cmux, or set ACPMUX_HOME")
+    })?;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    if flags.has("status") {
+        if !flags.positional.is_empty() || flags.has("serve") || flags.has("replace") {
+            return Err(usage("--status takes only --platform and --json"));
+        }
+        let status = runtime.block_on(cmux_share_host::join::status(&home, hub))?;
+        if json_out {
+            println!("{status}");
+        } else if status["joinIncomplete"] == true {
+            // retry-prompt-ok: join resumes a side-effecting enrollment the person started.
+            println!("join incomplete, rerun join");
+        } else if status["cloned"] == true {
+            println!(
+                "cloned: this machine's state was copied from another machine; paste a new join line here to join this one"
+            );
+        } else if status["revoked"] == true {
+            println!("revoked: run machine add again");
+        } else {
+            println!(
+                "credential: {}\nhub: {}\nshare host: {}",
+                if status["credentialPresent"] == true { "present" } else { "missing" },
+                if status["hubReachable"] == true { "reachable" } else { "unreachable" },
+                if status["daemonRunning"] == true { "running" } else { "not running" },
+            );
+        }
+        return Ok(0);
+    }
+    let token = match flags.positional.as_slice() {
+        [] => read_join_line()?,
+        [value] => {
+            eprintln!(
+                "cmux host join: a token on the command line is readable by other users of this machine (ps); pass it on stdin instead: printf '%s\\n' TOKEN | cmux host join"
+            );
+            Some(zeroize::Zeroizing::new(value.clone()))
+        }
+        _ => return Err(usage("takes at most one token, on stdin")),
+    };
+    if token.as_deref().is_some_and(|value| value.trim_start().starts_with("cmxt1."))
+        || flags.has("peer-name")
+        || flags.has("advertise")
+    {
+        eprintln!("cmux host join: {PEER_TICKETS_GONE}");
+        return Ok(1);
+    }
+    let token = match token {
+        Some(text) => match cmux_share_host::join::parse_token_text(&text) {
+            Ok(token) => Some(zeroize::Zeroizing::new(token)),
+            Err(error) => return Ok(join_failed(&error, json_out)),
+        },
+        None => None,
+    };
+    if flags.has("serve") {
+        serve_before_join();
+    }
+    let request = cmux_share_host::join::JoinRequest {
+        hub,
+        name: flags.value("name").map(str::to_owned),
+        replace: flags.has("replace"),
+        token,
+        sign_in: None,
+    };
+    match runtime.block_on(cmux_share_host::join::join(&home, request)) {
+        Ok(joined) => {
+            if json_out {
+                println!("{}", joined.to_value());
+            } else if joined.joined {
+                println!("joined {} ({})", joined.name, joined.machine_id);
+            } else {
+                println!("already joined ({})", joined.machine_id);
+            }
+            Ok(0)
+        }
+        Err(error) => Ok(join_failed(&error, json_out)),
+    }
+}
+
+/// A join's failure: its message on stderr (and its code with `--json`), its exit code.
+#[cfg(unix)]
+fn join_failed(error: &cmux_share_host::join::JoinError, json_out: bool) -> i32 {
+    if json_out {
+        println!("{}", json!({"ok": false, "error": {"code": error.code, "message": error.message}}));
+    }
+    eprintln!("cmux host join: {}", error.message);
+    error.exit
+}
+
+/// The join line on stdin: one line, its newline trimmed, at most 4 KiB. None when stdin is a
+/// terminal (nothing was piped): an existing join then answers as it is.
+#[cfg(unix)]
+fn read_join_line() -> anyhow::Result<Option<zeroize::Zeroizing<String>>> {
+    use std::io::{IsTerminal as _, Read as _};
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Ok(None);
+    }
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
+    stdin.lock().take(4097).read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() <= 4096, "the join line on stdin is too long");
+    let text = std::str::from_utf8(&bytes).map_err(|_| usage("the join line is not text"))?;
+    let line = text.strip_suffix('\n').unwrap_or(text);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    if line.contains('\n') {
+        return Err(usage("pass one join line on stdin"));
+    }
+    Ok((!line.is_empty()).then(|| zeroize::Zeroizing::new(line.to_owned())))
+}
+
+/// `join --serve`'s first steps, reported on stderr: remote hosting on (`cmux host enable`) and,
+/// on a Mac, the share host's LaunchAgent (`cmux device setup`'s `daemon` script, run here). A
+/// failure is reported and the join goes on.
+#[cfg(unix)]
+fn serve_before_join() {
+    let enabled = self_exe().and_then(|exe| {
+        use std::os::fd::AsFd;
+        let stderr = std::io::stderr().as_fd().try_clone_to_owned()?;
+        Ok(enable_before_join(exe).stdout(stderr).status()?)
+    });
+    match enabled {
+        Ok(status) if status.success() => {}
+        Ok(_) => eprintln!("cmux host join: remote hosting is not on (see above); joining anyway"),
+        Err(e) => eprintln!("cmux host join: remote hosting is not on ({e:#}); joining anyway"),
+    }
+    #[cfg(target_os = "macos")]
+    match crate::devices::setup::install_share_host_here() {
+        Ok(line) => eprintln!("cmux host join: {line}"),
+        Err(why) => eprintln!("cmux host join: the share host is not set up ({why}); joining anyway"),
+    }
 }
 
 /// `cmux host enable`, run by `join --serve` before the join reads stdin.
-#[cfg(all(unix, test))]
+#[cfg(unix)]
 fn enable_before_join(exe: impl AsRef<std::ffi::OsStr>) -> cmux_process::Command {
     let mut cmd = cmux_process::Command::new(exe);
     cmd.args(["host", "enable"]).stdin(cmux_process::Stdio::null());

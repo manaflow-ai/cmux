@@ -58,6 +58,8 @@ mod helper;
 #[cfg(unix)]
 mod hub_read;
 #[cfg(unix)]
+pub mod join;
+#[cfg(unix)]
 mod link;
 #[cfg(unix)]
 pub(crate) mod linux;

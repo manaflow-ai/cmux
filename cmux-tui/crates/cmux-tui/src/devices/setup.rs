@@ -571,6 +571,42 @@ fn daemon_step(name: &str, remote: &dyn Remote, dry_run: bool, run: &mut Run) ->
     )
 }
 
+/// `cmux host join --serve` on a Mac: the [`daemon_step`] run on this Mac itself (its [`DAEMON`]
+/// script under `/bin/sh`, as the user, as `cmux device setup` runs it over ssh), so the share host
+/// serves Share This Mac here with the app closed. The step's line, or why it did not finish.
+#[cfg(target_os = "macos")]
+pub(crate) fn install_share_host_here() -> Result<String, String> {
+    struct Here;
+    impl Remote for Here {
+        fn host(&self) -> &str {
+            "this Mac"
+        }
+        fn exec(&self, script: &str, stdin: Option<&[u8]>) -> anyhow::Result<RemoteOut> {
+            use std::io::Write as _;
+            let mut child = std::process::Command::new("/bin/sh")
+                .args(["-c", script])
+                .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+                pipe.write_all(bytes)?;
+            }
+            let out = child.wait_with_output()?;
+            Ok(RemoteOut {
+                ok: out.status.success(),
+                stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            })
+        }
+    }
+    let (state, detail, _fix) = daemon_step("this Mac", &Here, false, &mut Run::default());
+    match state {
+        StepState::Ok | StepState::Changed => Ok(detail),
+        StepState::Warn | StepState::Fail | StepState::Skip => Err(detail),
+    }
+}
+
 fn login_item_step(name: &str, remote: &dyn Remote, dry_run: bool, run: &mut Run) -> Outcome {
     let plist = keepalive_plist();
     if dry_run {

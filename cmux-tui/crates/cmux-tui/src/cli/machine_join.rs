@@ -648,20 +648,6 @@ impl Platform {
         entries(body).ok_or(CallError::Unreadable(200))
     }
 
-    /// The mesh's daemon ids for `daemon_id` (`GET /v1/mesh/sessions?daemonId=`): the
-    /// address book's `daemons[].daemonId`.
-    pub(super) fn mesh_daemons(&self, daemon_id: &str) -> Result<Vec<String>, CallError> {
-        let path = format!("/v1/mesh/sessions?daemonId={daemon_id}");
-        let body = self.runtime.block_on(self.call(reqwest::Method::GET, &path, None))?;
-        let daemons =
-            body.get("daemons").and_then(Value::as_array).ok_or(CallError::Unreadable(200))?;
-        Ok(daemons
-            .iter()
-            .filter_map(|d| d.get("daemonId").and_then(Value::as_str))
-            .map(str::to_owned)
-            .collect())
-    }
-
     /// `method path` with an optional JSON body (`machine vault`).
     pub(super) fn request(
         &self,
@@ -679,15 +665,6 @@ impl Platform {
 
     pub(crate) fn delete(&self, path: &str) -> Result<Value, CallError> {
         self.runtime.block_on(self.call(reqwest::Method::DELETE, path, None))
-    }
-
-    /// A short telemetry read must not extend the workspace machine admission timeout.
-    pub(crate) fn get_with_timeout(
-        &self,
-        path: &str,
-        timeout: Duration,
-    ) -> Result<Value, CallError> {
-        self.runtime.block_on(self.call_with_timeout(reqwest::Method::GET, path, None, timeout))
     }
 
     /// Every joined machine's entry, as the platform lists them.
