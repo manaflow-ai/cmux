@@ -1,5 +1,5 @@
 import CmuxNextEngine
-import Foundation
+public import Foundation
 
 /// The engine's web client as the agent pane's page: the built client in
 /// `Contents/Resources/engine/web` (``EngineLocation/webRoot``), served under

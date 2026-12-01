@@ -415,7 +415,7 @@ nonisolated enum AcpmuxPathPolicy {
 }
 
 
-extension AcpmuxPathPolicy {
+nonisolated extension AcpmuxPathPolicy {
     /// A frame's JSON-RPC id as its raw JSON text: a number's digits, a string's quoted form.
     static func rawID(_ value: Any) -> String? {
         if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.stringValue }

@@ -56,7 +56,7 @@ public nonisolated protocol AgentPaneHostRefusal: Error {
     var machineName: String? { get }
 }
 
-public extension AgentPaneHostRefusal {
+public nonisolated extension AgentPaneHostRefusal {
     var machineName: String? { nil }
 }
 

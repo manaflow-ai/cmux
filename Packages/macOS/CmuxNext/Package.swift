@@ -746,8 +746,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 .process("Resources/AttentionTabs.xcstrings"),
                 .copy("Resources/agent-pane"),
             ],
-            swiftSettings: uiSwiftSettings,
-            plugins: [.plugin(name: "AgentPanePolicyPlugin")]
+            swiftSettings: uiSwiftSettings
         ),
         .testTarget(
             name: "CmuxNextAgentPaneTests",
