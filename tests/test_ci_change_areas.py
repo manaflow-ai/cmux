@@ -2696,6 +2696,29 @@ def test_the_name_index_answers_every_token_as_git_grep_does() -> None:
     assert grepped["run-thing"] == ["b.txt", "d.txt", "e.txt", "f.txt", "g.txt", "scripts/ci/run-thing.sh"], grepped["run-thing"]
 
 
+def test_a_sparse_tree_is_never_answered_from_the_name_index() -> None:
+    """`git grep` reads a skip-worktree entry from its blob; the index reads only files on disk. On a
+    sparse tree (ci.yml's `changes` job stays sparse after widening) the index must not be built, and
+    the walk answers as `git grep` does."""
+    head = _helper_repo({"scripts/ci/run-thing.sh": "echo\n", "a.txt": "run-thing\n", "b.txt": "run-thing\n"})
+    subprocess.run(["git", "add", "-A"], cwd=head, check=True)
+    subprocess.run(["git", "update-index", "--skip-worktree", "b.txt"], cwd=head, check=True)
+    (head / "b.txt").unlink()
+    module._name_indexes.clear()
+    with patch.object(module, "NAME_INDEX_MIN_FILES", 0), module._helper_walk_scope():
+        assert module._name_index(str(head)) is None
+        grepped = subprocess.run(["git", "grep", "-I", "-l", "-F", "-e", "run-thing"], cwd=head,
+                                 capture_output=True, text=True).stdout.splitlines()
+        assert module._files_naming_uncached(head, "run-thing") == grepped
+    subprocess.run(["git", "update-index", "--no-skip-worktree", "b.txt"], cwd=head, check=True)
+    subprocess.run(["git", "checkout", "--", "b.txt"], cwd=head, check=True)
+    subprocess.run(["git", "config", "core.sparseCheckout", "true"], cwd=head, check=True)
+    module._name_indexes.clear()
+    with patch.object(module, "NAME_INDEX_MIN_FILES", 0), patch.object(module, "_tree_is_complete", lambda root: True), \
+            module._helper_walk_scope():
+        assert module._name_index(str(head)) is None
+
+
 def test_a_search_started_inside_the_budget_ends_at_it() -> None:
     """The deadline was checked only between searches: under the 32-worker suite one search took
     50-100 s, so a search started at 140 s ran the walk to ~300 s against its 150 s budget. Each

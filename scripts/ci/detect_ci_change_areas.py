@@ -371,7 +371,7 @@ def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedPr
 # name it as a whole word; a token's files are those holding every name its path is made of, each then
 # checked as `git grep -F` plus the whole-name rule check it, so the answer is the same. A clean
 # worktree keeps its index for the process (the same HEAD tree, the same files); a dirty one for one
-# classification. A tree under NAME_INDEX_MIN_FILES greps as before, where a read costs nothing.
+# classification. A tree under NAME_INDEX_MIN_FILES, or a sparse one, greps as before.
 NAME_INDEX_MIN_FILES = 5000
 _NAME_BYTES = bytes(c if chr(c).isascii() and (chr(c).isalnum() or chr(c) in "_-") else 32 for c in range(256))
 
@@ -410,6 +410,9 @@ def _build_name_index(root: str) -> Optional[_NameIndex]:
     import pickle
     import select
 
+    sparse = subprocess.run(["git", "-C", root, "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True)
+    if sparse.stdout.strip() == "true":
+        return None
     listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "-s", "-t"], capture_output=True)
     if listed.returncode != 0 or not hasattr(os, "fork"):
         return None
@@ -419,7 +422,11 @@ def _build_name_index(root: str) -> Optional[_NameIndex]:
             continue
         meta, _, path = entry.partition(b"\t")
         tag, mode = meta.split(b" ")[:2]
-        if tag != b"S" and mode in (b"100644", b"100755"):  # skip-worktree files and links are not read
+        if tag == b"S":
+            # `git grep` reads a skip-worktree entry from its blob, which the index does not: a sparse
+            # tree (ci.yml's `changes` job, even widened) greps as before.
+            return None
+        if mode in (b"100644", b"100755"):  # links and submodules are not read, as by `git grep`
             paths.append(path.decode("utf-8", errors="surrogateescape"))
     if len(paths) < NAME_INDEX_MIN_FILES:
         return None
@@ -441,19 +448,23 @@ def _build_name_index(root: str) -> Optional[_NameIndex]:
                     os._exit(code)
             os.close(write_end)
             parts[read_end] = (pid, bytearray())
+        waiting = select.poll()
+        for end in parts:
+            waiting.register(end, select.POLLIN | select.POLLHUP)
         open_ends = set(parts)
         while open_ends:
             left = None if _walk_deadline is None else _walk_deadline - time.monotonic()
             if left is not None and left <= 0:
                 return None
-            ready, _, _ = select.select(list(open_ends), [], [], left)
+            ready = waiting.poll(None if left is None else max(1, int(left * 1000)))
             if not ready:
                 return None
-            for end in ready:
+            for end, _ in ready:
                 chunk = os.read(end, 1 << 20)
                 if chunk:
                     parts[end][1].extend(chunk)
                 else:
+                    waiting.unregister(end)
                     open_ends.discard(end)
         files: dict[bytes, list[int]] = {}
         for end, (pid, data) in parts.items():
