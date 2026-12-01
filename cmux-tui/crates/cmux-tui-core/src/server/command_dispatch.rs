@@ -171,6 +171,9 @@ fn dispatch_command(
             hand_listener_to,
         ),
         Command::Ping => cmd_server::ping(),
+        Command::DescribeApi => cmd_server::describe_api::describe_api(),
+        Command::ApiList => cmd_server::api_list::api_list(),
+        Command::ApiLlms => cmd_server::api_list::api_llms(),
         Command::SetClientInfo {
             name,
             kind,

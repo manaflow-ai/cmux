@@ -1074,6 +1074,9 @@ enum Command {
         hand_listener_to: Option<PathBuf>,
     },
     Ping,
+    DescribeApi,
+    ApiList,
+    ApiLlms,
     SetClientInfo {
         #[serde(default)]
         name: Option<String>,
