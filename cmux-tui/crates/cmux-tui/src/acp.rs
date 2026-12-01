@@ -6,9 +6,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use acpmux::cli::entry::{self, Invocation};
-use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
-use cmux_tui_core::server::agent_transfer::agent_update::MuxAgentUpdateExt;
-use cmux_tui_core::server::feed_client_ops::MuxFeedClientOpsExt;
 
 /// `cmux acp <args>`.
 pub(crate) fn run(args: Vec<OsString>) -> i32 {

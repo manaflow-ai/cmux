@@ -30,7 +30,7 @@ const movableMarkup = (preview: ComputerUsePreview) => {
 test("a running card is only the frame, with no live dot and the app's name in its label", () => {
   const html = markup(running);
   // The window alone: no glass card around it.
-  expect(html).toMatch(/^<div class="acpmux-cu-preview" data-movable="">/);
+  expect(html).toMatch(/^<div class="acpmux-cu-preview">/);
   expect(html).not.toContain("ui-glass");
   expect(html).not.toContain("acpmux-cu-preview__title");
   expect(html).not.toContain(">Calculator<");
@@ -78,7 +78,7 @@ test("a running card draws the helper's cursor at the window's scale", () => {
     'class="acpmux-cu-preview__frame" style="--cu-pointer-x:0.25;--cu-pointer-y:0.75;--cu-pointer-width:max(8px, 10.000%)"',
   );
   expect(html).toContain("acpmux-cu-preview__ripple");
-  expect(html).toContain('<stop offset="0" stop-color="#62d8fb"></stop>');
+  expect(html).toContain('<stop offset="0" stop-color="#12c7f5"></stop>');
 });
 
 test("with no window width the cursor keeps a fixed size", () => {
@@ -122,85 +122,45 @@ test("an agent telepointer with no pointer draws the agent's cursor with no clic
   expect(hidden).not.toContain("acpmux-cu-preview__arrow");
 });
 
-test("a card at its first place sits beside the column, with resize handles and the expand button on its top right", () => {
+test("a card at its first place sits beside the column, with the full size button on its top right", () => {
   const html = movableMarkup({ ...running, place: { x: 1, y: 0, size: "small" } });
-  expect(html).toMatch(/^<div class="acpmux-cu-preview" data-movable="">/);
+  expect(html).toMatch(/^<div class="acpmux-cu-preview">/);
   expect(html).toContain('class="acpmux-cu-preview__full" aria-label="Full Size" aria-pressed="false"');
-  expect(html).toContain('class="acpmux-cu-preview__resize" data-resize="se"');
 });
 
 test("a moved card draws at its place, as fractions of the pane's room", () => {
   const html = movableMarkup({ ...running, place: { x: 0.25, y: 0.5, size: "small" } });
-  expect(html).toMatch(
-    /^<div class="acpmux-cu-preview" data-placed="" data-movable="" style="--cu-x:0.25;--cu-y:0.5">/,
-  );
+  expect(html).toMatch(/^<div class="acpmux-cu-preview" data-placed="" style="--cu-x:0.25;--cu-y:0.5">/);
 });
 
-test("an enlarged card stays a floating card and never takes over the whole pane", () => {
+test("an enlarged card says so, and a full size one fills the pane with no place of its own", () => {
   expect(movableMarkup({ ...running, place: { x: 1, y: 0, size: "large" } })).toContain("data-expanded");
   const full = movableMarkup({ ...running, place: { x: 0.25, y: 0.5, size: "full" } });
-  expect(full).toContain("data-expanded");
-  expect(full).not.toContain("data-full");
+  expect(full).toMatch(/^<div class="acpmux-cu-preview" data-full="">/);
   expect(full).toContain('aria-label="Exit Full Size" aria-pressed="true"');
   expect(full).toContain('aria-expanded="true"');
 });
 
-test("a dismissed card draws nothing: no Show Preview chip stays in its place", () => {
-  expect(movableMarkup({ ...running, hidden: true, place: { x: 0, y: 1, size: "small" } })).toBe("");
-  expect(movableMarkup({ ...running, hidden: true })).toBe("");
+test("a hidden card is only the Show Preview chip, at the card's place", () => {
+  const html = movableMarkup({ ...running, hidden: true, place: { x: 0, y: 1, size: "small" } });
+  expect(html).toMatch(/^<div class="acpmux-cu-preview" data-hidden="" data-placed="" style="--cu-x:0;--cu-y:1">/);
+  expect(html).toContain('class="acpmux-cu-preview__chip"');
+  expect(html).toContain("<span>Show Preview</span>");
+  expect(html).not.toContain("acpmux-cu-preview__frame");
+  expect(html).not.toContain("acpmux-cu-preview__close");
 });
 
-test("with the Labs controls off the card stays the top right one: no place, no resize handles, no expand button", () => {
+test("with the Labs controls off the card stays the top right one: no place, no full size, no chip", () => {
   const previous = computerUsePreviewControls();
   setComputerUsePreviewControls(false);
   try {
     const moved = markup({ ...running, place: { x: 0.25, y: 0.5, size: "full" } });
     expect(moved).toMatch(/^<div class="acpmux-cu-preview">/);
     expect(moved).not.toContain("acpmux-cu-preview__full");
-    expect(moved).not.toContain("acpmux-cu-preview__resize");
     expect(markup({ ...running, place: { x: 0, y: 1, size: "large" } })).toContain("data-expanded");
     expect(markup({ ...running, hidden: true })).toBe("");
   } finally {
     setComputerUsePreviewControls(previous);
-  }
-});
-
-test("dragging a resize handle resizes the card manually and keeps host moves bridge-compatible", async () => {
-  const preview = { ...running, session: "resize-handle" };
-  const onMove = mock();
-  const previousControls = computerUsePreviewControls();
-  const previousPreview = currentComputerUsePreview();
-  const page = await renderInDom(
-    <ComputerUsePreviewCard preview={preview} onClose={() => undefined} onMove={onMove} />,
-  );
-  const previousStyle = Object.getOwnPropertyDescriptor(globalThis, "getComputedStyle");
-  try {
-    act(() => setComputerUsePreviewControls(true));
-    globalThis.getComputedStyle = window.getComputedStyle.bind(window);
-    const pane = page.container;
-    const card = pane.querySelector<HTMLElement>(".acpmux-cu-preview")!;
-    const handle = card.querySelector<HTMLElement>('[data-resize="se"]')!;
-    Object.defineProperty(card, "offsetParent", { value: pane });
-    pane.getBoundingClientRect = () => new window.DOMRect(0, 0, 800, 600);
-    card.getBoundingClientRect = () => new window.DOMRect(100, 80, 200, 120);
-    const pointer = (type: string, clientX: number, clientY: number) =>
-      handle.dispatchEvent(new window.PointerEvent(type, { bubbles: true, pointerId: 2, clientX, clientY }));
-    act(() => {
-      pointer("pointerdown", 300, 200);
-      pointer("pointermove", 400, 200);
-      pointer("pointerup", 400, 200);
-    });
-    expect(card.hasAttribute("data-resized")).toBe(true);
-    expect(card.style.getPropertyValue("--cu-width")).toBe("300px");
-    // Host bridge only receives x/y (never unknown keys like width).
-    expect(onMove.mock.calls.length).toBe(1);
-    expect(Object.keys(onMove.mock.calls[0]![1]).sort()).toEqual(["x", "y"]);
-  } finally {
-    await page.close();
-    if (previousStyle) Object.defineProperty(globalThis, "getComputedStyle", previousStyle);
-    else Reflect.deleteProperty(globalThis, "getComputedStyle");
-    setComputerUsePreview(previousPreview);
-    setComputerUsePreviewControls(previousControls);
   }
 });
 

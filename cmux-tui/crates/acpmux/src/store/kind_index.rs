@@ -457,7 +457,6 @@ pub(super) fn fnv(bytes: impl Iterator<Item = u8>) -> u64 {
 }
 
 /// What a copy is of: the segment file (its device, inode and birth time) and its length now.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Stamp {
     pub(super) id: (u64, u64, u64),
     pub(super) len: u64,
@@ -621,13 +620,8 @@ impl LocalStore {
         mode: ReadBackMode,
     ) -> Result<()> {
         let done = std::cell::Cell::new(false);
-        // The kinds of a segment read whole, noted for the next read back (`store/segment_kinds.rs`).
-        let noting = std::cell::RefCell::new(None::<super::segment_kinds::Noting>);
         // One line, newest first: false once the read is over (`visit` stopped, or `after`).
         let mut line = |line: &[u8]| {
-            if let Some(noting) = noting.borrow_mut().as_mut() {
-                noting.line(record_dir(line), record_kind(line));
-            }
             match record_seq(line) {
                 Some(seq) if seq >= before => return true,
                 Some(seq) if seq <= after => {
@@ -660,21 +654,6 @@ impl LocalStore {
                 continue;
             }
             let mut file = super::cold_segments::open_segment(path)?;
-            let stamp = Stamp::of_segment(&file).ok();
-            // A segment that holds none of the page's kinds is passed unread; the one that
-            // reaches back to `after` ends the read as its lines would have.
-            if let Some(stamp) = &stamp
-                && self.segment_kinds.all_skipped(id, index, stamp, skip)
-            {
-                if self
-                    .segment_starts
-                    .first_seq(id, index, path)?
-                    .is_some_and(|first| first <= after)
-                {
-                    return Ok(());
-                }
-                continue;
-            }
             let copy = match mode {
                 ReadBackMode::Raw => None,
                 ReadBackMode::Indexed => self.copy_for_read_back(id, index, path, &file, false)?,
@@ -718,14 +697,7 @@ impl LocalStore {
                         }
                         local => offset_of_seq(local, before)?,
                     };
-                    // Read from its end: every line is seen, unless the page ends first.
-                    let whole = stamp.filter(|stamp| end >= stamp.len);
-                    *noting.borrow_mut() = whole.map(|_| super::segment_kinds::Noting::default());
                     for_each_line_rev_from(&mut file, end, &mut line)?;
-                    let seen = noting.borrow_mut().take();
-                    if let (Some(stamp), Some(seen), false) = (whole, seen, done.get()) {
-                        self.segment_kinds.put(id, index, stamp, seen);
-                    }
                 }
             }
             if done.get() {

@@ -51,3 +51,5 @@ export const composerShellLook = defineExperiment({
   },
   defaultArm: "shipped",
 });
+
+export type ComposerShellLookArm = keyof typeof composerShellLook.arms;

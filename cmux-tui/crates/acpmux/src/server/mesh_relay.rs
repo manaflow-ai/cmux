@@ -1753,7 +1753,7 @@ fn names_no_sender(message: &InMessage) -> bool {
 /// default, and the person's own machine prompting their own session is a turn, as a send from
 /// this machine is (`acpmux send B/NAME`, own-machines e2e prompt-reply, 2026-11-05).
 fn team_delivery(message: &InMessage, own_user: Option<&str>) -> bool {
-    if message.to.team_address.is_some() || message.from.cloud_machine {
+    if message.to.team_address.is_some() {
         return true;
     }
     if message.start_work.is_none() {

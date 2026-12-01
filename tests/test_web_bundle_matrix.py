@@ -233,29 +233,5 @@ class Wiring(unittest.TestCase):
             self.assertEqual(run("failure red", off=True), 0)
 
 
-class FirstError(unittest.TestCase):
-    """A log whose tool the host killed names the kill, never its last line (esbuild's goroutine dump ended
-    "bundler.go:1630 +0xd65", which read as the finding, 2026-12-01)."""
-
-    def first_error(self, log: str) -> str:
-        text = MATRIX.read_text(encoding="utf-8")
-        body = re.search(r"^FILE_RE=.*?\n^first_error\(\) \{.*?^\}\n", text, re.M | re.S)
-        self.assertIsNotNone(body, "first_error() moved")
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp, "bundle.log")
-            path.write_text(log, encoding="utf-8")
-            return subprocess.run(["bash", "-c", body.group(0) + 'first_error "$1"', "_", str(path)],
-                                  capture_output=True, text=True, check=True).stdout.rstrip("\n").split("|", 2)[2]
-
-    def test_the_esbuild_crash_trace_is_killed(self) -> None:
-        log = ("Killed\nfatal error: all goroutines are asleep - deadlock!\n\ngoroutine 1 [chan receive]:\n"
-               "created by github.com/evanw/esbuild/internal/bundler.(*scanner).maybeParseFile in goroutine 9\n"
-               "\tgithub.com/evanw/esbuild/internal/bundler/bundler.go:1630 +0xd65\n")
-        self.assertEqual(self.first_error(log), "Killed")
-
-    def test_an_error_line_still_wins(self) -> None:
-        self.assertIn("unterminated", self.first_error("✘ [ERROR] unterminated string\n\n    src/a.ts:1:2:\nKilled\n"))
-
-
 if __name__ == "__main__":
     unittest.main()

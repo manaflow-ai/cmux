@@ -116,14 +116,13 @@ fn a_nested_group_pins_to_the_band_with_its_subtree_and_unpins_back_into_its_par
 }
 
 #[test]
-fn a_workspace_in_the_deepest_group_pins_to_the_band_and_unpins_to_top() {
+fn a_workspace_in_the_deepest_group_pins_to_the_band_and_back() {
     let mut doc = fixture();
     run(&mut doc, vec![Op::Pin { items: vec![ws("w4")] }]);
     assert_eq!(names(&doc, PINNED_SECTION_ID, None), ["w4"]);
     assert_eq!(names(&doc, &sec(), Some("branch")), ["w3"]);
     run(&mut doc, vec![Op::Unpin { items: vec![ws("w4")] }]);
-    assert_eq!(names(&doc, &sec(), None), ["w4", "w0", "host", "w9"]);
-    assert_eq!(names(&doc, &sec(), Some("branch")), ["w3"]);
+    assert_eq!(names(&doc, &sec(), Some("branch")), ["w3", "w4"]);
 }
 
 #[test]

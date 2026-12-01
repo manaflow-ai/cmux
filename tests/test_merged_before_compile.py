@@ -182,50 +182,6 @@ class Acts(unittest.TestCase):
         self.assertEqual(gh.reads, 1)
 
 
-class Gate(unittest.TestCase):
-    """--gate: the warm-pool read that keeps a green merge off a one-job secret JIT VM (2026-12-01: 136 VMs in 6 h)."""
-
-    def gate(self, gh, pr=PR):
-        import tempfile
-        with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
-            rc = mbc.gate(pr, gh, output=out.name)
-            return rc, out.read()
-
-    def test_green_compiles_say_need_false_in_one_read(self):
-        gh = FakeGitHub([[run(RUST, "completed", "success", "2026-11-30T05:30:00Z", "2026-11-30T05:45:00Z")]])
-        self.assertEqual(self.gate(gh), (0, "need=false\n"))
-        self.assertEqual((gh.reads, gh.posted, gh.reverts), (1, [], []))
-
-    def test_a_compile_running_at_the_merge_says_need_true(self):
-        for seq in (RUNNING, FAILED, PASSED):  # cmux#69330: running at the merge, whatever it ended as
-            self.assertEqual(self.gate(FakeGitHub([seq])), (0, "need=true\n"))
-
-    def test_a_failed_read_writes_nothing_so_the_check_runs(self):
-        class Broken(FakeGitHub):
-            def check_runs(self, sha):
-                raise RuntimeError("gh api: HTTP 502")
-        self.assertEqual(self.gate(Broken([[]])), (0, ""))
-
-    def test_the_gate_agrees_with_act(self):
-        for seq in ([PASSED], [RUNNING, PASSED], [FAILED],
-                    [[run(RUST, "completed", "success", "2026-11-30T05:30:00Z", "2026-11-30T05:45:00Z")]]):
-            _, out = self.gate(FakeGitHub(seq))
-            what, _, _ = drive(FakeGitHub(seq), ack_wait_s=0)
-            self.assertEqual(out == "need=false\n", what == "green", (out, what))
-
-    def test_workflow_gates_check_on_the_warm_pool(self):
-        text = WORKFLOW.read_text()
-        gate = text.split("\n  gate:\n", 1)[1].split("\n  check:\n", 1)[0]
-        self.assertIn("'cmux-linux'", gate)
-        self.assertNotIn("secret", gate.split("runs-on:", 1)[1].split("\n", 1)[0])
-        self.assertNotIn("secrets.", gate)  # no App key on a persistent runner
-        self.assertIn("merged_before_compile.py --gate", gate)
-        check = text.split("\n  check:\n", 1)[1]
-        self.assertIn("needs: gate", check)
-        self.assertIn("needs.gate.outputs.need != 'false'", check)
-        self.assertIn("!cancelled()", check)
-
-
 class Workflow(unittest.TestCase):
     def test_runs_on_merges_and_can_page_and_revert(self):
         text = WORKFLOW.read_text()

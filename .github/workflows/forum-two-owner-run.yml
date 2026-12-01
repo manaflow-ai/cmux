@@ -37,7 +37,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: forum-two-owner-run-${{ github.event.pull_request.number || github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  group: forum-two-owner-run-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:

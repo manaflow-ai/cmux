@@ -278,7 +278,6 @@ async fn an_old_initiator_reads_a_refusal_as_a_noise_error() {
     let prelude = serde_json::to_vec(&ClientPrelude { // struct-literal-ok: an old peer's exact prelude
         name: HANDSHAKE_NAME.into(),
         protocol: REMOTE_PROTOCOL_VERSION,
-        protocol_max: None,
         auth: AuthKind::Invitation,
         invitation_id: Some("inv".into()),
         session: SessionId([7; 16]),

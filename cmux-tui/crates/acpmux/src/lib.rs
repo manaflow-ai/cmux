@@ -222,7 +222,6 @@ pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
 pub mod hosted_mcp;
-pub mod hosted_mcp_select;
 pub mod hub;
 /// The live stream to one's own machines through the platform's relay (`hub_carrier.rs`).
 #[cfg(feature = "hub-carrier")]
@@ -286,7 +285,6 @@ pub(crate) mod machine_record;
 /// A local route to each of the person's other machines' cmux-tui session (`machine_routes.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod machine_routes;
-pub mod machine_self;
 pub mod machine_tunnel;
 pub mod machine_wake;
 pub mod mailbox;

@@ -112,21 +112,24 @@ test("an image-only prompt keeps slow delivery feedback without an empty bubble"
   expect(container.querySelector(`button[aria-label="${translate("turn.retry")}"]`)).toBeNull();
 });
 
-test("a delivered image-only prompt keeps copy and fork actions with resend in the menu", async () => {
+test("a delivered image-only prompt keeps fork and version actions with resend in the menu", async () => {
   const row = baseRow();
   const actions: TurnActions = {
     retry: () => {},
     fork: () => {},
     forkSeq: 7,
     promptTurns: new Map([[row.id, 7]]),
+    branches: {
+      of: new Map([[row.id, { index: 0, sessions: ["session-1", "session-2"] }]]),
+      open: () => {},
+    },
   };
   const container = await render(row, actions);
 
   expect(container.querySelector(".cv-user__bubble")).toBeNull();
   expect(container.querySelector(".cv-user__actions")).not.toBeNull();
-  for (const label of ["turn.copy", "turn.fork"] as const)
+  for (const label of ["turn.copy", "turn.fork", "message.previousVersion", "message.nextVersion"] as const)
     expect(container.querySelector(`button[aria-label="${translate(label)}"]`)).not.toBeNull();
-  expect(container.querySelector(".cv-user__versions")).toBeNull();
   expect(container.querySelector(".cv-message-retry")).toBeNull();
   expect(resendsAttachments(row)).toBe(true);
 });
@@ -384,21 +387,51 @@ for (const presentation of ["messages", "transcript"] as const)
     expect(container.querySelector('[aria-haspopup="menu"]')).toBeNull();
   });
 
-// Prompt version switcher (< n/m > pill and spinner) was removed: prompts never render
-// .cv-user__versions or pin the footer permanently visible via .cv-user__actions--versions.
-test("a prompt does not render a version switcher pill, spinner, or pinned footer", async () => {
+// The < n/m > between a prompt's versions (VersionSwitcher.tsx): one control in two slots, the look
+// (conversation.css `data-fork-switcher-look`) shows one; a step opens the neighbouring chat.
+test("a prompt with versions steps to the neighbouring chat from its switcher", async () => {
   const row: AcpmuxRow = { ...baseRow(), text: "Now cover it with two tests", images: undefined };
-  const actions: TurnActions = Object.assign({} as TurnActions, {
+  const opened: string[] = [];
+  const container = await render(row, {
     branches: {
       of: new Map([[row.id, { index: 1, sessions: ["parent", "fork-1", "fork-2"] }]]),
       running: new Set(["fork-1"]),
-      open: () => {},
+      open: (sessionId) => void opened.push(sessionId),
     },
   });
-  const container = await render(row, actions);
-  expect({
-    switchers: container.querySelectorAll(".cv-user__versions").length,
-    counts: container.querySelectorAll(".cv-user__version-count").length,
-    pinnedFooters: container.querySelectorAll(".cv-user__actions--versions").length,
-  }).toEqual({ switchers: 0, counts: 0, pinnedFooters: 0 });
+  const slots = [...container.querySelectorAll<HTMLElement>(".cv-user__versions")].map((el) => el.dataset.versionSlot);
+  expect(slots).toEqual(["head", "footer"]);
+  const footer = container.querySelector<HTMLElement>('.cv-user__versions[data-version-slot="footer"]')!;
+  expect(footer.querySelector(".cv-user__version-count")?.textContent).toBe("2/3");
+  // The open chat is the working one: its count carries the spinner.
+  expect(footer.querySelector(".cv-user__version-count svg")).not.toBeNull();
+  const [previous, next] = footer.querySelectorAll<HTMLButtonElement>("button");
+  await act(async () => previous!.click());
+  await act(async () => next!.click());
+  expect(opened).toEqual(["parent", "fork-2"]);
+});
+
+const arrowsAt = async (index: number) => {
+  const row: AcpmuxRow = { ...baseRow(), text: "Now cover it with two tests", images: undefined };
+  const container = await render(row, {
+    branches: { of: new Map([[row.id, { index, sessions: ["a", "b", "c"] }]]), open: () => {} },
+  });
+  const [previous, next] = container.querySelectorAll<HTMLButtonElement>(
+    '.cv-user__versions[data-version-slot="footer"] button',
+  );
+  return [previous!.disabled, next!.disabled];
+};
+
+test("the first version turns off the arrow that goes before it", async () => {
+  expect(await arrowsAt(0)).toEqual([true, false]);
+});
+
+test("the last version turns off the arrow that goes past it", async () => {
+  expect(await arrowsAt(2)).toEqual([false, true]);
+});
+
+test("a prompt with one version has no switcher", async () => {
+  const row: AcpmuxRow = { ...baseRow(), text: "Now cover it with two tests", images: undefined };
+  const container = await render(row, {});
+  expect(container.querySelector(".cv-user__versions")).toBeNull();
 });

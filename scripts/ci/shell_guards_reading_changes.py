@@ -7,8 +7,7 @@ cmux-next-guards.yml's ci-guard-group, a pull_request_skip job (scripts/ci/affec
 one of them checks (a workflow, a setup script it greps) merged green and the guard went red on the next push.
 python_tests_reading_changes.py closes this for the linux-guard Python tests; this is its shell twin.
 
-A guard reads: itself, every tracked file it spells as a repo-relative path (and one under tests/, scripts/, ci/ or
-.github/ that is not tracked yet, so the change that adds it routes here) (`scripts/ci/install-zig.sh`,
+A guard reads: itself, every tracked file it spells as a repo-relative path (`scripts/ci/install-zig.sh`,
 `"$ROOT/.github/workflows/nightly.yml"`), and, through every tests/ or scripts/ shell file it spells, what that file
 spells in turn. A guard whose path in a spelled file is built from a variable is not followed; its own file and
 whatever else it spells still route it.
@@ -49,22 +48,10 @@ def guards(root: Path = ROOT) -> list[str]:
     return sorted({g for g in GUARD.findall(text) if (root / g).is_file()})
 
 
-# A spelled path no file has yet still counts under these trees, when it names a file (an extension): the pull
-# request that adds it then routes the step, and its drift test, on its own run. Before, only tracked paths
-# counted, so a change that made a spelled path real changed the map with no step to say so (cmux#70115 and
-# #70777 landed a minute apart on 2026-12-01; the map missed scripts/ci/check_runs_on_pools.py and every
-# pull request's Linux checks went red).
-PENDING_TREES = ("tests/", "scripts/", "ci/", ".github/")
-PENDING_NAME = re.compile(r"/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z0-9]+$")
-
-
 def spelled(text: str, files: set[str]) -> set[str]:
-    """The files a shell source spells as repo-relative paths: tracked ones, and ones not tracked yet under
-    PENDING_TREES that name a file."""
+    """The tracked files a shell source spells as repo-relative paths."""
     text = VAR_PREFIX.sub(" ", text)
-    return {m.group(1) for m in PATH.finditer(text)
-            if m.group(1) in files or (m.group(1).startswith(PENDING_TREES) and PENDING_NAME.search(m.group(1))
-                                       and "*" not in m.group(1))}
+    return {m.group(1) for m in PATH.finditer(text) if m.group(1) in files}
 
 
 def reads(root: Path = ROOT, files: set[str] | None = None) -> dict[str, set[str]]:
