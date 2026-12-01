@@ -3669,6 +3669,11 @@ function ComposerFrame({
         chips={
           <PromptFocusProvider focus={focusPrompt}>
             <Chips snapshot={snapshot} />
+            {/* A started chat's Local, Cloud, Auto control beside its model and mode switches (App.tsx
+                `placeControl`). The location strip that also takes it shows only before the first send, so
+                without this a started chat had no way to turn AutoCloud on or off (Leo: "remember we need to
+                be able to toggle a chat on and off of autocloud"). */}
+            {!locationVisible && placeControl}
             {/* The branch, in the row that stays at the bottom as the draft grows (ComposerBranch). */}
             {locationVisible && snapshot.summary?.branch && <ComposerBranch branch={snapshot.summary.branch} />}
             <StashedChip drafts={stashed} onRestore={unstash} chat={stashChat} />
