@@ -220,7 +220,7 @@ fn restore_reported() {
         hidden_entries: Some(2),
         log: Some("built".into()),
         log_level: Some("bogus".into()),
-        progress_label: Some("  ".into()),
+        ..Reported::default()
     })
     .expect("status");
     assert_eq!(status.entries.len(), 3);
@@ -236,6 +236,9 @@ fn restore_reported() {
     .expect("status");
     assert_eq!(warn.log_level.as_deref(), Some("warning"));
     assert_eq!(warn.progress_label.as_deref(), Some("half"));
+    // A blank label is none (`SidebarWorkspaceStatus.init` trims it).
+    let blank = Reported { progress_label: Some("  ".into()), ..Reported::default() };
+    assert_eq!(crate::sidebar_snapshot::restore_reported(&blank), None);
     // Hidden counts clamp to 0...999.
     let clamp = |n| {
         crate::sidebar_snapshot::restore_reported(&Reported {
