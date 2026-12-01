@@ -450,6 +450,16 @@
     "tab-snapshots-v1": [
       "service:tabs"
     ],
+    "tailnet-v1": [
+      "control:worker-forward/tailnet-init",
+      "control:worker-forward/tailnet-resp",
+      "event:tailnet-init",
+      "event:tailnet-resp",
+      "field:tailnet-init#lanes",
+      "field:tailnet-init#token",
+      "field:tailnet-resp#endpoints",
+      "field:tailnet-resp#lanes"
+    ],
     "terminal-full-screen-frames-v1": [
       "control:set-client-info.capabilities/terminal-full-screen-frames-v1"
     ],
