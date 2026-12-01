@@ -1237,6 +1237,23 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
+      # A land-tier label event (ready-to-land, full-ci) starts this job again while the push's run is still compiling
+      # the same head; the lookup below then missed (nothing saved yet) and the same crates compiled twice. #70747
+      # (2026-12-01): 01:36-01:55Z for the push, 01:53-02:14Z again for ready-to-land, with `pr pipeline / linux` (the
+      # landing tier) queued behind the second. Wait for an OLDER run's compile of this head first (at most 15 min;
+      # never two runs on each other), so the lookup finds its green result. Any unread answer is no wait.
+      # CI_COMPILE_SAME_HEAD_WAIT=0 turns it off. (scripts/ci/same_head_compile_wait.py, tests/test_ci_same_head_compile_wait.py)
+      - name: Wait for an older run's compile of this head
+        if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_SAME_HEAD_WAIT) != '0' }}
+        timeout-minutes: 17
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: python3 scripts/ci/same_head_compile_wait.py --repo "$REPO" --sha "$HEAD_SHA" --run-id "$RUN_ID" --max-wait 900
+
       # A green compile of the same merged tree is this job's verdict again: label events (full-ci, ready-to-land) and
       # reruns start a fresh run on an unchanged head, and 1,539 of 8,350 compile minutes in 6 h (08-14Z 2026-11-30,
       # timing feed, 73 of 457 jobs) were on a head this job had already passed. The key is the merge's whole tree
