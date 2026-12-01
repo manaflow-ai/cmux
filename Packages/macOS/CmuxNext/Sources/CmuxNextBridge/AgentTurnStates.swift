@@ -83,6 +83,13 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
     /// all (`subagentsSeen`): the sidebar lists them under the chat's row. Empty and 0 from an older acpmux.
     public var subagents: [Subagent] = []
     public var subagentsSeen = 0
+    /// The chat's session holds at least ``largeEventCount`` events (acpmux `eventCount`): its page runs in a renderer
+    /// apart from the one small chats share (`LargeChatRenderers`). A flag, not the count, so a growing chat changes
+    /// its detail once. False from an older acpmux.
+    public var large = false
+    /// The event count from which a chat is ``large``: a chat that long kept every small chat in its renderer waiting
+    /// behind its layout and stream work, and few chats pass it, so the renderers it adds stay few.
+    public static let largeEventCount = 250_000
     /// The chat carries acpmux's `archived` tag (one not past its `expires_at`): a hidden page of it
     /// gives back its memory at once (HiddenChatPages).
     public var archived = false
@@ -194,6 +201,7 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
         detail.subagents = subagents(summary["recentSubagents"])
         detail.subagentsSeen = count(summary["subagentsSeen"])
         detail.queued = count(summary["queued"])
+        detail.large = count(summary["eventCount"]) >= largeEventCount
         return detail == AgentChatDetail() ? nil : detail
     }
 

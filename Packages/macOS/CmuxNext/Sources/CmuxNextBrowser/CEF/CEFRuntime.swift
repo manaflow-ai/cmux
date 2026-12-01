@@ -98,6 +98,8 @@ final class CEFRuntime {
     /// The focused agent chat's own renderer while a chat streams (`CEFOwnChatRenderer`).
     private(set) lazy var ownChatRenderer = CEFOwnChatRenderer(name: { [weak self] browser in
         self?.shim?.pageOwnRenderer?(browser)
+    }, mark: { [weak self] browser, on in
+        self?.shim?.pageDedicatedRenderer?(browser, on ? 1 : 0)
     })
     /// Shown pages on their way to their first document: the next spare waits for them (`CEFArrivingPages`).
     let arriving = CEFArrivingPages()

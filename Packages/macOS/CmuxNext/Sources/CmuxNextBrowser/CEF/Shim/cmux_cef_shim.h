@@ -1029,6 +1029,10 @@ CMUX_SHIM_EXPORT void cmux_shim_page_scheme_set_live(int live);
 // origin isolated), which puts that document in the chat site's one isolated renderer instead of the renderer every other chat shares
 // (OwnRendererHeaders, cmux_page_path.h). 0 for none. Main thread; applies to the next load.
 CMUX_SHIM_EXPORT void cmux_shim_page_own_renderer(int browser_id);
+// Whether the browser's agent chat top document is answered as the named one's (cmux_shim_page_own_renderer) is,
+// whatever is named: a large chat's, kept out of the renderer every small chat shares. Main thread; applies to the
+// next load.
+CMUX_SHIM_EXPORT void cmux_shim_page_dedicated_renderer(int browser_id, int dedicated);
 
 #ifdef __cplusplus
 }

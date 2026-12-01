@@ -267,6 +267,26 @@ std::atomic<bool> g_live_pages{false};
 // named in the turn that created it is seen.
 std::atomic<int> g_own_renderer_browser{0};
 
+// Browsers whose agent chat holds a large session (cmux_shim_page_dedicated_renderer): their top document is
+// answered as the named one's is, so a large chat runs in the isolated renderer and never in the one every small
+// chat shares. Set on the main thread, read on the IO thread.
+std::mutex g_dedicated_mutex;
+std::vector<int>& DedicatedBrowsers() {
+  static std::vector<int> browsers;
+  return browsers;
+}
+
+// The owner OwnRendererHeaders and OwnRendererNeedsUITurn compare `browser_id` with: the browser itself when it is
+// a dedicated one, else the named one.
+int OwnRendererOwnerFor(int browser_id) {
+  if (browser_id > 0) {
+    std::lock_guard<std::mutex> lock(g_dedicated_mutex);
+    const auto& browsers = DedicatedBrowsers();
+    if (std::find(browsers.begin(), browsers.end(), browser_id) != browsers.end()) return browser_id;
+  }
+  return g_own_renderer_browser.load();
+}
+
 // Set by StopDeferredPageRequests, before CefShutdown.
 std::atomic<bool> g_page_requests_stopping{false};
 
@@ -505,7 +525,8 @@ class PageFactory : public CefSchemeHandlerFactory {
     // A browser the app already named needs no turn (OwnRendererNeedsUITurn).
     const bool needs_ui_turn =
         OwnRendererNeedsUITurn(main_frame && browser && domain_ == kOwnRendererPageId,
-                               browser ? browser->GetIdentifier() : 0, g_own_renderer_browser.load());
+                               browser ? browser->GetIdentifier() : 0,
+                               OwnRendererOwnerFor(browser ? browser->GetIdentifier() : 0));
     // A request with no frame has nothing to wait for: it is judged now.
     switch (JudgePageRequest(main_frame, frame_url, parent_url, domain_, !frame)) {
       case PageRequestVerdict::kAllow: {
@@ -542,7 +563,8 @@ class PageFactory : public CefSchemeHandlerFactory {
   CefRefPtr<CefResourceHandler> Serve(CefRefPtr<CefBrowser> browser, CefRefPtr<CefRequest> request,
                                       bool main_frame) const {
     const std::vector<std::pair<std::string, std::string>> own_renderer =
-        OwnRendererHeaders(domain_, main_frame, browser ? browser->GetIdentifier() : 0, g_own_renderer_browser.load());
+        OwnRendererHeaders(domain_, main_frame, browser ? browser->GetIdentifier() : 0,
+                           OwnRendererOwnerFor(browser ? browser->GetIdentifier() : 0));
     if (request->GetMethod().ToString() != "GET") {
       static char kBody[] = "Method Not Allowed";
       CefResponse::HeaderMap headers = Headers();
@@ -750,5 +772,13 @@ int cmux_shim_page_resource_respond_page(int token, int status, const char* mime
 void cmux_shim_page_scheme_set_live(int live) { g_live_pages.store(live != 0, std::memory_order_relaxed); }
 
 void cmux_shim_page_own_renderer(int browser_id) { g_own_renderer_browser.store(browser_id > 0 ? browser_id : 0); }
+
+void cmux_shim_page_dedicated_renderer(int browser_id, int dedicated) {
+  if (browser_id <= 0) return;
+  std::lock_guard<std::mutex> lock(g_dedicated_mutex);
+  auto& browsers = DedicatedBrowsers();
+  browsers.erase(std::remove(browsers.begin(), browsers.end(), browser_id), browsers.end());
+  if (dedicated) browsers.push_back(browser_id);
+}
 
 }  // extern "C"

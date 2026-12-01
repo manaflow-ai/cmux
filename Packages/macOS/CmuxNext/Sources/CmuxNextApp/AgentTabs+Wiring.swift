@@ -646,6 +646,8 @@ extension AgentTabStore {
         // task-owner: one read of this Mac's name, shown to Macs that see its tabs and on every
         // pane's location row (a pane's handshake awaits it)
         // A showcase run and a run under capture name the showcase Mac (AppEnvironment.namesShowcaseMac).
+        // Large chats in a renderer apart from the small chats' (NIGHTLY and DEV by default): before any chat page exists.
+        LargeChatRenderers.start()
         let showcase = services.environment.namesShowcaseMac
         AgentPaneModel.localMachineName = Task { [weak tabs] in
             let name = await AgentTabStore.localMachineName(showcase: showcase) { await MacName().displayName() }

@@ -227,6 +227,15 @@ extension PageWebView {
                 }
             }
         }
+        // A large chat's first load already runs apart from the small chats: told before the load, then on each change.
+        if let dedicated = chromiumDedicatedRenderer {
+            let (large, later) = ObservationStream.current(dedicated)
+            page.setDedicatedRenderer(large)
+            // task-owner: the session (`end`); event driven (Observation on the chat's size).
+            session.dedicatedWatch = Task { [weak page] in
+                for await large in later { page?.setDedicatedRenderer(large) }
+            }
+        }
         page.resources = { [weak self] url, range in await self?.chromiumResource(url, range: range) ?? .notFound }
         page.readyResources = { [weak self] url in self?.readyChromiumResource(url) }
         // Every setup call goes out now, in order, in this turn, and the first document's load right

@@ -779,6 +779,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         machine.apply(.stopped)
     }
 
+    /// Whether this tab's agent chat is a large one, whose next load runs in a renderer apart from the one small chats
+    /// share (`CEFOwnChatRenderer`).
+    public func setDedicatedRenderer(_ on: Bool) {
+        runtime.ownChatRenderer.setDedicated(ObjectIdentifier(self), browser: browserID, on)
+    }
+
     public func setFocused(_ focused: Bool) {
         let shown = isShown
         host.lifecycleTrace.record(id, "focus(\(focused)) created=\(browserID != nil) shown=\(shown)")
@@ -876,6 +882,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         guard !isClosed else { return }
         isClosed = true
         runtime.arriving.ended(id)
+        runtime.ownChatRenderer.closed(ObjectIdentifier(self))
         agentRelay.resumeWaiters(false)
         agentFiles.withdraw()
         titleTimer.cancel()

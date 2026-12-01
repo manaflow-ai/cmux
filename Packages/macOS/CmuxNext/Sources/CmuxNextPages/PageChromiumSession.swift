@@ -12,6 +12,8 @@ final class PageChromiumSession {
     var questionKeys: ChromiumQuestionKeyChannel?
     /// Follows the renderer's hang state for app health (PageWebView+Chromium).
     var hangWatch: Task<Void, Never>?
+    /// Follows whether the page holds a large agent chat (``PageWebView/chromiumDedicatedRenderer``).
+    var dedicatedWatch: Task<Void, Never>?
     /// Restarts this page's renderer when it stays hung (agent chats only; ``AgentRendererHangRestart``).
     var hangRestart: AgentRendererHangRestart?
     /// What the page view told ``page`` last: it shows. ``setVisible(_:)`` is its only writer.
@@ -37,6 +39,7 @@ final class PageChromiumSession {
     func end() {
         questionKeys?.invalidate()
         hangWatch?.cancel()
+        dedicatedWatch?.cancel()
         hangRestart?.cancel()
         deadline.cancel()
         bridge.uninstall()

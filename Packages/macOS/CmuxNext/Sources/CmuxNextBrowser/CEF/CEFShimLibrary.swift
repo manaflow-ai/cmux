@@ -296,6 +296,9 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     /// Names the browser whose agent chat document gets a renderer of its own on its next load
     /// (`CEFOwnChatRenderer`); 0 for none. Nil in an older shim, where every chat shares one renderer.
     let pageOwnRenderer: (@convention(c) (Int32) -> Void)?
+    /// Marks a browser whose agent chat document gets the isolated renderer whatever is named (a large chat,
+    /// `CEFOwnChatRenderer`). Nil in an older shim.
+    let pageDedicatedRenderer: (@convention(c) (Int32, Int32) -> Void)?
 
     // Extension UI the app draws (fork API 12; no-ops and 0/NULL before).
     let setNewTabPageURL: @convention(c) (UnsafePointer<CChar>?) -> Void
@@ -517,6 +520,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         pageResourceRespondPage = r.optional("cmux_shim_page_resource_respond_page")
         pageSchemeSetLive = r.optional("cmux_shim_page_scheme_set_live")
         pageOwnRenderer = r.optional("cmux_shim_page_own_renderer")
+        pageDedicatedRenderer = r.optional("cmux_shim_page_dedicated_renderer")
         setNewTabPageURL = try r("cmux_shim_set_new_tab_page_url")
         addNativeMessagingDir = try r("cmux_shim_add_native_messaging_dir")
         installPromptReply = try r("cmux_shim_install_prompt_reply")
