@@ -10,8 +10,7 @@
 //!   fork an agent made, which lineage leaves a root). The walk up stops at a
 //!   session with no parent or at a parent this host does not hold (a peer's
 //!   session): that id is the lane.
-//! - The cap counts the lane's resident sessions here (`residency::costs_for_cap`: a
-//!   hibernated chat takes no lane) but
+//! - The cap counts the lane's live sessions here (`admission::is_live`) but
 //!   its root, plus the creates admitted for the lane and not yet running.
 //!   Counting and reserving are one step under the admission lock, so
 //!   concurrent starts never pass it.
@@ -20,7 +19,7 @@
 //!   `start_session` tool call. A person, the app and a script outside a chat
 //!   are never refused.
 //! - The limit: `ACPMUX_MAX_LANE_SESSIONS`, else the setting
-//!   `agents.subsessions.maxLaneSessions`, else none ([`NO_CAP`]: the cap is opt-in); at most
+//!   `agents.subsessions.maxLaneSessions`, else [`DEFAULT_MAX`]; at most
 //!   [`CEILING`]. A forced create (`acpmux new --force-admit`) goes past it
 //!   with a warning.
 
@@ -34,8 +33,7 @@ use std::collections::HashSet;
 pub(crate) const REASON: &str = "lane.fanout_cap";
 pub(crate) const SETTING: &str = "agents.subsessions.maxLaneSessions";
 pub(crate) const ENV: &str = "ACPMUX_MAX_LANE_SESSIONS";
-/// No limit: nobody set one. A cap on a person's agents is the fleet's choice, not a default.
-pub(crate) const NO_CAP: u32 = u32::MAX;
+pub(crate) const DEFAULT_MAX: u32 = 32;
 pub(crate) const CEILING: u32 = 1000;
 /// A link loop (a moved chat whose parent id came back) ends the walk here.
 const MAX_WALK: usize = 1024;
@@ -67,7 +65,7 @@ pub(crate) fn lane_of(links: &HashMap<String, Option<String>>, id: &str) -> Stri
     at
 }
 
-/// The limit in force: env, then setting, else none; a set one is within 1..=CEILING.
+/// The limit in force: env, then setting, then default; within 1..=CEILING.
 pub(crate) fn max_from(env: Option<&str>, setting: Option<u32>) -> (u32, &'static str) {
     if let Some(n) = env.and_then(|v| v.trim().parse::<u32>().ok()) {
         return (n.clamp(1, CEILING), "env");
@@ -75,7 +73,7 @@ pub(crate) fn max_from(env: Option<&str>, setting: Option<u32>) -> (u32, &'stati
     if let Some(n) = setting {
         return (n.clamp(1, CEILING), "settings");
     }
-    (NO_CAP, "default")
+    (DEFAULT_MAX, "default")
 }
 
 fn max() -> (u32, &'static str) {
@@ -154,7 +152,7 @@ impl Hub {
                 Row {
                     id: s.id.clone(),
                     parent,
-                    live: super::residency::costs_for_cap(s, status, hosted.contains(&s.id)),
+                    live: super::admission::is_live(status, hosted.contains(&s.id)),
                 }
             })
             .collect();
@@ -179,6 +177,6 @@ pub(crate) fn add_warning(warning: Option<Value>, text: &str, lane: &Lane) -> Va
     warning
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "lane_fanout_tests.rs"]
 mod tests;

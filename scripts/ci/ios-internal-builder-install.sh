@@ -36,7 +36,7 @@ dir="$HOME/actions-runner-ios-internal"
 mkdir -p "$dir"
 cd "$dir"
 if [ ! -x bin/Runner.Listener ]; then
-  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o runner.tgz "https://github.com/actions/runner/releases/download/v${VERSION}/actions-runner-osx-arm64-${VERSION}.tar.gz"
+  curl -fsSL -o runner.tgz "https://github.com/actions/runner/releases/download/v${VERSION}/actions-runner-osx-arm64-${VERSION}.tar.gz"
   tar xzf runner.tgz && rm runner.tgz
 fi
 cat > job-started.sh <<EOF

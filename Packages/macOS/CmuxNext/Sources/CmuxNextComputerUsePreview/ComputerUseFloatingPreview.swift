@@ -2,7 +2,6 @@ public import AppKit
 import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextDesign
-import CmuxNextIcons
 public import CmuxNextSettings
 import ImageIO
 import QuartzCore
@@ -277,8 +276,7 @@ final class ComputerUseFloatingPreviewView: NSView {
         pointerLayer.bounds = CGRect(x: 0, y: 0, width: 12, height: 12)
         pointerLayer.cornerRadius = 6 // radius-allow: the agent pointer is a 12 pt round dot, not a button
         pointerLayer.backgroundColor = NSColor.systemBlue.cgColor
-        // The dot's halo is the theme's window color, so it reads against any screenshot and follows the theme (rule R6).
-        pointerLayer.borderColor = Palette.windowBackground.cgColor
+        pointerLayer.borderColor = NSColor.white.cgColor
         pointerLayer.borderWidth = 2
         pointerLayer.isHidden = true
         frameLayer.addSublayer(pointerLayer)
@@ -376,7 +374,7 @@ final class ComputerUseFloatingPreviewView: NSView {
 final class ComputerUseFloatingPreviewButton: NSButton {
     init(symbol: String) {
         super.init(frame: .zero)
-        image = NSImage.icon(symbol: symbol, size: Metrics.smallIconSize)
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         imagePosition = .imageOnly
         isBordered = false
         bezelStyle = .circular

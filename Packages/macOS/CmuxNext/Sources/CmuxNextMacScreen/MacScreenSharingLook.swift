@@ -89,16 +89,8 @@ public nonisolated struct MacScreenTunables {
         help: "How the screen-share viewer's floating bar arranges its controls: one row, glyphs, controls only, or the two-row bar. Applies at once.",
         default: .row, code: "MacScreenTunables.toolbarBar")
 
-    /// How look A's floating bar comes back once it fades (Leo 2026-11-29: "idk how to get the top bar to appear when i
-    /// want it"; "simply take the best of all 3 and replace the existing screen sharing situation"): `best` is the default.
-    public static let topBarReveal = Tunable<MacScreenTopBarReveal>.choice(
-        "macScreen.topBarReveal", section, "Screen viewer bar reveal",
-        help: "How the screen-share viewer's bar comes back after it fades: the old unmarked band, always shown, a handle, a pin, or all of them. Applies at once.",
-        default: .best, code: "MacScreenTunables.topBarReveal")
-
     /// Every Mac Screen tunable, for Debug Settings.
     public static var all: [TunableDescriptor] {
-        [sharingLook.descriptor, devicesLook.descriptor, viewerLook.descriptor, qualityReadout.descriptor, toolbarBar.descriptor,
-         topBarReveal.descriptor]
+        [sharingLook.descriptor, devicesLook.descriptor, viewerLook.descriptor, qualityReadout.descriptor, toolbarBar.descriptor]
     }
 }

@@ -38,9 +38,8 @@ export const CATEGORY_CARDS = [
   "voiceInput",
   "notices",
   "server",
-  "cloudCompute",
-  "cloudModels",
   "cloudEnvironments",
+  "cloudModels",
   "worktreeSetup",
   "extensions",
   "contextMenus",
@@ -159,8 +158,7 @@ export function routeCard(
   focus: string | null | undefined,
   category: string,
 ): CategoryCard | null {
-  // `card.<card>:<N>` is the same card opened again (settingsLinks.ts resolveFocus).
-  const named = focus?.startsWith("card.") ? focus.slice("card.".length).split(":")[0] : section;
+  const named = focus?.startsWith("card.") ? focus.slice("card.".length) : section;
   if (!named || named === category || !isCard(named)) return null;
   const { lead, trail } = categoryById(category);
   return lead.includes(named) || trail.includes(named) ? named : null;

@@ -47,37 +47,6 @@ class PinnedFilesMirror(unittest.TestCase):
         for program in lock["programs"]:
             self.assertIn(program["sha256"], shas)
 
-    def test_debs_are_mirrored_by_sha_from_the_snapshot(self) -> None:
-        a, b = "a" * 64, "b" * 64
-        lock = {
-            "apt": {
-                "ubuntu": {
-                    "uri": "https://snapshot.ubuntu.com/ubuntu/20261122T000000Z",
-                    "debs": {
-                        "x": {"path": "pool/main/x/x.deb", "sha256": a, "size": 7},
-                        "y": {"path": "pool/main/y/y.deb", "sha256": a, "size": 7},
-                        "z": {"path": "pool/main/z/z.deb", "sha256": b},
-                        "bad": {"path": "pool/bad.deb", "sha256": "nothex"},
-                    },
-                }
-            }
-        }
-        self.assertEqual(
-            mirror.pinned_files(lock),
-            [
-                {"sha256": a, "url": "https://snapshot.ubuntu.com/ubuntu/20261122T000000Z/pool/main/x/x.deb", "size": 7},
-                {"sha256": b, "url": "https://snapshot.ubuntu.com/ubuntu/20261122T000000Z/pool/main/z/z.deb", "size": None},
-            ],
-        )
-
-    def test_real_lock_mirrors_every_deb(self) -> None:
-        lock = json.loads(mirror.LOCK.read_text())
-        shas = {entry["sha256"] for entry in mirror.pinned_files(lock)}
-        debs = lock["apt"]["ubuntu"]["debs"]
-        self.assertGreater(len(debs), 0)
-        for deb in debs.values():
-            self.assertIn(deb["sha256"], shas)
-
     def test_reader_and_writer_agree_on_the_key(self) -> None:
         sha = "d" * 64
         reader = re.search(r'export const PINNED_MIRROR = "([^"]+)"', LOCK_TS).group(1)

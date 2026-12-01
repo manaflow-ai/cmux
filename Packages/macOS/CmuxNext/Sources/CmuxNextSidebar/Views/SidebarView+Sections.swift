@@ -78,7 +78,6 @@ extension SidebarViewComponents {
     private func wireItems(_ region: SidebarRegionView) {
         region.liftHost = self
         region.workspacePin = { [weak self] in self?.model.workspacePin }
-        region.workspaceSetPinned = { [weak self] in self?.model.workspaceSetPinned }
         region.onCloseWorkspace = { [weak self] id in self?.model.send(.close([id])) }
         region.sectionDropTarget = { [weak self] id, point in
             self.flatMap { SidebarAppSectionDrops.target($0, section: id, at: point) }
@@ -153,8 +152,7 @@ extension SidebarViewComponents {
                 return section
             }
             aboveRegion.update(content(loose.filter { !$0.items.isEmpty }), width: width)
-            // Only the items' looks changed (a pinned workspace's status or progress, a badge): drawn in place.
-            if list.blocks != blocks, !(reloadsList && list.patchBlocks(blocks)) {
+            if list.blocks != blocks {
                 list.blocks = blocks
                 // The document changed under the list (an item added, a section an agent filled): calm, not under the pointer.
                 if reloadsList { list.showModelChange(animates: true) }

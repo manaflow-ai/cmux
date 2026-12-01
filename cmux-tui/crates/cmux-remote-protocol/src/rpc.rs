@@ -3,11 +3,6 @@ use std::collections::BTreeMap;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
-/// Packet headers on an opened mux-control stream.
-pub const MUX_INPUT_MAGIC: [u8; 4] = *b"CMXI";
-pub const MUX_LINE_MAGIC: [u8; 4] = *b"CMXL";
-pub const MUX_LINE_ZLIB_MAGIC: [u8; 4] = *b"CMXZ";
-
 pub const MUX_INPUT_V1_FEATURE: &str = "mux-input-v1";
 
 /// Optional `mux-control` open metadata key: the line codecs a client can read,
@@ -32,7 +27,6 @@ pub const MUX_LINE_ZLIB_MIN_BYTES: usize = 16 << 10;
 pub const TERMINAL_BYTES_VIEWER_SIZE_PRIORITY: &str = "viewer_size_priority";
 pub const TERMINAL_BYTES_VIEWER_SIZE_PRIORITY_PREFERRED: &str = "preferred";
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ByteString(String);
@@ -51,7 +45,6 @@ impl ByteString {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 /// Opaque UUID allocated once per request and never reused during an
@@ -80,17 +73,14 @@ impl std::fmt::Display for RequestId {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WorkspaceId(pub String);
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct OperationId(pub String);
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ProcessId(pub uuid::Uuid);
@@ -115,17 +105,14 @@ impl std::fmt::Display for ProcessId {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RouteId(pub u64);
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PageCursor(pub String);
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ComputerUseInvocationId(pub uuid::Uuid);
@@ -142,7 +129,6 @@ impl std::fmt::Display for ComputerUseInvocationId {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Service {
@@ -172,7 +158,6 @@ pub enum Service {
     Acpmux,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ServiceControl {
@@ -181,7 +166,6 @@ pub enum ServiceControl {
     Rejected { code: String, message: String },
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RemoteCapability {
@@ -210,11 +194,6 @@ pub enum RemoteCapability {
     /// `secrets-v1`: the daemon opens [`SealedSecret`]s sealed to its static
     /// key and writes them (`replace-machine-secrets`).
     SecretsV1,
-    /// `git-host-tokens-v1`: the daemon opens one [`SealedSecret`] (purpose
-    /// `git-host`) and writes it as the person's own token for one git host
-    /// (`~/.config/cmux/git-hosts/<host>`), or removes it
-    /// (`replace-git-host-token`).
-    GitHostTokensV1,
     /// `paused-reads-v1`: the session daemon answers `list-directory`, `read-file` and `search`
     /// for a paused machine from its replica and write journal, with no wake (RFD 0144 piece 2).
     /// A peer without it wakes the machine for those requests, as before.
@@ -227,10 +206,6 @@ pub enum RemoteCapability {
     #[serde(untagged)]
     Unknown(String),
 }
-
-#[cfg(test)]
-#[path = "capability_contract.rs"]
-mod capability_contract;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RpcRequest {
@@ -247,7 +222,6 @@ pub struct RpcResponse {
     pub result: Result<WorkspaceResponse, RpcError>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RpcEvent {
     pub sequence: u64,
@@ -289,7 +263,6 @@ pub enum RpcErrorDetails {
     ProcessReplayGap { requested_after: u64, range: ProcessReplayRange },
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum WorkspaceRequest {
@@ -461,15 +434,6 @@ pub enum WorkspaceRequest {
     ReplaceMachineSecrets {
         items: Vec<SealedSecret>,
     },
-    /// `git-host-tokens-v1`: the person's own token for `host` (a lowercase
-    /// host with an optional port, `github.com`), sealed with purpose
-    /// `git-host` and named `host`, replaces
-    /// `~/.config/cmux/git-hosts/<host>`; `None` removes it.
-    ReplaceGitHostToken {
-        host: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        item: Option<SealedSecret>,
-    },
 }
 
 /// One value sealed to a daemon's static X25519 key with HPKE (RFC 9180 base
@@ -478,7 +442,6 @@ pub enum WorkspaceRequest {
 /// `name`. The plaintext is the time it was sealed (Unix seconds, a
 /// big-endian u64) and then the value. Only the daemon holding the key can
 /// open it.
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SealedSecret {
     pub name: String,
@@ -501,7 +464,6 @@ impl std::fmt::Debug for SealedSecret {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum WorkspaceResponse {
@@ -638,19 +600,8 @@ pub enum WorkspaceResponse {
     MachineSecretsReplaced {
         count: u32,
     },
-    /// `replace-git-host-token`'s answer: whether the host now has a token.
-    GitHostTokenReplaced {
-        host: String,
-        present: bool,
-    },
-    /// A newer peer's response this build does not know: the caller treats it as an unexpected
-    /// reply, never a decode error that drops the link (compat rules: readers ignore what they
-    /// do not know).
-    #[serde(other)]
-    Unknown,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FilePrecondition {
@@ -659,7 +610,6 @@ pub enum FilePrecondition {
     ContentHash(String),
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PatchFileAction {
@@ -669,7 +619,6 @@ pub enum PatchFileAction {
     Renamed,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PatchFileResult {
     pub path: String,
@@ -682,19 +631,15 @@ pub struct PatchFileResult {
     pub new_content_hash: Option<String>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FileKind {
     File,
     Directory,
     Symlink,
-    /// Any other kind, including one a newer peer names that this build does not know.
-    #[serde(other)]
     Other,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileStat {
     pub path: String,
@@ -705,7 +650,6 @@ pub struct FileStat {
     pub content_hash: Option<String>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectoryEntry {
     pub name: String,
@@ -714,7 +658,6 @@ pub struct DirectoryEntry {
     pub size: u64,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchMatch {
     pub path: String,
@@ -725,7 +668,6 @@ pub struct SearchMatch {
     pub after: Vec<String>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DiffFormat {
@@ -735,14 +677,12 @@ pub enum DiffFormat {
     StructuredV1,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructuredDiffV1 {
     pub version: u16,
     pub files: Vec<StructuredFileDiffV1>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructuredFileDiffV1 {
     pub old_path: Option<String>,
@@ -752,21 +692,18 @@ pub struct StructuredFileDiffV1 {
     pub hunks: Vec<StructuredDiffHunkV1>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructuredDiffHunkV1 {
     pub header: String,
     pub lines: Vec<StructuredDiffLineV1>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StructuredDiffLineV1 {
     pub kind: StructuredDiffLineKind,
     pub text: String,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum StructuredDiffLineKind {
@@ -776,12 +713,8 @@ pub enum StructuredDiffLineKind {
     #[serde(rename = "delete")]
     Deleted,
     Metadata,
-    /// A newer peer's line kind: shown as plain text.
-    #[serde(other)]
-    Unknown,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitStatus {
     pub branch: Option<String>,
@@ -789,7 +722,6 @@ pub struct GitStatus {
     pub changes: Vec<GitChange>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitChange {
     pub path: String,
@@ -798,7 +730,6 @@ pub struct GitChange {
     pub worktree_status: char,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ProcessIo {
@@ -814,18 +745,13 @@ pub enum ProcessIo {
     },
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessIoKind {
     Pipes,
     Pty,
-    /// A newer peer's I/O kind this build does not know.
-    #[serde(other)]
-    Unknown,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessDescriptor {
     pub process: ProcessId,
@@ -849,7 +775,6 @@ pub struct ProcessDescriptor {
     pub replay: ProcessReplayRange,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ProcessState {
@@ -857,14 +782,12 @@ pub enum ProcessState {
     Exited { code: Option<i32>, signal: Option<i32> },
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessTerminalSize {
     pub cols: u16,
     pub rows: u16,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessTerminalColor {
     pub r: u8,
@@ -872,7 +795,6 @@ pub struct ProcessTerminalColor {
     pub b: u8,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessTerminalCursorStyle {
@@ -881,7 +803,6 @@ pub enum ProcessTerminalCursorStyle {
     Underline,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessTerminalUnderline {
@@ -892,7 +813,6 @@ pub enum ProcessTerminalUnderline {
     Dashed,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessTerminalStyledRun {
     pub text: String,
@@ -907,14 +827,12 @@ pub struct ProcessTerminalStyledRun {
     pub width_hint: Option<u16>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessTerminalRow {
     pub row: u16,
     pub runs: Vec<ProcessTerminalStyledRun>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessTerminalCursor {
     pub x: u16,
@@ -926,7 +844,6 @@ pub struct ProcessTerminalCursor {
     pub color: Option<ProcessTerminalColor>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessTerminalSnapshot {
     pub process: ProcessId,
@@ -948,7 +865,6 @@ impl Default for ProcessIo {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PtyEofPolicy {
@@ -964,7 +880,6 @@ impl PtyEofPolicy {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessEnvironment {
@@ -979,7 +894,6 @@ impl ProcessEnvironment {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessLifetime {
@@ -988,7 +902,6 @@ pub enum ProcessLifetime {
     Detached,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessSignal {
@@ -998,7 +911,6 @@ pub enum ProcessSignal {
     Hangup,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessReplayRange {
     pub first_available: Option<u64>,
@@ -1006,7 +918,6 @@ pub struct ProcessReplayRange {
     pub exited: bool,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ProcessOutputTruncationReason {
@@ -1016,7 +927,6 @@ pub enum ProcessOutputTruncationReason {
     ReaderTaskFailed { message: String },
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessOutputStream {
@@ -1025,7 +935,6 @@ pub enum ProcessOutputStream {
     Pty,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ProcessEvent {
@@ -1056,10 +965,6 @@ pub enum ProcessEvent {
         code: Option<i32>,
         signal: Option<i32>,
     },
-    /// A newer peer's event this build does not know: skipped by the reader, never an error
-    /// (compat rules: readers ignore what they do not know).
-    #[serde(other)]
-    Unknown,
 }
 
 impl ProcessEvent {
@@ -1068,7 +973,6 @@ impl ProcessEvent {
     }
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RoutePolicy {
@@ -1077,7 +981,6 @@ pub enum RoutePolicy {
     Any,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ComputerUseFeature {
@@ -1089,14 +992,12 @@ pub enum ComputerUseFeature {
     Scroll,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComputerUseCapability {
     pub feature: ComputerUseFeature,
     pub version: u16,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComputerUseInvocation {
     pub id: ComputerUseInvocationId,
@@ -1107,7 +1008,6 @@ pub struct ComputerUseInvocation {
     pub timeout_ms: Option<u64>,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ComputerUseAction {
@@ -1141,7 +1041,6 @@ pub enum ComputerUseAction {
     },
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PointerAction {
@@ -1152,7 +1051,6 @@ pub enum PointerAction {
     RightUp,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum KeyAction {
@@ -1161,14 +1059,12 @@ pub enum KeyAction {
     Press,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComputerUseResult {
     pub invocation: ComputerUseInvocationId,
     pub output: ComputerUseOutput,
 }
 
-#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ComputerUseOutput {

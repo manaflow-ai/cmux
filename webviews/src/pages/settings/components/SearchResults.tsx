@@ -1,16 +1,15 @@
-import { memo, useMemo, useState, lazy, Suspense } from "react";
-import { categoryById, shownCategories, sidebarSections } from "../categories";
-import { shallowEqual, useSettingsSelector, useStore, useSettingsRouter } from "../context";
+import { lazy, Suspense, useMemo, useState, memo } from "react";
+import { shownCategories, sidebarSections } from "../categories";
+import { useStore, shallowEqual, useSettingsSelector, useSettingsRouter } from "../context";
 import type { SettingsState } from "../store";
 import { Icon } from "../icons";
-import { CLOUD_MODELS_FOCUS, sectionHref } from "../router";
-import { filterRows, filterPages, modelSettingsMatches, filterPlaces, joinConsentPlaces } from "../search";
+import { sectionHref } from "../router";
+import { filterRows, filterPages, filterPlaces, joinConsentPlaces } from "../search";
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { CHIEF_PET_ROWS } from "../cardRows";
 import { AskCmuxRow } from "./AskCmuxRow";
 import { GroupList } from "./GroupList";
-import { Button } from "../../../ui/Button";
 
 /** Each category's page title (the sidebar section that holds it), for a result's crumb. */
 const pageTitles = new Map(
@@ -70,13 +69,9 @@ export const SearchResults = memo(function SearchResults({ query }: { query: str
   const shownPlaces = useMemo(() => new Set(places.map((place) => place.key)), [places]);
   // Pages the words name (their title, or the words of cards that draw no schema rows, such as
   // Devices' Screen sharing and Control): a link to each, above the rows.
-  const modelMatches = modelSettingsMatches(query);
-  const pages = useMemo(() => {
-    const hits = filterPages({ query, devBuild });
-    return modelMatches.models && !hits.some((page) => page.id === "models") ? [categoryById("models"), ...hits] : hits;
-  }, [devBuild, modelMatches.models, query]);
+  const pages = useMemo(() => filterPages({ query, devBuild }), [devBuild, query]);
   const router = useSettingsRouter();
-  const empty = shown.size === 0 && places.length === 0 && pages.length === 0 && !modelMatches.cloud;
+  const empty = shown.size === 0 && places.length === 0 && pages.length === 0;
   const crumb = (category: { id: string; title: Parameters<typeof text>[0] }) => {
     const page = pageTitles.get(category.id);
     const name = page ? text(page) : null;
@@ -95,13 +90,12 @@ export const SearchResults = memo(function SearchResults({ query }: { query: str
           {empty && query.trim() ? <AskCmuxRow words={query} onAsk={() => void store.askCmux(query)} /> : null}
         </div>
       </div>
-      {(pages.length > 0 || modelMatches.cloud) && (
+      {pages.length > 0 && (
         <div className="search-pages" data-search-pages="">
           {pages.map((page) => {
             const section = sidebarSections.find((run) => run.categories.includes(page.id))?.title;
             return (
-              <Button
-                bare
+              <button
                 type="button"
                 className="ask-cmux search-page"
                 key={page.id}
@@ -113,24 +107,9 @@ export const SearchResults = memo(function SearchResults({ query }: { query: str
                   <span className="ask-cmux-title">{text(page.title)}</span>
                   {section ? <span className="ask-cmux-words">{text(section)}</span> : null}
                 </span>
-              </Button>
+              </button>
             );
           })}
-          {modelMatches.cloud && (
-            <Button
-              bare
-              type="button"
-              className="ask-cmux search-page"
-              data-page-hit="cloudModels"
-              onClick={() => router.history.push(sectionHref("cloud", CLOUD_MODELS_FOCUS))}
-            >
-              <Icon name="arrow.turn.down.right" />
-              <span className="ask-cmux-text">
-                <span className="ask-cmux-title">{t("settingsWindow.cloud.models.title")}</span>
-                <span className="ask-cmux-words">{text(categoryById("cloud").title)}</span>
-              </span>
-            </Button>
-          )}
         </div>
       )}
       {categories.map((category) => {

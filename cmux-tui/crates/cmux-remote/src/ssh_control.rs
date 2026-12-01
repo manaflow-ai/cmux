@@ -143,11 +143,8 @@ pub struct SshConnectionShare {
     inner: Option<Arc<ShareInner>>,
 }
 
-type SharedTarget = Arc<Mutex<Option<Shared>>>;
-
 struct ShareInner {
-    masters: Mutex<HashMap<SshTarget, SharedTarget>>,
-    reconnect_generation: AtomicU64,
+    masters: Mutex<HashMap<SshTarget, Shared>>,
     clock: Arc<SshAuthClock>,
 }
 
@@ -168,7 +165,6 @@ impl SshConnectionShare {
             Self {
                 inner: Some(Arc::new(ShareInner {
                     masters: Mutex::new(HashMap::new()),
-                    reconnect_generation: AtomicU64::new(0),
                     clock: Arc::new(SshAuthClock::default()),
                 })),
             }
@@ -186,14 +182,6 @@ impl SshConnectionShare {
         self.inner.as_ref().map(|inner| Arc::clone(&inner.clock))
     }
 
-    /// Retry unavailable control sockets on the next reconnect, while keeping
-    /// live masters and coalescing concurrent runs for each target.
-    pub fn retry_unavailable(&self) {
-        if let Some(inner) = &self.inner {
-            inner.reconnect_generation.fetch_add(1, Ordering::AcqRel);
-        }
-    }
-
     /// Options that send one `ssh` run for `target` through the shared
     /// connection, opening it first when none is alive. They go before the
     /// caller's own options so they win. Empty when sharing is off or the
@@ -203,53 +191,31 @@ impl SshConnectionShare {
         &self,
         target: &SshTarget,
     ) -> Result<Vec<String>, SshConnectionError> {
-        self.client_arguments_opening_with(target, &[]).await
-    }
-
-    /// [`Self::client_arguments`], where a master this call has to open gets
-    /// `open_args` before the target's own options (OpenSSH keeps the first
-    /// value it reads). A carrier redial passes its short `ConnectTimeout`:
-    /// the master is the first ssh of that redial to dial the host, so a
-    /// master opened into a dead network gives up as fast as the link would
-    /// instead of sitting in TCP's SYN backoff past the attempt's deadline.
-    /// Not part of the share's key: a live master is reused whatever opened it.
-    pub async fn client_arguments_opening_with(
-        &self,
-        target: &SshTarget,
-        open_args: &[String],
-    ) -> Result<Vec<String>, SshConnectionError> {
         let Some(inner) = &self.inner else { return Ok(Vec::new()) };
         if caller_manages_connection_sharing(&target.extra_args) {
             return Ok(Vec::new());
         }
-        // Only runs for the same target wait for its authentication. Never
-        // hold the map lock while a person is typing a password.
-        let entry = {
-            let mut masters = inner.masters.lock().await;
-            Arc::clone(masters.entry(target.clone()).or_default())
-        };
-        let mut shared = entry.lock().await;
-        let generation = inner.reconnect_generation.load(Ordering::Acquire);
-        let live = match shared.as_mut() {
+        // Concurrent runs wait here for the first one's master instead of
+        // each opening (and authenticating) their own.
+        let mut masters = inner.masters.lock().await;
+        let live = match masters.get_mut(target) {
             Some(Shared::Master(master)) => master.is_alive().then(|| master.client_arguments()),
-            Some(Shared::Unavailable(failed_generation)) if *failed_generation == generation => {
-                return Ok(Vec::new());
-            }
-            _ => None,
+            Some(Shared::Unavailable) => return Ok(Vec::new()),
+            None => None,
         };
         if let Some(arguments) = live {
             return Ok(arguments);
         }
-        *shared = None;
+        masters.remove(target);
         let _clock = inner.clock.begin();
-        match ControlMaster::open(target, open_args).await? {
+        match ControlMaster::open(target).await? {
             Some(master) => {
                 let arguments = master.client_arguments();
-                *shared = Some(Shared::Master(Box::new(master)));
+                masters.insert(target.clone(), Shared::Master(Box::new(master)));
                 Ok(arguments)
             }
             None => {
-                *shared = Some(Shared::Unavailable(generation));
+                masters.insert(target.clone(), Shared::Unavailable);
                 Ok(Vec::new())
             }
         }
@@ -261,8 +227,8 @@ enum Shared {
     Master(Box<ControlMaster>),
     /// ssh authenticated but could not listen on a control socket: runs
     /// connect on their own instead of opening (and prompting for) another
-    /// master each time. A reconnect expires this negative cache entry.
-    Unavailable(u64),
+    /// master each time.
+    Unavailable,
 }
 
 /// One `ssh -N` control master, owned by the share. Dropping it ends ssh,
@@ -278,10 +244,7 @@ impl ControlMaster {
     /// Starts the master and waits until it has authenticated and listens.
     /// `Ok(None)`: ssh authenticated but has no control socket (its listen
     /// failed); runs then connect on their own, as before.
-    async fn open(
-        target: &SshTarget,
-        open_args: &[String],
-    ) -> Result<Option<Self>, SshConnectionError> {
+    async fn open(target: &SshTarget) -> Result<Option<Self>, SshConnectionError> {
         let directory = PrivateDirectory::create().map_err(SshConnectionError::Io)?;
         let socket = directory.path().join("s");
         let mut command = Command::new(&target.ssh_binary);
@@ -289,7 +252,7 @@ impl ControlMaster {
             .args(master_arguments(&socket))
             .args(private_master_ssh_arguments(
                 target.port,
-                &[open_args, target.extra_args.as_slice()].concat(),
+                &target.extra_args,
                 &target.destination,
             ))
             // ssh prompts for a password on /dev/tty, never stdin.
@@ -550,4 +513,4 @@ impl Drop for PrivateDirectory {
 }
 
 #[cfg(all(test, unix))]
-pub(crate) mod tests;
+mod tests;

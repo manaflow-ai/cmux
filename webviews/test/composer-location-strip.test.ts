@@ -126,18 +126,7 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
     return {
       strip: rect(document.querySelector(".acpmux-composer-strip")),
       card: rect(box),
-      // Rows, not elements: New Tab's card bar (#57406) lays +, the chips (.acpmux-composer-bar) and the
-      // mic and Send (.nt-pickers) side by side on one line.
-      controlRows: box
-        ? new Set(
-            [...box.querySelectorAll<HTMLElement>(".acpmux-composer-bar, .nt-pickers")]
-              // A bar drawn through its children (display: contents, the chat's) has no box: its own row.
-              .map((el, index) => {
-                const r = el.getBoundingClientRect();
-                return r.height > 0 ? Math.round(r.top) : `box ${index}`;
-              }),
-          ).size
-        : -1,
+      controlRows: box?.querySelectorAll(".acpmux-composer-bar, .nt-pickers").length ?? -1,
       locationInCard: box?.querySelectorAll(".acpmux-composer-context, .acpmux-location-picker").length ?? -1,
       stripFolder: document.querySelector(".acpmux-composer-strip .acpmux-location-picker") !== null,
       queue: rect(document.querySelector(".acpmux-composer-queue")),
@@ -676,9 +665,6 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
   // Machine chip's first, so "Cloud" or "This Mac" stays readable longest (Codex desktop's strip
   // names each choice; Leo, 2026-11-03: "yeah chatgpt codex has nicer ways to deal with stuff").
   // Each pair is the step's last width with the name and its first without (composerLocation.css).
-  // A picked machine has no Machine chip of its own since #51769: Where's face names it (the user,
-  // 2026-11-24: the strip is three pickers, "folder, (local, cloud or autocloud or machine),
-  // environment"; ComposerContext.tsx), so its name steps away at Where's own 244/243 px.
   for (const [variant, width, where, machine] of [
     ["strip-where-machine", 430, "This Mac", null],
     ["strip-where-machine", 244, "This Mac", null],
@@ -686,9 +672,11 @@ await requireBrowserLane("composer-location-strip.test.ts", async () => {
     ["strip-where-machine-cloud", 430, "Cloud", null],
     ["strip-where-machine-cloud", 244, "Cloud", null],
     ["strip-where-machine-cloud", 243, false, null],
-    ["strip-where-machine-machine-picked", 430, "gpu-box", null],
-    ["strip-where-machine-machine-picked", 244, "gpu-box", null],
-    ["strip-where-machine-machine-picked", 243, false, null],
+    ["strip-where-machine-machine-picked", 430, "Other devices", "gpu-box"],
+    ["strip-where-machine-machine-picked", 402, "Other devices", "gpu-box"],
+    ["strip-where-machine-machine-picked", 401, "Other devices", false],
+    ["strip-where-machine-machine-picked", 346, "Other devices", false],
+    ["strip-where-machine-machine-picked", 345, false, false],
     ["strip-combined", 244, "This Mac", null],
     ["strip-combined", 243, false, null],
   ] as const)

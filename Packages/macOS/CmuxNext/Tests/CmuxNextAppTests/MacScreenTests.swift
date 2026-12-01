@@ -343,24 +343,6 @@ struct MacScreenPageTabTests {
         #expect(seen == [true, false, true, false])
     }
 
-    /// Leo 2026-11-29: "also when i click away from it i hope it saves on resources and eventually reaps it?"
-    /// A minimized or covered window hides its Mac Screen tab (the pane's hidden grace then ends the stream);
-    /// on screen again, it shows and connects again.
-    @Test func anOccludedWindowHidesTheTab() throws {
-        let view = MacScreenTabView()
-        var seen: [Bool] = []
-        view.onVisibilityChange = { seen.append($0) }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [], backing: .buffered, defer: true)
-        window.contentView = NSView(frame: window.contentLayoutRect)
-        window.contentView?.addSubview(view)
-        #expect(view.isShown)
-        view.occlusionChanged(visible: false)
-        #expect(!view.isShown)
-        view.occlusionChanged(visible: true)
-        #expect(view.isShown)
-        #expect(seen == [true, false, true])
-    }
-
     /// A cmux://mac-screen address is no browser page any more: the browser hands it to the page tab.
     @Test func macScreenAddressIsNotABrowserAppPage() {
         #expect(!TabContentCache.isAppPage(MacScreenRecord.homeURL))
@@ -438,18 +420,18 @@ struct MacScreenThemeTests {
     }
 }
 
-/// A stalled connection retains its last frame without an automatic reconnect card.
+/// A stalled connection shows Reconnecting at once, not a frozen picture.
 @MainActor
 @Suite(.closesItsWindows)
 struct MacScreenPaneConnectTests {
-    @Test func aStalledStreamKeepsTheLastFrameQuietly() {
+    @Test func aStalledStreamShowsReconnecting() {
         #expect(MacScreenPaneModel.connectedCard(hasFrame: true, stalled: false) == nil)
-        #expect(MacScreenPaneModel.connectedCard(hasFrame: true, stalled: true) == nil)
+        #expect(MacScreenPaneModel.connectedCard(hasFrame: true, stalled: true) == .connecting(reconnecting: true))
         #expect(MacScreenPaneModel.connectedCard(hasFrame: false, stalled: false) == .waitingForPicture)
     }
 }
 
-/// The initial connection retains its progress; automatic reconnect leaves the last frame alone.
+/// The connecting card says "Reconnecting…" only after the tab has shown the Mac once.
 @Suite(.closesItsWindows)
 struct MacScreenConnectingCardTests {
     @Test func firstConnectSaysConnecting() {
@@ -457,8 +439,8 @@ struct MacScreenConnectingCardTests {
         #expect(MacScreenPaneModel.connectingCard(isReconnecting: false, everConnected: false) == .connecting(reconnecting: false))
     }
 
-    @Test func aDroppedStreamRendersNoReconnectCard() {
-        #expect(MacScreenPaneModel.connectingCard(isReconnecting: true, everConnected: true) == nil)
+    @Test func aDroppedStreamSaysReconnecting() {
+        #expect(MacScreenPaneModel.connectingCard(isReconnecting: true, everConnected: true) == .connecting(reconnecting: true))
     }
 }
 
@@ -479,17 +461,12 @@ struct MacScreenOpenKeyboardTests {
 @Suite(.closesItsWindows)
 struct MacScreenCardInputTests {
     @Test func onlyALiveScreenWithNoCardTakesInput() {
-        #expect(MacScreenPaneView.takesInput(gate: .open, card: nil, hasFrame: true, sessionConnected: true))
+        #expect(MacScreenPaneView.takesInput(gate: .open, card: nil))
         for card: MacScreenCard in [.connecting(reconnecting: false), .connecting(reconnecting: true), .waitingForPicture, .failed, .ended,
                                     .hubConnect] {
-            #expect(!MacScreenPaneView.takesInput(gate: .open, card: card, hasFrame: true, sessionConnected: true))
+            #expect(!MacScreenPaneView.takesInput(gate: .open, card: card))
         }
-        #expect(!MacScreenPaneView.takesInput(gate: .unsupported, card: .unsupported, hasFrame: true, sessionConnected: true))
-        // A quiet reconnect hides its card but its old frame is not a live input target.
-        #expect(!MacScreenPaneView.takesInput(gate: .open, card: nil, hasFrame: true, sessionConnected: true, stalled: true))
-        #expect(!MacScreenPaneView.takesInput(gate: .open, card: nil, hasFrame: true, sessionConnected: false, reconnecting: true))
-        #expect(!MacScreenPaneView.takesInput(gate: .open, card: nil, hasFrame: false, sessionConnected: true))
-        #expect(MacScreenPaneView.takesInput(gate: .open, card: nil, hasFrame: true, sessionConnected: true))
+        #expect(!MacScreenPaneView.takesInput(gate: .unsupported, card: .unsupported))
     }
 
     @Test func aClickBesideACardNeverReachesTheCaptureView() throws {

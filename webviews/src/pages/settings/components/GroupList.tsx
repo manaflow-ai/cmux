@@ -4,10 +4,8 @@ import type { CategoryGroup } from "../categories";
 import { text } from "../strings";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
 import { SettingRow } from "./SettingRow";
-import { markingQuery } from "./markingQuery";
 import { MoreOptions } from "./MoreOptions";
 import type { ArrangedGroup } from "../rowLevels";
-import { GroupHeader } from "./GroupHeader";
 
 /** Rows a category draws in its first frame: more than a tall window shows. */
 const FIRST_FRAME_ROWS = 24;
@@ -54,7 +52,6 @@ export function GroupList({
   shown,
   mounted,
   pageTitle,
-  groupHelp,
 }: {
   groups: (CategoryGroup | ArrangedGroup)[];
   query?: string;
@@ -64,7 +61,6 @@ export function GroupList({
   mounted?: ReadonlySet<string>;
   /** The category page's own title; its groups' titles leave it out (shownGroupTitle). */
   pageTitle?: string;
-  groupHelp?: Readonly<Record<string, string>>;
 }) {
   // Opening a category draws the rows a window can show (and the focused one) at once and the
   // rest in a transition after that frame, so a 123-row category opens at the cost of 24 rows.
@@ -84,7 +80,6 @@ export function GroupList({
     const open = !shown || group.rows.some((row) => shown.has(row.key));
     const proposed = group as ArrangedGroup;
     const title = proposed.untitled ? "" : shownGroupTitle(text(group.title), pageTitle);
-    const help = groupHelp?.[group.key];
     return (
       <section
         className={shown ? "group collapse" : "group"}
@@ -93,7 +88,7 @@ export function GroupList({
         data-open={shown && open ? "" : undefined}
       >
         <div className={shown ? "collapse-body" : undefined}>
-          {title && (help ? <GroupHeader title={title} help={help} /> : <h3 className="group-title">{title}</h3>)}
+          {title && <h3 className="group-title">{title}</h3>}
           <div className="rows">
             {rows.map((row) =>
               shown ? (
@@ -102,10 +97,9 @@ export function GroupList({
                   row={row}
                   open={shown.has(row.key)}
                   drawn={mounted?.has(row.key) ?? true}
-                  // Only the terms the row's title, summary or key show: a row outside the filter,
-                  // or one matched on its help or keywords alone, highlights nothing, so its props
-                  // stay equal and it skips the keystroke's render.
-                  query={shown.has(row.key) ? markingQuery(query ?? "", shownText(row)) : undefined}
+                  // A row outside the filter highlights nothing, so its props stay equal and it
+                  // skips the keystroke's render.
+                  query={shown.has(row.key) ? query : undefined}
                 />
               ) : (
                 <Fragment key={row.key}>
@@ -123,9 +117,6 @@ export function GroupList({
     );
   });
 }
-
-/** What a search result shows of its row, as SettingRow draws it: title, summary and key. */
-const shownText = (row: SchemaRow) => [text(row.title), row.summary ? text(row.summary) : "", row.key];
 
 /**
  * A row's slot in the search results: open while the row matches, collapsed in place while it does
@@ -145,9 +136,7 @@ const SearchSlot = memo(function SearchSlot({
 }) {
   return (
     <div className="collapse" data-open={open ? "" : undefined}>
-      <div className="collapse-body">
-        {drawn && <SettingRow row={row} query={query} searching={open} filtered={!open} />}
-      </div>
+      <div className="collapse-body">{drawn && <SettingRow row={row} query={query} filtered={!open} />}</div>
     </div>
   );
 });

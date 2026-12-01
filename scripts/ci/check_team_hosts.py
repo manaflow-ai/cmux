@@ -3,7 +3,7 @@
 
 A team machine's name or tailnet address in product code sends every person's traffic to a
 host they cannot reach and that is not theirs (2026-11-22: the open-source brains defaulted
-to the team account gateway, cmux-lawrences-mac-mini:31415). A model gateway or router comes from
+to the team subrouter, cmux-lawrences-mac-mini:31415). A model gateway or router comes from
 the person's own settings.
 
 The check counts each pattern per tracked file under cmux-tui/ and Native/OptChat/ and

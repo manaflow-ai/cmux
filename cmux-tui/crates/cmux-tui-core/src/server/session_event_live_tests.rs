@@ -72,7 +72,7 @@ fn live_facts_reach_a_subscriber(mux: Arc<Mux>) {
     );
 
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let request = events_request("stream_33333333333343338333333333333333");
     let (_, start) = prepare_session_event_stream(&mux, client, &writer, &request).unwrap();
     let stream_outbound = start.outbound.clone();
@@ -167,8 +167,7 @@ fn live_facts_reach_a_subscriber(mux: Arc<Mux>) {
 
     // A client that connects now reads the newest live facts in its snapshot.
     let (second_writer, second_outbound) = captured_writer();
-    let second_client =
-        mux.control_clients().register(ClientTransport::Unix, second_writer.clone());
+    let second_client = mux.control_clients.register(ClientTransport::Unix, second_writer.clone());
     let request = events_request("stream_44444444444444448444444444444444");
     let (_, second) =
         prepare_session_event_stream(&mux, second_client, &second_writer, &request).unwrap();

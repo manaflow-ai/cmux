@@ -563,7 +563,7 @@ fn terminal_reap_attached_terminal_survives_the_guarded_reap_close() {
     let closed = mux.new_workspace(Some("closed".into()), Some((80, 24))).unwrap();
     let terminal_id = host_id(&mux, &closed);
     close_workspace_of(&mux, &closed);
-    mux.clients.attach_test_stream(runtime_view(&mux, &terminal_id));
+    mux.control_clients.attach_test_stream(runtime_view(&mux, &terminal_id));
     let result = mux.close_terminal_guarded(
         &terminal_id,
         None,

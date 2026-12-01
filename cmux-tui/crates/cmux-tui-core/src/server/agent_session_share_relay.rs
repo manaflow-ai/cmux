@@ -2,7 +2,7 @@
 //! whose browser is in the room, the bridge opens a same-user connection to this daemon, served by
 //! the real connection path, binds it with `agent-session-proxy-bind {link_guest}` on its first
 //! line, and attaches. So every frame is the bound guest's and passes the daemon's per-frame
-//! checks (its share and guest live, the guest verbs only, with Talk prompts held for the owner), and
+//! checks (its share and guest live, the guest verbs only, every prompt held for the owner), and
 //! revoke, kick and expiry end the connection at the daemon first.
 //!
 //! What the relay sends the room names this guest only: a `snapshot` first (the newest records
@@ -31,7 +31,7 @@ const MAX_FRAME: usize = 512 * 1024;
 /// A record bigger than this is sent cut.
 const MAX_RECORD: usize = 256 * 1024;
 /// Records one attach or history page asks for.
-pub(super) const PAGE: u64 = 200;
+const PAGE: u64 = 200;
 /// A guest's prompts held at once, and the decided ones a snapshot names.
 const MAX_HELD: usize = 16;
 const MAX_DECIDED: usize = 16;
@@ -52,7 +52,7 @@ const MAX_EARLY_BYTES: usize = 4 * 1024 * 1024;
 
 /// The prompt states that never change again.
 fn decided(state: &str) -> bool {
-    matches!(state, "sent" | "approved" | "declined" | "removed")
+    matches!(state, "approved" | "declined" | "removed")
 }
 
 /// Whether a prompt's state may go from `from` to `to`: forward only. A decision is final;
@@ -206,7 +206,6 @@ fn lock(held: &Held) -> MutexGuard<'_, Ledger> {
 /// What the room asked of one guest.
 pub(super) enum Ask {
     Prompt { client_id: String, text: String },
-    Cancel,
     Typing(bool),
     Older(u64),
     Status(Vec<String>),
@@ -225,7 +224,7 @@ pub(super) fn refuse(held: &Held, ids: (&str, &str), ask: Ask, reason: &str) -> 
             ledger.frame(ids.1, &prompt)
         }
         Ask::Older(_) => Some(bounded(json!({"v": 1, "t": "page", "to": ids.1}), Vec::new(), true)),
-        Ask::Prompt { .. } | Ask::Cancel | Ask::Typing(_) | Ask::Status(_) => None,
+        Ask::Prompt { .. } | Ask::Typing(_) | Ask::Status(_) => None,
     }
 }
 
@@ -238,8 +237,6 @@ pub(super) enum Out {
     /// Try again to start the relay of this connected guest (no connection permit was free, or
     /// its last relay ended while the guest stayed connected).
     Retry(String),
-    /// A frame for the room from other work of the host socket (a fork's refusal).
-    Room(Value),
 }
 
 /// One running relay, as the host socket keeps it. Dropping it ends the relay.
@@ -336,7 +333,6 @@ enum Pending {
     Page,
     /// A prompt sent: its id.
     Prompt(String),
-    Cancel,
     Ignore,
 }
 
@@ -347,8 +343,7 @@ struct Link {
     out: mpsc::UnboundedSender<Out>,
     write: OwnedWriteHalf,
     next_id: u64,
-    /// The calls awaiting the daemon's answer (room asks are bounded by [`MAX_PENDING`],
-    /// plus one cancellation).
+    /// The calls awaiting the daemon's answer (at most [`MAX_PENDING`] the room's asks made).
     pending: HashMap<u64, Pending>,
     /// The attachment answered: the room's asks go to the daemon.
     attached: bool,
@@ -483,10 +478,9 @@ impl Link {
                 self.busy(Ask::Older(0));
                 true
             }
-            // Follow acpmux's actual acceptance, including an older peer that still holds Drive.
+            // Held unless acpmux's records said otherwise first (a retried prompt it ran).
             Pending::Prompt(prompt) if ok => {
-                let unheld = frame.pointer("/data/awaiting_owner") == Some(&Value::Bool(false));
-                self.note(&prompt, if unheld { "sent" } else { "held" }, None);
+                self.note(&prompt, "held", None);
                 true
             }
             Pending::Prompt(prompt) => {
@@ -498,7 +492,7 @@ impl Link {
                 self.note(&prompt, "refused", Some(reason));
                 true
             }
-            Pending::Cancel | Pending::Ignore => true,
+            Pending::Ignore => true,
         }
     }
 
@@ -551,14 +545,6 @@ impl Link {
                     Some(prompt) => self.send(prompt, client_id, text).await,
                     None => true,
                 }
-            }
-            // Keep one cancellation in flight even when other asks fill the relay.
-            Ask::Cancel if self.pending.values().any(|call| matches!(call, Pending::Cancel)) => {
-                true
-            }
-            Ask::Cancel => {
-                let frame = json!({"cmd": "agent-session-cancel", "surface": 0});
-                self.call(frame, Pending::Cancel).await
             }
             // Dropped when the daemon is behind: the next one says the same.
             Ask::Typing(_) if full => true,
@@ -650,7 +636,7 @@ impl Link {
 }
 
 /// The page's records, oldest first.
-pub(super) fn ordered(data: &Value) -> Vec<Value> {
+fn ordered(data: &Value) -> Vec<Value> {
     let mut records = data.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
     records.sort_by_key(|record| record.get("seq").and_then(Value::as_u64).unwrap_or(0));
     records
@@ -671,7 +657,7 @@ fn decision(record: &Value) -> Option<(String, &'static str)> {
 }
 
 /// A record over [`MAX_RECORD`] as its seq, dir and kind, `truncated` with its size.
-pub(super) fn cut(record: Value) -> Value {
+fn cut(record: Value) -> Value {
     let full = record.to_string().len();
     if full <= MAX_RECORD {
         return record;

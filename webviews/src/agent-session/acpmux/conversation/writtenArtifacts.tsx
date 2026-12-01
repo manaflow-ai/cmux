@@ -8,8 +8,6 @@ import { useExperimentSwitch } from "../../../experiments/switches";
 import { ArtifactContext, type Artifact } from "./artifactPreview";
 import { toolArtifacts } from "./artifactWrites";
 import { isMarkdownPath } from "./writtenArtifactsModel";
-import { Tooltip } from "../../../ui/Tooltip";
-import { Button } from "../../../ui/Button";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -42,27 +40,24 @@ export function WrittenArtifactButtons({ tools }: { tools: readonly Tool[] }) {
     <div>
       {artifacts.map((artifact, index) => (
         <span key={`${artifact.path}:${index}`}>
-          <Button
-            bare
+          <button
             type="button"
             className="acpmux-review-changes"
             aria-label={t("artifact.open")}
             onClick={() => open(artifact)}
           >
             {t("artifact.open")} · {artifact.path?.split("/").pop()}
-          </Button>
+          </button>
           {beside && opensBeside(artifact) && (
-            <Tooltip label={artifact.path}>
-              <Button
-                bare
-                type="button"
-                className="acpmux-review-changes"
-                aria-label={t("artifact.openBeside")}
-                onClick={() => void openBeside(artifact, open)}
-              >
-                {t("artifact.openBeside")}
-              </Button>
-            </Tooltip>
+            <button
+              type="button"
+              className="acpmux-review-changes"
+              aria-label={t("artifact.openBeside")}
+              title={artifact.path}
+              onClick={() => void openBeside(artifact, open)}
+            >
+              {t("artifact.openBeside")}
+            </button>
           )}
         </span>
       ))}
@@ -81,16 +76,14 @@ export function OpenWrittenMarkdown({ path }: { path: string }) {
   if (!isMarkdownPath(path)) return null;
   const name = path.split("/").pop() ?? path;
   return (
-    <Tooltip label={path}>
-      <Button
-        bare
-        type="button"
-        className="acpmux-review-changes acpmux-edited-open"
-        aria-label={`${t("artifact.open")} · ${name}`}
-        onClick={() => void callChipHost("link.openPath", { path })}
-      >
-        {t("artifact.open")}
-      </Button>
-    </Tooltip>
+    <button
+      type="button"
+      className="acpmux-review-changes acpmux-edited-open"
+      aria-label={`${t("artifact.open")} · ${name}`}
+      title={path}
+      onClick={() => void callChipHost("link.openPath", { path })}
+    >
+      {t("artifact.open")}
+    </button>
   );
 }

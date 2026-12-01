@@ -172,9 +172,7 @@ test("a late theme save leaves the pointer's pending preview in the reopened pic
   await fire(search, "keydown", { key: "ArrowDown" });
   await fire(search, "keydown", { key: "Enter" });
   await click(button);
-  // Past a menu's worth of themes the picker mounts only the rows in view, as divs, not li (#46242).
-  const row = (name: string) =>
-    document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!.closest(".ui-combobox-item")!;
+  const row = (name: string) => document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!.closest("li")!;
   const names = [...document.querySelectorAll<HTMLElement>("[data-theme-option]")].map((el) =>
     el.getAttribute("data-theme-option")!,
   );
@@ -198,9 +196,7 @@ test("a pointer passing over themes previews nothing until it rests; the arrow k
   const { DWELL_MS } = await import("./components/ThemePicker");
   page = await renderPage({ path: "/settings/theme" });
   await click(theme(page).querySelector('[data-theme-row="app"] [data-theme-picker]')!);
-  // Past a menu's worth of themes the picker mounts only the rows in view, as divs, not li (#46242).
-  const row = (name: string) =>
-    document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!.closest(".ui-combobox-item")!;
+  const row = (name: string) => document.querySelector<HTMLElement>(`[data-theme-option="${name}"]`)!.closest("li")!;
   const previews = () => ops(page!.provider, "cmux.settings.preview");
   const pointer = (element: Element) =>
     act(async () => {

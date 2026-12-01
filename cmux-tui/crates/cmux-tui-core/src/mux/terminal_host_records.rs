@@ -44,7 +44,7 @@ pub(super) fn schedule_discovered_terminal_host_cleanup(
     terminal_id: String,
     incarnation: Option<String>,
 ) {
-    let name = format!("terminal-discovered-clean-{terminal_id}");
+    let name = format!("terminal-discovered-clean-{}", terminal_id);
     let fallback_root = root.clone();
     let fallback_terminal_id = terminal_id.clone();
     let fallback_incarnation = incarnation.clone();
@@ -207,7 +207,7 @@ impl Drop for KeptHostHold {
         if self.seat.end()
             && let Some(mux) = self.mux.upgrade()
         {
-            mux.clients.kept_seat_ended(mux.connection_stats());
+            mux.control_clients.kept_seat_ended(mux.connection_stats());
         }
     }
 }
@@ -269,7 +269,7 @@ impl Mux {
             crate::diagnostics::HostSeating::of(self.connection_stats().clone(), terminal);
         let seat = seating.seat_kept(host);
         if seat.ended_a_class() {
-            self.clients.kept_seat_ended(self.connection_stats());
+            self.control_clients.kept_seat_ended(self.connection_stats());
         }
         (liveness, KeptHostHold { seat, mux: Arc::downgrade(self) })
     }

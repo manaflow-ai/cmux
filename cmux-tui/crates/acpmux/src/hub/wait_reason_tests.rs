@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A Waiting chat always says what it waits on (goal cloud-chat-waiting-always-explained):
 //! every card that puts a chat in Waiting names its reason in `waitingOn`, the reason leaves with
 //! the card, and a restored Waiting chat never reads Waiting with nothing named.

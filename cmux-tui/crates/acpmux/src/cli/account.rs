@@ -238,6 +238,6 @@ pub fn readiness_lines(reply: &Value) -> Vec<String> {
         .collect()
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "account_tests.rs"]
 mod tests;

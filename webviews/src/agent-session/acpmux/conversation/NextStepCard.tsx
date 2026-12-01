@@ -1,8 +1,6 @@
 import React, { memo, useEffect, useRef, useState, useSyncExternalStore, useLayoutEffect, useReducer } from "react";
 import { Icon } from "../icons/Icon";
-import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { useT, type StringKey } from "../i18n";
-import { askTagText } from "../question/askTag";
 import { ArrowRight } from "./icons";
 import { focusRoute } from "../../../ui/focusRoute";
 import { inlineText } from "../question/inlineText";
@@ -13,20 +11,19 @@ import {
   idleRun,
   runCustomize,
   runReducer,
-  type CustomizeRun,
   shareLine,
   shareTarget,
+  type CustomizeRun,
 } from "./customizeRun";
 import { answerPrompt, type NextStepAsk, type NextStepOption } from "./nextStepAsk";
-import { shownQuestion, WRAP_UP } from "./wrapUp";
 import type { AnswerBlock } from "../subagents/restart";
 import {
   answerState,
   claimAnswer,
+  givenAnswer,
   setAnswerState,
   subscribeAnswers,
   type AnswerState,
-  givenAnswer,
 } from "./waitingAskStore";
 import "./NextStepCard.css";
 
@@ -141,12 +138,6 @@ export const NextStepCard = memo(function NextStepCard({
     if (!pending || !registerKey) return;
     return registerKey(() => primary.current?.click());
   }, [pending, registerKey]);
-  // The ask's tag (a tagged ask's, or a wrap-up question's own leading word, wrapUp.ts) as a quiet
-  // chip before the question, the hat's chip (hatQuestions.css), never as raw "[trust]" text.
-  // Leo, 2026-11-19, on a pinned "[trust] Trust ~/fun/cmux ...?": "odd looking".
-  const tag = ask.label ?? (ask.tag === WRAP_UP ? undefined : ask.tag);
-  const chip = tag ? <span className="acpmux-next-step__tag">{askTagText(tag, t)}</span> : null;
-  const question = shownQuestion(ask);
   // A failed send gives the typed answer back with the keyboard, so Return retries it.
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -200,10 +191,7 @@ export const NextStepCard = memo(function NextStepCard({
         {recap}
         <span className="acpmux-hidden-label">{t("question.answered")}</span>
         <div className="acpmux-question-answered-item">
-          <span className="acpmux-question-answered-prompt">
-            {chip}
-            {inlineText(question)}
-          </span>
+          <span className="acpmux-question-answered-prompt">{inlineText(ask.question)}</span>
           {shown !== undefined && (
             <span className="acpmux-question-answered-answer">{made ? t(made) : inlineText(shown)}</span>
           )}
@@ -228,10 +216,9 @@ export const NextStepCard = memo(function NextStepCard({
     dispatchRun({ type: "start" });
     void runCustomize(action).then((result) => dispatchRun({ type: "done", run: action, ok: result.ok }));
   };
-  // After a try-on the card offers Keep and Revert, and Go first when a PR was tried (it marks the
-  // PR merge-ready at the head seen); once one ran, the typed answers are done.
+  // After a try-on the card offers Keep and Revert; once either ran, the typed answers are done.
   const tried = run.phase === "tried";
-  const done = run.phase === "kept" || run.phase === "reverted" || run.phase === "went";
+  const done = run.phase === "kept" || run.phase === "reverted";
   // Save is Keep: a kept try-on stays in the person's library (RFD 0150). Share copies the line
   // (code as it is; a profile as the setup repo the daemon writes; a folder as its pushed branch)
   // that tries the same code on another cmux, while it is on and once it is kept.
@@ -240,7 +227,6 @@ export const NextStepCard = memo(function NextStepCard({
   const share: NextStepOption[] = canShare ? [{ label: t("liveCustomize.share"), share: target }] : [];
   const shownOptions: NextStepOption[] = tried
     ? [
-        ...(run.pr ? [{ label: t("liveCustomize.go"), run: { customize: "go", target: run.pr } as const }] : []),
         { label: t("liveCustomize.keep"), run: { customize: "keep" } },
         { label: t("liveCustomize.revert"), run: { customize: "revert" } },
         ...share,
@@ -264,19 +250,17 @@ export const NextStepCard = memo(function NextStepCard({
         ? customize(option.run)
         : send(option.label);
   return (
-    <fieldset ref={card} className={`acpmux-next-step${className ? ` ${className}` : ""}`} aria-label={question}>
+    <fieldset ref={card} className={`acpmux-next-step${className ? ` ${className}` : ""}`} aria-label={ask.question}>
       <div className="acpmux-question-bar acpmux-next-step__bar">
         <span>
-          <NeedsYouLabel />
+          <Icon name="status.question" size={14} />
+          {t("question.needsInput")}
         </span>
         {onDismiss && <CardDismiss label={t("message.dismiss")} onDismiss={onDismiss} />}
       </div>
       {recap}
       <div ref={textRef} className="acpmux-next-step__text" data-whole={whole || undefined}>
-        <p className="acpmux-next-step__question">
-          {chip}
-          {inlineText(question)}
-        </p>
+        <p className="acpmux-next-step__question">{inlineText(ask.question)}</p>
         {ask.detail && <p className="acpmux-next-step__detail">{inlineText(ask.detail)}</p>}
       </div>
       {(clipped || whole) && (
@@ -295,13 +279,7 @@ export const NextStepCard = memo(function NextStepCard({
             ? t("liveCustomize.running")
             : run.failed
               ? t("liveCustomize.failed")
-              : t(
-                  run.phase === "kept"
-                    ? "liveCustomize.kept"
-                    : run.phase === "went"
-                      ? "liveCustomize.went"
-                      : "liveCustomize.reverted",
-                )}
+              : t(run.phase === "kept" ? "liveCustomize.kept" : "liveCustomize.reverted")}
         </output>
       )}
       {shared && (

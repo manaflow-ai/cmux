@@ -22,15 +22,13 @@ public final class SubagentTabTitles {
     // row reads its own tab's entry, so a subagent pane's page sending `chat.subagentShown` re-runs that tab's
     // readers only, and a write of the same value none. As plain dictionaries each such write woke every chat
     // tab and sidebar row (Leo's NIGHTLY 2026-11-21, 214 agent chats: handbook row-mapping-reads-a-session-wide-value).
-    // Sparse: every tab's title reads these and few tabs are subagent panes, so a tab with no entry observes the
-    // key set rather than making a slot and an observation entry of its own (NIGHTLY a4a8e83: 152 ms in addAccess).
     /// The name of each subagent pane's tab, by tab id.
-    @ObservationIgnored private let tabs = ObservedMap<String, String>(sparse: true)
-    @ObservationIgnored private let tabTones = ObservedMap<String, Int>(sparse: true)
+    @ObservationIgnored private let tabs = ObservedMap<String, String>()
+    @ObservationIgnored private let tabTones = ObservedMap<String, Int>()
     /// The harness whose mark each subagent pane's tab draws, when its row draws one (by tab id).
-    @ObservationIgnored private let tabMarks = ObservedMap<String, String>(sparse: true)
+    @ObservationIgnored private let tabMarks = ObservedMap<String, String>()
     /// The state of the subagent each subagent pane's tab shows, by tab id (``showFacts(_:inTab:)``).
-    @ObservationIgnored private let tabFacts = ObservedMap<String, SubagentTabFacts>(sparse: true)
+    @ObservationIgnored private let tabFacts = ObservedMap<String, SubagentTabFacts>()
 
     public init() {}
 

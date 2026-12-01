@@ -63,8 +63,6 @@ enum ScreenAppearanceHandlers {
             guard let ref = metadataTarget(invocation, ctx) else { return .done }
             return ScreenCommands.setPinned(ref.screen, !ref.screen.pinned, daemon: ref.daemon)
         })
-        // The menu row names the toggle's result (Leo 2026-11-29: "there also needs to be the option to unpin").
-        ActionTargetTitles.set("screen.togglePin", in: registry) { ctx.screen($0).map { $0.screen.pinned ? PinStrings.unpinScreen : PinStrings.pinScreen } }
     }
 
     /// Sets (nil removes) a screen's icon; a user's change offers an undo toast.

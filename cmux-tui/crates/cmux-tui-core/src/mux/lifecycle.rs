@@ -44,7 +44,7 @@ impl Mux {
         }
         drop(sizing);
         self.publish_size_states();
-        self.clients.forget_surface_attach_epoch(surface);
+        self.control_clients.forget_surface_attach_epoch(surface);
         drop(lifecycle);
         // After the sizing lifecycle lock: the feed lock comes before the
         // registry and state locks, never after another lock.
@@ -114,7 +114,7 @@ impl Mux {
         // An in-flight maintenance tick must not delay the rest of shutdown.
         self.stop_journal_maintenance();
         self.stop_output_cleanup();
-        (crate::server_hooks::server_hooks().shutdown_feed_client)(self);
+        self.shutdown_feed_client();
         #[cfg(unix)]
         self.stop_agent_chat_notices();
         #[cfg(unix)]
@@ -180,7 +180,7 @@ impl Mux {
             drop(registry.lease.take());
             drop(registry.session_guard.take());
         }
-        (crate::server_hooks::server_hooks().cleanup)(socket_path);
+        crate::server::cleanup(socket_path);
     }
 
     /// Stop the terminal readers and the journal writer; with
@@ -350,7 +350,7 @@ impl Mux {
                 anyhow::bail!("daemon generation changed; identify again");
             }
         }
-        self.clients.begin_daemon_handoff(requesting_client, request.force)?;
+        self.control_clients.begin_daemon_handoff(requesting_client, request.force)?;
         Ok(actual_identity)
     }
 
@@ -359,24 +359,24 @@ impl Mux {
         requesting_client: u64,
         acknowledge: impl FnOnce() -> std::io::Result<()>,
     ) -> anyhow::Result<()> {
-        self.clients.commit_daemon_handoff_after_ack(requesting_client, Box::new(acknowledge))
+        self.control_clients.commit_daemon_handoff_after_ack(requesting_client, acknowledge)
     }
 
     pub(crate) fn daemon_handoff_in_progress(&self) -> bool {
-        self.clients.daemon_handoff_in_progress()
+        self.control_clients.daemon_handoff_in_progress()
     }
 
     /// The handoff was acknowledged to its requester; it can no longer be
     /// cancelled.
     pub(crate) fn daemon_handoff_committed(&self) -> bool {
-        self.clients.daemon_handoff_committed()
+        self.control_clients.daemon_handoff_committed()
     }
 
     /// Releases `requesting_client`'s pending handoff, and with it the
     /// idle-stop fence an idle stop raised (server/stop_if_idle.rs). Never
     /// called with the workspace registry locked.
     pub fn cancel_daemon_handoff(&self, requesting_client: u64) {
-        if self.clients.cancel_daemon_handoff(requesting_client) {
+        if self.control_clients.cancel_daemon_handoff(requesting_client) {
             self.settle_idle_stop_fence();
         }
     }
@@ -391,7 +391,7 @@ impl Mux {
     pub(crate) fn settle_idle_stop_fence(&self) {
         let mut registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(owner) = registry.idle_stop_fence_owner() else { return };
-        if self.clients.daemon_handoff_held_by(owner) {
+        if self.control_clients.daemon_handoff_held_by(owner) {
             return;
         }
         if let Err(error) = registry.set_idle_stop_fence(None) {

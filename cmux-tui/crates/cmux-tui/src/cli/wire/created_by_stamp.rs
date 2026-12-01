@@ -25,7 +25,7 @@ const DETAIL: [&str; 3] = ["session_name", "host", "purpose"];
 const MAX_PURPOSE: usize = 200;
 
 /// The acpmux session a create runs in, from its environment.
-pub(in crate::cli) fn agent_session() -> Option<String> {
+fn agent_session() -> Option<String> {
     ["CMUX_AGENT_SESSION", "ACPMUX_SESSION_ID"]
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())

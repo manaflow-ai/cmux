@@ -131,12 +131,6 @@
           ],
           "prefixes": []
         },
-        "full-carry": {
-          "exact": [
-            "full-ci base merge carry"
-          ],
-          "prefixes": []
-        },
         "mac-ios-e2e": {
           "exact": [
             "mac-ios-e2e"
@@ -170,12 +164,6 @@
           ],
           "prefixes": []
         },
-        "react-apps-base-bundles": {
-          "exact": [],
-          "prefixes": [
-            "web / react-apps-base-bundles / "
-          ]
-        },
         "react-apps-base-check": {
           "exact": [
             "web / react-apps-base-check"
@@ -192,12 +180,6 @@
           "exact": [],
           "prefixes": [
             "web / react-apps-check ("
-          ]
-        },
-        "react-apps-head-bundles": {
-          "exact": [],
-          "prefixes": [
-            "web / react-apps-head-bundles / "
           ]
         },
         "web-db-migrations": {
@@ -225,10 +207,13 @@
           "prefixes": []
         },
         "web-tests": {
-          "exact": [],
-          "prefixes": [
-            "web / Web tests ("
-          ]
+          "exact": [
+            "web / Web tests (1/4)",
+            "web / Web tests (2/4)",
+            "web / Web tests (3/4)",
+            "web / Web tests (4/4)"
+          ],
+          "prefixes": []
         },
         "web-typecheck": {
           "exact": [

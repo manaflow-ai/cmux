@@ -35,7 +35,7 @@
 
 .keys-search-row {
   display: flex;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   min-width: 0;
 }
 
@@ -44,7 +44,7 @@
   display: flex;
   flex: 1;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   min-width: 0;
   border-radius: 7px;
   border: 1px solid var(--page-separator);
@@ -84,8 +84,8 @@
   display: inline-flex;
   align-items: center;
   height: 20px;
-  margin-right: var(--ds-space-fixed-1);
-  padding: 0 var(--ds-space-fixed-2);
+  margin-right: 4px;
+  padding: 0 8px;
   border-radius: 10px;
   font-size: 11px;
   font-weight: 600;
@@ -99,7 +99,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
+  gap: 4px 12px;
   min-width: 0;
 }
 
@@ -142,7 +142,7 @@
   font: inherit;
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   margin: 10px 18px 0;
   padding: 6px 10px;
   border-radius: 7px;
@@ -155,7 +155,6 @@
   min-width: 0;
 }
 
-/* Its top padding is KeybindingsPage `SCROLL_PAD`, where the windowed rows start. */
 .keys-scroll {
   flex: 1;
   overflow-y: auto;
@@ -175,7 +174,7 @@
   font-size: 11px;
   font-weight: 600;
   color: var(--page-text-2);
-  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-2) var(--ds-space-fixed-1);
+  padding: 8px 8px 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -203,7 +202,7 @@
 }
 
 .keys-table td {
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
   vertical-align: middle;
   overflow: hidden;
 }
@@ -438,7 +437,7 @@
   display: grid;
   place-items: center;
   color: var(--page-text-3);
-  padding: var(--ds-space-fixed-5);
+  padding: 24px;
   text-align: center;
 }
 
@@ -452,10 +451,8 @@
     clip-path: inset(50%);
   }
 
-  /* `.keys-gap` stands for the rows that are not mounted (KeybindingsPage `windowRows`). */
   .keys-table,
-  .keys-table tbody,
-  .keys-gap {
+  .keys-table tbody {
     display: block;
   }
 
@@ -467,7 +464,7 @@
       "key source"
       "when when";
     border-radius: var(--ds-radius-md);
-    padding: var(--ds-space-fixed-1) 0;
+    padding: 4px 0;
     border-bottom: 1px solid var(--page-separator);
   }
 
@@ -521,7 +518,7 @@
   /* An empty condition keeps a thin click target instead of a full line. */
   .keys-row .keys-when:empty {
     min-height: 12px;
-    padding: 0 var(--ds-space-fixed-1);
+    padding: 0 4px;
   }
 }
 
@@ -559,10 +556,10 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   min-width: 240px;
   max-width: 320px;
-  padding: var(--ds-space-fixed-3);
+  padding: 12px;
   text-align: center;
 }
 
@@ -579,7 +576,7 @@
 
 /* A key inside a recorder line or button ("Close esc return") keeps a space from its words. */
 .keys-recorder-button .ui-key-hint {
-  margin-inline: var(--ds-space-fixed-1);
+  margin-inline: 4px;
 }
 
 .keys-recorder-keys {
@@ -587,9 +584,9 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   min-height: 32px;
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
   border: 0;
   border-radius: var(--ds-radius-lg);
   background: transparent;
@@ -652,7 +649,7 @@
 
 .keys-recorder-stroke {
   display: inline-flex;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 
 .keys-recorder-cap {
@@ -662,7 +659,7 @@
   box-sizing: border-box;
   min-width: 24px;
   height: 24px;
-  padding: 0 var(--ds-space-fixed-2);
+  padding: 0 8px;
   border-radius: var(--ds-radius-md);
   font: inherit;
   font-size: var(--text-body);
@@ -683,12 +680,12 @@
 }
 
 .keys-recorder-conflict .keys-icon {
-  margin-inline-end: var(--ds-space-fixed-1);
+  margin-inline-end: 4px;
   vertical-align: -2px;
 }
 
 .keys-recorder-conflict-label {
-  margin-inline-end: var(--ds-space-fixed-1);
+  margin-inline-end: 4px;
 }
 
 /* The footer: the action on the left, cut to one line with an ellipsis, and a small Close with its
@@ -697,10 +694,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   align-self: stretch;
   min-width: 0;
-  padding-top: var(--ds-space-fixed-2);
+  padding-top: 8px;
   border-top: 0.5px solid var(--ui-line);
 }
 
@@ -719,7 +716,7 @@
 .keys-recorder-button {
   flex: none;
   height: 20px;
-  padding: 0 var(--ds-space-fixed-1);
+  padding: 0 4px;
   border: 0;
   border-radius: var(--ds-radius-control);
   background: transparent;
@@ -733,7 +730,7 @@
 .keys-recorder-choices {
   display: inline-flex;
   flex: none;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 
 /* The primary choice: the primary ink, no fill (the hover still fills). */

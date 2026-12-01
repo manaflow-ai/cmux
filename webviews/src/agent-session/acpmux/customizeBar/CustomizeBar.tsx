@@ -1,9 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { ChevronDown } from "../conversation/icons";
 import { useT, type StringKey } from "../i18n";
-import { Button } from "../../../ui/Button";
 import { profileName, type CustomizeBarState, type CustomizePart, type CustomizeVerb } from "./customizeBarModel";
-import { customizeBarShows } from "./customizeBarShows";
 import "./CustomizeBar.css";
 
 export type CustomizeBarLook = "strip" | "card" | "chip";
@@ -24,6 +22,13 @@ const PART_KEY: Record<CustomizePart, StringKey> = {
   styles: "customizeBar.part.styles",
   automations: "customizeBar.part.automations",
 };
+
+/** Whether the bar draws anything: a preview, or the outcome of the person's last click. */
+export function customizeBarShows(state: CustomizeBarState, outcome: CustomizeBarOutcome): boolean {
+  return (
+    state.kind === "preview" || outcome.kind === "applied" || outcome.kind === "saved" || outcome.kind === "failed"
+  );
+}
 
 /// A live customization's preview in the chat, with the CLI's own verbs as buttons: Apply keeps
 /// it, Discard drops it, Undo rolls back one applied generation, Save as profile names it
@@ -100,38 +105,39 @@ export function CustomizeBar({
           if (event.key === "Escape") setNaming(false);
         }}
       />
-      <Button type="submit" variant="solid" size="sm" disabled={!name || busy}>
+      <button type="submit" className="ui-button" data-variant="primary" disabled={!name || busy}>
         {t("customizeBar.saveConfirm")}
-      </Button>
+      </button>
     </form>
   ) : null;
   const buttons = (
     <div className="acpmux-customize-bar-actions">
       {previewing && (
         <>
-          <Button
-            variant="solid"
-            size="sm"
+          <button
+            type="button"
+            className="ui-button"
+            data-variant="primary"
             disabled={busy || !state.canApply}
             title={state.canApply ? undefined : t("customizeBar.problems")}
             onClick={() => run("apply", state.wish.slice(0, 200).replace(/\n/g, " ") || undefined)}
           >
             {t("customizeBar.apply")}
-          </Button>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => run("discard")}>
+          </button>
+          <button type="button" className="ui-button" disabled={busy} onClick={() => run("discard")}>
             {t("customizeBar.discard")}
-          </Button>
+          </button>
         </>
       )}
       {!previewing && (
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => run("rollback")}>
+        <button type="button" className="ui-button" disabled={busy} onClick={() => run("rollback")}>
           {t("customizeBar.undo")}
-        </Button>
+        </button>
       )}
       {!naming && (
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => setNaming(true)}>
+        <button type="button" className="ui-button" disabled={busy} onClick={() => setNaming(true)}>
           {t("customizeBar.save")}
-        </Button>
+        </button>
       )}
     </div>
   );

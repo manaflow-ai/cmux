@@ -43,8 +43,6 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     private var handlingSendEvent = false, sawKeyDown = false
     /// A click on the full-screen titlebar band that lands on a button of the window under it.
     private let fullScreenTitlebarPresses = FullScreenTitlebarPress()
-    /// Brings macOS's developer-tools installer in front of cmux when a terminal command starts it (first-run row 17).
-    private let installerFront = SystemInstallerFront()
     /// Set in `CmuxNextApp.main` before `run()`; an update relaunch's startup turns it
     /// off again when it ends (`InputVerificationService.endRelaunchBehind`).
     var refusesActivation = false
@@ -213,10 +211,10 @@ final class CmuxApplication: NSApplication, CEFAppProtocol, ActivationRefusing {
     }
     private var assistiveRequests = AssistiveClientRequests(environment: ProcessInfo.processInfo.environment)
 
-    /// Always AppKit's too, so WebKit pages (Make cmux Yours, cmux#66788) build their tree for a client.
     nonisolated override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) {
-        super.accessibilitySetValue(value, forAttribute: attribute)
-        guard AssistiveClientRequests.attributes.contains(attribute.rawValue), Thread.isMainThread else { return }
+        guard AssistiveClientRequests.attributes.contains(attribute.rawValue), Thread.isMainThread else {
+            return super.accessibilitySetValue(value, forAttribute: attribute)
+        }
         let number = value as? NSNumber
         MainActor.assumeIsolated { // main-proof: checked Thread.isMainThread above
             let wanted = assistiveRequests.wantsAccessibility

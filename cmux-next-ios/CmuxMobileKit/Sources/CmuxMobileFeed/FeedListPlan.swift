@@ -181,15 +181,6 @@ struct FeedListPlan: Equatable {
         return fresh
     }
 
-    /// The "N new" pill's count for rows held while the person scrolls (FEED-15): the rows of `next`
-    /// above the reader's row (`anchor`) that the list never showed (`known` is false), not fold lines.
-    /// A row below the reader (a page read back from disk at the end, older history) is not new to
-    /// them; with no anchor in `next`, the apply at rest counts.
-    static func heldNewAbove(_ next: [String], anchor: String?, known: (String) -> Bool) -> Int {
-        guard let anchor, let index = next.firstIndex(of: anchor) else { return 0 }
-        return next[..<index].count { !known($0) && !FeedStacks.isFold($0) }
-    }
-
     /// New rows placed above `anchor` (the first row the person sees): the "N new" pill's count.
     func insertedAbove(anchor: String, in order: [String]) -> Int {
         guard let index = order.firstIndex(of: anchor) else { return 0 }
@@ -247,4 +238,57 @@ struct FeedArrival {
         guard let last else { return true }
         return now - last >= hapticGap
     }
+}
+
+/// The pinned group at the top of the whole Feed: the asks still waiting on the person, which
+/// `FeedStore.pinningNeedsYou` puts before every other event. An ask that leaves the group (or
+/// joins it again) moves its row, so the list follows it by eye.
+enum FeedPinnedGroup {
+    /// How many rows of `items` (in list order) are the pinned group. Only the whole Feed has
+    /// one: a filtered Feed is a single list in time order, and its chip already names it.
+    static func count(_ items: [FeedItem], filter: FeedFilter) -> Int {
+        guard filter == .all else { return 0 }
+        return items.prefix(while: \.needsYou).count
+    }
+}
+
+/// One row order turned into another by moving a few rows (`movers`: an ask that was answered
+/// leaves the pinned group for its place in time, one that opened again goes back), with
+/// inserts and removals beside them; nil when any other row changes place too (a re-sort) or
+/// too many move at once to follow by eye. The list applies the steps to its snapshot and
+/// animates them, so the answered ask travels to its place instead of the list being rebuilt.
+struct FeedMoveEdit: Equatable {
+    enum Step: Equatable {
+        /// Put a shown row before `before` (nil: after the last row).
+        case move(String, before: String?)
+        /// Put a new row before `before` (nil: after the last row).
+        case insert(String, before: String?)
+    }
+
+    var removed: [String]
+    /// From the last row to the first: each step's `before` row is already in its place.
+    var steps: [Step]
+
+    #if os(iOS)
+    /// The rules are in Rust (`feed_move_edit`, `feed_move_edit_applied`).
+    init?(old: [String], new: [String], movers: Set<String>, limit: Int = 4) {
+        guard let edit = feedMoveEdit(old: old, new: new, movers: Array(movers), limit: UInt32(clamping: max(0, limit))) else { return nil }
+        removed = edit.removed
+        steps = edit.steps.map { $0.moved ? .move($0.id, before: $0.before) : .insert($0.id, before: $0.before) }
+    }
+
+    /// The steps applied to `old` (what the list does to its snapshot).
+    func applied(to old: [String]) -> [String] {
+        let plan = FeedMovePlan(
+            removed: removed,
+            steps: steps.map {
+                switch $0 {
+                case .move(let id, let before): FeedMoveStep(id: id, before: before, moved: true)
+                case .insert(let id, let before): FeedMoveStep(id: id, before: before, moved: false)
+                }
+            }
+        )
+        return feedMoveEditApplied(edit: plan, old: old)
+    }
+    #endif
 }

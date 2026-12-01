@@ -45,7 +45,7 @@ extension WebKitTab: WKNavigationDelegate {
             if navigationAction.targetFrame?.isMainFrame ?? true {
                 let history = webView.backForwardList, first = (history.backList.first ?? history.currentItem)?.initialURL
                 BrowserExternalApps.shared.open(url, from: navigationAction.sourcePage, userGesture: isUserLinkClick, firstPage: first,
-                                                tab: ObjectIdentifier(self), close: { [weak self] in self?.emit(.close) }, ask: enqueuePrompt)
+                                                close: { [weak self] in self?.emit(.close) }, ask: enqueuePrompt)
             }
             return
         }
@@ -145,6 +145,8 @@ extension WebKitTab: WKNavigationDelegate {
         forgetNavigation(navigation)
         apply(.finished(id))
         pageDidFinish()
+        // The load ended: a document with no contentful paint (an empty body) shows as it is.
+        removeStandIn()
         syncHistory()
         refreshFavicon()
     }
@@ -157,7 +159,7 @@ extension WebKitTab: WKNavigationDelegate {
         // is a newer navigation taking this one's place, and that one's commit
         // decides: handing the page area back here would draw white over a
         // document that has not painted yet. `stop()` settles its own case.
-        if !failure.isBenignInterruption { pageDidFinish() }
+        if !failure.isBenignInterruption { pageDidFinish(); removeStandIn() }
         guard let id = navigationID(for: navigation, creating: false) else { return }
         forgetNavigation(navigation)
         apply(.failed(id, failure))
@@ -174,7 +176,7 @@ extension WebKitTab: WKNavigationDelegate {
         // keeps no background for good (`WebKitTab+LoadingBackground`). A
         // benign interruption is a newer navigation taking this one's place,
         // and that one's commit decides, as in `didFail`.
-        if !failure.isBenignInterruption { pageDidFinish() }
+        if !failure.isBenignInterruption { pageDidFinish(); removeStandIn() }
         guard let id = navigationID(for: navigation, creating: false) else { return }
         forgetNavigation(navigation)
         apply(.failed(id, failure))
@@ -208,6 +210,7 @@ extension WebKitTab: WKNavigationDelegate {
         // putting the tab back in the stuck state this is here to prevent.
         pageBaseHold.cancel()
         setDrawsPageBackground(true)
+        removeStandIn()
         // A page the system ended for memory reloads by itself once, now when on screen, else
         // when next shown (`BrowserExitRecovery`); any other end shows the sad tab and waits.
         let pressure = memoryPressure()
@@ -258,11 +261,6 @@ extension WebKitTab: WKUIDelegate {
             // A sized popup (OAuth, payment): a floating panel, with opener.
             let features = CGRect(x: windowFeatures.x?.doubleValue ?? 0, y: windowFeatures.y?.doubleValue ?? 0,
                                   width: windowFeatures.width?.doubleValue ?? 0, height: windowFeatures.height?.doubleValue ?? 0)
-            // Its page's intents (a download, `window.close`, a link to a new tab) go where its
-            // opener's go, as a Chromium popup's do (`CEFTab.inheritDelegates`): no host installs
-            // a popup page as a tab, so without this they reached no one.
-            child.delegate = delegate
-            child.keyRouter = keyRouter
             emit(.openPopup(child, BrowserPopupRequest(features: features)))
         } else {
             emit(.adoptTab(child, .foregroundTab))
