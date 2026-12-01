@@ -163,7 +163,8 @@ const countMember = (members: Map<string, Members>, network: Schema.Schema.Type<
 export const networkUse = (entry: Members): NetworkUse | null => {
   const capacity = usableAddresses(entry.cidr);
   if (capacity === null) return null;
-  const [block, held] = [...entry.blocks.entries()].reduce((a, b) => (b[1] > a[1] ? b : a), ["", 0] as [string, number]);
+  let block = "", held = 0;
+  for (const [name, count] of entry.blocks) if (count > held) [block, held] = [name, count];
   if (capacity > 254 && !(entry.slug ?? "").startsWith(MESH_PREFIX) && held / 254 > entry.count / capacity) {
     return use(entry.id, entry.slug, block, 254, held);
   }
