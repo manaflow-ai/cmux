@@ -7,7 +7,10 @@ fn token_prefers_the_environment_then_gh() {
     let never = || -> Option<String> { panic!("gh is asked only when no token is set") };
     assert_eq!(token_from(Some("a1".into()), Some("b2".into()), never), Some("a1".into()));
     assert_eq!(token_from(None, Some(" b2\n".into()), never), Some("b2".into()));
-    assert_eq!(token_from(Some(String::new()), None, || Some("gho_x".into())), Some("gho_x".into()));
+    assert_eq!(
+        token_from(Some(String::new()), None, || Some("gho_x".into())),
+        Some("gho_x".into())
+    );
     assert_eq!(token_from(None, None, || None), None);
     // A token with a space or a newline inside is never sent as a header.
     assert_eq!(token_from(Some("a b".into()), None, || Some("x\ny".into())), None);

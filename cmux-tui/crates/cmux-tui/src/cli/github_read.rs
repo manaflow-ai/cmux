@@ -25,11 +25,7 @@ pub(crate) fn token() -> Option<String> {
             if std::env::var(NO_TOKEN_ENV).is_ok_and(|value| value == "1") {
                 return None;
             }
-            token_from(
-                std::env::var("GH_TOKEN").ok(),
-                std::env::var("GITHUB_TOKEN").ok(),
-                gh_token,
-            )
+            token_from(std::env::var("GH_TOKEN").ok(), std::env::var("GITHUB_TOKEN").ok(), gh_token)
         })
         .clone()
 }
@@ -75,7 +71,11 @@ pub(crate) fn ls_remote(repo: &str, git_ref: &str) -> Result<Option<String>, Str
 }
 
 /// [`ls_remote`] against `base` (`https://github.com`, or a test's `file://` folder).
-pub(crate) fn ls_remote_at(base: &str, repo: &str, git_ref: &str) -> Result<Option<String>, String> {
+pub(crate) fn ls_remote_at(
+    base: &str,
+    repo: &str,
+    git_ref: &str,
+) -> Result<Option<String>, String> {
     let url = format!("{}/{repo}.git", base.trim_end_matches('/'));
     let output = Process::new("git")
         .args(["ls-remote", "--", &url, git_ref])

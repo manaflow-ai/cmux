@@ -24,6 +24,7 @@ export type CmuxCommand = SlashCommand & {
     | "resume"
     | "login"
     | "customize"
+    | "try"
     | "help";
   descriptionKey?: SlashCommand["descriptionKey"];
 };
@@ -189,6 +190,17 @@ export const CMUX_COMMANDS: readonly CmuxCommand[] = [
     hint: "<change>",
     source: "cmux",
     action: "customize",
+  },
+  // `cmux try` with no terminal (tryCommand.ts, acpmux app_try_run.rs): a PR, branch or commit in a copy
+  // beside this cmux, the copies there are, stop, open, undo, share. Leo, 2026-12-01: "what is the /
+  // command in the composer in the app for stuff like that".
+  {
+    name: "try",
+    description: "",
+    descriptionKey: "composer.slashTry",
+    hint: "[PR|branch|sha] [--app PATH] | stop N | open N | undo | share N",
+    source: "cmux",
+    action: "try",
   },
   // Every command, skill and key in one searchable sheet (composerHelp.ts, HelpSheet.tsx), for
   // every harness: Claude Code's own /help needs its terminal (Leo 2026-11-22: "is there a /help?
@@ -388,6 +400,9 @@ export function cmuxCommandRefusal(
     case "login":
     case "help":
       return undefined;
+    case "try":
+      // `cmux try` runs on the machine of the chat's acpmux: a Cloud chat's is not this Mac.
+      return state.inCloud || state.startsElsewhere ? "composer.cmuxTryHere" : undefined;
     case "customize":
       // The agent edits this machine's cmux: a chat on a Cloud machine would change that machine's,
       // and so would the chat a New Tab with Cloud or Sandboxed picked is about to start.

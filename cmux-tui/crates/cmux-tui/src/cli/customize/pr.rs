@@ -229,10 +229,8 @@ impl Http {
             {
                 request = request.bearer_auth(token);
             }
-            let mut response = request
-                .send()
-                .await
-                .map_err(|error| failure(format!("{url}: {error}")))?;
+            let mut response =
+                request.send().await.map_err(|error| failure(format!("{url}: {error}")))?;
             if response.status() == reqwest::StatusCode::NOT_FOUND {
                 return Ok(None);
             }

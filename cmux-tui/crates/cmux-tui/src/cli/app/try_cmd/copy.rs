@@ -106,11 +106,6 @@ impl Job {
             pull: None,
         }
     }
-
-    /// The word `cmux try open|stop` takes for this copy: a PR's number, else the copy's name.
-    pub(super) fn short_name(&self) -> String {
-        self.pull.map_or_else(|| self.side.clone(), |number| number.to_string())
-    }
 }
 
 /// What `cmux app try .` does with the clone.

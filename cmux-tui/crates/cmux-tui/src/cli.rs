@@ -182,9 +182,9 @@ mod extra_help;
 mod federation;
 mod fix_command;
 // GitHub reads signed in with the person's own login, else git's transport (cli/github_read.rs).
-pub(crate) mod github_read;
 #[cfg(unix)]
 mod frontend_browser;
+pub(crate) mod github_read;
 mod hook_emit_deadline;
 #[cfg(unix)]
 mod host_mount;

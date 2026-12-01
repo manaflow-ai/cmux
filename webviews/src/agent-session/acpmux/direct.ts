@@ -272,6 +272,7 @@ import {
 import { withAttachmentRetries } from "../../pages/shared/attachmentRetry";
 import { readTurnShots, type TurnShotPair } from "./turnChanges/turnShots";
 import type { CustomizeRun, RunResult, ShareRun } from "./conversation/customizeRun";
+import type { TryRun } from "./tryCommand";
 import {
   frameFullParams,
   latestFrameParams,
@@ -1039,6 +1040,8 @@ const TURN_SHOTS_CAPABILITY = "turn-shots-v1";
 const PROMPT_LINK_WAIT_CAPABILITY = "prompt-link-wait-v1";
 /// Capability: wrap-up Try it on/Keep/Revert (`_acpmux/customize_run`).
 const CUSTOMIZE_RUN_CAPABILITY = "customize-run-v1";
+/// Capability: the composer's `/try` (`_acpmux/app_try_run`, `cmux try`).
+const APP_TRY_RUN_CAPABILITY = "app-try-run-v1";
 
 /// Forked subagent: `subagentName` or `forkOf.name`.
 export function forkedSubagentName(msg: Record<string, unknown> | undefined): string | undefined {
@@ -13587,6 +13590,25 @@ export class AcpmuxDirectClient {
     const reply = objectValue(await this.request("_acpmux/customize_run", { run, ...gestureMeta(ticket) }));
     const output = typeof reply?.output === "string" ? reply.output : "";
     // Share: line (customize_run.rs).
+    return typeof reply?.line === "string"
+      ? { ok: reply?.ok === true, output, line: reply.line }
+      : { ok: reply?.ok === true, output };
+  }
+  /// The composer's `/try` (`_acpmux/app_try_run`, `cmux try` on this machine); else `{ok: false}`.
+  get servesAppTryRun(): boolean {
+    return this.capabilities?.has(APP_TRY_RUN_CAPABILITY) === true;
+  }
+  async appTryRun(run: TryRun): Promise<RunResult> {
+    if (!this.servesAppTryRun) return { ok: false, output: "" };
+    // Gesture ticket (policy.json `gesture_rules`): the person's Return or click, never a page script.
+    const ticket = await postNative<{ ticket?: string }>("transport.gesture", {
+      intent: { method: "_acpmux/app_try_run", params: { run } },
+    }).then(
+      (reply) => reply?.ticket,
+      () => undefined,
+    );
+    const reply = objectValue(await this.request("_acpmux/app_try_run", { run, ...gestureMeta(ticket) }));
+    const output = typeof reply?.output === "string" ? reply.output : "";
     return typeof reply?.line === "string"
       ? { ok: reply?.ok === true, output, line: reply.line }
       : { ok: reply?.ok === true, output };

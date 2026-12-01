@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "composer.cmuxTryUsage" : {
+      "comment" : "Agent pane: inline refusal when /try's words are not one it takes. The examples stay as typed.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يقبل /try رقم طلب دمج أو رابطه أو فرعًا أو إيداعًا (/try 71655)، أو: /try، /try stop 71655، /try open 71655، /try undo، /try share 71655، /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try prima broj ili link PR-a, granu ili commit (/try 71655), ili: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try tager et PR-nummer eller link, en gren eller et commit (/try 71655), eller: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try nimmt eine PR-Nummer oder einen PR-Link, einen Branch oder einen Commit (/try 71655), oder: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try takes a PR number or link, a branch or a commit (/try 71655), or: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try acepta un número o enlace de PR, una rama o un commit (/try 71655), o: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try prend un numéro ou un lien de PR, une branche ou un commit (/try 71655), ou : /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try accetta un numero o un link di PR, un branch o un commit (/try 71655), oppure: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try には PR の番号かリンク、ブランチ、コミットを指定します (/try 71655)。ほかに: /try、/try stop 71655、/try open 71655、/try undo、/try share 71655、/try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try ទទួលលេខ ឬតំណ PR សាខា ឬ commit (/try 71655) ឬ៖ /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try는 PR 번호나 링크, 브랜치, 커밋을 받습니다(/try 71655). 또는: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try tar et PR-nummer eller en lenke, en gren eller en commit (/try 71655), eller: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try przyjmuje numer lub link PR, gałąź albo commit (/try 71655), lub: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try aceita um número ou link de PR, um branch ou um commit (/try 71655), ou: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try принимает номер или ссылку PR, ветку или коммит (/try 71655), либо: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try รับหมายเลขหรือลิงก์ PR, branch หรือ commit (/try 71655) หรือ: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try bir PR numarası ya da bağlantısı, bir dal veya bir commit alır (/try 71655), ya da: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try приймає номер або посилання PR, гілку чи коміт (/try 71655), або: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try nhận số hoặc liên kết PR, một nhánh hoặc một commit (/try 71655), hoặc: /try, /try stop 71655, /try open 71655, /try undo, /try share 71655, /try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try 接受 PR 编号或链接、分支或提交（/try 71655），或：/try、/try stop 71655、/try open 71655、/try undo、/try share 71655、/try 71655 --app /Applications/cmux DEV x.app"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try 接受 PR 編號或連結、分支或提交（/try 71655），或：/try、/try stop 71655、/try open 71655、/try undo、/try share 71655、/try 71655 --app /Applications/cmux DEV x.app"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

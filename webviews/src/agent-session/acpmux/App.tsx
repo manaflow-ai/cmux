@@ -7988,6 +7988,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       "resume",
       "login",
       "customize",
+      "try",
       "help",
     ]);
     if (hasSummary) {

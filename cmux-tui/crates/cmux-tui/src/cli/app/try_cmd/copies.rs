@@ -7,7 +7,7 @@
 //!   `cmux try` keeps for itself goes too.
 //! - `cmux try open N|NAME` brings a copy to the front (launching it when it is stopped).
 //! - The engine checkout: $CMUX_APP_TRY_REPO, else the cmux checkout around this folder, else one `cmux try`
-//!   keeps itself under ~/Library/Caches/cmux/app-try/repo: a shallow, blobless clone of feat-cmux-next with
+//!   keeps itself under ~/Library/Caches/cmux-next/app-try/repo: a shallow, blobless clone of feat-cmux-next with
 //!   only scripts/ checked out (about 150 MB and a minute the first time, reused after), which fetches a PR's
 //!   head with git as any checkout does.
 //! - When the copy cannot take a change live (Swift), the build is requested on CI with the person's own
@@ -23,11 +23,86 @@ use cmux_process::{Command as Process, Stdio};
 use serde_json::{Value, json};
 
 use super::super::super::{GlobalArgs, OutputMode};
+use super::super::UsageError;
+use super::{Command, resolve};
+
+/// `cmux try` alone (or `list`), `stop [N|NAME|all]`, `open [N|NAME]` and `<target> --share`; `None` for
+/// every other form, which try_cmd.rs parses.
+pub(super) fn parse(rest: &[String]) -> Option<Result<Command, UsageError>> {
+    let messages = super::messages();
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let picked = |which: Option<&&str>| which.map(|which| (*which).to_owned());
+    match words.as_slice() {
+        [] | ["list"] => return Some(Ok(Command::List)),
+        ["stop"] | ["stop", _] if !words.get(1).is_some_and(|which| which.starts_with('-')) => {
+            return Some(Ok(Command::Stop { which: picked(words.get(1)) }));
+        }
+        ["open"] | ["open", _] if !words.get(1).is_some_and(|which| which.starts_with('-')) => {
+            return Some(Ok(Command::Open { which: picked(words.get(1)) }));
+        }
+        _ => {}
+    }
+    if !words.contains(&"--share") {
+        return None;
+    }
+    let targets: Vec<&str> = words.into_iter().filter(|word| *word != "--share").collect();
+    let unexpected = |value: &str| {
+        UsageError::new(
+            crate::localization::catalog().app_control.unexpected_argument.replace("{value}", value),
+        )
+    };
+    Some(match targets.as_slice() {
+        [target] if resolve::classify(target).is_some() => {
+            Ok(Command::Share { target: (*target).to_owned() })
+        }
+        [target] if !target.starts_with('-') => {
+            Err(UsageError::new(messages.not_found.replace("{target}", target)))
+        }
+        [extra, ..] => Err(unexpected(extra)),
+        [] => Err(UsageError::new(messages.usage)),
+    })
+}
+
+/// Runs the commands [`parse`] makes; `None` for the others.
+pub(super) fn run(global: &GlobalArgs, command: &Command) -> Option<i32> {
+    Some(match command {
+        Command::List => run_list(global),
+        Command::Stop { which } => run_stop(global, which.as_deref()),
+        Command::Open { which } => run_open(global, which.as_deref()),
+        Command::Share { target } => run_share(global, target),
+        _ => return None,
+    })
+}
+
+/// The line `cmux try <target> --share` prints: what the other person pastes. A PR, branch or commit of
+/// manaflow-ai/cmux needs no checkout on their side (the managed checkout below is theirs too).
+pub(crate) fn share_line(target: &str) -> Option<String> {
+    Some(match resolve::classify(target)? {
+        resolve::Spec::Pull(number) => format!("cmux try {number}"),
+        resolve::Spec::Commit(sha) => format!("cmux try {sha}"),
+        resolve::Spec::Branch(branch) => format!("cmux try {}", super::copy::shell_word(&branch)),
+    })
+}
+
+fn run_share(global: &GlobalArgs, target: &str) -> i32 {
+    let messages = super::messages();
+    let Some(line) = share_line(target) else {
+        let text = messages.not_found.replace("{target}", target);
+        return super::failure("try.not_found", &text, global.output);
+    };
+    if global.output == OutputMode::Human {
+        // The line alone on stdout (`cmux try N --share | pbcopy`), the words on stderr.
+        println!("{line}");
+        eprintln!("{}", messages.share_hint);
+        return 0;
+    }
+    super::super::super::wire::print_local_success(&json!({ "line": line }), global.output)
+}
 
 /// Where side-instance.sh keeps copies when CMUX_SIDE_ROOT names no other folder.
 const SIDE_ROOT: &str = "Library/Application Support/cmux-side";
 /// The checkout `cmux try` keeps for itself, under the home folder.
-const MANAGED: &str = "Library/Caches/cmux/app-try/repo";
+const MANAGED: &str = "Library/Caches/cmux-next/app-try/repo";
 /// Overrides the repository the managed checkout clones (a test's local repository, a mirror).
 pub(super) const GIT_URL_ENV: &str = "CMUX_APP_TRY_GIT_URL";
 const GIT_URL: &str = "https://github.com/manaflow-ai/cmux.git";
@@ -36,7 +111,7 @@ const SHALLOW_SINCE: &str = "30 days ago";
 
 /// One copy beside the person's cmux.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Copy {
+pub(crate) struct SideCopy {
     pub name: String,
     pub app: PathBuf,
     pub running: bool,
@@ -44,7 +119,7 @@ pub(crate) struct Copy {
     pub age_s: Option<u64>,
 }
 
-impl Copy {
+impl SideCopy {
     /// What the copy holds, in words: `pr-N` is a PR, `sha-X` a commit, `try-...` a working tree.
     pub(crate) fn what(&self) -> String {
         describe(&self.name)
@@ -79,10 +154,10 @@ fn home() -> Option<PathBuf> {
 }
 
 /// Every whole copy under `root`, by name (one a make did not finish is left out).
-pub(crate) fn list(root: &Path) -> Vec<Copy> {
+pub(crate) fn list(root: &Path) -> Vec<SideCopy> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
     let now = SystemTime::now();
-    let mut copies: Vec<Copy> = entries
+    let mut copies: Vec<SideCopy> = entries
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let dir = entry.path();
@@ -102,7 +177,7 @@ pub(crate) fn list(root: &Path) -> Vec<Copy> {
                 .map(|age| age.as_secs());
             let pid = std::fs::read_to_string(dir.join("pid")).ok();
             let running = pid.as_deref().and_then(|pid| pid.trim().parse::<u32>().ok()).is_some_and(|pid| runs_from(pid, &app));
-            Some(Copy { name: entry.file_name().to_string_lossy().into_owned(), app, running, age_s })
+            Some(SideCopy { name: entry.file_name().to_string_lossy().into_owned(), app, running, age_s })
         })
         .collect();
     copies.sort_by(|a, b| a.name.cmp(&b.name));
@@ -120,7 +195,7 @@ fn runs_from(pid: u32, app: &Path) -> bool {
 
 /// The copies `which` names: `all`, a PR number (`pr-N`), or a copy's name. With nothing named, the one copy
 /// there is. `Err` says why none was picked.
-pub(crate) fn select<'a>(copies: &'a [Copy], which: Option<&str>) -> Result<Vec<&'a Copy>, String> {
+pub(crate) fn select<'a>(copies: &'a [SideCopy], which: Option<&str>) -> Result<Vec<&'a SideCopy>, String> {
     let messages = super::messages();
     let names = || copies.iter().map(|copy| copy.name.as_str()).collect::<Vec<_>>().join(", ");
     match which.map(str::trim) {
@@ -155,7 +230,7 @@ pub(crate) fn age_words(seconds: u64) -> String {
 }
 
 /// The list as a person reads it.
-pub(crate) fn list_text(copies: &[Copy]) -> String {
+pub(crate) fn list_text(copies: &[SideCopy]) -> String {
     let messages = super::messages();
     if copies.is_empty() {
         return messages.copies_empty.to_owned();
@@ -172,7 +247,7 @@ pub(crate) fn list_text(copies: &[Copy]) -> String {
     text
 }
 
-pub(crate) fn json_of(copies: &[Copy]) -> Value {
+pub(crate) fn json_of(copies: &[SideCopy]) -> Value {
     json!({
         "copies": copies.iter().map(|copy| json!({
             "name": copy.name,
