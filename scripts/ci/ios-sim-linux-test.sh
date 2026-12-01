@@ -3,7 +3,8 @@
 #
 # Input: a directory (CMUX_CI_PRODUCTS_DIR, or $1) holding ios-sim-build.tar.gz (Build/Products of
 # `xcodebuild build-for-testing`, with its .xctestrun) and ios-sim-xctest-platform.tar.gz (the simulator platform's
-# Developer frameworks), as zips from actions/upload-artifact or bare.
+# Developer frameworks), as zips from actions/upload-artifact or bare, and optionally ios-sim-repo-fixtures.tar.gz
+# (the repo files the tests read, scripts/ci/ios-sim-repo-fixtures.txt: the phone has no checkout).
 # Args: suite=NAME (labels the report), skip=TARGET (repeatable: a test target the run leaves out),
 #       only=ID (repeatable: run just these, Target[/Class[/method]]), timeout=SECONDS (default 1800),
 #       target_timeout=SECONDS (default 1500: one id's own limit when the run is sharded over phones, below).
@@ -53,7 +54,7 @@ pack() {
 trap pack EXIT
 
 find_tarball() {
-  local name="$1" hit zip
+  local name="$1" optional="${2:-}" hit zip
   hit="$(find "$products" -name "$name.tar.gz" -print -quit)"
   if [[ -z "$hit" ]]; then
     zip="$(find "$products" -name "$name.zip" -print -quit)"
@@ -64,6 +65,7 @@ find_tarball() {
     fi
   fi
   if [[ -z "$hit" ]]; then
+    [[ -n "$optional" ]] && return 0
     echo "ios-sim-linux-test: $name.tar.gz not found under $products" >&2
     exit 2
   fi
@@ -80,7 +82,20 @@ fi
 # A Swift package's test targets are logic tests whose .xctestrun host is Xcode's xctest agent; agent-sim reads any
 # TestHostPath as app-hosted and refuses the target, so drop that host and agent-sim runs them under its own xctest.
 logic="${run%.xctestrun}.logic.xctestrun"
-python3 -I "$(dirname "${BASH_SOURCE[0]}")/ios_sim_logic_xctestrun.py" "$run" "$logic" 2>&1 | tee -a "$log"
+# The kit tests read repo files by their #filePath (seal vectors, the connection contract, schemas, icon sources):
+# the Mac's path, which no pool phone has, so 29 failed on every simsdk run (cmuxterm-hq 46210095237). The repo
+# fixtures unpack here and CMUX_REPO_ROOT (the phone sees the host's root at /Volumes/SystemRoot) points them there.
+env_args=()
+fixtures="$(find_tarball ios-sim-repo-fixtures optional)"
+if [[ -n "$fixtures" ]]; then
+  mkdir -p "$work/repo"
+  tar -xzf "$fixtures" -C "$work/repo"
+  env_args=(--env "CMUX_REPO_ROOT=/Volumes/SystemRoot$work/repo")
+  echo "ios-sim-linux-test: repo fixtures at $work/repo" | tee -a "$log"
+else
+  echo "ios-sim-linux-test: no ios-sim-repo-fixtures.tar.gz; tests that read repo files fail" | tee -a "$log"
+fi
+python3 -I "$(dirname "${BASH_SOURCE[0]}")/ios_sim_logic_xctestrun.py" "$run" "$logic" "${env_args[@]}" 2>&1 | tee -a "$log"
 run="$logic"
 
 # The fleet phone tool has -only-testing but no -skip-testing: a skip becomes the list of every other target in the xctestrun.
