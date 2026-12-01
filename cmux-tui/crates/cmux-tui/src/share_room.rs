@@ -47,7 +47,7 @@ pub(crate) fn url() -> Option<String> {
     // Set, even empty, it is the room: an empty one reaches the bridge as `Some("")`, which
     // refuses link creation (`Bridge::configure`), rather than falling back to no room.
     if let Ok(url) = std::env::var(ENV) {
-        return Some(url.trim().to_owned());
+        return Some(named_room(&url));
     }
     // A Cloud machine's daemon has no app bundle: its room is the platform its host provisioned
     // (`CMUX_PLATFORM_ORIGIN`, from the trusted turn scope), so a Cloud chat's links go to the
@@ -60,6 +60,16 @@ pub(crate) fn url() -> Option<String> {
         crate::app_identity::AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref());
     default_for(identity.map_or(BuildKind::Unbundled, |identity| identity.build().kind()))
         .map(str::to_owned)
+}
+
+/// The room the person named in `CMUX_SHARE_ROOM_URL`, let past the egress gate; a redirect
+/// off it is still checked. An empty one names no host.
+fn named_room(url: &str) -> String {
+    let url = url.trim();
+    if !url.is_empty() {
+        cmux_egress::allow_named(url);
+    }
+    url.to_owned()
 }
 
 /// The trusted platform origin a Cloud machine's host hands its daemon (cmux-host `turn_scope`).
@@ -98,56 +108,5 @@ fn default_for(kind: BuildKind) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_build_kind_has_its_room() {
-        assert_eq!(default_for(BuildKind::Release), Some(PRODUCTION));
-        assert_eq!(default_for(BuildKind::Rc), Some(PRODUCTION));
-        assert_eq!(default_for(BuildKind::Nightly), Some(STAGING));
-        assert_eq!(default_for(BuildKind::Staging), Some(STAGING));
-        assert_eq!(default_for(BuildKind::Dev), Some(DEVELOPMENT));
-        assert_eq!(default_for(BuildKind::Unbundled), None);
-    }
-
-    #[test]
-    fn a_cloud_machine_uses_the_room_of_its_provisioned_platform() {
-        assert_eq!(cloud_machine_room(Some(DEVELOPMENT)), Some(DEVELOPMENT));
-        assert_eq!(cloud_machine_room(Some(&format!("{STAGING}/"))), Some(STAGING));
-        assert_eq!(cloud_machine_room(Some(PRODUCTION)), Some(PRODUCTION));
-        assert_eq!(cloud_machine_room(Some("https://evil.example")), None);
-        assert_eq!(cloud_machine_room(Some("")), None);
-        assert_eq!(cloud_machine_room(None), None);
-    }
-
-    #[test]
-    fn each_build_names_the_scheme_it_registers() {
-        use crate::app_identity::AppIdentity;
-        let app = |bundle: Option<&str>, tag: Option<&str>| AppIdentity {
-            bundle_id: bundle.map(str::to_owned),
-            tag: tag.map(str::to_owned),
-            socket_override: None,
-            shipped_tag: tag.map(str::to_owned),
-        };
-        let cases = [
-            (app(Some("com.cmuxterm.app.nightly"), None), "cmux-nightly"),
-            (app(Some("com.cmuxterm.app"), None), "cmux"),
-            (app(Some("com.cmuxterm.app.rc"), None), "cmux-rc"),
-            (app(Some("com.cmuxterm.app.debug.next"), None), "cmux-next-dev"),
-            (app(Some("com.cmuxterm.app.debug"), None), "cmux-dev"),
-            (
-                app(Some("com.cmuxterm.app.debug.share.links"), Some("share-links")),
-                "cmux-dev-share-links",
-            ),
-            (app(None, Some("share-links")), "cmux-dev-share-links"),
-        ];
-        for (identity, scheme) in cases {
-            assert_eq!(scheme_of(&identity, None), scheme, "{identity:?}");
-        }
-        // The bundle's own setting wins (cmux NIGHTLY's LSEnvironment), unless it cannot be a scheme.
-        let nightly = app(Some("com.cmuxterm.app.nightly"), None);
-        assert_eq!(scheme_of(&nightly, Some("cmux-nightly")), "cmux-nightly");
-        assert_eq!(scheme_of(&nightly, Some("1 bad")), "cmux-nightly");
-    }
-}
+#[path = "share_room_tests.rs"]
+mod tests;

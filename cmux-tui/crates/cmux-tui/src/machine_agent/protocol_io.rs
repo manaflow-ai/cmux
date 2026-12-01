@@ -1,6 +1,8 @@
 use std::io::{self, BufRead, Write};
 
-use cmux_tui_machine_agent_protocol::{Envelope, MAX_FRAME_BYTES};
+use cmux_tui_machine_agent_protocol::{
+    Envelope, MAX_FRAME_BYTES, VersionIncompatible, VersionPeek,
+};
 use zeroize::Zeroize;
 
 #[derive(Debug)]
@@ -10,6 +12,8 @@ pub(super) enum FrameReadError {
     Truncated,
     TooLarge,
     Invalid(serde_json::Error),
+    /// A frame from outside this build's tunnel protocol range (hq RFD 0224).
+    VersionIncompatible(VersionIncompatible),
 }
 
 impl std::fmt::Display for FrameReadError {
@@ -22,6 +26,7 @@ impl std::fmt::Display for FrameReadError {
                 write!(formatter, "machine-agent frame exceeds {MAX_FRAME_BYTES} bytes")
             }
             Self::Invalid(error) => write!(formatter, "invalid machine-agent frame: {error}"),
+            Self::VersionIncompatible(refusal) => write!(formatter, "{refusal}"),
         }
     }
 }
@@ -66,7 +71,13 @@ pub(super) fn read_frame<R: BufRead>(reader: &mut R) -> Result<Envelope, FrameRe
             if frame.last() == Some(&b'\r') {
                 frame.pop();
             }
-            let decoded = serde_json::from_slice(&frame).map_err(FrameReadError::Invalid);
+            let decoded = serde_json::from_slice(&frame).map_err(|error| {
+                // Only a frame that fails the strict decode is peeked: the common path pays nothing.
+                match serde_json::from_slice::<VersionPeek>(&frame).ok().and_then(|p| p.check()) {
+                    Some(refusal) => FrameReadError::VersionIncompatible(refusal),
+                    None => FrameReadError::Invalid(error),
+                }
+            });
             frame.zeroize();
             return decoded;
         }
@@ -99,32 +110,5 @@ pub(super) fn write_frame<W: Write>(writer: &mut W, frame: &Envelope) -> io::Res
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::{BufReader, Cursor};
-
-    use cmux_tui_machine_agent_protocol::{Heartbeat, Message};
-
-    use super::*;
-
-    #[test]
-    fn bounded_reader_rejects_oversized_truncated_and_malformed_frames() {
-        let oversized = vec![b'x'; MAX_FRAME_BYTES + 1];
-        assert!(matches!(
-            read_frame(&mut BufReader::new(Cursor::new(oversized))),
-            Err(FrameReadError::TooLarge)
-        ));
-        assert!(matches!(
-            read_frame(&mut BufReader::new(Cursor::new(b"{".to_vec()))),
-            Err(FrameReadError::Truncated)
-        ));
-        assert!(matches!(
-            read_frame(&mut BufReader::new(Cursor::new(b"{}\n".to_vec()))),
-            Err(FrameReadError::Invalid(_))
-        ));
-
-        let mut wire = Vec::new();
-        let expected = Envelope::new(Message::Ping(Heartbeat { nonce: 7 }));
-        write_frame(&mut wire, &expected).unwrap();
-        assert_eq!(read_frame(&mut BufReader::new(Cursor::new(wire))).unwrap(), expected);
-    }
-}
+#[path = "protocol_io_tests.rs"]
+mod tests;
