@@ -13,6 +13,8 @@ public struct AndroidEmulatorLauncher: Sendable {
         /// The emulator exits by itself after this long without gRPC traffic, so an emulator
         /// orphaned by a crash or force-quit cannot linger. Panes send a heartbeat well inside it.
         public var idleTimeoutSeconds: Int? = AndroidEmulatorLauncher.defaultIdleTimeoutSeconds
+        /// Emulator `-gpu` mode; `host` renders on the Mac's GPU.
+        public var gpu = "host"
 
         public init(
             readOnly: Bool = false,
@@ -72,9 +74,13 @@ public struct AndroidEmulatorLauncher: Sendable {
     }
 
     static func arguments(avdID: String, consolePort: Int, grpcPort: Int, options: Options) -> [String] {
+        // `-qt-hide-window` (what Android Studio's embedded emulator uses) keeps host-GPU
+        // rendering; `-no-window` forces software rendering (lavapipe/SwANGLE), which measured
+        // 35 fps with 18–27 ms p90 frame latency versus 56 fps and ~4 ms on the host GPU.
         var args = [
             "-avd", avdID,
-            "-no-window",
+            "-qt-hide-window",
+            "-gpu", options.gpu,
             "-port", String(consolePort),
             "-grpc", String(grpcPort),
             "-grpc-use-token",

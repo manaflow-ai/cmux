@@ -8,12 +8,18 @@ public struct AndroidEmulatorFrame: Sendable {
     public var height: Int
     public var pixels: Data
     public var sequence: UInt32
+    /// When the emulator produced the frame (Unix µs), for latency measurement.
+    public var timestampMicroseconds: UInt64 = 0
+    /// True when the pixels came through the shared-memory side channel.
+    public var viaSharedMemory = false
 
-    public init(width: Int, height: Int, pixels: Data, sequence: UInt32) {
+    public init(width: Int, height: Int, pixels: Data, sequence: UInt32, timestampMicroseconds: UInt64 = 0, viaSharedMemory: Bool = false) {
         self.width = width
         self.height = height
         self.pixels = pixels
         self.sequence = sequence
+        self.timestampMicroseconds = timestampMicroseconds
+        self.viaSharedMemory = viaSharedMemory
     }
 
     public var bytesPerRow: Int { width * 4 }
@@ -124,23 +130,80 @@ public final class AndroidEmulatorController: Sendable {
 
     // MARK: Screen
 
-    /// Streams frames scaled to fit `maxPixelSize` (0 = native) until cancelled.
+    public enum FrameTransport: Sendable, Equatable {
+        /// Pixels inline in each gRPC message.
+        case grpc
+        /// Pixels written by the emulator into a shared file mapping; gRPC carries metadata only.
+        case sharedMemory
+    }
+
+    /// Streams frames scaled to fit `maxPixelSize` (both dimensions required to scale) until
+    /// cancelled. With `.sharedMemory`, falls back to `.grpc` if the emulator sends inline
+    /// pixels anyway (older emulators ignore the transport).
     public func streamFrames(
         fitting maxPixelSize: CGSize,
+        transport: FrameTransport = .sharedMemory,
         onFrame: @Sendable (AndroidEmulatorFrame) async throws -> Void
     ) async throws {
         var format = Android_Emulation_Control_ImageFormat()
         format.format = .rgba8888
         format.width = UInt32(max(0, maxPixelSize.width.rounded()))
         format.height = UInt32(max(0, maxPixelSize.height.rounded()))
+
+        var buffer: SharedFrameBuffer?
+        if transport == .sharedMemory, format.width > 0, format.height > 0 {
+            // Sized for the requested box; the emulator fits the display inside it.
+            buffer = try SharedFrameBuffer(width: Int(format.width), height: Int(format.height))
+            var side = Android_Emulation_Control_ImageTransport()
+            side.channel = .mmap
+            side.handle = buffer!.handle
+            format.transport = side
+        }
+        let sharedBuffer = buffer
         try await channel.serverStreaming("streamScreenshot", format) { (image: Android_Emulation_Control_Image) in
+            let width = Int(image.format.width)
+            let height = Int(image.format.height)
+            let pixels: Data
+            let shared: Bool
+            if !image.image.isEmpty {
+                pixels = image.image
+                shared = false
+            } else if let sharedBuffer {
+                pixels = sharedBuffer.snapshot(byteCount: width * height * 4)
+                shared = true
+            } else {
+                return
+            }
             try await onFrame(AndroidEmulatorFrame(
-                width: Int(image.format.width),
-                height: Int(image.format.height),
-                pixels: image.image,
-                sequence: image.seq
+                width: width, height: height, pixels: pixels, sequence: image.seq,
+                timestampMicroseconds: image.timestampUs, viaSharedMemory: shared
             ))
         }
+        withExtendedLifetime(sharedBuffer) {}
+    }
+
+    /// Waits until two consecutive low-resolution frames are identical, so captures and UI
+    /// dumps never land mid-transition. Returns false if the screen kept changing until
+    /// `timeout` (an animation or video), in which case callers proceed with what is there.
+    @discardableResult
+    public func waitForStableScreen(
+        timeout: Duration = .seconds(3),
+        interval: Duration = .milliseconds(120)
+    ) async throws -> Bool {
+        var format = Android_Emulation_Control_ImageFormat()
+        format.format = .rgba8888
+        format.width = 135
+        format.height = 300
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        var previous: Data?
+        while clock.now < deadline {
+            let image: Android_Emulation_Control_Image = try await channel.unary("getScreenshot", format)
+            if let previous, previous == image.image { return true }
+            previous = image.image
+            try await Task.sleep(for: interval)
+        }
+        return false
     }
 
     /// A full-resolution PNG screenshot.

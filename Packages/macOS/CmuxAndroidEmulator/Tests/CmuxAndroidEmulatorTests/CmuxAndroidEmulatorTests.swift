@@ -90,7 +90,8 @@ import Testing
             avdID: "Pixel_10_Pro", consolePort: 5556, grpcPort: 8556,
             options: .init(readOnly: true, dnsServers: ["10.0.0.2", "8.8.8.8"])
         )
-        #expect(args.starts(with: ["-avd", "Pixel_10_Pro", "-no-window"]))
+        #expect(args.starts(with: ["-avd", "Pixel_10_Pro", "-qt-hide-window", "-gpu", "host"]))
+        #expect(!args.contains("-no-window"))
         #expect(args.contains("-grpc-use-token"))
         #expect(args.contains("-read-only"))
         #expect(args.contains("-dns-server"))
@@ -171,6 +172,39 @@ struct LiveEmulatorTests {
         #expect(frames >= 2)
     }
 
+    /// Compares frame delivery for both transports while the launcher drawer is swiped open
+    /// and closed, so frames keep changing. Prints fps and emulator-to-client latency.
+    @Test(arguments: [AndroidEmulatorController.FrameTransport.grpc, .sharedMemory])
+    func measuresStreamingThroughput(transport: AndroidEmulatorController.FrameTransport) async throws {
+        let controller = try await connect()
+        defer { controller.close() }
+        let size = try await controller.displaySize()
+        let box = CGSize(width: 720, height: (720 * size.height / size.width).rounded())
+        let stats = FrameStats()
+        try await controller.press(.home)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                try await controller.streamFrames(fitting: box, transport: transport) { frame in
+                    await stats.record(frame)
+                }
+            }
+            group.addTask {
+                for _ in 0..<4 {
+                    try await controller.swipe(from: CGPoint(x: size.width / 2, y: size.height * 0.85), to: CGPoint(x: size.width / 2, y: size.height * 0.2), durationMilliseconds: 350)
+                    try await Task.sleep(for: .milliseconds(250))
+                    try await controller.press(.home)
+                    try await Task.sleep(for: .milliseconds(400))
+                }
+            }
+            // The gesture task finishes first; the stream runs until cancelled.
+            try await group.next()
+            group.cancelAll()
+        }
+        let report = await stats.report()
+        print("[\(transport)] \(report)")
+        #expect(await stats.count > 10)
+    }
+
     @Test func homeKeyAndScreenshot() async throws {
         let controller = try await connect()
         defer { controller.close() }
@@ -185,6 +219,43 @@ struct LiveEmulatorTests {
         let sdk = try #require(AndroidSDK.locate())
         let xml = try await AndroidDebugBridge(sdk: sdk, serial: controller.emulator.adbSerial).uiHierarchyXML()
         #expect(xml.contains("<hierarchy"))
+    }
+}
+
+actor FrameStats {
+    private(set) var count = 0
+    private var first: ContinuousClock.Instant?
+    private var last: ContinuousClock.Instant?
+    private var latenciesMs: [Double] = []
+    private var nonBlank = 0
+    private var shared = 0
+    private var gaps: [Double] = []
+
+    func record(_ frame: AndroidEmulatorFrame) {
+        let now = ContinuousClock.now
+        if let last { gaps.append(Double((now - last).components.attoseconds) / 1e15 + Double((now - last).components.seconds) * 1000) }
+        if first == nil { first = now }
+        last = now
+        count += 1
+        if frame.viaSharedMemory { shared += 1 }
+        if frame.pixels.contains(where: { $0 != 0 }) { nonBlank += 1 }
+        if frame.timestampMicroseconds > 0 {
+            let wallUs = Date().timeIntervalSince1970 * 1_000_000
+            latenciesMs.append((wallUs - Double(frame.timestampMicroseconds)) / 1000)
+        }
+    }
+
+    func report() -> String {
+        guard count > 1 else { return "\(count) frames" }
+        func p(_ values: [Double], _ q: Double) -> Double {
+            let sorted = values.sorted()
+            return sorted.isEmpty ? .nan : sorted[min(sorted.count - 1, Int(Double(sorted.count) * q))]
+        }
+        // Fastest sustained rate: frames arriving back-to-back during animation.
+        let busy = gaps.filter { $0 < 100 }
+        let busyFPS = busy.isEmpty ? 0 : 1000 / (busy.reduce(0, +) / Double(busy.count))
+        return String(format: "%d frames (%d via shm), during animation %.0f fps, latency p50 %.1f ms p90 %.1f ms",
+                      count, shared, busyFPS, p(latenciesMs, 0.5), p(latenciesMs, 0.9))
     }
 }
 
@@ -245,5 +316,55 @@ actor FrameCounter {
         #expect(picks.count == 20)
         let ports = picks.flatMap { [$0.0, $0.0 + 1, $0.1] }
         #expect(Set(ports).count == ports.count)
+    }
+}
+
+@Suite struct UIHierarchyTests {
+    // Trimmed from a real Turo dump (tab bar + a non-clickable label inside a clickable row).
+    let xml = """
+    <?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0">\
+    <node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.relayrides" content-desc="" clickable="false" enabled="true" focused="false" scrollable="false" bounds="[0,0][1280,2856]">\
+    <node index="0" text="" resource-id="com.relayrides:id/row" class="android.view.ViewGroup" package="com.relayrides" content-desc="" clickable="true" enabled="true" focused="false" scrollable="false" bounds="[48,1329][1232,1401]">\
+    <node index="0" text="Account" resource-id="" class="android.widget.TextView" package="com.relayrides" content-desc="" clickable="false" enabled="true" focused="false" scrollable="false" bounds="[156,1332][342,1398]" />\
+    </node>\
+    <node index="1" text="" resource-id="" class="android.widget.FrameLayout" package="com.relayrides" content-desc="Search" clickable="true" enabled="true" focused="false" scrollable="false" bounds="[0,2616][256,2784]" />\
+    <node index="2" text="Search anywhere" resource-id="com.relayrides:id/search_field" class="android.widget.EditText" package="com.relayrides" content-desc="" clickable="true" enabled="true" focused="false" scrollable="false" bounds="[24,200][1256,300]" />\
+    <node index="3" text="Trips" resource-id="" class="android.widget.TextView" package="com.relayrides" content-desc="" clickable="false" enabled="true" focused="false" scrollable="false" bounds="[603,2715][676,2753]" />\
+    <node index="4" text="Trips" resource-id="" class="android.widget.FrameLayout" package="com.relayrides" content-desc="" clickable="true" enabled="true" focused="false" scrollable="false" bounds="[512,2616][768,2784]" />\
+    </node></hierarchy>
+    """
+
+    @Test func parsesBoundsDepthAndFlags() throws {
+        let tree = try AndroidUIHierarchy(xml: xml)
+        #expect(tree.elements.count == 7)
+        let account = try #require(tree.elements.first { $0.text == "Account" })
+        #expect(account.depth == 2)
+        #expect(account.bounds == CGRect(x: 156, y: 1332, width: 186, height: 66))
+        #expect(account.center == CGPoint(x: 249, y: 1365))
+    }
+
+    @Test func compactViewIsOneReadableLinePerElement() throws {
+        let lines = try AndroidUIHierarchy(xml: xml).compactDescription().split(separator: "\n")
+        #expect(lines.count == 6)
+        #expect(lines.contains { $0.contains("\"Search\" FrameLayout [clickable] center=128,2700") })
+        #expect(lines.contains { $0.contains("id=search_field") })
+    }
+
+    @Test func exactMatchBeatsPrefixAndPrefersClickable() throws {
+        let tree = try AndroidUIHierarchy(xml: xml)
+        // "Search" exactly matches the tab's content-desc; "Search anywhere" is only a prefix match.
+        #expect(try tree.match(text: "search").element.contentDescription == "Search")
+        // Two exact "Trips": the clickable tab wins over its label.
+        let trips = try tree.match(text: "Trips")
+        #expect(trips.element.isClickable)
+        #expect(trips.matchCount == 2)
+        #expect(try tree.match(text: "search_field").element.className.hasSuffix("EditText"))
+        #expect(throws: AndroidUIHierarchy.MatchError.self) { try tree.match(text: "Checkout") }
+    }
+
+    @Test func hitTestReturnsDeepestInterestingElement() throws {
+        let tree = try AndroidUIHierarchy(xml: xml)
+        #expect(tree.element(at: CGPoint(x: 200, y: 1360))?.text == "Account")
+        #expect(tree.element(at: CGPoint(x: 100, y: 1340))?.shortResourceID == "row")
     }
 }

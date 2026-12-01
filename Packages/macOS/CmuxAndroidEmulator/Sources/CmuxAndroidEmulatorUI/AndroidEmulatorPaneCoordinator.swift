@@ -343,18 +343,24 @@ public final class AndroidEmulatorPaneCoordinator {
         try await requireController().press(key)
     }
 
-    public func screenshotPNG() async throws -> Data {
-        try await requireController().screenshotPNG()
+    /// Full-resolution PNG, taken once the screen stops changing (unless `settle` is false).
+    public func screenshotPNG(settle: Bool = true) async throws -> (png: Data, settled: Bool) {
+        let controller = try requireController()
+        let settled = settle ? try await controller.waitForStableScreen() : false
+        return (try await controller.screenshotPNG(), settled)
+    }
+
+    /// The parsed UI tree, dumped once the screen stops changing.
+    public func uiHierarchy(settle: Bool = true) async throws -> (xml: String, hierarchy: AndroidUIHierarchy) {
+        if settle { try await requireController().waitForStableScreen() }
+        let xml = try await adb().uiHierarchyXML()
+        return (xml, try AndroidUIHierarchy(xml: xml))
     }
 
     private func adb() throws -> AndroidDebugBridge {
         guard let sdk else { throw OperationError.sdkNotFound }
         guard let emulator, status == .streaming else { throw OperationError.notConnected }
         return AndroidDebugBridge(sdk: sdk, serial: emulator.adbSerial)
-    }
-
-    public func uiHierarchyXML() async throws -> String {
-        try await adb().uiHierarchyXML()
     }
 
     public func foregroundActivity() async throws -> String? {

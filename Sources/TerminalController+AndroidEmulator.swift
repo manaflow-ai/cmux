@@ -62,8 +62,27 @@ extension TerminalController {
             case "android.context":
                 payload.merge(await androidEmulatorPanePayload(coordinator)) { _, new in new }
             case "android.tap":
-                let (x, y) = try androidPoint(params, "x", "y")
-                try await coordinator.tap(x: x, y: y)
+                // `text` taps the best-matching element; coordinates tap a point. Either way the
+                // response names the element that received the tap so agents can confirm it.
+                let describe = v2Bool(params, "describe") ?? true
+                if let query = v2String(params, "text"), !query.isEmpty {
+                    let tree = try await coordinator.uiHierarchy().hierarchy
+                    let (element, matches) = try tree.match(text: query)
+                    try await coordinator.tap(x: Int(element.center.x), y: Int(element.center.y))
+                    payload["x"] = Int(element.center.x)
+                    payload["y"] = Int(element.center.y)
+                    payload["element"] = element.dictionary
+                    payload["matches"] = matches
+                } else {
+                    let (x, y) = try androidPoint(params, "x", "y")
+                    if describe, let tree = try? await coordinator.uiHierarchy(settle: false).hierarchy,
+                       let element = tree.element(at: CGPoint(x: x, y: y)) {
+                        payload["element"] = element.dictionary
+                    }
+                    try await coordinator.tap(x: x, y: y)
+                    payload["x"] = x
+                    payload["y"] = y
+                }
             case "android.long_press":
                 let (x, y) = try androidPoint(params, "x", "y")
                 try await coordinator.longPress(x: x, y: y, milliseconds: try androidDuration(params, default: 800))
@@ -87,7 +106,8 @@ extension TerminalController {
                 }
                 try await coordinator.press(key)
             case "android.screenshot":
-                let png = try await coordinator.screenshotPNG()
+                let (png, settled) = try await coordinator.screenshotPNG(settle: v2Bool(params, "settle") ?? true)
+                payload["settled"] = settled
                 let path = v2String(params, "path")
                     ?? FileManager.default.temporaryDirectory
                         .appending(path: "cmux-android-\(target.surfaceID.uuidString.prefix(8)).png").path
@@ -96,7 +116,15 @@ extension TerminalController {
                 payload["path"] = url.path
                 payload["bytes"] = png.count
             case "android.ui":
-                payload["xml"] = try await coordinator.uiHierarchyXML()
+                let (xml, tree) = try await coordinator.uiHierarchy(settle: v2Bool(params, "settle") ?? true)
+                switch v2String(params, "format") ?? "compact" {
+                case "xml":
+                    payload["xml"] = xml
+                case "json":
+                    payload["elements"] = tree.elements.filter(\.isInteresting).map(\.dictionary)
+                default:
+                    payload["text"] = tree.compactDescription()
+                }
             case "android.foreground":
                 payload["activity"] = try await coordinator.foregroundActivity() ?? NSNull()
             case "android.install":
