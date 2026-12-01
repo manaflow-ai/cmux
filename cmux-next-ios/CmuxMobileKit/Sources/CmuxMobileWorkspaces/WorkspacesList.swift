@@ -1516,6 +1516,10 @@ struct WorkspacesToolbar: View, Equatable {
                         host.create(start, directory: directory, on: model.target?.id)
                     }
                     .equatable()
+                    // iOS 26 UIKitBarButtonItem for Menu(..., primaryAction:) stays disabled if
+                    // updated in place from disabled -> enabled; replacing the item across the
+                    // availability transition builds a fresh enabled UIBarButtonItem.
+                    .id(model.target != nil)
                 }
             }
     }
@@ -2278,20 +2282,30 @@ struct NewWorkspaceButton: View, Equatable {
     func displayName(_ mac: MacDevice) -> String { sameNames.displayName(mac) }
 
     var body: some View {
-        Menu {
-            menu
-        } label: {
-            Label("New Workspace", systemImage: "square.and.pencil")
-        } primaryAction: {
+        Group {
             if let mac = target {
-                let current = creator.tapStart(on: mac.id)
-                create(current.start, current.directory)
+                Menu {
+                    menu
+                } label: {
+                    Label("New Workspace", systemImage: "square.and.pencil")
+                } primaryAction: {
+                    let current = creator.tapStart(on: mac.id)
+                    create(current.start, current.directory)
+                }
+                .accessibilityIdentifier("workspaces.new")
+                .accessibilityHint(
+                    tap?.opensAgentChat == true
+                        ? "Creates a workspace with an agent chat in \(Self.folderName(tap?.directory ?? "")) on \(displayName(mac))"
+                        : "Creates a workspace with a terminal on \(displayName(mac))"
+                )
             } else {
-                let fallback = tap ?? NewWorkspaceTap(start: .terminal, directory: nil)
-                create(fallback.start, fallback.directory)
+                Button {} label: {
+                    Label("New Workspace", systemImage: "square.and.pencil")
+                }
+                .disabled(true)
+                .accessibilityIdentifier("workspaces.new")
             }
         }
-        .disabled(target == nil)
         .alert("Open Folder", isPresented: $openingFolder) {
             TextField("~/code/project", text: $folderText)
                 .textInputAutocapitalization(.never)
@@ -2309,12 +2323,6 @@ struct NewWorkspaceButton: View, Equatable {
         } message: {
             Text(folderRefusal ?? "")
         }
-        .accessibilityIdentifier("workspaces.new")
-        .accessibilityHint(target.map { mac in
-            tap?.opensAgentChat == true
-                ? "Creates a workspace with an agent chat in \(Self.folderName(tap?.directory ?? "")) on \(displayName(mac))"
-                : "Creates a workspace with a terminal on \(displayName(mac))"
-        } ?? "")
     }
 
     /// Long press: the other ways to start, in four short groups (2026-11-18 reorganize). New
