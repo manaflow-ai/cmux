@@ -5,9 +5,9 @@ import Testing
 /// A sparse `ObservedMap`: reads of keys with no value make no slot (NIGHTLY a4a8e83: every tab's
 /// title read `SubagentTabTitles`, 152 ms of `_AccessList.addAccess` on the main thread), yet a
 /// reader of an absent key still hears it get a value, and a reader of a present key hears only it.
-/// File scope, not nested in the `@MainActor` suite: a nested class inherits main-actor isolation,
-/// and the `@Sendable` onChange closure below could not mutate `fired`.
-final class ObservedMapSparseFlag: @unchecked Sendable { var fired = false }
+/// `nonisolated`: the package's default isolation is MainActor, so without it `fired` is main-actor
+/// isolated and the `@Sendable` onChange closure below could not mutate it.
+nonisolated final class ObservedMapSparseFlag: @unchecked Sendable { var fired = false }
 
 @MainActor
 struct ObservedMapSparseTests {
