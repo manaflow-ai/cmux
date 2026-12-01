@@ -1,7 +1,7 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1536,
+    "entries": 1535,
     "shortcuts": 210
   },
   "sections": [
@@ -2330,12 +2330,6 @@
           "title": "Move Pane to New Workspace",
           "shortcut": null,
           "command": "cmux pane move-to-new-workspace"
-        },
-        {
-          "id": "pane.moveToWorkspace",
-          "title": "Move Pane to Workspace…",
-          "shortcut": null,
-          "command": "cmux pane move-to-workspace"
         },
         {
           "id": "new.agentChat.up",
