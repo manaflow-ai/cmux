@@ -5,14 +5,15 @@ import UIKit
 
 private let theme = CmuxMobileTheme.standard
 
-/// "Your Mac, live on your phone", setup's first page after sign-in: a paged
-/// strip of real cmux screens (Aziz 2026-11-28: "screenshot previews in an
-/// inline paged scroll ... with concise text"), one per thing the phone does on
-/// the Mac: its terminals, its agent sessions, Chief and its browser. Each page
-/// is a screenshot of the app itself and two short lines. The next page peeks
-/// in at the edge so the strip reads as one to swipe; the dots under it say
-/// where you are and move there on a tap. The welcome before sign-in stays free
-/// of feature copy (SPEC 5.2).
+/// Setup's first page after sign-in: a paged strip of real cmux screens (Aziz
+/// 2026-11-28: "screenshot previews in an inline paged scroll ... with concise
+/// text"), one per thing the phone does on the Mac: its terminals, its agent
+/// sessions, Chief and its browser. Each page is a screenshot of the app itself
+/// and two short lines. No page title over the strip (Aziz 2026-11-30: the
+/// header was redundant): each page's own title names what it shows. The next
+/// page peeks in at the edge so the strip reads as one to swipe; the dots under
+/// it say where you are and move there on a tap. The welcome before sign-in
+/// stays free of feature copy (SPEC 5.2).
 struct IntroStep: View {
     let next: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -24,16 +25,12 @@ struct IntroStep: View {
             if large {
                 // Accessibility sizes: the page scrolls, the screenshots keep a readable height.
                 ScrollView {
-                    VStack(spacing: 0) {
-                        title
-                        tour(shotHeight: 320)
-                    }
-                    .padding(.vertical, 24)
+                    tour(shotHeight: 320)
+                        .padding(.bottom, 24)
                 }
                 .scrollBounceBehavior(.basedOnSize)
             } else {
-                title.padding(.top, 20)
-                // The screenshots take the height the title, captions and actions leave.
+                // The screenshots take the height the captions and actions leave.
                 tour(shotHeight: nil)
                     .frame(maxHeight: .infinity)
             }
@@ -57,17 +54,6 @@ struct IntroStep: View {
             }
         }
         #endif
-    }
-
-    private var title: some View {
-        Text("Your Mac, live on your phone")
-            .font(theme.type.welcomeTitle)
-            .foregroundStyle(theme.colors.label)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, theme.metrics.sideMargin)
-            .frame(maxWidth: .infinity)
-            .accessibilityAddTraits(.isHeader)
     }
 
     /// The strip, the current page's two lines and the dots. `shotHeight`: a fixed screenshot
@@ -121,6 +107,8 @@ struct IntroStep: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .opacity(page == item.id ? 1 : 0)
                 .accessibilityElement(children: .combine)
+                // With no page title, the current page's title is the page's heading.
+                .accessibilityAddTraits(.isHeader)
                 .accessibilityHidden(page != item.id)
                 .accessibilityIdentifier("setup.intro.caption.\(item.id)")
             }

@@ -15,7 +15,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 /// a `NavigationStack`; progress is implicit.
 public struct SetupFlow: View {
     /// A setup step. `createTeam` is pushed from the space choice, never planned.
-    /// `intro` ("Your Mac, live on your phone") opens setup whenever setup has
+    /// `intro` (the screenshot strip) opens setup whenever setup has
     /// anything else to ask; the last planned page ends it on Home.
     public enum Step: String, Hashable, Sendable, CaseIterable {
         case intro, team, pairMac, notifications, plan, createTeam

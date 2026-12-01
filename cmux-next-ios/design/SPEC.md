@@ -706,12 +706,14 @@ and code boxes would vanish:
 Each step is a full-screen page in a `NavigationStack` with a back circle; progress is implicit
 (no dots). Skippable steps have a "Not now" `TextCTA` under the primary.
 
-1. "Your Mac, live on your phone": a horizontally paged strip of real cmux screenshots (light
+1. Intro, with no page title: a horizontally paged strip of real cmux screenshots (light
    and dark, from `OnboardingTourShotsUITests` on mock data; never a drawing), one per thing the
    phone does on the Mac: its terminals, its agent sessions, Chief and its browser. Each page is
    the screenshot (radius 26 continuous, hairline `separator` stroke) over a semibold title and
    one short line ("Your terminals" / "Type, scroll back, stop a process."). The next page peeks
-   in at the edge; dots under the strip mark the page and move to it on a tap. Primary
+   in at the edge; dots under the strip mark the page and move to it on a tap. The current page's
+   title is the page's heading for VoiceOver (Aziz 2026-11-30: a title over the strip was
+   redundant). Primary
    "Continue" on every page. At accessibility sizes the page scrolls and the screenshots keep a
    readable height.
 2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
