@@ -649,7 +649,9 @@ class QuotaWaitTests(unittest.TestCase):
                 unittest.mock.patch.object(handoff, "HANDOFF_WAIT_MAX_S", 20 * 60), \
                 unittest.mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), \
                 unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            code = handoff.main(["--repo", "o/r", "--run-id", "99", "--key", KEY, *extra],
+            # Base requires --fault-result for a hand-off (validate_fault_result); a failed publish-tree hands off.
+            fault = () if "--published" in extra else ("--fault-result", "failure")
+            code = handoff.main(["--repo", "o/r", "--run-id", "99", "--key", KEY, *fault, *extra],
                                 sleep=slept.append, now=lambda: self.NOW)
         return code, len(calls), slept, out.getvalue()
 
