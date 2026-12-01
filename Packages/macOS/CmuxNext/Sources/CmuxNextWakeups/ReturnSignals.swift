@@ -22,7 +22,7 @@ public typealias ReturnSource = @MainActor () -> AsyncStream<ReturnSignal>
 public enum ReturnSignals {
     @MainActor
     public static func stream() -> AsyncStream<ReturnSignal> {
-        // One of each kind is all a reconnect needs; older moments behind a slow reader are moot.
+        // Keeps the newest 3 signals of any kind. The reader acts on each at once, so it only falls behind while the main actor is busy.
         AsyncStream(bufferingPolicy: .bufferingNewest(3)) { continuation in
             let activated = Task { @MainActor in
                 for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
