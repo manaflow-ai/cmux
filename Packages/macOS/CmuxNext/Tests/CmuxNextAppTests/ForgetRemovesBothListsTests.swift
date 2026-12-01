@@ -19,8 +19,12 @@ import Testing
                                  environment: { [:] }, mainWork: MainWorkScheduler(budget: MainFrameBudget()))
     }
 
+    /// The home daemon takes every Forget here (no daemon runs): these are about the peer;
+    /// a write that does not land is ForgetFailureKeepsMachineTests'.
     static func service() -> SSHService {
-        SSHService(machines: MachineRegistry(local: DaemonService()), bundleID: nil, mainWork: MainWorkScheduler(budget: MainFrameBudget()))
+        let ssh = SSHService(machines: MachineRegistry(local: DaemonService()), bundleID: nil, mainWork: MainWorkScheduler(budget: MainFrameBudget()))
+        ssh.forgetWrites = { _ in true }
+        return ssh
     }
 
     @Test func aPeerIsTheMachinesOnlyOnAnExactRoute() throws {
