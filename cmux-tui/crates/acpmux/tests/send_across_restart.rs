@@ -25,7 +25,9 @@ fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
     let dir = std::env::temp_dir().join(format!("amx-sar-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(dir.join("p")).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let _ = fs::remove_dir_all(project(&dir));
+    fs::create_dir_all(project(&dir)).unwrap();
     // The daemon refuses a state folder others may write to.
     fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
@@ -62,9 +64,17 @@ fn fixture_socket(dir: &Path) -> PathBuf {
     socket
 }
 
+/// The chats' folder for the home `dir`: beside it, never inside it (the CLI refuses acpmux's own
+/// state folder as a place for a session).
+fn project(dir: &Path) -> PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_owned();
+    name.push("-p");
+    dir.with_file_name(name)
+}
+
 fn cli_command(dir: &Path, args: &[&str]) -> std::process::Command {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.args(args).env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
+    cmd.args(args).env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(project(dir));
     cmd
 }
 
@@ -109,7 +119,7 @@ fn start_custom_daemon_on(dir: &Path, listen: &str, extra: &[&str]) -> CustomDae
         .args(extra)
         .env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
-        .current_dir(dir.join("p"))
+        .current_dir(project(dir))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -129,6 +139,7 @@ impl Drop for Shutdown<'_> {
     fn drop(&mut self) {
         let _ = cli(self.0, &["daemon", "shutdown", "--end-agents"]);
         let _ = fs::remove_dir_all(self.0);
+        let _ = fs::remove_dir_all(project(self.0));
     }
 }
 
