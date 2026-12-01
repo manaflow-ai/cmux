@@ -2,8 +2,11 @@
 //! (`forum_mcp.rs`) reach it through `_acpmux/forum/{post,reply,search}` (`server/forum.rs`).
 //!
 //! - Set up from the daemon's env on first use: `CMUX_FORUM_URL` (default the development
-//!   deployment), `CMUX_FORUM_TEAM` and `CMUX_FORUM_KEY` (an agent key). Without a team or key
-//!   every call answers [`NOT_SET_UP`]. The key is never logged and never in an error's text.
+//!   deployment), `CMUX_FORUM_TEAM` and `CMUX_FORUM_KEY` (an agent key). Without them, a machine
+//!   joined to a hub (`acpmux cloud join`) uses its own `cmm_` credential at that hub, in its
+//!   team, as `agent-forum` does (the forum takes it as an agent of the machine's owner, capped to
+//!   forum read and write). With neither every call answers [`NOT_SET_UP`]. No credential is
+//!   ever logged or in an error's text.
 //! - Each calling session gets its own client, reporting its session id and this machine's name
 //!   beside its posts (display only), and keeping its exchanged token between calls.
 //! - Every call runs in its own request task, bounded by [`CALL_TIMEOUT`].
@@ -66,6 +69,8 @@ pub struct HostedForum {
     transport: AnyTransport,
     team: String,
     key: String,
+    /// `key` is this machine's `cmm_` credential, sent as is, not exchanged like an agent key.
+    machine: bool,
     host: String,
     clients: StdMutex<HashMap<String, Arc<ForumClient<AnyTransport>>>>,
 }
@@ -91,6 +96,7 @@ impl HostedForum {
             transport,
             team: team.into(),
             key: key.into(),
+            machine: false,
             host: crate::hand::pair::hostname(),
             clients: StdMutex::default(),
         }
@@ -102,16 +108,25 @@ impl HostedForum {
         let team = var(TEAM_ENV).filter(|v| !v.is_empty());
         let key = var(KEY_ENV).filter(|v| !v.is_empty());
         let (Some(team), Some(key)) = (team, key) else {
-            return Err(NOT_SET_UP.to_owned());
+            return Self::joined().ok_or_else(|| NOT_SET_UP.to_owned())?;
         };
         let url = var(URL_ENV)
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| cmux_forum_hosted::DEVELOPMENT_BASE_URL.to_owned());
-        Self::at(url, team, key)
+        Self::at(url, team, key, false)
+    }
+
+    /// The forum at the hub this machine joined, signed in with the machine's own credential:
+    /// None when it never joined, or its join is unusable (revoked, cloned, another hub's).
+    fn joined() -> Option<Slot> {
+        let record = crate::machine_record::load().ok().flatten()?;
+        let origin = crate::cli::cloud_join::hub_origin(&record.hub_origin).ok()?;
+        let credential = crate::cli::cloud_join::read_join_credential(&origin).ok()?;
+        (!record.team_id.is_empty()).then(|| Self::at(origin, record.team_id, credential, true))
     }
 
     /// The forum at `url` for `team`, signed in with the agent `key`.
-    fn at(url: String, team: String, key: String) -> Slot {
+    fn at(url: String, team: String, key: String, machine: bool) -> Slot {
         // reqwest is built without a default TLS provider (as `github_status.rs` does).
         let _ = rustls::crypto::ring::default_provider().install_default();
         let headers = cmux_build_space::headers()
@@ -124,11 +139,11 @@ impl HostedForum {
             .build()
             .map_err(|e| format!("The hosted forum's HTTP client did not start: {e}"))?;
         let transport = AnyTransport::new(cmux_forum_hosted::HttpTransport::new(url, http));
-        Ok(Arc::new(Self::new(transport, team, key)))
+        Ok(Arc::new(Self { machine, ..Self::new(transport, team, key) }))
     }
 
     /// The client that reports `session` beside its posts.
-    fn client(&self, session: &str) -> Arc<ForumClient<AnyTransport>> {
+    pub(super) fn client(&self, session: &str) -> Arc<ForumClient<AnyTransport>> {
         let mut clients = self.clients.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(client) = clients.get(session) {
             return client.clone();
@@ -140,7 +155,11 @@ impl HostedForum {
             ForumClient::new(
                 self.transport.clone(),
                 self.team.clone(),
-                Credential::AgentKey { key: self.key.clone() },
+                if self.machine {
+                    Credential::Session { access_token: self.key.clone() }
+                } else {
+                    Credential::AgentKey { key: self.key.clone() }
+                },
             )
             .with_reported(session, self.host.clone()),
         );
@@ -253,7 +272,7 @@ fn required(name: &str, value: &str) -> Result<(), RpcError> {
 
 impl Hub {
     /// The hosted forum, set up from the env the first time it is asked for.
-    fn forum_hosted(&self) -> Result<Arc<HostedForum>, RpcError> {
+    pub(super) fn forum_hosted(&self) -> Result<Arc<HostedForum>, RpcError> {
         self.forum_hosted.get_or_init(HostedForum::from_env).clone().map_err(|message| {
             RpcError::invalid_params(message).with_data(json!({"reason": "forum.not_set_up"}))
         })
