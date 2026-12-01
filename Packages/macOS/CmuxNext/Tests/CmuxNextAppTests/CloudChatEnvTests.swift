@@ -114,6 +114,38 @@ struct CloudChatEnvTests {
         #expect(CloudChatEnv.Ledger.values(machine: "vm_1", at: CloudChatEnv.Ledger.url(root)).isEmpty)
     }
 
+    /// RED before: the platform call names the machine's whole set, and a second chat's start sent only its own secrets,
+    /// revoking the first chat's under it mid-run.
+    @MainActor @Test func aSecondChatSendsTheMachinesEarlierSecretsWithItsOwn() async throws {
+        let root = try scratch(), first = try scratch(), second = try scratch()
+        try "STRIPE_SECRET_KEY=sk-test-first\n".write(to: first.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+        try "GITHUB_TOKEN=gh-test-second\n".write(to: second.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+        let url = CloudChatEnv.Ledger.url(root)
+        CloudChatEnv.Ledger.record([.init(name: "STRIPE_SECRET_KEY", source: .folder(file: ".env"))], cwd: first.path,
+                                   secrets: ["STRIPE_SECRET_KEY"], routed: ["STRIPE_SECRET_KEY": "cmux-secret://STRIPE_SECRET_KEY"],
+                                   routedFrom: ["STRIPE_SECRET_KEY": .init(cwd: first.path, file: ".env")], machine: "vm_1", at: url)
+        var sent: [CloudChatSecrets.Secret] = []
+        _ = try? await CloudChatEnv.deliver([.init(name: "GITHUB_TOKEN", source: .folder(file: ".env"))], cwd: second.path,
+                                            machineID: "vm_1", api: daemon(root), root: root) { secrets in
+            sent = secrets
+            return .granted(env: Dictionary(uniqueKeysWithValues: secrets.map { ($0.name, "cmux-secret://\($0.name)") }), routes: [:])
+        }
+        #expect(Set(sent.map(\.name)) == ["GITHUB_TOKEN", "STRIPE_SECRET_KEY"])
+        #expect(sent.first { $0.name == "STRIPE_SECRET_KEY" }?.value == "sk-test-first")
+        #expect(Set(CloudChatEnv.Ledger.values(machine: "vm_1", at: url).map(\.name)) == ["GITHUB_TOKEN", "STRIPE_SECRET_KEY"])
+        #expect(!(try String(contentsOf: url, encoding: .utf8)).contains("test-"))
+
+        // A start with no secrets of its own never touches the vault, so it can't revoke the machine's.
+        var called = false
+        _ = try? await CloudChatEnv.deliver([.init(name: "LOG_LEVEL", source: .dependency(environment: nil, value: "debug"))], cwd: nil,
+                                            machineID: "vm_1", api: daemon(root), root: root) { _ in
+            called = true
+            return .granted(env: [:], routes: [:])
+        }
+        #expect(!called)
+        #expect(Set(CloudChatEnv.Ledger.values(machine: "vm_1", at: url).map(\.name)) == ["GITHUB_TOKEN", "LOG_LEVEL", "STRIPE_SECRET_KEY"])
+    }
+
     @Test func chatValuesReplaceDeclaredOnesByName() async throws {
         let merged = CloudChatEnv.Ledger.merged(declared: [("TOKEN", "declared"), ("KEEP", "k")], chat: [("TOKEN", "chat")])
         #expect(merged.map(\.name) == ["KEEP", "TOKEN"])

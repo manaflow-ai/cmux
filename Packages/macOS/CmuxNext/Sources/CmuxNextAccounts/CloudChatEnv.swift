@@ -32,6 +32,8 @@ public enum CloudChatEnv {
         public var unsendable: [String] = []
         /// The folder names that are secrets (kept out of the ledger's plain names).
         public var secretNames: Set<String> = []
+        /// Each secret's file in the chat's folder, so a later start on the machine can read it again.
+        public var secretFiles: [String: String] = [:]
     }
 
     /// The largest secret value a header carries (the platform's limit).
@@ -40,19 +42,37 @@ public enum CloudChatEnv {
     /// `vars` for a chat in `cwd`, the folder's values read now. Blocking file work: callers run it off the main actor.
     public nonisolated static func plan(_ vars: [AgentPaneCloudEnvVar], cwd: String?) -> Plan {
         var plan = Plan()
-        let folderNames = Set(vars.compactMap { v -> String? in if case .folder = v.source { return v.name }; return nil })
+        let files = Dictionary(vars.compactMap { v -> (String, String)? in if case .folder(let file) = v.source { return (v.name, file) }; return nil },
+                               uniquingKeysWith: { _, last in last })
+        let folderNames = Set(files.keys)
         for (name, value) in AgentPaneCloudEnvVar.values(vars, cwd: cwd) {
             guard folderNames.contains(name), AgentPaneCloudFolderEnv.looksSecret(name) else {
                 plan.plain.append((name, value))
                 continue
             }
             plan.secretNames.insert(name)
+            plan.secretFiles[name] = files[name]
             let hosts = AgentPaneCloudFolderEnv.hosts(for: name)
             if hosts.isEmpty || !headerValue(value) { plan.unsendable.append(name) } else {
                 plan.secrets.append(.init(name: name, value: value, hosts: hosts))
             }
         }
         return plan
+    }
+
+    /// The secrets earlier starts on the machine routed (`entry`), read again from their folders, but for the names in
+    /// `except` (the start's own). A platform call names a machine's whole set, so these go with the start's own or
+    /// they'd be revoked under the chats that use them; one whose file no longer has it can't go and is dropped.
+    nonisolated static func carried(_ entry: Ledger.Entry?, except: Set<String>) -> (secrets: [CloudChatSecrets.Secret], from: [String: Ledger.Source]) {
+        var secrets: [CloudChatSecrets.Secret] = [], from: [String: Ledger.Source] = [:]
+        for (name, source) in (entry?.routedFrom ?? [:]).sorted(by: { $0.key < $1.key }) where !except.contains(name) {
+            let hosts = AgentPaneCloudFolderEnv.hosts(for: name)
+            guard let value = AgentPaneCloudEnvVar.values([.init(name: name, source: .folder(file: source.file))], cwd: source.cwd).first?.value,
+                  !hosts.isEmpty, headerValue(value) else { continue }
+            secrets.append(.init(name: name, value: value, hosts: hosts))
+            from[name] = source
+        }
+        return (secrets, from)
     }
 
     /// Whether `value` can stand in an HTTP header (printable ASCII or tab, 1 to 16 KiB).
@@ -69,26 +89,35 @@ public enum CloudChatEnv {
         // A start that picked none leaves what an earlier chat on the machine set, as it always has.
         guard !vars.isEmpty else { return [] }
         let ledgerURL = Ledger.url(root)
-        let (plan, hadRouted) = await Task.detached(priority: .userInitiated) {
-            (Self.plan(vars, cwd: cwd), !(Ledger.load(ledgerURL)[machineID]?.routed ?? [:]).isEmpty)
+        let (plan, earlier, carried) = await Task.detached(priority: .userInitiated) {
+            let plan = Self.plan(vars, cwd: cwd), earlier = Ledger.load(ledgerURL)[machineID]
+            return (plan, earlier, Self.carried(earlier, except: plan.secretNames.union(plan.plain.map(\.name))))
         }.value
         if !plan.unsendable.isEmpty { throw failure(Strings.noHost(plan.unsendable), code: "cloud.chat_env.no_host") }
-        var placeholders: [String: String] = [:]
-        if !plan.secrets.isEmpty || hadRouted {
-            switch await grant(plan.secrets) {
-            case .granted(let env, _): placeholders = env.filter { name, _ in plan.secrets.contains { $0.name == name } }
+        // Earlier chats' secrets on the machine stay: a start with none of its own doesn't touch the vault, and one with
+        // its own sends them with every earlier one it can read again (the platform's set is the machine's whole set).
+        var routed = (earlier?.routed ?? [:]).filter { name, _ in !plan.secretNames.contains(name) && !plan.plain.contains { $0.name == name } }
+        var routedFrom = (earlier?.routedFrom ?? [:]).filter { name, _ in routed[name] != nil }
+        if !plan.secrets.isEmpty {
+            let sent = plan.secrets + carried.secrets
+            switch await grant(sent) {
+            case .granted(let env, _):
+                routed = env.filter { name, _ in sent.contains { $0.name == name } }
+                routedFrom = carried.from
+                for secret in plan.secrets { routedFrom[secret.name] = .init(cwd: cwd, file: plan.secretFiles[secret.name] ?? ".env") }
+                routedFrom = routedFrom.filter { name, _ in routed[name] != nil }
             case .refused(let code, _):
                 chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): secrets refused \(code, privacy: .public)")
                 let names = plan.secrets.map(\.name)
                 throw failure(code == CloudChatSecrets.unavailableCode ? Strings.vaultOff(names) : Strings.failed, code: "cloud.chat_env.secrets")
             }
         }
-        let chat = await Task.detached(priority: .userInitiated) {
-            Ledger.record(vars, cwd: cwd, secrets: plan.secretNames, routed: placeholders, machine: machineID, at: ledgerURL)
+        let chat = await Task.detached(priority: .userInitiated) { [routed, routedFrom] in
+            Ledger.record(vars, cwd: cwd, secrets: plan.secretNames, routed: routed, routedFrom: routedFrom, machine: machineID, at: ledgerURL)
             return Ledger.values(machine: machineID, at: ledgerURL)
         }.value
         let delivered = plan.plain.map(\.name) + plan.secrets.map(\.name)
-        guard !chat.isEmpty || hadRouted else { return delivered }
+        guard !chat.isEmpty else { return delivered }
         // The machine's declared secrets this Mac holds, read as its own delivery does; none when the machine has not
         // applied its config yet or the index is unreadable, so the chat's variables still arrive.
         let declared = await declaredValues(machineID, api: api)
@@ -169,6 +198,15 @@ public enum CloudChatEnv {
             /// Each secret's placeholder (`cmux-secret://NAME`); absent in a ledger written before secrets went
             /// through the vault.
             var routed: [String: String]?
+            /// Where each routed secret is read again (its chat's folder and file), never its value.
+            var routedFrom: [String: Source]?
+        }
+
+        /// A routed secret's folder and file.
+        public nonisolated struct Source: Codable, Equatable, Sendable {
+            public var cwd: String?
+            public var file: String
+            public init(cwd: String?, file: String) { self.cwd = cwd; self.file = file }
         }
 
         public static func url(_ root: URL) -> URL { root.appendingPathComponent("chat-env.json", isDirectory: false) }
@@ -179,11 +217,13 @@ public enum CloudChatEnv {
         }
 
         /// Replaces machine `machine`'s entry with `vars` (the latest start on it names its set): folder names in
-        /// `secrets` are left out (their placeholders are `routed`).
+        /// `secrets` are left out (their placeholders are `routed`, every chat's on the machine, read again from
+        /// `routedFrom`).
         public static func record(_ vars: [AgentPaneCloudEnvVar], cwd: String?, secrets: Set<String> = [], routed: [String: String] = [:],
-                                  machine: String, at url: URL) {
+                                  routedFrom: [String: Source] = [:], machine: String, at url: URL) {
             var all = load(url)
-            var entry = Entry(cwd: cwd, folder: [:], dependency: [:], routed: routed.isEmpty ? nil : routed)
+            var entry = Entry(cwd: cwd, folder: [:], dependency: [:], routed: routed.isEmpty ? nil : routed,
+                              routedFrom: routedFrom.isEmpty ? nil : routedFrom)
             for v in vars {
                 switch v.source {
                 case .folder(let file): if !secrets.contains(v.name) { entry.folder[v.name] = file }
