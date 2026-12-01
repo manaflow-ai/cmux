@@ -41,7 +41,7 @@ public final class SidebarDocStore {
     /// `show`, a hop later.
     @ObservationIgnored public internal(set) var shownVersion: UInt64 = 0
 
-    @ObservationIgnored private let mirror: SidebarMirror
+    @ObservationIgnored let mirror: SidebarMirror
     @ObservationIgnored private let remote: (any SidebarDocRemote)?
     /// Why the person's own change was refused or failed (the refusal HUD); a change nobody here made is only logged.
     @ObservationIgnored public var onRefused: @MainActor (String) -> Void = { _ in }
