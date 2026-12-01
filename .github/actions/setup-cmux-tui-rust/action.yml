@@ -71,6 +71,7 @@ runs:
         import re
         import shutil
         import subprocess
+        import time
 
         contents = pathlib.Path(os.environ["TOOLCHAIN_FILE"]).read_text(encoding="utf-8")
 
@@ -107,11 +108,25 @@ runs:
         except (ImportError, OSError) as error:
             print(f"::warning::installing the pinned Rust toolchain without a lock: {error}")
 
+        # A download that fails on a short network outage is retried with backoff
+        # before the install counts as failed. Run 46580221953 (2026-12-01) read
+        # static.rust-lang.org's channel manifest twice inside 30 s, once timed out
+        # and once with "Temporary failure in name resolution", and failed the job;
+        # the next two runs of the same workflow passed with no change.
+        install_waits = (10, 30, 60)
+
         def install():
             command = ["rustup", "toolchain", "install", channel, "--profile", profile]
             for component in components:
                 command.extend(["--component", component])
-            return subprocess.run(command, check=False).returncode == 0
+            for wait in install_waits + (None,):
+                if subprocess.run(command, check=False).returncode == 0:
+                    return True
+                if wait is None:
+                    return False
+                print(f"::warning::rustup toolchain install {channel} failed; retrying in {wait} s")
+                time.sleep(wait)
+            return False
 
         def tool_path(tool):
             result = subprocess.run(
