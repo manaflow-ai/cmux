@@ -30,7 +30,7 @@ struct ProcessRunnerOutputCaptureTests {
     }
 
     /// No temp file per child: a run makes no new path in the temporary directory (each one was a path fseventsd
-    /// recorded; 400+ a minute while the app's Cloud calls ran, fseventsd at 100% CPU, 2026-11-30).
+    /// recorded).
     @Test(.timeLimit(.minutes(1))) func aRunMakesNoTemporaryFile() async throws {
         let temp = URL(fileURLWithPath: NSTemporaryDirectory())
         func ours() -> Set<String> {

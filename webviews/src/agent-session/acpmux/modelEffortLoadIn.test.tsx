@@ -12,6 +12,7 @@ const { harnessProfiles } = await importWithDom(() => import("./harnessProfiles"
 const { seedLastPicks } = await importWithDom(() => import("./lastPick"));
 const { newTabStart } = await importWithDom(() => import("./newtab/chipDefaults"));
 const { emptySnapshot } = await importWithDom(() => import("./snapshotCache"));
+const { forgetChatChipsCacheForTests } = await importWithDom(() => import("./chatChipMemory"));
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -60,6 +61,7 @@ function installDom(): HTMLElement {
     },
   });
   resetStartModesForTests();
+  forgetChatChipsCacheForTests();
   return dom.window.document.getElementById("root")!;
 }
 
@@ -235,4 +237,33 @@ test("a peer uses its owning daemon's pending effort instead of this viewer's ca
     },
   ]);
   expect(result[0]).toEqual({ model: "Opus 5.5", effort: "High", compact: "" });
+});
+
+// A Cloud chat that reported its model, reopened while its machine connects: no listed row, no summary.
+function cloudReported(sessionId: string): AcpmuxSnapshot {
+  const reported = snapshot(sessionId, "high");
+  return {
+    ...reported,
+    origin: "remote",
+    summary: { ...reported.summary!, hostKind: "cloud", turnCount: 3 },
+  } as AcpmuxSnapshot;
+}
+function cloudConnecting(sessionId: string): AcpmuxSnapshot {
+  return { ...emptySnapshot(), origin: "remote", sessionId, catalog: snapshot("").catalog } as AcpmuxSnapshot;
+}
+test("a reopened Cloud chat with no row or summary yet names the model it ran, not Model", async () => {
+  const result = await frames(() => [cloudReported("cloud-chat"), cloudConnecting("cloud-chat")]);
+  expect(result[0]?.model).toBe("Opus 5.5");
+  expect(result[1]?.model).toBe("Opus 5.5");
+  expect(result[1]?.effort).toBe("High");
+});
+test("an attached Cloud chat whose agent has not reported a model names the one it ran", async () => {
+  const silent = cloudReported("cloud-chat");
+  silent.summary = { ...silent.summary!, model: undefined, configOptions: undefined };
+  const result = await frames(() => [cloudReported("cloud-chat"), silent]);
+  expect(result[1]?.model).toBe("Opus 5.5");
+});
+test("a Cloud chat never seen here keeps the placeholder while it connects", async () => {
+  const result = await frames(() => [cloudConnecting("never-seen")]);
+  expect(result[0]?.model).not.toBe("Opus 5.5");
 });
