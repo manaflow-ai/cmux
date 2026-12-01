@@ -198,11 +198,28 @@ class CasReplayWorkflow(unittest.TestCase):
         for event, files, want in cases:
             with self.subTest(event=event, files=files):
                 self.assertEqual(self._run_scope(scope["run"], event, files), want)
+        # A push replays only a main seed run it has not replayed (ask-2289d6af54).
+        self.assertEqual(self._run_scope(scope["run"], "push", ["webviews/x.ts"], seen="true"), "false")
+        self.assertEqual(self._run_scope(scope["run"], "push", ["webviews/x.ts"], seen="false"), "true")
+        self.assertEqual(self._run_scope(scope["run"], "pull_request", ["scripts/cas/derived_data_replay.py"], seen="true"), "true")
+        seen = named_step(b1, "Has this seed run been replayed?")
+        self.assertEqual(seen["with"]["key"], named_step(b1, "Save the B1 marker")["with"]["key"])
+        self.assertIn("steps.scope.outputs.replay == 'true'", named_step(b1, "Save the B1 marker")["if"])
         # No parent to diff against: replay rather than skip.
         self.assertEqual(self._run_scope(scope["run"], "pull_request", None), "true")
 
+    def test_a1_pull_request_replays_only_when_its_inputs_change(self) -> None:
+        a1 = self.jobs["a1"]
+        scope = named_step(a1, "Decide whether this pull request needs the A1 replay")
+        self.assertEqual((scope["id"], scope["if"]), ("prscope", "github.event_name == 'pull_request'"))
+        for step in a1["steps"]:
+            if "steps.seen.outputs.cache-hit != 'true'" in step.get("if", ""):
+                self.assertIn("steps.prscope.outputs.replay != 'false'", step["if"], step["name"])
+        for path in ("scripts/cas/acpmux_update_replay.py", "cmux-tui/crates/cmux-cas", ".github/workflows/cas-replay.yml"):
+            self.assertIn(path, scope["run"])
+
     @staticmethod
-    def _run_scope(script: str, event: str, files: list[str] | None) -> str:
+    def _run_scope(script: str, event: str, files: list[str] | None, seen: str = "") -> str:
         import os
         import subprocess
         import tempfile
@@ -221,7 +238,7 @@ class CasReplayWorkflow(unittest.TestCase):
                 git("add", "-A")
                 git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "change")
             out = Path(tmp) / "out"
-            env = {**os.environ, "EVENT": event, "GITHUB_OUTPUT": str(out)}
+            env = {**os.environ, "EVENT": event, "SEEN": seen, "GITHUB_OUTPUT": str(out)}
             subprocess.run(["bash", "-c", script], cwd=repo, env=env, check=True, capture_output=True)
             lines = out.read_text(encoding="utf-8").splitlines()
             return dict(line.split("=", 1) for line in lines)["replay"]
