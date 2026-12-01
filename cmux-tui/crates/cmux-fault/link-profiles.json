@@ -166,6 +166,15 @@
       "source": "Rate: WebPageTest connectivity profile '56K Dial-Up' (49 kbps down, 30 kbps up), which is GPRS-grade (four CS-2 timeslots, 3GPP TS 45.003, are 53.6 kbit/s raw). RTT: WebPageTest profile '2G' (800 ms)."
     },
     {
+      "name": "cell-200k",
+      "version": 1,
+      "down_kbit": 200,
+      "up_kbit": 200,
+      "rtt_ms": 150,
+      "loss_percent": 1,
+      "source": "Leo 2026-11-30: make the link usable fast at ~200 kbit/s (cellular data lane). 200 kbit/s each way; 150 ms RTT and 1% loss as a weak LTE/3G cell edge."
+    },
+    {
       "name": "lan",
       "version": 1,
       "down_kbit": 300000,

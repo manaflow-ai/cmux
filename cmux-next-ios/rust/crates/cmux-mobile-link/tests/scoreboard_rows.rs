@@ -12,7 +12,7 @@
 //! path, not the Worker's signaling round trips.
 //!
 //! Env: `SCOREBOARD_N` (runs, 3), `SCOREBOARD_SEED_BASE` (0), `SCOREBOARD_IDLE_SECS` (idle window, 120),
-//! `SCOREBOARD_IDLE_PROFILE` (lte). Run (release, one test at a time, the profile is process-wide):
+//! `SCOREBOARD_IDLE_PROFILE` (lte), `FIRST_VIEW_SCREEN_KB` (first screen sizes, `32,128`). Run (release, one test at a time, the profile is process-wide):
 //! `cargo test --release -p cmux-mobile-link --test scoreboard_rows -- --ignored --nocapture --test-threads 1`
 
 use std::net::SocketAddr;
@@ -580,6 +580,73 @@ async fn metered_cell_bulk_bytes() {
             ),
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 200 kbit/s cell: each stage to a first useful view, and the bytes it takes
+
+/// One run under `cell-200k`: dial, first answered request, then a first screen of `screen_bytes` from the
+/// Mac. Returns (dial ms, first echo ms, first screen ms, wire bytes both ways for the whole run).
+async fn first_view_run(seed: u64, screen_bytes: usize) -> Result<(f64, f64, f64, u64), String> {
+    let (before, _) = wire_now();
+    let t0 = Instant::now();
+    let phone = dial_phone(Some("cell-200k"), seed, LinkConfig::default(), true).await?;
+    let link = &phone.connected.link;
+    let mut echo = link.open("echo", json!({})).await.map_err(|e| format!("open echo: {e}"))?;
+    echo_once(&mut echo, 1).await.ok_or("no echo in 30 s")?;
+    let echo_ms = ms(t0.elapsed());
+    let mut flood = link.open("flood", json!({})).await.map_err(|e| format!("open flood: {e}"))?;
+    flood.send(Bytes::from(screen_bytes.to_string())).await.map_err(|e| e.to_string())?;
+    let mut got = 0;
+    while got < screen_bytes {
+        match tokio::time::timeout(Duration::from_secs(60), flood.recv()).await {
+            Ok(Some(ChannelEvent::Data(bytes))) => got += bytes.len(),
+            _ => return Err(format!("first screen stalled at {got} of {screen_bytes} B")),
+        }
+    }
+    let screen_ms = ms(t0.elapsed());
+    let (after, _) = wire_now();
+    link.close("done");
+    Ok((phone.dial_ms, echo_ms, screen_ms, after - before))
+}
+
+/// Leo 2026-11-30: make the link usable fast at ~200 kbit/s; measure time to first useful view and the
+/// bytes it takes. Stages: dial (WireGuard handshake over the shaped path), first answered request, first
+/// screen (`FIRST_VIEW_SCREEN_KB`, 32 and 128 by default: a terminal's first frame, and one with
+/// scrollback). Times are from the dial's start; bytes are both ends' datagrams plus IP/UDP headers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "scoreboard bench: run with --ignored --nocapture --test-threads 1"]
+async fn first_view_at_200_kbit() {
+    let runs = env_u64("SCOREBOARD_N", 3);
+    let seed_base = env_u64("SCOREBOARD_SEED_BASE", 0);
+    let rig = "first_view_at_200_kbit";
+    let sizes: Vec<usize> = std::env::var("FIRST_VIEW_SCREEN_KB")
+        .unwrap_or_else(|_| "32,128".into())
+        .split(',')
+        .filter_map(|kb| kb.trim().parse::<usize>().ok())
+        .map(|kb| kb * 1024)
+        .collect();
+    for screen_bytes in sizes {
+        for run in 0..runs {
+            let extra = json!({"profile": "cell-200k@1", "screen_bytes": screen_bytes});
+            match first_view_run(seed_base + run, screen_bytes).await {
+                Ok((dial_ms, echo_ms, screen_ms, wire)) => {
+                    let mut extra = extra;
+                    extra["dial_ms"] = json!(dial_ms);
+                    extra["first_echo_ms"] = json!(echo_ms);
+                    extra["wire_bytes_both_ways"] = json!(wire);
+                    extra["overhead_ratio"] = json!((wire as f64 / screen_bytes as f64 * 100.0).round() / 100.0);
+                    row("200 kbit/s cell", "iOS→Mac", "first_view_ms", Some(screen_ms), "ms", run, rig, extra);
+                }
+                Err(error) => {
+                    let mut extra = extra;
+                    extra["error"] = json!(error);
+                    row("200 kbit/s cell", "iOS→Mac", "first_view_ms", None, "ms", run, rig, extra);
+                }
+            }
+        }
+    }
+    set_link_profile(None, 0);
 }
 
 // ---------------------------------------------------------------------------------------------
