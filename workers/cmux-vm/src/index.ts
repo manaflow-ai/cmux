@@ -21,6 +21,7 @@ import { parseEnvironment, parseTenantList, parseVmQuotas, tenantPolicyLayer, wi
 import { parseHttpsProxyOrigins } from "./network-origin.ts";
 import { entitlementsFromPolicyLayer } from "./proofs/tenant-may-create.ts";
 import { upstreamLayer } from "./upstream/live.ts";
+import { parseCustomerNetwork } from "./upstream/live-create.ts";
 import { vmImagesLayer } from "./upstream/live-images.ts";
 import { sqlSnapshotStoreLayer } from "./db/snapshots.ts";
 import { sqlApiKeyAdminStoreLayer } from "./db/api-keys.ts";
@@ -102,6 +103,8 @@ export interface Env {
   readonly PROVIDER_DEFAULT_NETWORK_ADDRESSES?: string;
   /** The share (0..0.9) of that default network kept for customers: ours and spares may not take it (src/limits/address-reserve.ts). Default 0.2; "0" turns it off. */
   readonly CUSTOMER_ADDRESS_RESERVE?: string;
+  /** RFD 0250: a provider network id (a /20 made ahead) every customer create joins; mesh creates keep their mesh's. Unset: off. */
+  readonly CMUX_VM_CUSTOMER_NETWORK?: string;
   /** "1": MANAFLOW_TEAM_TENANT_IDS tenants' creates and starts queue as background, keeping the provider create queue's last slot for customers (limits/create-admission.ts). Unset: off. */
   readonly INTERNAL_CREATES_BACKGROUND?: string;
   /** Staging only: the database fault switch, off unless set (src/db/fault.ts). Every other environment ignores it. */
@@ -136,7 +139,7 @@ const liveServices = (env: Env) => {
     entitlementsFromPolicyLayer.pipe(Layer.provide(policy)),
     durableObjectLimitsLayer(env.TENANT_LIMITS),
     durableObjectReplicaLayer(env.PAUSED_REPLICAS),
-    upstreamLayer({ baseUrl: env.UPSTREAM_API_URL, apiKey: env.UPSTREAM_API_KEY, environment: parseEnvironment(env.ENVIRONMENT), ...createAdmissionOf(env) }),
+    upstreamLayer({ baseUrl: env.UPSTREAM_API_URL, apiKey: env.UPSTREAM_API_KEY, environment: parseEnvironment(env.ENVIRONMENT), ...createAdmissionOf(env), ...customerNetworkOf(env) }),
     // The shared positive membership cache (mesh M4) lives in Postgres, so the webhook revokes it for every isolate.
     Layer.provideMerge(
       stackLayers({
@@ -163,6 +166,12 @@ const createAdmissionOf = (env: Env) => {
   const namespace = env.TENANT_LIMITS;
   const reserve = { internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)), ratio: parseAddressReserve(env.CUSTOMER_ADDRESS_RESERVE), internalBackground: parseInternalBackground(env.INTERNAL_CREATES_BACKGROUND) };
   return { createAdmission: durableObjectCreateAdmission(() => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME)), settings, reserve) };
+};
+
+/** RFD 0250: customer creates join CMUX_VM_CUSTOMER_NETWORK; MANAFLOW_TEAM_TENANT_IDS tenants' do not. Unset: off. */
+const customerNetworkOf = (env: Env) => {
+  const id = parseCustomerNetwork(env.CMUX_VM_CUSTOMER_NETWORK);
+  return id === null ? {} : { customerNetwork: { id, internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)) } };
 };
 
 /** The provider snapshot and terminal clients (slice S3a). */
