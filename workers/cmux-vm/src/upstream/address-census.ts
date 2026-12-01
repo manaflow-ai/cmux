@@ -15,7 +15,11 @@
  *    ours (MANAFLOW_TEAM_TENANT_IDS) or that this environment did not make (no `cmux_env` of ours: agents, bots and
  *    anything else on the key); `customer` is every other tenant's. Only the states that hold an address count.
  *  - `networks`: each private network with an IPv4 block, by id and slug, its usable addresses (2^(32-prefix) - 2) and
- *    the addresses reserved in it (`GET /v5/vpcs/{id}/ips`, `totalCount`). Only when `defaultNetworkAddresses` is set
+ *    the IPv4 addresses reserved in it (`GET /v5/vpcs/{id}/ips`, the rows whose address is IPv4). The route mixes the
+ *    network's IPv6 rows into the same list under the same `ipv4` field and counts them in `totalCount`, so
+ *    `totalCount` is twice the IPv4 holders on a dual-stack network (2026-12-01: the Slack bot's network answered
+ *    totalCount 526 for 263 IPv4 holders, which read a /24 at 50% as full). It also ignores `limit` and `offset` and
+ *    returns every row, so it is read once. Only when `defaultNetworkAddresses` is set
  *    (PROVIDER_DEFAULT_NETWORK_ADDRESSES) is a `default` network added: the account's address-holding VMs less those
  *    reserved in a listed network. Unset, none is assumed: a VM outside every listed network is not known to hold a
  *    scarce address.
@@ -56,7 +60,13 @@ const VmPage = Schema.Struct({ vms: Schema.Array(ListedVm) });
 const VpcPage = Schema.Struct({
   vpcs: Schema.Array(Schema.Struct({ id: Schema.String, cidr: Schema.optional(Schema.NullOr(Schema.String)), slug: Schema.optional(Schema.NullOr(Schema.String)) })),
 });
-const IpPage = Schema.Struct({ totalCount: Schema.Number });
+const IpPage = Schema.Struct({
+  ips: Schema.Array(Schema.Struct({ ipv4: Schema.optional(Schema.NullOr(Schema.String)), owner: Schema.optional(Schema.NullOr(Schema.String)) })),
+});
+
+/** IPv4 addresses in one `GET /v5/vpcs/{id}/ips` answer: distinct dotted-quad rows (IPv6 rows ride the same field). */
+export const ipv4Held = (rows: ReadonlyArray<{ readonly ipv4?: string | null | undefined }>): number =>
+  new Set(rows.flatMap((row) => (typeof row.ipv4 === "string" && /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(row.ipv4) ? [row.ipv4] : []))).size;
 
 export interface AccountCounts {
   readonly total: number;
@@ -188,8 +198,8 @@ export const addressCensus = (config: UpstreamConfig, options: AddressCensusOpti
           const capacity = cidr === null ? null : usableAddresses(cidr);
           // IPv6-only networks never run out of addresses here.
           if (capacity === null) continue;
-          const ips = yield* get("censusNetworkAddresses", `/v5/vpcs/${encodeURIComponent(vpc.id)}/ips?limit=1`, IpPage);
-          found.push(use(vpc.id, vpc.slug ?? null, cidr, capacity, ips.totalCount));
+          const ips = yield* get("censusNetworkAddresses", `/v5/vpcs/${encodeURIComponent(vpc.id)}/ips`, IpPage);
+          found.push(use(vpc.id, vpc.slug ?? null, cidr, capacity, ipv4Held(ips.ips)));
         }
         if (listed.vpcs.length < NETWORK_PAGE) {
           networksComplete = true;

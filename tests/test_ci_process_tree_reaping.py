@@ -13,6 +13,15 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 class ProcessTreeReapingTests(unittest.TestCase):
     def test_kill_reaping_is_bounded_for_non_reapable_roots(self) -> None:
         script = textwrap.dedent(
@@ -158,27 +167,13 @@ class BoundedRunTests(unittest.TestCase):
             except (ProcessLookupError, PermissionError):
                 pass
 
-    @staticmethod
-    def alive(pid: int) -> bool:
-        import os
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        try:
-            return pathlib.Path(f"/proc/{pid}/stat").read_text().split()[2] != "Z"
-        except (OSError, IndexError):
-            return True
-
     def test_a_timeout_stops_the_grandchild_too(self) -> None:
         run = getattr(self.tree, "run_bounded", None)
         self.assertIsNotNone(run, "ci_process_tree has no run_bounded")
         with self.assertRaises(subprocess.TimeoutExpired):
             run(["sh", "-c", f"sleep 30 & echo $! > {self.pid_file}; wait"], timeout=1)
         self.assertTrue(self.child(), "the sleeper never started")
-        self.assertFalse(self.alive(self.child()), "the grandchild outlived the timeout")
+        self.assertTrue(process_gone.died(self.child()), "the grandchild outlived the timeout")
 
     def test_a_child_that_ignores_sigterm_and_closes_its_output_is_killed(self) -> None:
         """The cmux#41767 review's F1 shape: the leader exits on SIGTERM, its child ignores SIGTERM and holds no pipe,
@@ -190,7 +185,7 @@ class BoundedRunTests(unittest.TestCase):
             run([sys.executable, "-I", "-c", STUBBORN], timeout=1, capture_output=True, text=True,
                 env={**os.environ, "STUBBORN_PID": str(self.pid_file)})
         self.assertTrue(self.child(), "the stubborn child never started")
-        self.assertFalse(self.alive(self.child()), "a child that ignored SIGTERM outlived the timeout")
+        self.assertTrue(process_gone.died(self.child()), "a child that ignored SIGTERM outlived the timeout")
 
     def test_a_quick_command_returns_its_status_and_output(self) -> None:
         run = getattr(self.tree, "run_bounded", None)
