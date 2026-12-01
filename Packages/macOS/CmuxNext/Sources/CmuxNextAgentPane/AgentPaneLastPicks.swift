@@ -31,6 +31,8 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
 
     /// The folders kept; the oldest pick goes first.
     public static let maxFolders = 50
+    /// The harnesses whose last model is kept (``harnesses``); the oldest pick goes first.
+    public static let maxHarnesses = 50
 
     public var global: Pick?
     /// Oldest first.
@@ -39,27 +41,47 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
     /// ``global`` and ``folders`` (Austin, 2026-11-27: "We should store a state for the local models and a
     /// different state for the cloud+autocloud"). A page sends it as `newTab.remember` with `place: "cloud"`.
     public var cloud: Pick?
+    /// The model last picked on each harness, oldest pick first: leaving a harness and coming back
+    /// (Claude Code, then OpenCode, then Claude Code) starts on the model it last ran, and a family
+    /// tab opens on the route picked last in it. Absent in a copy saved before it existed.
+    public var harnesses: [Pick]
 
-    public init(global: Pick? = nil, folders: [FolderPick] = [], cloud: Pick? = nil) {
+    public init(global: Pick? = nil, folders: [FolderPick] = [], cloud: Pick? = nil, harnesses: [Pick] = []) {
         self.global = global
         self.folders = folders
         self.cloud = cloud
+        self.harnesses = harnesses
+    }
+
+    private enum CodingKeys: String, CodingKey { case global, folders, cloud, harnesses }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        global = try container.decodeIfPresent(Pick.self, forKey: .global)
+        folders = try container.decodeIfPresent([FolderPick].self, forKey: .folders) ?? []
+        cloud = try container.decodeIfPresent(Pick.self, forKey: .cloud)
+        harnesses = try container.decodeIfPresent([Pick].self, forKey: .harnesses) ?? []
     }
 
     /// The model a pick of an agent's own default names.
     public static let defaultModel = "default"
 
-    /// The model last picked on `harness`: in `folder` first, then anywhere.
+    /// The model last picked on `harness`: in `folder` first, then anywhere, then before another
+    /// harness was picked.
     public func lastModel(harness: String, folder: String?) -> String? {
         if let folder, let pick = folders.last(where: { $0.folder == folder }), pick.harness == harness {
             return pick.model
         }
-        return global?.harness == harness ? global?.model : nil
+        if global?.harness == harness { return global?.model }
+        return harnesses.last(where: { $0.harness == harness })?.model
     }
 
     /// Records `pick` for every folder and for `folder`.
     public mutating func record(_ pick: Pick, folder: String?) {
         global = pick
+        harnesses.removeAll { $0.harness == pick.harness }
+        harnesses.append(Pick(harness: pick.harness, model: pick.model))
+        if harnesses.count > Self.maxHarnesses { harnesses.removeFirst(harnesses.count - Self.maxHarnesses) }
         guard let folder else { return }
         folders.removeAll { $0.folder == folder }
         folders.append(FolderPick(folder: folder, harness: pick.harness, model: pick.model))
