@@ -329,7 +329,43 @@ describe("the staging Worker's CI_SESSION_TRUST", () => {
   it("is valid and holds the cloud-chaos carrier and app-chat-staging rows for cmux-cloud-capture@manaflow.dev", () => {
     expect(staging.name).toBe("cmux-api-staging")
     expect(parsed.ok).toBe(true)
-    expect(parsed.rows).toEqual([CHAOS_ROW, { ...CHAOS_ROW, id: "ci-app-chat-staging", workflowRef: PROBES_WORKFLOW, refreshable: true }])
+    expect(parsed.rows.slice(0, 2)).toEqual([CHAOS_ROW, { ...CHAOS_ROW, id: "ci-app-chat-staging", workflowRef: PROBES_WORKFLOW, refreshable: true }])
+  })
+
+  // Every other hq main workflow that signs in as the capture account has its own row, so no capture job reads the stored
+  // password (a rotation broke them all on 11-29; Leo 2026-12-01: use the stub sign-in already designed).
+  const HQ_FILES: ReadonlyArray<[string, string, ReadonlyArray<string>]> = [
+    ["ci-hq-apns-env-measure", "apns-env-measure.yml", ["push", "workflow_dispatch"]],
+    ["ci-hq-cloud-api-perf", "cloud-api-perf.yml", ["workflow_dispatch"]],
+    ["ci-hq-cloud-capture-reaper", "cloud-capture-reaper.yml", ["schedule", "workflow_dispatch"]],
+    ["ci-hq-cloud-create-latency", "cloud-create-latency.yml", ["workflow_dispatch"]],
+    ["ci-hq-cloud-idle-wake-e2e", "cloud-idle-wake-e2e.yml", ["workflow_dispatch"]],
+    ["ci-hq-cloud-platform-probe", "cloud-platform-probe.yml", ["workflow_dispatch"]],
+    ["ci-hq-cloud-round-trip-e2e", "cloud-round-trip-e2e.yml", ["workflow_dispatch"]],
+    ["ci-hq-cloud-team-invite-readback", "cloud-team-invite-readback.yml", ["workflow_dispatch"]],
+    ["ci-hq-cloud-workload-bench", "cloud-workload-bench.yml", ["workflow_dispatch"]],
+    ["ci-hq-screen-share-stage-submit", "fleet-reconciler-screen-share-stage-submit.yml", ["schedule", "workflow_dispatch"]],
+    ["ci-hq-pairing-invite-e2e", "pairing-invite-e2e.yml", ["workflow_dispatch"]],
+    ["ci-hq-pr-capture-cloud", "pr-capture-cloud.yml", ["workflow_dispatch"]],
+    ["ci-hq-secrets-probes", "secrets-probes.yml", ["schedule", "workflow_dispatch"]]
+  ]
+  const hqRef = (file: string) => `manaflow-ai/cmuxterm-hq/.github/workflows/${file}@refs/heads/main`
+
+  it("holds one capture-account row per other hq capture workflow, each its own file and events", () => {
+    expect(parsed.rows.slice(2)).toEqual(HQ_FILES.map(([id, file, events]) => ({ ...CHAOS_ROW, id, workflowRef: hqRef(file), events })))
+  })
+
+  it("matches each hq capture workflow to its own row only, and refuses its pull_request or branch runs", async () => {
+    for (const [id, file, events] of HQ_FILES) {
+      const claims = { ...HQ_CLAIMS, workflow_ref: hqRef(file), job_workflow_ref: hqRef(file), event_name: events[0] }
+      expect(await matchCiSessionToken(await token(claims, { aud: AUD }), parsed.rows, getKey), id).toMatchObject({ ok: true, row: { id } })
+      for (const bad of [{ ...claims, event_name: "pull_request" }, { ...claims, ref: "refs/heads/lane/x" }, { ...claims, sub: "repo:manaflow-ai/cmuxterm-hq:ref:refs/heads/main" }]) {
+        expect(await matchCiSessionToken(await token(bad, { aud: AUD }), parsed.rows, getKey), `${id} ${JSON.stringify(bad)}`).toMatchObject({ ok: false })
+      }
+    }
+    // schedule only where the file has a schedule.
+    const apns = { ...HQ_CLAIMS, workflow_ref: hqRef("apns-env-measure.yml"), job_workflow_ref: hqRef("apns-env-measure.yml"), event_name: "schedule" }
+    expect(await matchCiSessionToken(await token(apns, { aud: AUD }), parsed.rows, getKey)).toMatchObject({ ok: false })
   })
 
   it("matches each workflow to its own row only", async () => {
