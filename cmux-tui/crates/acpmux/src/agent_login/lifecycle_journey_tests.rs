@@ -114,11 +114,13 @@ impl Home {
     }
 
     /// cmux's sign-out for `agent`, as Settings runs it: the CLI's own logout, or for the
-    /// Google agents the token files' removal.
+    /// Google agents the machine sign-out (`machine_sign_out`).
     async fn sign_out(&self, agent: Agent) -> Result<(), LoginError> {
         match agent {
             Agent::Gemini | Agent::Antigravity => {
-                google_oauth_logout(&self.machine(), &self.cli(agent), agent)
+                crate::agent_login::machine_sign_out::sign_out(&self.cli(agent), agent)
+                    .await
+                    .map(|_| ())
             }
             _ => sign_out_in(&self.cli(agent), agent, None).await,
         }
@@ -242,7 +244,9 @@ async fn antigravity_signs_out_of_a_moved_store() {
         std::fs::write(path, body).unwrap();
     }
     assert!(signed_in_at(Agent::Antigravity, &store));
-    google_oauth_logout(&home.machine(), &cli, Agent::Antigravity).expect("signed out");
+    crate::agent_login::machine_sign_out::sign_out(&cli, Agent::Antigravity)
+        .await
+        .expect("signed out");
     assert!(
         !signed_in_at(Agent::Antigravity, &store),
         "the sign-out removed ~/.gemini's token, not the moved store's"
