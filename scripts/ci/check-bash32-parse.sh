@@ -53,7 +53,7 @@ done
 
 # Lines (number:text) that use a bash 4 feature, comment lines left out.
 bash4_features() {
-  grep -nE '(^|[^[:alnum:]_-])(mapfile|readarray)[[:space:]]|(^|[;&|[:space:]])(declare|local|typeset)[[:space:]]+-[[:alpha:]]*A|\$\{[[:alpha:]_][[:alnum:]_]*(\[[^]]*\])?(,|\^)|&>>' "$1" \
+  grep -nE '(^|[^[:alnum:]_-])(mapfile|readarray)[[:space:]]|(^|[;&|[:space:]])(declare|local|typeset)[[:space:]]+-[[:alpha:]]*A|\$\{[[:alpha:]_][[:alnum:]_]*(\[[^]]*\])?(,|\^)|&>[>]' "$1" \
     | grep -vE '^[0-9]+:[[:space:]]*#' || true
 }
 
@@ -85,7 +85,7 @@ while IFS= read -r script; do
   fi
   if bash4_lines="$(bash4_features "$script")" && [ -n "$bash4_lines" ]; then
     printf '%s\n' "$bash4_lines" >&2
-    echo "::error file=$script::uses a bash 4 feature (mapfile/readarray, an associative array, \${x,,} or \${x^^} case change, or &>>), which macOS /bin/bash 3.2 does not have; use a bash 3.2 form, or mark a Linux-only script '# bash32-parse: linux-only (WHY)'" >&2
+    echo "::error file=$script::uses a bash 4 feature (mapfile/readarray, an associative array, a case change inside a parameter expansion, or an appending both-streams redirect), which macOS /bin/bash 3.2 does not have; use a bash 3.2 form, or mark a Linux-only script '# bash32-parse: linux-only (WHY)'" >&2
     failed=1
   fi
 done < <(LC_ALL=C sort -u "$list")

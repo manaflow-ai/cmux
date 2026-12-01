@@ -94,6 +94,45 @@ CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
   || { cat "$work/skip.out"; fail "a bash32-parse: skip script was parsed"; }
 grep -q 'Skipped scripts/measure/study.sh' "$work/skip.out" || { cat "$work/skip.out"; fail "the skip is not named"; }
 
+# 2b. A bash 4 feature parses under 3.2 but fails when run on a Mac, in any script parsed here, not only one named
+#     for the Mac (cmux#70817 run 46566464554: the iOS fast verdict's mapfile). Each one is refused and named, a
+#     comment that mentions one is not, and a script marked linux-only keeps it.
+printf '#!/usr/bin/env bash\necho ok\n' >"$work/tree/scripts/measure/study.sh"
+proof="$work/tree/scripts/ci/verdict.sh"
+for line in 'mapfile -t ids < "$f"' 'x=1; readarray -t ids < "$f"' 'declare -A seen=()' '  local -A seen' \
+  'y="${x,,}"' 'y="${x^^}"' 'y="${arr[0]^}"' 'make &>> "$log"'; do
+  printf '#!/usr/bin/env bash\n# mapfile and ${x,,} in a comment are fine\n%s\n' "$line" >"$proof"
+  set +e
+  CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
+    "$ROOT_DIR/scripts/ci/check-bash32-parse.sh" .github/workflows/w.yml >"$work/bash4.out" 2>&1
+  status=$?
+  set -e
+  [ "$status" -ne 0 ] || { cat "$work/bash4.out"; fail "check-bash32-parse.sh passed bash 4 line: $line"; }
+  grep -q 'scripts/ci/verdict.sh::uses a bash 4 feature' "$work/bash4.out" \
+    || { cat "$work/bash4.out"; fail "the bash 4 line is not named: $line"; }
+  grep -q '^2:' "$work/bash4.out" && { cat "$work/bash4.out"; fail "a comment line was flagged: $line"; }
+  # bash 3.2 does not even parse &>>, so the parse check refuses it in a linux-only script too.
+  case "$line" in *'&>>'*) continue ;; esac
+  printf '#!/usr/bin/env bash\n# bash32-parse: linux-only (test)\n%s\n' "$line" >"$proof"
+  CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
+    "$ROOT_DIR/scripts/ci/check-bash32-parse.sh" .github/workflows/w.yml >"$work/linux.out" 2>&1 \
+    || { cat "$work/linux.out"; fail "a linux-only script was refused: $line"; }
+done
+# The bash 3.2 forms pass: a read loop, tr for case, a guarded empty array under set -u.
+cat >"$proof" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+ids=()
+while IFS= read -r id || [[ -n "$id" ]]; do [[ -n "$id" ]] && ids+=("$id"); done < /dev/null
+low="$(printf '%s' "AbC" | tr '[:upper:]' '[:lower:]')"
+n="${#ids[@]}"; echo "$low $n" ${ids[@]+"${ids[@]}"}
+SH
+CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
+  "$ROOT_DIR/scripts/ci/check-bash32-parse.sh" .github/workflows/w.yml >"$work/b32.out" 2>&1 \
+  || { cat "$work/b32.out"; fail "the bash 3.2 forms were refused"; }
+[ "$("$PARSE_BASH" "$proof")" = "abc 0" ] || fail "the bash 3.2 forms did not run under $PARSE_BASH"
+rm "$proof"
+
 # 3. notarize-nightly-dmg.sh with the same broken code appended exits 2 under
 #    /bin/bash 3.2, before it touches anything, instead of the old exit 0.
 cp "$ROOT_DIR/scripts/ci/notarize-nightly-dmg.sh" "$work/notarize-broken.sh"
