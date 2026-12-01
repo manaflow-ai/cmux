@@ -437,8 +437,7 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
         // Settings' Claude sign-out and the break glass `cmux vm logout`.
         method::MUX_AGENT_LOGIN_LOGOUT => {
             let agent = agent_of(params)?;
-            if (!login::machine_sign_out::PROVIDERS.contains(&agent)
-                && agent != Agent::Antigravity)
+            if (!login::machine_sign_out::PROVIDERS.contains(&agent) && agent != Agent::Antigravity)
                 || params.get("sessionId").is_some()
             {
                 return Err(error(LoginError::new(
@@ -562,7 +561,7 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_server, unix))]
 mod tests {
     use super::*;
     use crate::agent_credentials::{AgentCredential, CLAUDE_OAUTH};

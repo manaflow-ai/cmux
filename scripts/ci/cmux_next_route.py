@@ -371,6 +371,8 @@ BUNDLE_INPUTS = (
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
     # The peek pin the composer status imports (src/agent-session/acpmux/peekPin.ts).
     "schemas/composer-status/peek-pin.json",
+    # The upstream-error copy the agent pane's failure card imports (src/agent-session/acpmux/failureCopy.ts).
+    "web/services/upstreamError.ts",
 )
 BUNDLE_TARGETS = ("CmuxNextAgentPane", "CmuxNextPages", "CmuxNextAgentActivity")
 BUNDLE_SWIFT_TEST_REASON = "(no swift test suite reads a built bundle; only the tests that read this file run)"
@@ -463,6 +465,10 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     # build-screen-sharing-helper.sh reads the helper's release (and its machine channel) to bundle it.
     "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
+    # build-acpmux.sh initializes ghostty-next (init-submodule.sh, its R2 cache) and installs its Zig
+    # (install-zig-ci.sh, its pinned tarballs and R2 fetch) for libghostty-vt (#69122).
+    "scripts/ci/init-submodule.sh", "scripts/ci/r2-cache.sh",
+    "scripts/ci/zig-tarball-r2.sh", "scripts/ci/zig-tarballs.sha256",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py")

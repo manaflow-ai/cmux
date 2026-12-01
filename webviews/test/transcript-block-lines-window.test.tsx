@@ -11,10 +11,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
-import { ShellBlock } from "../src/agent-session/acpmux/conversation/ShellBlock";
-import { ToolOutput } from "../src/agent-session/acpmux/conversation/ToolOutputBody";
-import { FileResultCard } from "../src/agent-session/acpmux/conversation/FileResultCard";
-import { OUTPUT_BOX_LINES } from "../src/agent-session/acpmux/conversation/blockPartsModel";
+import { importWithDom } from "./support/importWithDom";
+const { ShellBlock } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ShellBlock"));
+const { ToolOutput } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolOutputBody"));
+const { FileResultCard } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/FileResultCard"));
+const { OUTPUT_BOX_LINES } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/blockPartsModel"),
+);
 
 const LINE = 18;
 const BOX = OUTPUT_BOX_LINES * LINE;
