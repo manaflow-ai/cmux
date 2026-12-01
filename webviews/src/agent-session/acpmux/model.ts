@@ -3,7 +3,8 @@ import type { ApprovedPlan } from "./approvedPlan";
 import { experimentArm } from "../../experiments/experiment";
 import type { PromptHeads } from "./promptHeads";
 import { nextStepCardHeight, permissionCardHeight } from "./permissions/cardHeight";
-import { ensureMeasureContext, freshMeasureContext } from "./measureContext";
+import { ensureMeasureContext, notePreparedText } from "./measureContext";
+export { notePreparedText, PREPARED_TEXT_CHARS } from "./measureContext";
 import type { SentFrom } from "./conversation/sentFromHarness";
 import type { PeerLinkDetail } from "./linkState";
 import type { ComposerStatus } from "./composerStatusModel";
@@ -1947,12 +1948,14 @@ const isOwnTurnLine = (line: AcpmuxRow | undefined, user: AcpmuxRow): boolean =>
 /// Whether `row` is a notice line ("Background command finished", a task end that woke the agent) right under the
 /// previous turn's footer row: like a status line it opens the woken turn flush under the footer
 /// (transcriptGrid.ts). Another agent's message keeps its own gap (footer-to-received). O(1).
+/// The footer check goes first: `incoming` is read only for a row under a footer row, so the pass stays one
+/// `incoming` read per row (rowLayoutLinearity.test.ts "bookkeeping runs are visited linearly").
 const noticeUnderFooter = (row: AcpmuxRow, prev: AcpmuxRow | undefined): boolean =>
   row.kind === "user" &&
-  !row.received &&
-  row.incoming?.kind === "notice" &&
   prev !== undefined &&
-  rowMark(prev) === MARK_FOOTER_ROW;
+  rowMark(prev) === MARK_FOOTER_ROW &&
+  !row.received &&
+  row.incoming?.kind === "notice";
 /// Whether `row` is the first tool row of a turn the agent ran on its own, right under the previous turn's footer
 /// row: a background task's end woke the agent, and the task's line between draws nothing (backgroundTurns.ts
 /// `drawsBackgroundLine`). O(1).
@@ -3262,29 +3265,6 @@ function preparedRow(cache: Map<string, PreparedRow>, id: string): PreparedRow {
     if (oldest !== undefined) cache.delete(oldest);
   }
   return entry;
-}
-
-/// The text layout library keeps every segment it measured for the page's life (per-font segment
-/// cache with grapheme advances). Every new word (id, count, path) is an entry, so it grew with
-/// the chat (~30 MB of a 100k-row chat's heap, under prepare's `getSegmentBreakableFitAdvances`).
-/// Like Blink's ShapeCache (clears whole past a cap), after PREPARED_TEXT_CHARS characters
-/// prepared since the last clear the library's caches restart. Prepared text keeps its widths;
-/// the next prepare re-measures words. Blink's copy of each word goes with the measuring canvas
-/// (measureContext.ts).
-export const PREPARED_TEXT_CHARS = 1_000_000;
-let preparedTextChars = 0;
-const clearMeasureCaches = () => {
-  clearTextCaches();
-  freshMeasureContext();
-};
-
-/// Counts `length` characters prepared; past PREPARED_TEXT_CHARS calls `clear`. True when it cleared.
-export function notePreparedText(length: number, clear: () => void = clearMeasureCaches): boolean {
-  preparedTextChars += length;
-  if (preparedTextChars <= PREPARED_TEXT_CHARS) return false;
-  preparedTextChars = 0;
-  clear();
-  return true;
 }
 
 /// Drops the least recently measured rows' prepared text past PREPARED_ROWS.
@@ -4806,7 +4786,6 @@ import {
   measureNaturalWidth,
   prepare,
   prepareWithSegments,
-  clearCache as clearTextCaches,
   type LayoutCursor,
   type PreparedText,
   type PreparedTextWithSegments,
