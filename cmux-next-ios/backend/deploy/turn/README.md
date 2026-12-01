@@ -43,6 +43,12 @@ source folder changes (a renewal), with a daily timer behind it. A cert tool tha
 copy and runs hooks after a renewal takes `TLS_GROUP=<its group> TLS_HOOK_DIR=<its run-parts folder>` instead:
 eturnal joins the group, reads the files in place, and its restart goes in the hook folder.
 
+`TLS_PROXY=1` renders `proxy_protocol: true` on the TLS listener, for a front that sends a PROXY header
+(caddy-l4 `proxy_protocol v2`): eturnal then sees each client's address, not loopback. Change both together.
+
+stun opens its TCP/TLS listeners with Erlang's default backlog of 5, and Erlang has no setting for it, so
+`eturnal-backlog` (run after each start) re-listens those sockets at 1024 (`ss -ltn` shows it as Send-Q).
+
 eturnal reads `ETURNAL_SECRET_FILE` again at every start, so a secret change is: write the file,
 `systemctl restart eturnal`. A colon list (`/etc/cmux-turn/secret:/etc/cmux-turn/secret.tmp`) takes the first
 non-empty file, so a temporary secret gives way to the real one without another install.

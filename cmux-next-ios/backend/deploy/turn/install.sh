@@ -21,7 +21,9 @@
 # splits 443 by SNI and hands relay.cmux.dev to eturnal as raw TCP, and eturnal terminates TLS itself:
 #   LISTEN_IP=<public IPv4> TLS_IP=127.0.0.1 TLS_PORT=5349 UDP_443=0 TLS_CERT=... TLS_KEY=... ./install.sh
 # LISTEN_IP (default "::"): the 3478 and udp 443 listeners. TLS_IP/TLS_PORT (default LISTEN_IP, 443): the
-# TLS listener. UDP_443=0: no udp 443 listener (the front holds udp 443, e.g. Caddy's HTTP/3).
+# TLS listener. UDP_443=0: no udp 443 listener (the front holds udp 443, e.g. Caddy's HTTP/3). TLS_PROXY=1: the
+# front sends a PROXY protocol header (caddy-l4 `proxy_protocol v2`), so eturnal sees each client's real address
+# (its per-client limits and logs); the front and this setting change together, or every TLS client fails.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 first_secret() { local f; local IFS=:; for f in $1; do [[ -s "$f" ]] && { tr -d '[:space:]' < "$f"; return; }; done; }
@@ -31,6 +33,8 @@ LISTEN_IP="${LISTEN_IP:-::}"
 TLS_IP="${TLS_IP:-$LISTEN_IP}"
 TLS_PORT="${TLS_PORT:-443}"
 UDP_443="${UDP_443:-1}"
+TLS_PROXY="${TLS_PROXY:-0}"
+[[ "$TLS_PROXY" == 0 || "$TLS_PROXY" == 1 ]] || { echo "install.sh: TLS_PROXY $TLS_PROXY: 0 or 1" >&2; exit 1; }
 for v in "$LISTEN_IP" "$TLS_IP"; do [[ "$v" =~ ^[0-9A-Fa-f.:]+$ ]] || { echo "install.sh: listen address $v: an IP literal" >&2; exit 1; }; done
 [[ "$TLS_PORT" =~ ^[0-9]+$ ]] || { echo "install.sh: TLS_PORT $TLS_PORT: a port number" >&2; exit 1; }
 RELAY_MIN_PORT="${RELAY_MIN_PORT:-61000}"
@@ -134,7 +138,8 @@ fi
 
 listen="$(printf '    - {ip: "%s", port: 3478, transport: udp}\n    - {ip: "%s", port: 3478, transport: tcp}\n' "$LISTEN_IP" "$LISTEN_IP")"
 [[ "$UDP_443" == 0 ]] || listen+="$(printf '\n    - {ip: "%s", port: 443, transport: udp}' "$LISTEN_IP")"
-listen+="$(printf '\n    - {ip: "%s", port: %s, transport: tls, proxy_protocol: false}' "$TLS_IP" "$TLS_PORT")"
+listen+="$(printf '\n    - {ip: "%s", port: %s, transport: tls, proxy_protocol: %s}' "$TLS_IP" "$TLS_PORT" \
+  "$([[ "$TLS_PROXY" == 1 ]] && echo true || echo false)")"
 
 sed -e "s|@ETURNAL_SECRET@|$ETURNAL_SECRET|" -e "s|@RELAY_PUBLIC_IPV4@|$RELAY_PUBLIC_IPV4|" \
     -e "s|@TLS_CERT@|$TLS_CERT|" -e "s|@TLS_KEY@|$TLS_KEY|" \
@@ -142,6 +147,7 @@ sed -e "s|@ETURNAL_SECRET@|$ETURNAL_SECRET|" -e "s|@RELAY_PUBLIC_IPV4@|$RELAY_PU
   awk -v listen="$listen" '$0 == "@LISTEN@" { print listen; next } { print }' > "$ETC/eturnal.yml"
 chown -R eturnal:eturnal /var/log/eturnal
 chown root:eturnal "$ETC/eturnal.yml"; chmod 640 "$ETC/eturnal.yml"
+install -m 755 "$here/eturnal-backlog" /usr/local/sbin/eturnal-backlog
 # blacklist_peers keeps peers off private ranges, but the box's own public addresses are not private: a client
 # could relay to this host's other UDP services. Peers on this host may only be relay ports (another client's
 # allocation here), enforced in the kernel for eturnal's relay sockets, IPv4 and IPv6, loaded before each start.
@@ -191,6 +197,8 @@ Environment=ETURNAL_ETC_DIR=$ETC HOME=/var/lib/eturnal
 ExecStartPre=+$(command -v nft) -f $ETC/relay-guard.nft
 $pre
 ExecStart=$PREFIX/bin/eturnal foreground
+# stun listens with Erlang's default backlog of 5; eturnal-backlog re-listens the TCP/TLS sockets at 1024 (root).
+ExecStartPost=+/usr/local/sbin/eturnal-backlog 3478 $TLS_PORT
 # TLS on 443 needs the low port without root.
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 LimitNOFILE=65536
