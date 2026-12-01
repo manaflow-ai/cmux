@@ -1,6 +1,5 @@
 public import CmuxUpdater
 public import CmuxNextWakeups
-import CmuxNextCompat
 import CmuxNextSettings
 import Network
 public import Foundation
@@ -347,11 +346,6 @@ public final class UpdaterService {
     @ObservationIgnored public var nextCheckRule: (@MainActor (_ sinceLastCheck: Double?, _ interval: Double) -> Double?)?
     /// The install in flight started by itself (the idle policy): a failure opens nothing.
     @ObservationIgnored var automaticInstallInFlight = false
-    /// Where the install's acpmux caller record goes (``UpdateAcpmuxCaller``); tests point it at a temporary folder.
-    @ObservationIgnored var acpmuxCallerHomes: () -> [URL] = {
-        UpdateAcpmuxCaller.homes(build: BuildIdentity(bundle: .main), userHome: FileManager.default.homeDirectoryForCurrentUser,
-                                 environment: ProcessInfo.processInfo.environment)
-    }
     /// The build Sparkle said it installs (`updaterWillInstallUpdate`): the relaunch's focus record names it.
     @ObservationIgnored var installingBuild: String?
     /// The build whose install the last relaunch left undone, and why (``UpdateInstallCheck``).

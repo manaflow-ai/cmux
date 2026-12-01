@@ -160,7 +160,13 @@ extension UpdaterService {
     public func updaterWillInstallUpdate(build: String) {
         installingBuild = build
         stopPrewarmForInstall()
-        recordAcpmuxCaller(toBuild: build)
+        // task-owner: one launch; acpmux's own `update-caller` leaves the record its swap names (update_caller.rs).
+        Task { [from = identity.build] in
+            let caller = Process()
+            caller.executableURL = Bundle.main.bundleURL.appending(path: "Contents/Resources/bin/cmux")
+            caller.arguments = ["acp", "machine", "update-caller", "--tool", "app updater", "--from", from, "--to", build]
+            try? await ProcessLauncher(label: "com.cmuxterm.next.update-caller", priority: .userBlocking).launched(caller)
+        }
         guard keptRunningBuild == nil else { return }
         do {
             // The install is waiting: the full check of the copy runs at the next launch (sealPending).

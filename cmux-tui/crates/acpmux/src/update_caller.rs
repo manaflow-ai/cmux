@@ -225,6 +225,75 @@ pub(crate) fn record(
     line
 }
 
+/// `acpmux machine update-caller`: an updater about to replace this machine's acpmux executable
+/// (the app's, before Sparkle installs) leaves its caller record in every acpmux home here the
+/// swap may read ([`homes`]), and prints the homes written.
+pub(crate) fn stamp_here(tool: &str, from: Option<String>, to: Option<String>, json_out: bool) {
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    let caller = UpdateCaller {
+        host: short(&crate::hand::pair::hostname()),
+        tool: tool.to_owned(),
+        session: env("ACPMUX_SESSION_NAME").or_else(|| env("ACPMUX_SESSION_ID")),
+        from,
+        to,
+    };
+    let env_home = env("ACPMUX_HOME").map(PathBuf::from);
+    let user = dirs::home_dir();
+    let written =
+        write_homes(&caller, &homes(&crate::config::build_home(), env_home, user.as_deref()));
+    if json_out {
+        println!("{}", json!({"caller": caller.json(), "homes": written}));
+    } else {
+        for home in &written {
+            println!("{}", home.display());
+        }
+    }
+}
+
+/// The acpmux homes a swap of this machine's acpmux may read its record from, each once: this
+/// build's, `ACPMUX_HOME`, and each Chief's (`~/.cmux/chief/*/acpmux`) that exists.
+pub(crate) fn homes(own: &Path, env_home: Option<PathBuf>, user: Option<&Path>) -> Vec<PathBuf> {
+    let mut chiefs: Vec<PathBuf> = user
+        .and_then(|u| std::fs::read_dir(u.join(".cmux/chief")).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some(e.ok()?.path().join("acpmux")))
+        .filter(|p| p.is_dir())
+        .collect();
+    chiefs.sort();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for home in std::iter::once(own.to_owned()).chain(env_home).chain(chiefs) {
+        if !out.contains(&home) {
+            out.push(home);
+        }
+    }
+    out
+}
+
+/// Write `caller`'s record into each home (owner-only, beside and renamed); a home that cannot
+/// be written is skipped. Returns the homes written.
+pub(crate) fn write_homes(caller: &UpdateCaller, homes: &[PathBuf]) -> Vec<PathBuf> {
+    let body = format!("{}\n", caller.json());
+    homes
+        .iter()
+        .filter(|home| {
+            (|| -> std::io::Result<()> {
+                std::fs::create_dir_all(home)?;
+                let tmp = home.join(format!("{CALLER_FILE}.{}", std::process::id()));
+                std::fs::write(&tmp, &body)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+                }
+                std::fs::rename(&tmp, home.join(CALLER_FILE))
+            })()
+            .is_ok()
+        })
+        .cloned()
+        .collect()
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "update_caller_tests.rs"]
 mod tests;

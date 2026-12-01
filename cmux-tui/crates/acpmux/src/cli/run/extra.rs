@@ -1365,6 +1365,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         }
         // This machine's own key file or ssh agent; no daemon.
         Command::Host(PeerCmd::Key { create }) => crate::cli::host_ssh_key::run(create, json_out),
+        // Files in this machine's acpmux homes; no daemon (the swap reads them).
+        Command::Host(PeerCmd::UpdateCaller { tool, from, to }) => {
+            crate::update_caller::stamp_here(&tool, from, to, json_out);
+            Ok(())
+        }
         // Its own socket, a fresh daemon connection per client: none held here.
         #[cfg(unix)]
         Command::Host(PeerCmd::BrokerForward { owners, socket }) => {
@@ -1969,6 +1974,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 | PeerCmd::Deps { .. }
                 | PeerCmd::Hypervisor { .. }
                 | PeerCmd::Key { .. }
+                | PeerCmd::UpdateCaller { .. }
                 | PeerCmd::BrokerForward { .. }
                 | PeerCmd::Pipe { .. } => {
                     return Err(anyhow!(
