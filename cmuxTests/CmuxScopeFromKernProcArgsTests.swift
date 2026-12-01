@@ -46,6 +46,23 @@ struct CmuxScopeFromKernProcArgsTests {
         #expect(CmuxTopProcessSnapshot.cmuxScope(fromKernProcArgs: bytes) == Self.fullDecodeScope(bytes))
     }
 
+    /// The CLI check resolves a relative argv[0] against the reader's working
+    /// directory, so "." names the CLI when that directory is called cmux.
+    @Test func relativeExecutableResolvedAgainstACmuxWorkingDirectory() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathComponent("cmux")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        let previous = FileManager.default.currentDirectoryPath
+        #expect(FileManager.default.changeCurrentDirectoryPath(directory.path))
+        defer { FileManager.default.changeCurrentDirectoryPath(previous) }
+
+        let bytes = Self.blob([".", "hooks", "codex", "monitor", "--workspace", Self.workspace], [])
+        #expect(Self.fullDecodeScope(bytes)?.attributionReason == "cmux-hook-arguments")
+        #expect(CmuxTopProcessSnapshot.cmuxScope(fromKernProcArgs: bytes) == Self.fullDecodeScope(bytes))
+    }
+
     @Test func casesCoverEveryKindOfAnswer() {
         let answers = Self.cases.map { CmuxTopProcessSnapshot.cmuxScope(fromKernProcArgs: $0.1) }
         #expect(answers.contains { $0?.attributionReason == "cmux-environment" })
