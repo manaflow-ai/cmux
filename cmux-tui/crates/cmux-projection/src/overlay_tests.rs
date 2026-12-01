@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+use super::bulk::tests::bulk_options;
 use super::errno::ENOSPC;
 use super::*;
 use crate::lower::ExtendError;
@@ -1728,17 +1729,6 @@ fn warm_with_the_mac_away_stops_at_the_first_absence_and_pins_nothing() {
     assert!(overlay.pins().is_empty());
 }
 
-/// Bulk options for a test: no pause, and the disk budget whatever the temp disk has free.
-fn bulk_options(inflight: usize) -> bulk::BulkOptions {
-    bulk::BulkOptions {
-        pause: Duration::ZERO,
-        inflight,
-        disk_reserve: 0,
-        window: None,
-        ..Default::default()
-    }
-}
-
 #[test]
 fn bulk_copy_brings_the_whole_tree_local_in_path_order_and_a_second_run_asks_nothing() {
     let (state, manifest, fake) = setup(false);
@@ -1882,20 +1872,4 @@ fn sync_status_counts_gitignored_files_apart_once_the_gitignore_is_here() {
     let status = overlay.sync_status(&["x.log".into()]);
     assert_eq!((status.working_set.files, status.working_set.bytes), (1, 9));
     assert_eq!(status.ignored_bytes, 26);
-}
-
-#[test]
-fn a_bulk_batch_fits_the_links_window_between_its_floor_and_its_cap() {
-    use bulk::{BATCH_BYTES, BATCH_FLOOR, BATCH_WINDOW, batch_cap};
-    let window = Some(BATCH_WINDOW);
-    // Before the first sample the batches are small: an agent's first read is never behind 64 MiB.
-    assert_eq!(batch_cap(0, 4, window), BATCH_FLOOR);
-    // 100 Mbit: 12.5 MB/s for 750 ms between four asks.
-    assert_eq!(batch_cap(12_500_000, 4, window), 2_343_750);
-    // A slow uplink keeps the floor; a fast one the old cap.
-    assert_eq!(batch_cap(250_000, 4, window), BATCH_FLOOR);
-    assert_eq!(batch_cap(1_000_000_000, 4, window), BATCH_BYTES);
-    assert_eq!(batch_cap(u64::MAX, 0, window), BATCH_BYTES);
-    // No window: the fixed size, as before.
-    assert_eq!(batch_cap(0, 4, None), BATCH_BYTES);
 }

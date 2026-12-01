@@ -386,3 +386,7 @@ pub fn lower_priority() {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "overlay_bulk_tests.rs"]
+pub(super) mod tests;
