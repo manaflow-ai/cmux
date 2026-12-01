@@ -606,6 +606,8 @@ jobs:
       - name: Routing read token (read-token)
         id: read-token
         if: (steps.checkout.outcome == 'success' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-bot.outputs.token == ''
+        continue-on-error: true
+        timeout-minutes: 1
         env:
           POOL: ${{ steps.read-token-pool.outputs.token }}
           MINT: ${{ steps.read-token-mint.outputs.token }}
