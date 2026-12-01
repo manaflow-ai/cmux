@@ -228,6 +228,22 @@ pub(super) fn owner_cloud_cwd_in(
 /// rule widens an unknown only: a person's "Don't trust" (a decision) and an
 /// agent's own untrusted level still win, and it never applies to another
 /// folder, another machine or a caller without the owner word.
+/// The `acp.trust.set` that records `owner_cloud_trust`'s answer in acpmux: Some only when the
+/// rule answered (its `auto`, `cloud_work` or `cloud_chat`) and acpmux had not decided, so a
+/// person's own decision is never written over and acpmux's gate (which reads only its record
+/// for a phone's prompt) agrees with the start.
+pub(super) fn owner_cloud_record(acpmux_decided: bool, answer: &Value) -> Option<Value> {
+    if acpmux_decided || answer.get("level").and_then(Value::as_str) != Some("trusted") {
+        return None;
+    }
+    let auto = answer.get("auto").and_then(Value::as_str)?;
+    if !matches!(auto, "cloud_work" | "cloud_chat") {
+        return None;
+    }
+    let cwd = answer.get("cwd").and_then(Value::as_str).filter(|cwd| !cwd.is_empty())?;
+    Some(json!({"cwd": cwd, "level": "trusted"}))
+}
+
 pub(super) fn owner_cloud_trust(own: bool, mut answer: Value) -> Value {
     if !own || answer.get("decided").and_then(Value::as_bool) == Some(true) {
         return answer;

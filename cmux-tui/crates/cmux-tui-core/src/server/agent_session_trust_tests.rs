@@ -67,3 +67,29 @@ fn the_first_no_folder_chat_starts_in_the_machines_reserved_warm_folder() {
     assert_eq!(second, home.join("chats/8").to_string_lossy());
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn the_owner_rule_is_recorded_in_acpmux_only_where_it_answered_and_acpmux_had_not() {
+    let ruled = |auto: &str| json!({"cwd": "/home/u/chats/7", "level": "trusted", "decided": true, "auto": auto});
+    for auto in ["cloud_chat", "cloud_work"] {
+        assert_eq!(
+            owner_cloud_record(false, &ruled(auto)),
+            Some(json!({"cwd": "/home/u/chats/7", "level": "trusted"})),
+            "{auto}"
+        );
+        // acpmux's own decision (a person's) is never written over.
+        assert_eq!(owner_cloud_record(true, &ruled(auto)), None, "{auto}");
+    }
+    // acpmux's own rules (a project root, a worktree) already answer its gate.
+    assert_eq!(owner_cloud_record(false, &ruled("root")), None);
+    // No rule, or not trusted: nothing to record.
+    assert_eq!(
+        owner_cloud_record(false, &json!({"cwd": "/w", "level": "trusted", "decided": true})),
+        None
+    );
+    assert_eq!(
+        owner_cloud_record(false, &json!({"cwd": "/w", "level": "unknown", "auto": "cloud_work"})),
+        None
+    );
+    assert_eq!(owner_cloud_record(false, &json!({"level": "trusted", "auto": "cloud_work"})), None);
+}
