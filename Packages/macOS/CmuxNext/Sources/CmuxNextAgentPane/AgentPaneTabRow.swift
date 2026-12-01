@@ -1,7 +1,7 @@
 public import CoreGraphics
 public import CmuxNextDesign
 import CmuxNextSettings
-import Foundation
+public import Foundation
 
 /// A chat's header tools in its pane's tab row (header/tabRow.ts):
 /// the width the page last reported for them (`pane.tabRowTools {width}`, CSS pixels) and the row
@@ -44,15 +44,35 @@ import Foundation
     /// nothing, as in tests).
     private let defaults: UserDefaults?
     static let keptWidthKey = "agentPane.tabRowToolsWidth"
+    /// The shipped chat header's tools need in a pane's row at 100% zoom, CSS pixels, for a launch with no kept width:
+    /// the launch capture's strip gave up 137 pt for the tools and the pane bar's trailing gap together. A page that
+    /// reports another width moves the strip's edge by the difference once, never the chat's top by the row.
+    public static let firstLaunchWidth: CGFloat = 128
 
     /// A new chat view's row. With a width kept from an earlier launch, the row starts as a reloaded page's does
     /// (``sharedWidth(zoom:)``): the pane lays the chat under the strip from its first layout. A row that waited for
     /// the page's first report laid the chat below the strip, then under it once the page reported, after every
     /// launch: the header grew by 6 and the composer dropped by the row's 34 just after the chat drew (relaunch-shift
     /// bench; Leo, 2026-11-14: "too much render shift when the thing restarts to update").
-    init(defaults: UserDefaults? = nil) {
+    /// With none kept (a first launch, a fresh profile), `firstLaunchWidth` (CSS pixels; 0: none) stands in for it the
+    /// same way: the chat starts under the strip with its tools' room reserved, and the page's first report replaces it
+    /// and is kept. A row that waited laid the chat below the strip and the tabs full width, then, when the page reported,
+    /// grew the chat 40 pt up under the strip and narrowed the tabs by the tools' room, 120 ms after the chat showed
+    /// (NIGHTLY 4557245517201 launch capture, frame 320; Leo, 2026-11-24: "layout shifted things are bad tho, so those
+    /// all need to be prefetched/prerendered and all computed out properly").
+    /// The tools' need, in CSS pixels, that a new chat view starts its row with (``init(defaults:firstLaunchWidth:)``,
+    /// with the app's defaults and ``firstLaunchWidth``): the width kept from an earlier launch, else the shipped one. A
+    /// pane that draws a restored chat's last frame before the chat's view exists lays its row out with it, so the frame
+    /// is placed where the chat will draw (`PaneContentView.tabRowSharer`).
+    public static func launchNeed(defaults: UserDefaults = .standard) -> CGFloat {
+        let stored = CGFloat(defaults.double(forKey: keptWidthKey))
+        return stored > 0 ? stored : firstLaunchWidth
+    }
+
+    init(defaults: UserDefaults? = nil, firstLaunchWidth: CGFloat = 0) {
         self.defaults = defaults
-        let kept = CGFloat(defaults?.double(forKey: Self.keptWidthKey) ?? 0)
+        let stored = CGFloat(defaults?.double(forKey: Self.keptWidthKey) ?? 0)
+        let kept = stored > 0 ? stored : firstLaunchWidth
         if kept > 0 {
             neededWidth = kept
             awaitingReport = true
@@ -212,4 +232,28 @@ extension PaneTabRowSharing where Self: AgentPaneView {
     public func setTabRowAccessoryRoom(_ points: CGFloat) { model.tabRow.accessoryRoom = points }
     public var tabRowTakesLoneTab: Bool { true }
     public var tabRowHoleFill: CGColor? { model.tabRow.holeFill }
+}
+
+/// A restored chat's row tools before its view exists, while the chat's last frame stands in for it in its pane
+/// (`PaneContentView.tabRowSharer`): the tools' kept width (``AgentPaneTabRow/launchNeed(defaults:)``), taking
+/// the row as the chat's view will, so the first relaunch frame already narrows the strip, shows the pane's toolbar and
+/// lays the frame under the strip. Without it the first frame laid the strip full width with the frame 40 pt lower, and
+/// the chat's view relaid the pane 200-400 ms later (relaunch-shift bench, 2026-11-29; Leo, 2026-11-28: "first frame is
+/// good, second frame ruins it, then the settled frame is the same as the first frame so you shouldnt have torn down
+/// during second frame."). Offers go nowhere: the frame is pixels.
+@MainActor public final class LaunchImageTabRowStandIn: PaneTabRowSharing {
+    public let width: CGFloat
+    public var onTabRowToolsChange: (() -> Void)?
+    public init(width: CGFloat = AgentPaneTabRow.launchNeed() * max(0.25, DesignSettings.shared.uiScale)) { self.width = width }
+    public var tabRowToolsWidth: CGFloat? { width > 0 ? width : nil }
+    public var tabRowToolsNeed: CGFloat? { width > 0 ? width : nil }
+    public func setTabRow(height: CGFloat, trailingInset: CGFloat) {}
+    public var tabRowTakesLoneTab: Bool { true }
+
+    /// Itself for a frame of the pane's whole size (±2 pt of pixel rounding): the chat's own view at quit, sharing the
+    /// row. A frame of another size was taken below the strip or in another layout, and leaves the row to the strip.
+    public func sharer(paneSize: CGSize, imageSize: CGSize?) -> PaneTabRowSharing? {
+        guard let imageSize, abs(imageSize.width - paneSize.width) <= 2, abs(imageSize.height - paneSize.height) <= 2 else { return nil }
+        return self
+    }
 }

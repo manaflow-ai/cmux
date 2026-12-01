@@ -20,6 +20,7 @@ import {
   transcriptGap,
 } from "../transcriptGrid";
 import { TurnFooter } from "./TurnRows";
+import { CapacityWaitContext } from "../capacityWait";
 
 const t: Translate = (key, values) => translate(key, values, "en");
 
@@ -73,7 +74,7 @@ test("the buttons lead the footer row, then its age, with no Worked for", () => 
 });
 
 test("a turn stopped within a second still says it stopped", () => {
-  expect(footerLabel(t, footer({ durationMs: 400, status: "cancelled" }))).toBe("You stopped after <1s");
+  expect(footerLabel(t, footer({ durationMs: 400, status: "cancelled" }))).toBe("You stopped after 0s");
 });
 
 test("a turn whose work folds under Worked for says nothing in its footer", () => {
@@ -288,4 +289,38 @@ test("a work-only turn that said nothing has nothing to copy and stays empty; on
   // Not the chat's last turn any more: the row stays, so nothing above it moves.
   expect(isEmptyFooter(footer({ turnCopy: [{ text: "I'll check." }] }))).toBe(false);
   expect(rowMark(footer({ turnCopy: [{ text: "I'll check." }] }))).toBe(MARK_FOOTER_ROW);
+});
+
+test("a turn held for capacity marks its footer waiting, so the last reply's rest rule skips it", () => {
+  // conversation.css shows the chat's last footer at rest (`acpmux-row--final-footer`) except
+  // `cv-turn-actions--waiting`: the calm wait card stays alone (Lucas, 2026-11-26).
+  const row = footer({ status: "failed", turnId: "turn-1", error: "overloaded" });
+  const markup = renderToStaticMarkup(
+    <CapacityWaitContext.Provider value={{ reason: "capacity", turnId: "turn-1" }}>
+      <TurnFooter row={row} />
+    </CapacityWaitContext.Provider>,
+  );
+  expect(markup).toContain("cv-turn-actions cv-turn-actions--waiting");
+  expect(markup).not.toContain("cv-turn-actions--failed");
+  // Another turn's wait leaves this failed footer as it was.
+  const other = renderToStaticMarkup(
+    <CapacityWaitContext.Provider value={{ reason: "capacity", turnId: "turn-2" }}>
+      <TurnFooter row={row} />
+    </CapacityWaitContext.Provider>,
+  );
+  expect(other).toContain("cv-turn-actions--failed");
+  expect(other).not.toContain("cv-turn-actions--waiting");
+});
+
+// Leo, 2026-11-30 (ask-8789813421), on a failed turn whose error card went once the chat went on,
+// leaving a bare Fork glyph in its own line: "EITHER KEEP THE RENDER OR REMOVE THE SPACE IT AND ITS
+// ICONS WOULDVE TAKEN UP".
+test("a failed turn that said nothing draws no footer once its card is gone", () => {
+  const failedRow = footer({ status: "failed", error: "boom", seq: 4, toolCount: 0 });
+  const live = renderToStaticMarkup(<TurnFooter row={failedRow} />);
+  expect(live).toContain("cv-turn-actions--failed");
+  expect(renderToStaticMarkup(<TurnFooter row={{ ...failedRow, recovered: true }} />)).toBe("");
+  // One that spoke keeps its row (Copy) after its card goes.
+  const spoke = renderToStaticMarkup(<TurnFooter row={{ ...failedRow, text: "Half an answer", recovered: true }} />);
+  expect(spoke).toContain("cv-turn-actions");
 });

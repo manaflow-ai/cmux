@@ -151,11 +151,31 @@ def cua(tool: str, args: dict, timeout: float = 90) -> dict:
         return {"error": f"exit {run.returncode}: {(run.stdout + run.stderr)[-400:]}"}
 
 
-def window_of(pid: int) -> int | None:
-    windows = cua("list_windows", {"pid": pid}).get("windows") or []
+def windows_of(pid: int) -> list:
+    """The app's windows as CuaDriver lists them (front to back), a structuredContent answer unwrapped."""
+    listed = cua("list_windows", {"pid": pid})
+    if isinstance(listed.get("structuredContent"), dict):
+        listed = listed["structuredContent"]
+    return [w for w in listed.get("windows") or [] if isinstance(w, dict) and w.get("window_id") is not None]
+
+
+def pick_window(windows: list) -> dict | None:
+    """The window the person sees: on screen first, then the key window, then the largest. The largest alone can
+    be a window the person does not see: in run 46245369027 the cloud MVP readback's window shot after Cmd-N was all
+    white while the desktop shot showed the copy's window, not key, on the terminal the step had just opened and no
+    New Tab page, so the shot and the Cmd-N went to a window that was not the one on screen."""
     size = lambda w: (w.get("bounds") or {}).get("width", 0) * (w.get("bounds") or {}).get("height", 0)
-    windows = [w for w in windows if isinstance(w, dict) and size(w) > 100 * 60]
-    return max(windows, key=size).get("window_id") if windows else None
+    windows = [w for w in windows if size(w) > 100 * 60]
+    shown = [w for w in windows if w.get("is_on_screen") is not False]
+    pool = shown or windows
+    if not pool:
+        return None
+    return max(pool, key=lambda w: (bool(w.get("is_key")), size(w)))
+
+
+def window_of(pid: int) -> int | None:
+    window = pick_window(windows_of(pid))
+    return window.get("window_id") if window else None
 
 
 def shoot(pid: int, folder: Path, name: str) -> dict:
@@ -295,6 +315,39 @@ def read_key(sock: str, key: str):
     return reply.get("value") if "error" not in reply else {"error": reply.get("error")}
 
 
+def edit_settings_file(config: Path, key: str, value) -> None:
+    """Sets (or, for None, removes) one dotted key in the copy's own cmux-next.json; the app's file watcher applies it."""
+    settings = config / "cmux-next.json"
+    root = json.loads(settings.read_text()) if settings.is_file() and settings.read_text().strip() else {}
+    *parents, leaf = key.split(".")
+    node = root
+    for part in parents:
+        node = node.setdefault(part, {})
+    if value is None:
+        node.pop(leaf, None)
+    else:
+        node[leaf] = value
+    settings.write_text(json.dumps(root, indent=2) + "\n")
+
+
+def set_setting(sock: str, config: Path, key: str, value):
+    """`settings.set`, retried while the settings writer (the copy's daemon) is not connected yet; past 30 s the key is
+    written into the copy's cmux-next.json instead, which the app reads the same as a write through the daemon."""
+    deadline = time.monotonic() + 30
+    while True:
+        reply = rpc(sock, "settings.set", {"path": key, "value": value}, timeout=30)
+        error = reply.get("error")
+        if not error:
+            return "ok"
+        if (error or {}).get("code") != "unavailable":
+            return error
+        if time.monotonic() >= deadline:
+            say(f"settings.set {key}: {error.get('message')}; writing it into the copy's cmux-next.json")
+            edit_settings_file(config, key, value)
+            return "file"
+        time.sleep(2)
+
+
 def run_case(sock: str, pid: int, config: Path, out: Path, case: dict) -> dict:
     name = case["name"]
     folder = out / name
@@ -322,9 +375,11 @@ def run_case(sock: str, pid: int, config: Path, out: Path, case: dict) -> dict:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
         written.append(str(path))
+    file_keys = []
     for key, value in settings.items():
-        reply = rpc(sock, "settings.set", {"path": key, "value": value}, timeout=30)
-        result["readback"][key]["set"] = reply.get("error") or "ok"
+        result["readback"][key]["set"] = set_setting(sock, config, key, value)
+        if result["readback"][key]["set"] == "file":
+            file_keys.append(key)
     result["written"] = written
     started = time.monotonic()
     for key, row in result["readback"].items():
@@ -367,7 +422,10 @@ def run_case(sock: str, pid: int, config: Path, out: Path, case: dict) -> dict:
             else:
                 Path(path).unlink(missing_ok=True)
         for key in settings:
-            rpc(sock, "settings.reset", {"path": key}, timeout=30)
+            if key in file_keys:
+                edit_settings_file(config, key, None)
+            else:
+                rpc(sock, "settings.reset", {"path": key}, timeout=30)
     say(f"case {name}: ok={result['ok']} readback={json.dumps(result['readback'])} "
         f"color={json.dumps(result.get('color'))}")
     return result
