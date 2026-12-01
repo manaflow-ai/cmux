@@ -7,7 +7,8 @@
 # - a job that never recorded (cancelled) costs nothing: the next clone is the seed again;
 # - a fresh seed is not replaced by a pull request's tree, a base branch run replaces it;
 # - another Cargo.lock clones the nearest seed; old seeds and abandoned clones are evicted;
-# - a volume that cannot clone: a ::warning:: line, no copy, one tree per runner kept in place;
+# - a volume that cannot clone: a ::warning:: line, no copy, a cold build; with CMUX_RUST_WARM_IN_PLACE=1,
+#   one tree per runner kept in place;
 # - not an owned runner: nothing linked.
 # The clone cases need a filesystem that reflinks: CMUX_RUST_WARM_TEST_ROOT names a folder on one (an owned
 # host's volume), else /cache/cmux-ci/rust-warm and the temp folder are tried, else they are skipped by name.
@@ -44,7 +45,7 @@ seed() {
   [[ "$1" != restore ]] || JOB=$((${JOB:-0} + 1))  # each restore is another job
   env -u CARGO_TARGET_DIR GITHUB_RUN_ID="$JOB" RUNNER_NAME="${RUNNER:-host-1-2}" RUNNER_ENVIRONMENT="${RUNNER_ENV:-self-hosted}" HOME="$TMP/home" \
     GITHUB_OUTPUT="$TMP/out" CMUX_RUST_WARM_ROOT="$WARM_ROOT" CMUX_RUST_WARM_MIN_FREE_GIB=0 \
-    ${BASE:+HOST_WARM_SEED_BASE="$BASE"} ${KEPT:+CMUX_RUST_WARM_SEEDS_KEPT="$KEPT"} ${TARGET_ENV:+CARGO_TARGET_DIR="$TARGET_ENV"} \
+    ${BASE:+HOST_WARM_SEED_BASE="$BASE"} ${KEPT:+CMUX_RUST_WARM_SEEDS_KEPT="$KEPT"} ${IN_PLACE:+CMUX_RUST_WARM_IN_PLACE="$IN_PLACE"} ${TARGET_ENV:+CARGO_TARGET_DIR="$TARGET_ENV"} \
     bash "$repo/scripts/ci/host-warm-seed-target.sh" "$@" unit ws
 }
 restore() { seed restore > "$TMP/restore.log" 2>&1; TREE=$(readlink "$repo/ws/target" 2>/dev/null || true); }
@@ -133,12 +134,17 @@ else
   echo "host-warm-seed-target: SKIPPED the clone cases (no reflink filesystem; set CMUX_RUST_WARM_TEST_ROOT)"
 fi
 
-# A volume that cannot clone (tmpfs): said out loud, nothing copied, one tree per runner in place.
+# A volume that cannot clone (tmpfs): said out loud, nothing copied, a cold build in the workspace.
 if [[ -d /dev/shm && -w /dev/shm ]] && ! reflinks /dev/shm; then
   WARM_ROOT=$(mktemp -d /dev/shm/warm-seed-test.XXXXXX)
   rm -rf "$repo/ws/target"; echo 'pub fn value() -> u32 { 1 }' > "$repo/ws/core/src/lib.rs"
   restore
   grep -q "::warning title=warm target not cloned::" "$TMP/restore.log" || fail "a volume that cannot clone warns: $(cat "$TMP/restore.log")"
+  [[ -z "$TREE" && ! -s "$TMP/out" && -z "$(ls -A "$WARM_ROOT")" && ! -e "$TMP/home/.cache" ]] || fail "by default nothing is linked, copied or kept"
+  # With the in-place tree asked for: one tree per runner under HOME.
+  export IN_PLACE=1
+  restore
+  grep -q "::warning title=warm target not cloned::" "$TMP/restore.log" || fail "the in-place tree still warns: $(cat "$TMP/restore.log")"
   [[ "$TREE" == "$TMP/home/.cache/cmux-next-ci/warm-seed/unit/"*/tree ]] || fail "the fallback tree is under HOME, got $TREE"
   [[ -z "$(ls -A "$WARM_ROOT")" ]] || fail "nothing is copied onto a volume that cannot clone"
   build; [[ $compiled == 3 ]] || fail "fallback cold: 3 crates compile, got $compiled"
@@ -150,13 +156,15 @@ if [[ -d /dev/shm && -w /dev/shm ]] && ! reflinks /dev/shm; then
   checkout_again; restore
   grep -q "miss (no recorded build" "$TMP/restore.log" || fail "an unrecorded in-place job leaves no manifest"
   build; [[ $compiled == 3 ]] || fail "after an unrecorded job every workspace crate rebuilds, got $compiled"
-  rm -rf "$WARM_ROOT"
+  rm -rf "$WARM_ROOT"; unset IN_PLACE
 fi
 
-# No volume at all: the same in-place tree, without the warning.
-WARM_ROOT="$TMP/no-such-volume"; rm -rf "$repo/ws/target"; restore
-grep -q "no warm-target volume" "$TMP/restore.log" && ! grep -q "::warning" "$TMP/restore.log" || fail "a host with no volume links its in-place tree quietly"
-[[ "$TREE" == "$TMP/home/.cache/cmux-next-ci/warm-seed/unit/"*/tree ]] || fail "no volume: the tree is under HOME, got $TREE"
+# No volume at all: a cold build, without the warning; the in-place tree only when asked for.
+WARM_ROOT="$TMP/no-such-volume"; rm -rf "$repo/ws/target" "$TMP/home/.cache"; restore
+grep -q "no warm-target volume" "$TMP/restore.log" && ! grep -q "::warning" "$TMP/restore.log" || fail "a host with no volume says so quietly"
+[[ -z "$TREE" && ! -s "$TMP/out" && ! -e "$TMP/home/.cache" ]] || fail "no volume: nothing is linked or kept"
+IN_PLACE=1 restore
+[[ "$TREE" == "$TMP/home/.cache/cmux-next-ci/warm-seed/unit/"*/tree ]] || fail "no volume, in place asked for: the tree is under HOME, got $TREE"
 
 # Anywhere else: nothing linked, nothing recorded.
 rm -rf "$repo/ws/target"; RUNNER_ENV=github-hosted restore

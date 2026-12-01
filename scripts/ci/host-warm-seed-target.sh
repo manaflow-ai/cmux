@@ -31,15 +31,20 @@
 # seed, or when the seed is older than CMUX_RUST_WARM_SEED_REFRESH_MIN (120). Otherwise the clone is removed.
 #
 # The clone check: a 4 KiB probe is cloned in ROOT first. If that fails (ext4, a volume that was not mounted),
-# nothing is copied: the script says so in a ::warning:: line and the job uses one tree per runner, kept in
-# place under HOME (~/.cache/cmux-next-ci/warm-seed/NAME/<environment>/tree, as pool-warm-target.sh keeps
-# one): its manifest is consumed at restore, so a job that never records leaves a tree the next one rebuilds
-# the workspace crates in. A host with no volume at ROOT gets the same tree, with no warning. It never falls
-# back to a full copy. A tree over CMUX_RUST_WARM_TREE_MAX_GIB (24) starts over cold.
+# nothing is copied: the script says so in a ::warning:: line and the job builds cold in WORKSPACE/target, as
+# it did before. A host with no volume at ROOT builds cold too, with a plain line. It never falls back to a
+# full copy.
+#
+# CMUX_RUST_WARM_IN_PLACE=1 gives such a host one tree per runner instead, kept in place under HOME
+# (~/.cache/cmux-next-ci/warm-seed/NAME/<environment>/tree, as pool-warm-target.sh keeps one): its manifest is
+# consumed at restore, so a job that never records leaves a tree the next one rebuilds the workspace crates
+# in, and a tree over CMUX_RUST_WARM_TREE_MAX_GIB (24) starts over cold. Off by default: the tree stays on the
+# runner's own disk after the job, one per NAME, and a pool VM's shared disk has no room to spare (the first
+# run with it on ended one job on "No space left on device").
 #
 # Eviction, on every restore: a job clone not written for CMUX_RUST_WARM_JOB_MAX_HOURS (6) is an abandoned
 # one and goes; a seed not cloned for CMUX_RUST_WARM_SEED_MAX_DAYS (3) goes; an environment keeps its
-# CMUX_RUST_WARM_SEEDS_KEPT (2) most recently used seeds; under CMUX_RUST_WARM_MIN_FREE_GIB (30) free the
+# CMUX_RUST_WARM_SEEDS_KEPT (2) most recently used seeds; under CMUX_RUST_WARM_MIN_FREE_GIB (60) free the
 # least recently used seeds of every tree go until there is room, and with none left the job builds cold in
 # WORKSPACE/target as before.
 #
@@ -65,7 +70,7 @@ refresh_min="${CMUX_RUST_WARM_SEED_REFRESH_MIN:-120}"
 job_max_hours="${CMUX_RUST_WARM_JOB_MAX_HOURS:-6}"
 seed_max_days="${CMUX_RUST_WARM_SEED_MAX_DAYS:-3}"
 seeds_kept="${CMUX_RUST_WARM_SEEDS_KEPT:-2}"
-min_free_gib="${CMUX_RUST_WARM_MIN_FREE_GIB:-30}"
+min_free_gib="${CMUX_RUST_WARM_MIN_FREE_GIB:-60}"
 tree_max_gib="${CMUX_RUST_WARM_TREE_MAX_GIB:-24}"
 for n in "$tree_max_gib" "$refresh_min" "$job_max_hours" "$seed_max_days" "$seeds_kept" "$min_free_gib"; do
   [[ "$n" =~ ^[0-9]+$ ]] || { echo "the bounds must be whole numbers" >&2; exit 2; }
@@ -125,6 +130,10 @@ link_tree() {
   fi
 }
 in_place() {
+  if [[ "${CMUX_RUST_WARM_IN_PLACE:-}" != 1 ]]; then
+    say "cold build in $workspace/target"
+    return 0
+  fi
   local base tree previous outcome=miss
   base="$(in_place_base)"
   tree="$base/$(environment)/tree"
@@ -208,14 +217,14 @@ restore() {
     return 0
   fi
   if [[ ! -d "$root" ]]; then
-    say "no warm-target volume at $root on ${RUNNER_NAME}; the per-runner tree instead"
+    say "miss (no warm-target volume at $root on ${RUNNER_NAME})"
     in_place
     return 0
   fi
   local rc=0
   clones "$root" || rc=$?
   if ((rc != 0)); then
-    echo "::warning title=warm target not cloned::$root on ${RUNNER_NAME} $( ((rc == 1)) && echo "does not clone files ($(findmnt -no FSTYPE --target "$root" 2>/dev/null || echo unknown filesystem))" || echo "is not writable by $(id -un)"); nothing was copied, the job uses its per-runner tree"
+    echo "::warning title=warm target not cloned::$root on ${RUNNER_NAME} $( ((rc == 1)) && echo "does not clone files ($(findmnt -no FSTYPE --target "$root" 2>/dev/null || echo unknown filesystem))" || echo "is not writable by $(id -un)"); nothing was copied"
     in_place
     return 0
   fi
