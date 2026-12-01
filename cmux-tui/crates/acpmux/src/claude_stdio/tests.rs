@@ -335,58 +335,6 @@ async fn compact_result_after_replayed_prompt_ends_the_turn() {
     assert_eq!(t.context_used.load(Ordering::SeqCst), 17414);
 }
 
-/// The /compact result names no window: the ring still drops to the boundary's size, against the
-/// window the last turn named, and does not wait for the next message.
-#[tokio::test]
-async fn compact_result_drops_the_context_ring_at_once() {
-    let ring = |msgs: &[Message]| {
-        msgs.iter().find_map(|m| match m {
-            Message::Notification { params: Some(p), .. }
-                if p["update"]["sessionUpdate"] == "usage_update" =>
-            {
-                Some(p["update"].clone())
-            }
-            _ => None,
-        })
-    };
-    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
-    t.inbound(&json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "m", "usage": {"input_tokens": 2}}}})).await;
-    t.inbound(&json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 2, "cache_read_input_tokens": 150_000, "output_tokens": 30}}})).await;
-    let msgs = t.inbound(&json!({"type": "result", "subtype": "success", "result": "ok", "num_turns": 1, "modelUsage": {"haiku": {"contextWindow": 200_000}}})).await;
-    assert_eq!(ring(&msgs).map(|u| u["used"].clone()), Some(json!(150_002)), "{msgs:?}");
-    let prompt = Message::request(
-        4,
-        method::SESSION_PROMPT,
-        json!({"sessionId": "acp-1", "prompt": [{"type": "text", "text": "/compact"}]}),
-    );
-    let Outbound::Lines(lines) = t.outbound(&prompt).await else { panic!() };
-    t.inbound(&json!({"type": "system", "subtype": "status", "status": "compacting"})).await;
-    t.inbound(&json!({"type": "system", "subtype": "status", "status": null, "compact_result": "success"})).await;
-    t.inbound(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 150_032, "post_tokens": 17414}})).await;
-    t.inbound(&json!({"type": "user", "isReplay": true, "uuid": lines[0]["uuid"], "message": lines[0]["message"]})).await;
-    let msgs = t.inbound(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "duration_api_ms": 0, "local_command": "compact", "result": ""})).await;
-    let update =
-        ring(&msgs).unwrap_or_else(|| panic!("/compact left the ring at the old share: {msgs:?}"));
-    assert_eq!((update["used"].clone(), update["size"].clone()), (json!(17414), json!(200_000)));
-    assert_eq!(update["_meta"]["acpmux"]["compactionDerived"], json!(true));
-    // Once per boundary: a later local command's result sends the count no more.
-    let msgs = t.inbound(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "duration_api_ms": 0, "local_command": "cost", "result": ""})).await;
-    assert!(ring(&msgs).is_none(), "{msgs:?}");
-}
-
-/// With no window read yet (a resumed chat whose first act is /compact), the result sends no
-/// reading rather than one against a window of 0.
-#[tokio::test]
-async fn compact_result_without_a_known_window_sends_no_ring() {
-    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
-    t.inbound(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 9400, "post_tokens": 900}})).await;
-    let msgs = t.inbound(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "duration_api_ms": 0, "local_command": "compact", "result": ""})).await;
-    assert!(
-        !msgs.iter().any(|m| matches!(m, Message::Notification { params: Some(p), .. } if p["update"]["sessionUpdate"] == "usage_update")),
-        "{msgs:?}"
-    );
-}
-
 #[tokio::test]
 async fn a_subagent_result_does_not_clear_main_compaction() {
     let t = Translator::new("acp-1".into(), "default", "haiku", "default");

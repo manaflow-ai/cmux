@@ -23,7 +23,7 @@ const TRANSPORT_HEADERS = new Set(["content-length", "content-type", "accept", "
 /**
  * Run an existing API route handler in process for a dashboard procedure.
  *
- * The coderouter, model pool gateway, VM access-grant, and Vault routes keep their
+ * The coderouter, subrouter, VM access-grant, and Vault routes keep their
  * authentication, origin checks, rate limits, telemetry, and error envelopes
  * inside the handler. Calling the handler with the caller's own headers keeps
  * exactly that behavior for the dashboard and for native clients, with one

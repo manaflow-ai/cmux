@@ -12,10 +12,6 @@ name: Cloud MVP Nightly readback
 # the nightly. can we put our mvp in?"
 #   gh workflow run cloud-mvp-nightly-readback.yml --ref feat-cmux-next -f build=4592220755201
 # proof=cloud-chat-switch-proof runs the switch/named-error proof (ask-17e4ae3662) with the same sign-in.
-# proof=cloud-vm-lifecycle-walk walks a Cloud machine's create, open, pause, resume, delete and resume-after-delete
-# on a fresh and an existing profile, recorded (scripts/measure/cloud-vm-lifecycle-walk.sh, lifecycle-flows audit
-# part 4, docs/lifecycle/cloud-vm.md). Leo, 2026-11-30: "there's prob a lot more lifecycle flows we need to audit
-# and just have down pat for everybody".
 
 on:
   push:
@@ -37,7 +33,6 @@ on:
         options:
           - cloud-mvp-nightly-readback
           - cloud-chat-switch-proof
-          - cloud-vm-lifecycle-walk
 
 permissions:
   contents: read
@@ -113,7 +108,7 @@ jobs:
             echo "::error::the production agent Stack pair is missing from this job's environment"
             exit 1
           fi
-          case "$PROOF" in cloud-mvp-nightly-readback|cloud-chat-switch-proof|cloud-vm-lifecycle-walk) ;; *) echo "::error::unknown proof $PROOF"; exit 1 ;; esac
+          case "$PROOF" in cloud-mvp-nightly-readback|cloud-chat-switch-proof) ;; *) echo "::error::unknown proof $PROOF"; exit 1 ;; esac
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! [[ -x "$client" ]]; then
             echo "::error::$client is not installed on runner $RUNNER_NAME; nothing was read back."
@@ -132,8 +127,6 @@ jobs:
           args+=(--urgent --reason "Cloud MVP NIGHTLY readback ($PROOF): a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
           step_timeout=2400
           if [ "$PROOF" = cloud-chat-switch-proof ]; then step_timeout=3600; fi
-          # Two passes (fresh and existing profile), each up to 10 min for a cold create plus pause/resume/delete.
-          if [ "$PROOF" = cloud-vm-lifecycle-walk ]; then step_timeout=3600; fi
           status=0
           "$client" run --class light --display --sign-in agent \
             --script "scripts/measure/$PROOF.sh" --ref "$REF_SHA" --repo manaflow-ai/cmux \
@@ -149,7 +142,7 @@ jobs:
             "$client" artifact "$step" "$out/report.tgz" || "$client" artifact --failed "$step" "$out/report.tgz" || true
           fi
           echo "fleet step ${step:-none} exited $status; report: $([[ -s "$out/report.tgz" ]] && echo returned || echo none)"
-          grep -E '^(CMR |CSW |CVW |CLOUD_MVP_READBACK |CLOUD_VM_WALK )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(CMR |CSW |CLOUD_MVP_READBACK )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
           # No step id means the controller never took the step (a refusal, no route): that is the rig, whatever the
           # client's exit code. Run 46086119436 reported a refused step (HTTP 400) as a product failure.
           if [[ -z "$step" && "$status" != 0 ]]; then
@@ -161,7 +154,7 @@ jobs:
           # ("sign-in key not registered: controller status 403") and exited 1, which this read as a product
           # failure. Exit 75 (no display Mac within the queue wait) also has no CMR line, but it is its own class:
           # run 46178733810 queued 3 h and this check called it "the worker failed" (exit 3), hiding the queue cause.
-          if [[ "$status" != 0 && "$status" != 75 ]] && ! grep -qE '^(CMR|CSW|CVW) ' "$out/step.log"; then
+          if [[ "$status" != 0 && "$status" != 75 ]] && ! grep -q '^CMR ' "$out/step.log"; then
             echo "::error::Cloud MVP readback: the worker failed before the script ran (step exit $status); the rig could not run it"
             exit 3
           fi
