@@ -18,7 +18,7 @@ struct ParkedWorkspacePageTabTests {
             let workspace = content.workspace
             let first = try #require(workspace.screens.first?.panes.first)
             // The window shows a top page: its workspace parks, off screen.
-            try #require(window.showTopPage(.page(.stats)), "the stats page did not show as a top page")
+            try #require(window.showTopPage(.page(.history)), "the history page did not show as a top page")
             // The daemon splits it and closes the first pane while it is parked.
             _ = try await connection.split(first.handle, direction: .right)
             try await connection.closePane(first.handle)

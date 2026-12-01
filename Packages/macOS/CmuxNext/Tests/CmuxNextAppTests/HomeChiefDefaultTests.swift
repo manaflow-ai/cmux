@@ -16,7 +16,6 @@ import Testing
 @MainActor @Suite(.serialized)
 struct HomeChiefDefaultTests {
     static let local = "conv_local"
-                                   brainPlace: .init(host: "host_mini", install: "install_1"))
 
     // MARK: The choice
 

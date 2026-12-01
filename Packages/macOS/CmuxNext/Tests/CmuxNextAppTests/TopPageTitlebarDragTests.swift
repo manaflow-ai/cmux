@@ -17,7 +17,7 @@ import Testing
         .closesItsWindows)
 struct TopPageTitlebarDragTests {
     // CmuxNextPages' type by its module: the app's typealias of the same name made @Test's expansion ambiguous.
-    @Test(arguments: [CmuxNextPages.InternalPageID.stats])
+    @Test(arguments: [CmuxNextPages.InternalPageID(rawValue: "history")])
     func aTopPagesTitleRowMovesTheWindowAndItsControlsKeepTheirPress(_ id: CmuxNextPages.InternalPageID) async throws {
         try await PasswordManagerRouteTests.withApp { services, _ in
             let controller = try #require(services.windows.active)

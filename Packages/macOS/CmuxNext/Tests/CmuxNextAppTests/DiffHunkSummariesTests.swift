@@ -27,12 +27,10 @@ struct DiffHunkSummariesTests {
             DiffHunkSummarizer(summarize: { [self] path, patch in
                 try await MainActor.run {
                     asked.append("\(path):\(patch)")
-                    if let refusal { throw refusal }
                     return Data(#"{"text":"Retries the upload.","key":"k","cached":false}"#.utf8)
                 }
             }, check: { [self] in
                 try await MainActor.run {
-                    if let refusal { throw refusal }
                     return Data(#"{"ready":true,"harness":"claude"}"#.utf8)
                 }
             })

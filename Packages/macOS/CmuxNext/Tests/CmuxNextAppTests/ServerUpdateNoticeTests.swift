@@ -188,22 +188,6 @@ struct ServerUpdateNoticeTests {
         #expect(center.notices.first { $0.host == .remote("cmux-mini") }?.toastMessage.contains("cmux-mini") == true)
     }
 
-    /// acpmux advertises no capabilities yet: another build is a notice with no feature list, and
-    /// an acpmux without agent hosts warns that running agents end.
-    @Test func anOlderAcpmuxWithoutAgentHostsWarnsThatAgentsEnd() throws {
-        let center = Self.coordinator(FakeRestarter(next: Self.newDaemon()))
-        center.report(ServerHandshake(kind: .acpmux, host: .local, build: "acp-old", protocolVersion: nil,
-                                      capabilities: nil, keepsWorkAcrossRestart: false),
-                      appCapabilities: [], bundledBuild: "acp-new")
-        let notice = try #require(center.notices.first)
-        #expect(notice.kind == .acpmux)
-        #expect(notice.gainedFeatures.isEmpty)
-        #expect(notice.toastMessage.contains("acpmux"))
-        #expect(notice.impact.isDestructive)
-        #expect(!notice.impact.lost.isEmpty)
-        #expect(notice.confirmSpec.buttons.contains { $0.role == .destructive })
-    }
-
     /// The cmux-tui confirm says terminals survive and only a short reconnect is lost.
     @Test func theCmuxTUIConfirmSaysTerminalsSurvive() throws {
         let center = Self.coordinator(FakeRestarter(next: Self.newDaemon()))

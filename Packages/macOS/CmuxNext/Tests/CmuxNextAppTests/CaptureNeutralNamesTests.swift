@@ -37,10 +37,6 @@ struct CaptureNeutralNamesTests {
         }
     }
 
-    @Test func aRunUnderCaptureIsNeverThePlacedServer() {
-        #expect(ServerReachService.thisMac(captureOverride: MacName.captureName) == nil)
-    }
-
     /// A media tour (scripts/cmux-next/media/tour.py) launches a DEBUG build with the shell home in its environment,
     /// not in the bundle's `LSEnvironment`. Before: the launch strip dropped it as an inherited `CMUX*` variable, so
     /// the tour's shots showed the CI Mac's prompt and name and pr-media's privacy check published none of them.

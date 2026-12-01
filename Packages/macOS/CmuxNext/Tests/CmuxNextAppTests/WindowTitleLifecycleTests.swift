@@ -21,8 +21,8 @@ struct WindowTitleLifecycleTests {
         let store = fixture.services.machines.local.store
         try await Self.until(fixture, title: "Personal — k0")
 
-        try #require(fixture.controller.showTopPage(.page(.stats)), "the stats page did not show")
-        fixture.controller.state.page = .page(.stats)
+        try #require(fixture.controller.showTopPage(.page(.history)), "the history page did not show")
+        fixture.controller.state.page = .page(.history)
         #expect(fixture.controller.window?.title == "Personal — k0", "the initial top-page native title changed")
         let pageTitle = fixture.controller.root.titlebar.title
         #expect(!pageTitle.isEmpty, "the top page did not set the titlebar title")
@@ -84,7 +84,7 @@ struct WindowTitleLifecycleTests {
         defer { fixture.close() }
         let state = WindowState()
         state.workspaceID = "k0"
-        state.page = .page(.stats)
+        state.page = .page(.history)
         let restored = WindowController(state: state, services: fixture.services, frame: nil)
         defer {
             restored.teardown()

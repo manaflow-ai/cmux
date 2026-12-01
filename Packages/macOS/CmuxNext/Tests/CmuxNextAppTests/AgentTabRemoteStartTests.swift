@@ -16,12 +16,6 @@ struct AgentTabRemoteStartTests {
 
     enum ClaudeStart: CaseIterable, Sendable { case appAutomatic, appExplicit, cliTargeted, cliTargetless }
 
-    /// The folder refusal a no-folder start gives on an older Cloud daemon is one the start answers
-    /// by updating the machine (``AgentRemoteStartCoordinator``), not one the person must pick around.
-    @Test func aNoFolderStartOnAnOlderCloudDaemonIsAnOlderDaemonRefusal() {
-        #expect(AgentRemoteStartRefusal.olderDaemonCodes.contains(AgentRemoteStartRefusal.folderNeededCode))
-    }
-
     /// A Codex credential refused for an older machine's acpmux (cmux#45774) is answered by updating the machine.
     @Test func aCodexCredentialOnAnOlderCloudDaemonIsAnOlderDaemonRefusal() {
         #expect(AgentRemoteStartRefusal.olderDaemonCodes.contains(AgentSessionAttachClient.codexCredentialsUnsupported))

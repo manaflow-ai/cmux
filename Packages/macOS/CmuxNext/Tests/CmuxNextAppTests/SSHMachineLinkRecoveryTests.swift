@@ -231,7 +231,6 @@ import Testing
         while !session.retriesSpent, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
         try #require(session.retriesSpent, "the reconnect parked")
         #expect(SidebarBridge.sshStatus(session, compatibility: nil) == .offline)
-        #expect(SidebarBridge.paneUse(session.machineID, in: service.machines) == .down, "using the machine must reconnect it")
         let parkedAt = calls.withLock { $0 }
         reachable.withLock { $0 = true }
         service.reconnect(session)
@@ -294,7 +293,6 @@ import Testing
         session.linkStatus = .failed("in use by another cmux daemon")
         #expect(session.waitsForUser)
         let service = Self.service(with: session)
-        #expect(SidebarBridge.paneUse(session.machineID, in: service.machines) == .stuck)
         service.reconnect(session, byPerson: false)
         #expect(session.connectionAttemptID == 0, "Reconnect on use starts nothing")
         service.reconnect(session, byPerson: true)

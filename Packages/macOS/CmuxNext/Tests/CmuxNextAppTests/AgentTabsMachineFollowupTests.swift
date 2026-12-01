@@ -10,6 +10,16 @@ import Testing
 /// follow-ups of #36767 (F1–F3): each path below finds its chat on its own machine.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
 struct AgentTabsMachineFollowupTests {
+    private actor NoHost: AgentPaneHostProviding {
+        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
+    }
+
+    static func tabs() -> AgentTabStore {
+        let tabs = AgentTabStore(build: nil, registry: ActionRegistry(), showcase: true)
+        tabs.localHost = "install:machine-followup-test"
+        tabs.remoteHostScoped = { _ in NoHost() }
+        return tabs
+    }
 
     /// F1: the header's "is this chat still shown" check reads the session on the chat's own machine.
     @Test func theHeaderStillShowsItsChatWhenAnotherMachineHasTheSameID() throws {

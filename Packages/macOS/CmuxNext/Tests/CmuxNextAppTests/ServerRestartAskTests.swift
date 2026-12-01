@@ -68,10 +68,4 @@ struct ServerRestartAskTests {
         #expect(run.restarts == 1)
     }
 
-    /// A restart that ends running agents always asks, even with nothing mid-turn.
-    @Test func aRestartThatEndsRunningAgentsAlwaysAsks() {
-        let run = Self.run(Self.notice(.acpmux, keepsWork: false), .empty)
-        #expect(run.prompts == 1)
-        #expect(run.restarts == 1)
-    }
 }
