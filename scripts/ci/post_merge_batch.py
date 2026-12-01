@@ -2106,12 +2106,14 @@ def job_probes_per_day() -> int:
     return int(raw) if raw.isdigit() else DEFAULT_JOB_PROBES_PER_DAY
 
 
-def job_probes_today(runs: list[dict], suite: str, only: str, now: datetime) -> int:
-    """Probe runs of suite job only (all its confirm and states runs too) created in the 24 h before now."""
-    prefix = f"{PROBE} {suite} {only or 'all'} at "
+def job_probes_today(runs: list[dict], suite: str, only: str, now: datetime, legs: bool = False) -> int:
+    """Probe runs of suite job only (all its confirm and states runs too) created in the 24 h before now. legs: only is
+    a leg_probes job id, and every leg's probes (`ID-N`, leg_only) count against it too."""
+    head = re.escape(f"{PROBE} {suite} {only or 'all'}")
+    title = re.compile(head + ("(-[0-9]+)?" if legs else "") + " at ")
     count = 0
     for r in runs:
-        if not (r.get("display_title") or "").startswith(prefix):
+        if not title.match(r.get("display_title") or ""):
             continue
         try:
             if (now - parse_time(r.get("created_at") or "")).total_seconds() < 86400:
@@ -2122,12 +2124,17 @@ def job_probes_today(runs: list[dict], suite: str, only: str, now: datetime) -> 
 
 
 def over_probe_cap(runs: list[dict], suites: dict, suite: str, name: str, now: datetime) -> int:
-    """The suite job's probe count today when it is at or over job_probes_per_day(), else 0."""
+    """The suite job's probe count today when it is at or over job_probes_per_day(), else 0. The legs of a leg_probes
+    job share one cap: each leg's probe is titled `ID-N` (leg_only), so counted per title each leg had a cap of its
+    own, and a job whose legs are all red ran its cap once per leg."""
     cap = job_probes_per_day()
     if cap <= 0 or suite not in suites:
         return 0
-    only = suites[suite].probe_only(name.partition(" / ")[2])
-    n = job_probes_today(runs, suite, only, now)
+    inner = name.partition(" / ")[2]
+    job_id = suites[suite].job_id(inner)
+    legs = bool(job_id) and job_id in suites[suite].leg_probes
+    only = job_id if legs else suites[suite].probe_only(inner)
+    n = job_probes_today(runs, suite, only, now, legs=legs)
     return n if n >= cap else 0
 
 
