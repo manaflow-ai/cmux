@@ -218,6 +218,24 @@ class ScanTests(unittest.TestCase):
         plan = self.scan()
         self.assertEqual(plan[sha][0], "ask")
 
+    def test_a_script_that_promotes_pending_is_asked_before_its_compile_result_lands(self) -> None:
+        # Leo: "how much more can we just fold these into builds themselves and union the steps?"
+        (self.repo / "scripts/cmux-next/request-nightly-next.sh").write_text(
+            REQUEST_WITH_PRECHECK + "NIGHTLY_NEXT_PRECHECK_PENDING_DEFAULT=promote\n"
+        )
+        red = self.commit("app/a.swift")
+        Results.records[red] = record(red, "fail")
+        pending = self.commit("app/b.swift")
+        plan = self.scan()
+        self.assertEqual(plan[pending][0], "ask", plan[pending])
+        self.assertEqual(plan[red][0], "skip", plan[red])
+        self.assertIn("precheck red", plan[red][1])
+        os.environ["NIGHTLY_NEXT_PRECHECK_PENDING"] = "wait"
+        self.addCleanup(os.environ.pop, "NIGHTLY_NEXT_PRECHECK_PENDING", None)
+        plan = self.scan()
+        self.assertEqual(plan[pending][0], "skip", plan[pending])
+        self.assertIn("not prechecked yet", plan[pending][1])
+
     def test_the_walk_stops_at_nightly_next(self) -> None:
         promoted = self.commit("app/a.swift")
         newer = self.commit("app/b.swift")

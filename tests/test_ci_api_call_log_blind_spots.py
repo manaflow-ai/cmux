@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import re
 import unittest
 import uuid
 from pathlib import Path
@@ -238,8 +239,14 @@ class ShimPace(unittest.TestCase):
         pending = self.temp / "api-call-log" / "pending.log"
         text = done.stderr + (pending.read_text() if pending.exists() else "")
         self.assertIn("job-token-pace: gh-shim", text)
-        # allowed is 1000 at exactly 10 minutes in; a second of test time can make it 999.
-        self.assertRegex(text, r"used=3000 allowed=(999|1000) ahead=(2001|2000) waited=120 workflow=wf job=job")
+        # allowed is 1000 at exactly 10 minutes in, and the line rises 80 a minute (1.33 a second), so the
+        # seconds between building the pool and the shim's read move it either way (main ran 1001, 2026-11-30
+        # 18:24Z, and red-autofix blamed #69882 for it). Pin what the shim owes: ahead is used - allowed.
+        m = re.search(r"used=3000 allowed=(\d+) ahead=(\d+) waited=120 workflow=wf job=job", text)
+        self.assertIsNotNone(m, text)
+        allowed, ahead = int(m.group(1)), int(m.group(2))
+        self.assertTrue(990 <= allowed <= 1010, text)
+        self.assertEqual(allowed + ahead, 3000, text)
 
     def test_on_pace_does_not_sleep(self) -> None:
         done = self.step("gh pr view 1", extra_env=self.pool(900, 600))
