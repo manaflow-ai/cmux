@@ -1,4 +1,5 @@
 import Darwin
+internal import CCmuxAgentPanePolicyFFI
 public import Foundation
 import os
 
@@ -20,9 +21,9 @@ nonisolated enum AcpmuxPathPolicy {
     /// As ``noStartFolderReason``, with the workspace's agent-home known but not made on disk.
     public static let agentHomeUnmadeReason = "path.agent_home_unmade"
 
-    /// The extra folders a new chat sees beside its cwd: one that is gone (a temporary folder a
-    /// reboot wiped, a removed worktree) is dropped from the start, never a refusal of it.
-    static let extraFolderKeys = ["additionalDirectories", "directories", "folders", "roots"]
+    /// The longest folder a start on another machine may name, in UTF-8 bytes (Linux `PATH_MAX`;
+    /// path_policy.rs `PEER_FOLDER_MAX_BYTES` checks it).
+    static let peerFolderMaxBytes = 4096
 
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.paths")
 
@@ -122,226 +123,80 @@ nonisolated enum AcpmuxPathPolicy {
         checkNow(text, scope: Scope(roots: roots)).map(\.text)
     }
 
+    /// The rule itself is Rust's (cmux-agent-pane-policy `path_check`, path_policy.rs). This host
+    /// only reads the disk when Rust asks: each path's canonical form, whether it is a folder,
+    /// whether the agent-home folders hold it, and making the agent-home folder. The run's log lines
+    /// come back as notes. If Rust cannot answer, the frame is refused (fail closed).
     static func checkNow(_ text: String, scope: Scope) -> Result<Checked, Refusal> {
-        // Parsed every time: a substring test would miss an escaped key ("c\u0077d").
-        guard var object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
-            return .success(Checked(text: text, gestureRootsUsed: []))
-        }
-        let method = object["method"] as? String
-        let id = object["id"].flatMap(AcpmuxPaneMethods.rawID)
-        let userHome = scope.home.flatMap(canonical)
-        let homeOrAbove = { (path: String) in path == "/" || userHome.map { contains(root: path, path: $0) } == true }
-        // The home folder is a root only when the user granted it (`workspace.useFolder`), and
-        // nothing above it ever is: not from the host's roots, not from the New Tab page's open
-        // folders (a terminal at `~` lists `~` there), not from a grant (cx-nn3e).
-        var context = Context(roots: scope.roots.compactMap(canonical).filter { !homeOrAbove($0) }
-                                  + scope.granted.compactMap(canonical).filter { $0 == userHome || !homeOrAbove($0) },
-                              gestureRoots: scope.gestureRoots.compactMap(canonical).filter { !homeOrAbove($0) },
-                              home: userHome)
-        // The agent-home folder is a root once it exists (a running chat may still name it).
-        if let fill = scope.agentHome, let path = fill.home.path(for: fill.workspace), canonical(path) == path, !homeOrAbove(path) {
-            context.roots.append(path)
-        }
-        var params = object["params"]
-        var peerCwd: String?
-        var peerFolders: [String]?
-        // Trust questions on a peer carry the owner explicitly at the top level. The folder
-        // exists on that machine, so this Mac checks only the same absolute/NUL/length shape as
-        // a peer start and preserves the spelling for the owning daemon.
-        if method == "acp.trust.get" || method == "acp.trust.set" {
-            var fields = params as? [String: Any] ?? [:]
-            if let peer = fields["peer"] as? String, !peer.isEmpty {
-                guard let cwd = fields.removeValue(forKey: "cwd") as? String, isPeerFolder(cwd) else {
-                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method))
+        var request: [String: Any] = ["frame": text, "scope": scopeJSON(scope), "resolved": [[String: Any]]()]
+        var resolved: [[String: Any]] = []
+        // A run asks for its reads in one round, then for the agent-home folder, then for that
+        // folder's read: a few rounds at most.
+        for _ in 0..<8 {
+            guard let answer = pathCheck(request) else { break }
+            if let paths = answer["resolve"] as? [String] {
+                for path in paths {
+                    let real = canonical(path)
+                    resolved.append(["path": path, "canonical": real ?? NSNull(), "dir": real.map(isDirectory) ?? false,
+                                     "in_agent_home": scope.agentHome?.home.contains(path) ?? false])
                 }
-                peerCwd = cwd
-                params = fields
-            } else if method == "acp.trust.get", let cwd = fields["cwd"] as? String {
-                // A read of a folder's trust answer reaches nothing in it, so it is not held to the
-                // pane's roots: a chat opened from the CLI (`cmux agents chat new --cwd`) lands in a
-                // workspace whose roots need not hold its folder, and a refused read left the pane
-                // with a stale question it could not clear (cmux#66062). Shape only, as named.
-                guard isPeerFolder(cwd) else { return .failure(Refusal(error: .pathInvalid, requestID: id, method: method)) }
-                fields.removeValue(forKey: "cwd")
-                peerCwd = cwd
-                params = fields
+                request["resolved"] = resolved
+                continue
             }
-        }
-        // Product rule 1: session/new (adopt too) without a cwd gets the pane's workspace root;
-        // without one, the workspace's agent-home folder, made now. Never the home folder.
-        // Do not work in a project (`_meta.acpmux.noProject`, the new chat's project picker,
-        // cx-9g0w) skips the root: the chat starts in the agent-home folder. The key is the
-        // pane's own and never reaches acpmux.
-        if method == "session/new" {
-            var fields = params as? [String: Any] ?? [:]
-            // A GitHub repository with no folder (`github:owner/name`): only a Cloud start clones one.
-            if let cwd = fields["cwd"] as? String, AgentPaneGitHubFolder.isRepository(cwd) {
-                return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: AgentPaneGitHubFolder.cloudOnlyReason))
-            }
-            var meta = fields["_meta"] as? [String: Any]
-            var acpmux = meta?["acpmux"] as? [String: Any]
-            let noProject = acpmux?["noProject"] as? Bool == true
-            let onPeer = startsOnPeer(acpmux)
-            let hadNoProject = acpmux?.removeValue(forKey: "noProject") != nil
-            // The pane's workspace, which acpmux holds the chat to (its sub-session limit, its
-            // computer use display); the host's value, never the page's.
-            if stampWorkspace(&acpmux, id: scope.workspaceID) || hadNoProject {
-                meta = meta ?? [:]
-                meta?["acpmux"] = acpmux
-                fields["_meta"] = meta
-                context.changed = true
-            }
-            // A folder that no longer exists on this Mac (a reboot wiped a temporary folder, a
-            // worktree was removed): one the host handed the page re-resolves as no folder; an
-            // extra folder is dropped; only a cwd the person named is refused, naming it. A cwd in
-            // the agent-home folders is "No folder", never the person's pick, so a missing one is made
-            // again rather than refused (persona walk P1 step 0a082d21: a fresh New Tab on "No folder"
-            // showed "That folder no longer exists").
-            if !onPeer {
-                if let cwd = fields["cwd"] as? String, canonical(cwd) == nil {
-                    guard scope.inheritedCwds.contains(cwd) || scope.agentHome?.home.contains(cwd) == true else {
-                        logger.error("agent pane start refused: folder \(cwd, privacy: .public) no longer exists")
-                        return .failure(Refusal(error: .pathInvalid, requestID: id, method: method,
-                                                reason: missingReason, missingPath: cwd))
-                    }
-                    logger.notice("agent pane start: inherited folder \(cwd, privacy: .public) no longer exists, re-resolving")
-                    fields.removeValue(forKey: "cwd")
-                    context.changed = true
+            if answer["ensure_agent_home"] as? Bool == true {
+                switch scope.agentHome.map({ $0.home.made($0.workspace) }) {
+                case .success(let path)?: request["ensured"] = path
+                case .failure(let unmade)?: request["ensured"] = NSNull(); request["unmade"] = unmade.why
+                case nil: request["ensured"] = NSNull()
                 }
-                for key in extraFolderKeys {
-                    guard let list = fields[key] as? [Any] else { continue }
-                    let kept = list.filter { item in
-                        guard let path = item as? String, canonical(path) == nil else { return true }
-                        logger.notice("agent pane start: dropped extra folder \(path, privacy: .public), it no longer exists")
-                        return false
-                    }
-                    guard kept.count != list.count else { continue }
-                    if kept.isEmpty { fields.removeValue(forKey: key) } else { fields[key] = kept }
-                    context.changed = true
-                }
+                continue
             }
-            // A peer without an explicit folder chooses its own default. This Mac's workspace
-            // and agent-home paths must never fill a request for another machine.
-            if fields["cwd"] == nil, !onPeer {
-                // A workspace root that is gone (after a reboot) fills nothing: agent-home does.
-                if !noProject, let fill = scope.fillCwd, let real = canonical(fill), !homeOrAbove(real) {
-                    fields["cwd"] = fill
-                } else if let agentHome = scope.agentHome, case .success(let path) = agentHome.home.made(agentHome.workspace) {
-                    fields["cwd"] = path
-                    if !context.roots.contains(path) { context.roots.append(path) }
+            for note in answer["notes"] as? [[String: Any]] ?? [] {
+                let line = note["text"] as? String ?? ""
+                if note["level"] as? String == "error" {
+                    logger.error("\(line, privacy: .public)")
                 } else {
-                    // Named, so the page and `chat.composer.get`'s start_refused say which fill failed
-                    // (feature-flows walk 46238585289: a Customize chat at launch read only
-                    // "transport.path_invalid", naming neither).
-                    let reason = scope.agentHome == nil ? noStartFolderReason : agentHomeUnmadeReason
-                    var workspaceFolder = "none"
-                    if let fill = scope.fillCwd {
-                        if noProject {
-                            workspaceFolder = fill + " (no project asked)"
-                        } else if let real = canonical(fill) {
-                            workspaceFolder = homeOrAbove(real) ? real + " (the home folder or above)" : real
-                        } else {
-                            workspaceFolder = fill + " (gone)"
-                        }
-                    }
-                    var agentHomeText = "unknown (no workspace holds the chat)"
-                    var detail: String?
-                    if let agentHome = scope.agentHome, case .failure(let unmade) = agentHome.home.made(agentHome.workspace) {
-                        agentHomeText = agentHome.workspace + " not made: " + unmade.why
-                        detail = "agent-home not made: " + unmade.why
-                    }
-                    logger.error("agent pane start refused: \(reason, privacy: .public), workspace folder \(workspaceFolder, privacy: .public), agent-home \(agentHomeText, privacy: .public)")
-                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: reason, detail: detail))
+                    logger.notice("\(line, privacy: .public)")
                 }
-                context.changed = true
-            } else if onPeer, fields["cwd"] != nil {
-                // A start on another machine (an ssh peer): its folder is that machine's, which
-                // this Mac's disk and roots say nothing about. Only its shape is checked here, it
-                // goes as the page named it, and that machine's acpmux checks it (cx-k21v).
-                guard let cwd = fields.removeValue(forKey: "cwd") as? String, isPeerFolder(cwd) else {
-                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method))
-                }
-                peerCwd = cwd
             }
-            // The folders a chat on another machine sees beside its own are that machine's too:
-            // shape only, as its `cwd`.
-            if onPeer, let dirs = fields["additionalDirectories"], !(dirs is NSNull) {
-                guard let list = dirs as? [String], list.allSatisfy(isPeerFolder) else {
-                    return .failure(Refusal(error: .pathInvalid, requestID: id, method: method))
-                }
-                fields.removeValue(forKey: "additionalDirectories")
-                peerFolders = list
+            if let refusal = answer["refusal"] as? [String: Any] {
+                return .failure(Refusal(error: AgentPaneTransportError(rawValue: refusal["error"] as? String ?? "") ?? .invalidFrame,
+                                        requestID: refusal["id"] as? String, method: refusal["method"] as? String,
+                                        outsidePath: refusal["outside_path"] as? String,
+                                        outsideIsHomeOrAbove: refusal["outside_is_home_or_above"] as? Bool ?? false,
+                                        reason: refusal["reason"] as? String, missingPath: refusal["missing_path"] as? String,
+                                        detail: refusal["detail"] as? String))
             }
-            params = fields
+            return .success(Checked(text: answer["text"] as? String ?? text,
+                                    gestureRootsUsed: answer["gesture_roots_used"] as? [String] ?? []))
         }
-        guard let params else { return .success(Checked(text: text, gestureRootsUsed: [])) }
-        var checked: Any
-        do {
-            checked = try rewrite(params, context: &context)
-            if peerCwd != nil || peerFolders != nil, var fields = checked as? [String: Any] {
-                if let peerCwd { fields["cwd"] = peerCwd }
-                if let peerFolders { fields["additionalDirectories"] = peerFolders }
-                checked = fields
-            }
-        } catch let refusal as Refusal {
-            return .failure(Refusal(error: refusal.error, requestID: id, method: method, outsidePath: refusal.outsidePath,
-                                    outsideIsHomeOrAbove: refusal.outsideIsHomeOrAbove, reason: refusal.reason,
-                                    missingPath: refusal.missingPath, detail: refusal.detail))
-        } catch {
-            return .failure(Refusal(error: .invalidFrame, requestID: id, method: method))
-        }
-        let used = Array(context.used)
-        guard context.changed else { return .success(Checked(text: text, gestureRootsUsed: used)) }
-        object["params"] = checked
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes]) else {
-            return .failure(Refusal(error: .invalidFrame, requestID: id, method: method))
-        }
-        return .success(Checked(text: String(decoding: data, as: UTF8.self), gestureRootsUsed: used))
+        logger.error("agent pane path check: no answer from path_check")
+        let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+        return .failure(Refusal(error: .invalidFrame, requestID: object?["id"].flatMap(AcpmuxPaneMethods.rawID),
+                                method: object?["method"] as? String))
     }
 
-    struct Context {
-        var roots: [String]
-        var gestureRoots: [String]
-        /// The user's canonical home folder, if any.
-        var home: String? = nil
-        var changed = false
-        var used: Set<String> = []
+    /// `scope` as `path_check` reads it (path_policy.rs `scope_of`).
+    static func scopeJSON(_ scope: Scope) -> [String: Any] {
+        var agentHome: Any = NSNull()
+        if let fill = scope.agentHome {
+            agentHome = ["path": fill.home.path(for: fill.workspace) ?? NSNull(), "workspace": fill.workspace] as [String: Any]
+        }
+        return ["roots": scope.roots, "gesture_roots": scope.gestureRoots, "fill_cwd": scope.fillCwd ?? NSNull(),
+                "agent_home": agentHome, "home": scope.home ?? NSNull(), "granted": scope.granted,
+                "workspace_id": scope.workspaceID ?? NSNull(), "inherited_cwds": scope.inheritedCwds]
     }
 
-    /// `value` with every folder field made canonical; throws the refusal of the first bad one.
-    static func rewrite(_ value: Any, context: inout Context) throws -> Any {
-        if var object = value as? [String: Any] {
-            for (key, inner) in object {
-                if keys.contains(key) {
-                    object[key] = try folder(inner, key: key, context: &context)
-                    context.changed = true
-                } else {
-                    object[key] = try rewrite(inner, context: &context)
-                }
-            }
-            return object
+    /// One `path_check` call; nil when the request cannot be sent or Rust refuses it.
+    static func pathCheck(_ request: [String: Any]) -> [String: Any]? {
+        guard JSONSerialization.isValidJSONObject(request), let body = try? JSONSerialization.data(withJSONObject: request) else { return nil }
+        var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
+        defer { cmux_agent_pane_policy_bytes_free(out) }
+        let code = body.withUnsafeBytes { raw in
+            cmux_agent_pane_policy_call(nil, "path_check", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
         }
-        if let list = value as? [Any] { return try list.map { try rewrite($0, context: &context) } }
-        return value
-    }
-
-    /// One folder field's value (a path, or a list of paths), canonical and inside a root.
-    static func folder(_ value: Any, key: String, context: inout Context) throws -> Any {
-        if let list = value as? [Any] { return try list.map { try folder($0, key: key, context: &context) } }
-        guard let path = value as? String, let resolved = canonical(path), key == "path" || isDirectory(resolved) else {
-            // A folder that is gone names itself, so the page can say which and offer another.
-            if let path = value as? String, path.hasPrefix("/"), !path.utf8.contains(0), canonical(path) == nil {
-                throw Refusal(error: .pathInvalid, requestID: nil, method: nil, reason: missingReason, missingPath: path)
-            }
-            throw Refusal(error: .pathInvalid, requestID: nil, method: nil)
-        }
-        if context.roots.contains(where: { contains(root: $0, path: resolved) }) { return resolved }
-        if let root = context.gestureRoots.first(where: { contains(root: $0, path: resolved) }) {
-            context.used.insert(root)
-            return resolved
-        }
-        let homeOrAbove = resolved == "/" || context.home.map { contains(root: resolved, path: $0) } == true
-        throw Refusal(error: .pathOutsideRoots, requestID: nil, method: nil, outsidePath: resolved, outsideIsHomeOrAbove: homeOrAbove)
+        guard code == 0, let bytes = out.ptr, out.len > 0 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any]
     }
 
     /// Whether a page frame needs the disk check: it names a folder field at any depth, or it is a
