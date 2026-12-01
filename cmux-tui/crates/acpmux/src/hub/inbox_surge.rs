@@ -131,7 +131,7 @@ impl Hub {
         crate::surge_triage::set_key(&mut msg, "surge", next.json());
         // The caller retries a failed append. A parked copy must not be replayed behind it.
         let _order = session.append_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
         let (event, stored) =
             self.append_at_locked(session, "mux", kind, msg, None, None, true, true);
         if !stored {
@@ -259,7 +259,7 @@ impl Hub {
         from: String,
     ) -> Result<Value, RpcError> {
         if super::super::queue::closing(session) {
-            return Err(super::super::queue::closing_error());
+            return Err(super::super::queue::closed_error(session));
         }
         let now = now_ms();
         let period =
@@ -310,12 +310,14 @@ impl Hub {
             from,
             from_session,
             asker: None,
-            sender,
+            sender: sender.into(),
             class,
             report: is_report(provenance),
             // A surge hold is the inbox's own pacing: it stands whether or not the message waited.
             waited: false,
             gather: false,
+            supersede: None,
+            watch_due: false,
             at: now,
             within: None,
             text,
@@ -338,6 +340,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "inbox_surge_tests.rs"]
 mod tests;

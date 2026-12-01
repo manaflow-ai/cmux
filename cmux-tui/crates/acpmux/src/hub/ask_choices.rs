@@ -209,6 +209,6 @@ impl super::Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "ask_choices_tests.rs"]
 mod tests;
