@@ -100,11 +100,9 @@ def job() -> dict:
 
 
 def main_step(j: dict) -> dict:
-    """The job's work step: its first run step past the JOB_END_EPOCH record #67214 puts first."""
-    return next(step for step in j["steps"] if "run" in step and not DEADLINE_STEP.match(step.get("name", "")))
-
-
-DEADLINE_STEP = re.compile(r"Record the job's deadline")
+    """The job's work step, by its id `wait` (the one its outputs read): the job also runs the JOB_END_EPOCH record
+    (#67214) and the checkout retry's cleanup (#70160), so "the first run step" is not a stable pick."""
+    return next(step for step in j["steps"] if step.get("id") == "wait")
 
 
 def step_script() -> str:
