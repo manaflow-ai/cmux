@@ -1414,73 +1414,96 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
             continue  # a new red: new_reds bisects it
         only = suites[suite].probe_only(name.partition(" / ")[2]) if suite in suites else ""
         good = green["head_sha"] if green else ""
+
+        def verdict_of(p: dict, at: str, suite=suite, name=name, only=only, red=first["head_sha"]) -> str:
+            if p["id"] not in cache:
+                cache[p["id"]] = jobs_of(p["id"])
+            got = cache[p["id"]]
+            got = got[0] if isinstance(got, tuple) else got
+            step = STEP_SEP.join(sorted(red_step_names(steps, name))) if steps else ""
+            return probe_conclusion(got, Probe(suite, name, only, at, at, red, "", step=step),
+                                    steps_of(p["id"]) if steps_of else None)
+
+        def gallop_from(red: str, reach: str, suite=suite, name=name, only=only) -> str:
+            """Gallop back from red (a commit this job is red at): the green sha found there, else "" with skip[name] set
+            and, while no probe of this job runs, the next gallop probe in gallops."""
+            leg_key = (suite, job_base(name), red)
+            if leg_key in galloping and gallop_legs_one():
+                skip[name] = f"{reach}; galloping with its leg `{galloping[leg_key]}`"
+                return ""
+            at, n, kind = gallop_target(suite, name, only, red, probes, verdict_of, back)
+            if kind == "":
+                skip[name] = f"{reach}; no green galloping back {n} commits"
+                return ""
+            if kind == "probe":
+                galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
+                key = (suite, only, at, red)
+                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(f"{PROBE} {suite} {only or 'all'} at ")
+                                               for p in probes):
+                    seen.add(key)
+                    gallops.append((name, suite, at, red, n))
+                skip[name] = f"{reach}; galloping back {n} commits to `{at[:11]}`"
+                return ""
+            return at  # a gallop probe was green there: bisect from it
+
         if green is None:
             reach = f"no green batch run in reach ({len(earlier)} read), red since `{first['head_sha'][:11]}` or before"
             if gallops is None or back is None or not gallop_on():
                 skip[name] = reach
                 continue
-            leg_key = (suite, job_base(name), first["head_sha"])
-            if leg_key in galloping and gallop_legs_one():
-                skip[name] = f"{reach}; galloping with its leg `{galloping[leg_key]}`"
+            good = gallop_from(first["head_sha"], reach)
+            if not good:
                 continue
-
-            def verdict_of(p: dict, at: str, suite=suite, name=name, only=only) -> str:
+        regallops = 0
+        while good:
+            key = (suite, only, good, first["head_sha"])
+            if key in seen:
+                break
+            prefix = f"{PROBE} {suite} {only or 'all'} at "
+            mine = [p for p in probes if (p.get("display_title") or "").startswith(prefix)
+                    and (p.get("created_at") or "") > (first.get("created_at") or "")]
+            # A lone probe that fell back to the whole suite (cmd_judge) goes on as `all`: a running one is this job's chain too.
+            running = mine + ([p for p in probes if (p.get("display_title") or "").startswith(f"{PROBE} {suite} all at ")
+                               and (p.get("created_at") or "") > (first.get("created_at") or "")] if only.startswith(LONE_PREFIX) else [])
+            if any(p.get("status") != "completed" for p in running):
+                skip[name] = "a probe of it is still running"
+                break
+            try:
+                start = chain_start(good, first["head_sha"]) if chain_start else ""
+            except RuntimeError as err:
+                # git could not read good..bad. Judge 141873671139 (11-30 16:25Z) died here with "fatal: not a git
+                # repository" while its runner pruned the checkout, so no red of that batch was judged and the revert was
+                # skipped. "" would count every past probe as a finished bisect; skip this red for one batch instead.
+                skip[name] = f"git could not read `{good[:11]}..{first['head_sha'][:11]}` ({str(err)[-120:]}); next batch"
+                break
+            done = 0
+            for p in mine:
+                if start and not (p.get("display_title") or "").endswith(f" at {start}"):
+                    continue
                 if p["id"] not in cache:
                     cache[p["id"]] = jobs_of(p["id"])
                 got = cache[p["id"]]
-                got = got[0] if isinstance(got, tuple) else got
-                step = STEP_SEP.join(sorted(red_step_names(steps, name))) if steps else ""
-                return probe_conclusion(got, Probe(suite, name, only, at, at, first["head_sha"], "", step=step),
-                                        steps_of(p["id"]) if steps_of else None)
-            at, n, kind = gallop_target(suite, name, only, first["head_sha"], probes, verdict_of, back)
-            if kind == "":
-                skip[name] = f"{reach}; no green galloping back {n} commits"
+                if not isinstance(got, tuple) or got[1]:
+                    done += 1
+            if done >= MAX_REBISECTS:
+                spent = f"{done} bisects of `{good[:11]}..{first['head_sha'][:11]}` already ran with no revert"
+                # Their confirm's green side failed at good itself (11-30/12-01: tooling-tests green-1 at f2bec31e92f,
+                # webviews-typecheck green-1 at 402c8111c31 both red), so good is no green any more: the red began before
+                # it. It is galloped back from good like a red with no green in reach, and bisected again from the green it
+                # finds, a wider range with a new chain start. Before 12-01 it was "a person should read them": 4-5 reds a
+                # batch run waited on nobody (judge 46576709060: ios macos, cmux-rd-host, tooling-tests, webviews-test-history,
+                # webviews-typecheck). vars.POST_MERGE_REBISECT_GALLOP=0 names them only.
+                if gallops is None or back is None or not gallop_on() or not rebisect_gallop_on() or regallops >= REBISECT_GALLOPS:
+                    skip[name] = f"{spent}; named only"
+                    break
+                good = gallop_from(good, f"{spent}, red at its green `{good[:11]}` too")
+                regallops += 1
+                if not good:
+                    break
                 continue
-            if kind == "probe":
-                galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
-                key = (suite, only, at, first["head_sha"])
-                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(f"{PROBE} {suite} {only or 'all'} at ")
-                                               for p in probes):
-                    seen.add(key)
-                    gallops.append((name, suite, at, first["head_sha"], n))
-                skip[name] = f"{reach}; galloping back {n} commits to `{at[:11]}`"
-                continue
-            good = at  # a gallop probe was green there: bisect from it
-        key = (suite, only, good, first["head_sha"])
-        if key in seen:
-            continue
-        prefix = f"{PROBE} {suite} {only or 'all'} at "
-        mine = [p for p in probes if (p.get("display_title") or "").startswith(prefix)
-                and (p.get("created_at") or "") > (first.get("created_at") or "")]
-        # A lone probe that fell back to the whole suite (cmd_judge) goes on as `all`: a running one is this job's chain too.
-        running = mine + ([p for p in probes if (p.get("display_title") or "").startswith(f"{PROBE} {suite} all at ")
-                           and (p.get("created_at") or "") > (first.get("created_at") or "")] if only.startswith(LONE_PREFIX) else [])
-        if any(p.get("status") != "completed" for p in running):
-            skip[name] = "a probe of it is still running"
-            continue
-        try:
-            start = chain_start(good, first["head_sha"]) if chain_start else ""
-        except RuntimeError as err:
-            # git could not read good..bad. Judge 141873671139 (11-30 16:25Z) died here with "fatal: not a git
-            # repository" while its runner pruned the checkout, so no red of that batch was judged and the revert was
-            # skipped. "" would count every past probe as a finished bisect; skip this red for one batch instead.
-            skip[name] = f"git could not read `{good[:11]}..{first['head_sha'][:11]}` ({str(err)[-120:]}); next batch"
-            continue
-        done = 0
-        for p in mine:
-            if start and not (p.get("display_title") or "").endswith(f" at {start}"):
-                continue
-            if p["id"] not in cache:
-                cache[p["id"]] = jobs_of(p["id"])
-            got = cache[p["id"]]
-            if not isinstance(got, tuple) or got[1]:
-                done += 1
-        if done >= MAX_REBISECTS:
-            skip[name] = (f"{done} bisects of `{good[:11]}..{first['head_sha'][:11]}` already ran with no revert;"
-                          " a person should read them")
-            continue
-        seen.add(key)
-        out.append((name, suite, good, first["head_sha"]))
+            seen.add(key)
+            out.append((name, suite, good, first["head_sha"]))
+            break
     return out
 
 
@@ -1937,6 +1960,18 @@ def confirm_reuse_on() -> bool:
     """POST_MERGE_CONFIRM_REUSE=0 (vars.POST_MERGE_CONFIRM_REUSE) turns earlier_confirm_round off: every culprit's
     confirm round renders again, as before."""
     return (os.environ.get(CONFIRM_REUSE_ENV) or "1").strip() != "0"
+
+
+# A stuck red whose MAX_REBISECTS bisects all ended with no revert is galloped back from its last green (stuck_reds) at
+# most this many times in one judge: each gallop reads only finished probes and starts at most one, so this bounds the
+# loop, not the probes.
+REBISECT_GALLOPS = 4
+
+
+def rebisect_gallop_on() -> bool:
+    """POST_MERGE_REBISECT_GALLOP (vars, default on; "0" turns it off): a red MAX_REBISECTS bisects could not pin is
+    galloped back from its last green instead of named only for a person."""
+    return os.environ.get("POST_MERGE_REBISECT_GALLOP", "").strip() != "0"
 
 
 JOB_PROBES_ENV = "POST_MERGE_JOB_PROBES_PER_DAY"
