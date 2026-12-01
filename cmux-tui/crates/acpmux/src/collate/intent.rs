@@ -13,6 +13,9 @@ pub enum Intent {
     LsRemote { key: String },
     /// A whole-tree search or a history scan: it takes a slot. `what` says which, for the ledger.
     Scan { what: &'static str },
+    /// A `gh` read (`gh api` GET, `gh pr view`, ...): one in flight answers every identical one;
+    /// `revalidate`: a plain `gh api` GET, asked again with its `ETag` (slice 2, `gh.rs`).
+    GhRead { key: String, revalidate: bool },
     /// Anything else: run as asked.
     Pass,
 }
