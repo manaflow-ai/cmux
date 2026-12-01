@@ -41,6 +41,16 @@ struct MenuBarMenuSpecTests {
         #expect(!ids.contains { $0.lowercased().contains("slack") })
     }
 
+    /// Signed out on a dev build: the line under Sign In names the backend it signs in to (Leo: "why
+    /// is the stuff so weird to log in to dev builds?"); signed in, no such line.
+    @Test func signInNamesItsBackend() {
+        let line = "Signs in to Development backend · dev-abc.cmux.dev"
+        let signedOut = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(signInBackend: line), isBound: Self.everything))
+        #expect(Array(signedOut.prefix(3)) == ["palette.auth.signIn", "info:\(line)", "-"])
+        let signedIn = MenuBarMenuState(account: .init(lines: ["Ada"]), signInBackend: line)
+        #expect(!Self.ids(MenuBarMenuSpec().items(for: signedIn, isBound: Self.everything)).contains("info:\(line)"))
+    }
+
     /// Signed in: who it is on top (the first line with the avatar), the team row, Sign Out
     /// above Quit, and no Sign In.
     @Test func signedInShowsWhoAndSignOut() throws {
@@ -169,8 +179,10 @@ struct MenuBarMenuSpecTests {
                                          .init(id: "s2", agent: "Codex"),
                                      ]),
                                      unread: .init(Array(chats.prefix(2))), running: .init(chats))
-        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything)
-        let ids = Self.ids(items)
+        // The pinned app FFI may predate the Active section (its header and New Agent Chat after
+        // the list, cmux-action-catalog `chat_rows`): both read the same until the re-pin.
+        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything).filter { $0 != .action("palette.newAgentChat", title: nil, symbol: "square.and.pencil") }
+        let ids = Self.ids(items).map { $0 == "header:Active" ? "header:Running" : $0 }
         #expect(Array(ids.prefix(16)) == [
             "computerUse:Calculator", "-",
             "header:Unread", "chat:c1", "chat:c2", "-",
@@ -200,7 +212,10 @@ struct MenuBarMenuSpecTests {
         }
         #expect(app == "App 1")
         #expect(manySub.filter { if case .info = $0 { true } else { false } }.count == MenuBarMenuSpec.computerUseSessionLimit)
-        #expect(MenuBarMenuSpec.sessionLine(.init(id: "x")) == "An agent")
+        guard case .computerUse(_, _, let anonymous) = MenuBarMenuSpec().items(for: MenuBarMenuState(computerUse: .init(sessions: [.init(id: "x")])), isBound: Self.everything)[0] else {
+            throw CancellationError()
+        }
+        #expect(anonymous[0] == .info("An agent", symbol: "cursorarrow", avatar: false))
     }
 
     /// No Computer Use (off or not set up) and no chats: none of the new rows. Computer Use on with

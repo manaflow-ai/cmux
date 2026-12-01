@@ -36,6 +36,7 @@ import { experimentArm } from "../../../experiments/experiment";
 import { setTrayTucked, type TrayHandleSide } from "../chatDisplay";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
+import { NeedsYouMark } from "../needsYou/NeedsYouMark";
 import { composerHatLook } from "./composerHat.experiment";
 import { rememberTrayOpen } from "./trayFoldMemory";
 import { HatCount } from "./HatCount";
@@ -48,7 +49,7 @@ type PullMark = { kind: "dot" } | { kind: "count"; text: string; value: number }
 const sameMark = (a: PullMark | undefined, b: PullMark | undefined) =>
   a?.kind === b?.kind && (a?.kind !== "count" || a.text === (b as { text: string }).text);
 
-/// The slot's width past the chevron: the dot's size, or one tabular digit (`ch` in the count's own
+/// The slot's width past the chevron: the needs-you mark's size, or one tabular digit (`ch` in the count's own
 /// font, subagents.css) per character (half one for a decimal point, pullTabCountWidth), so a tick
 /// from 3 to 4 keeps the width and 9 to 10 eases it.
 const markWidth = (mark: PullMark | undefined): string | undefined =>
@@ -156,7 +157,7 @@ export function TrayPullTab({
             onTransitionCancel={settle}
           >
             {mark?.kind === "dot" ? (
-              <span className="acpmux-tray-pull__dot" />
+              <NeedsYouMark size={12} className="acpmux-tray-pull__dot" />
             ) : (
               mark?.kind === "count" && (
                 <span className="acpmux-tray-pull__count" data-count={mark.text}>

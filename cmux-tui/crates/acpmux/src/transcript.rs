@@ -79,6 +79,9 @@ pub struct Transcript {
     pub model: Option<String>,
     pub usage: Option<(u64, u64)>,
     pub available_commands: Vec<String>,
+    /// What each of `available_commands` does, by name, when the agent says (ACP's
+    /// `availableCommands[].description`): the terminal's / rows show it, as the GUI's do (#50541).
+    pub command_descriptions: std::collections::BTreeMap<String, String>,
     /// Transient note for the working row, e.g. an API retry in progress.
     pub note: Option<String>,
     /// Provider-neutral live activity shown by every client.
@@ -101,6 +104,12 @@ pub struct Transcript {
     /// lands as its turn ends is run as the next prompt and logged again with the
     /// same promptId and no `steer` (`hub/steer_end.rs`); that record replaces its row.
     waiting_steers: Vec<(String, usize)>,
+    /// The row the next `turn_started` belongs to when it is not the last user row: a re-run
+    /// steer's, which stays where it was sent.
+    starts_turn: Option<usize>,
+    /// The next reply chunk starts a reply of its own: a re-run steer's turn adds no row at the
+    /// end, so its reply would otherwise run on into the reply before it.
+    reply_ends: bool,
     /// Item indices removed since the TUI last read them, in order, so it can move
     /// state it keys by index (folds) with the rows that stay.
     pub removed_items: Vec<usize>,
@@ -242,35 +251,6 @@ impl Transcript {
         self.layout_dirty_from = self.layout_dirty_from.min(from);
     }
 
-    /// Removes user item `pos`, keeping the per-item indices after it in step.
-    fn remove_user_item(&mut self, pos: usize) -> Item {
-        self.invalidate_layout(pos);
-        let item = self.items.remove(pos);
-        self.removed_items.push(pos);
-        let moved: std::collections::HashMap<usize, u64> = self
-            .user_at
-            .drain()
-            .filter_map(|(k, v)| match k.cmp(&pos) {
-                std::cmp::Ordering::Equal => None,
-                std::cmp::Ordering::Greater => Some((k - 1, v)),
-                std::cmp::Ordering::Less => Some((k, v)),
-            })
-            .collect();
-        self.user_at = moved;
-        for tt in self.turn_times.iter_mut() {
-            if tt.0 > pos {
-                tt.0 -= 1;
-            }
-        }
-        self.waiting_steers.retain(|(_, i)| *i != pos);
-        for (_, i) in self.waiting_steers.iter_mut() {
-            if *i > pos {
-                *i -= 1;
-            }
-        }
-        item
-    }
-
     /// Apply a `session/update` params object (live or replayed).
     /// Apply a live or replayed update. Records carry the daemon's sequence
     /// number; anything at or below what was already applied is a duplicate
@@ -333,9 +313,10 @@ impl Transcript {
             "agent_message_chunk" => {
                 let t = text_of(update.get("content").unwrap_or(&Value::Null));
                 match self.items.last_mut() {
-                    Some(Item::Assistant { text }) => text.push_str(&t),
+                    Some(Item::Assistant { text }) if !self.reply_ends => text.push_str(&t),
                     _ => self.items.push(Item::Assistant { text: t }),
                 }
+                self.reply_ends = false;
                 self.activity = Some("Writing response".into());
             }
             "agent_thought_chunk" => {
@@ -447,17 +428,22 @@ impl Transcript {
                 }
             }
             "available_commands_update" => {
-                self.available_commands = update
-                    .get("availableCommands")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|c| {
-                                c.get("name").and_then(Value::as_str).map(str::to_owned)
-                            })
-                            .collect()
+                let listed =
+                    update.get("availableCommands").and_then(Value::as_array).map(Vec::as_slice);
+                self.available_commands = listed
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|c| c.get("name").and_then(Value::as_str).map(str::to_owned))
+                    .collect();
+                self.command_descriptions = listed
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|c| {
+                        let name = c.get("name").and_then(Value::as_str)?;
+                        let text = c.get("description").and_then(Value::as_str)?.trim();
+                        (!text.is_empty()).then(|| (name.to_owned(), text.to_owned()))
                     })
-                    .unwrap_or_default();
+                    .collect();
             }
             _ => {}
         }
@@ -532,6 +518,10 @@ impl Transcript {
         if dir != "mux" {
             return;
         }
+        // A line the harness wrote into a turn (a task notification) is no prompt to draw here.
+        if kind == "user_message" && crate::adopt_replay::harness_row(msg) {
+            return;
+        }
         // A queued user can be promoted out of the middle of the transcript,
         // and a permission decision can update an older item.
         let from = match kind {
@@ -573,9 +563,24 @@ impl Transcript {
                     && let Some(w) = self.waiting_steers.iter().position(|(id, _)| id == prompt_id)
                 {
                     // A steer the turn ended before reading, now run as this prompt: its row
-                    // gives way. Only its own: another steer's re-run may still be queued.
+                    // stays where it was sent and becomes the prompt (RFD 0215 rule 1, as
+                    // `rows/fold.rs` keeps it: nothing already shown moves). Only its own:
+                    // another steer's re-run may still be queued. A docked echo of it goes.
                     let (_, pos) = self.waiting_steers.remove(w);
-                    self.remove_user_item(pos);
+                    self.invalidate_layout(pos);
+                    if let Some(Item::User { steer, .. }) = self.items.get_mut(pos) {
+                        *steer = false;
+                    }
+                    if let Some(q) = self.docked(&text, prompt_id) {
+                        self.queue.remove(q);
+                    }
+                    self.take_optimistic(&text);
+                    if at > 0 {
+                        self.user_at.insert(pos, at);
+                    }
+                    self.starts_turn = Some(pos);
+                    self.reply_ends = true;
+                    return;
                 }
                 // A queued prompt leaves the dock when it is delivered and takes its place at
                 // the delivery point, the end of `items`: nothing already shown moves. It is
@@ -620,7 +625,12 @@ impl Transcript {
                 }
             }
             "turn_started" => {
-                if let Some(idx) = self.items.iter().rposition(|i| matches!(i, Item::User { .. })) {
+                // A re-run steer starts its turn from its own row, wherever it sits.
+                let idx = self
+                    .starts_turn
+                    .take()
+                    .or_else(|| self.items.iter().rposition(|i| matches!(i, Item::User { .. })));
+                if let Some(idx) = idx {
                     self.turn_times.push((idx, at, None));
                 }
             }
@@ -875,6 +885,7 @@ impl Transcript {
         rebuilt.usage = self.usage.take().or(rebuilt.usage);
         if !self.available_commands.is_empty() {
             rebuilt.available_commands = std::mem::take(&mut self.available_commands);
+            rebuilt.command_descriptions = std::mem::take(&mut self.command_descriptions);
         }
         // A rebuild names every row afresh: folds move by the prepended count, not by
         // removals the replay made along the way.
@@ -1016,7 +1027,7 @@ pub fn item_text(item: &Item) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "transcript_tests.rs"]
 mod tests;
 

@@ -101,14 +101,18 @@ import Testing
         #expect(executor.last?.target == ControlTargetRef(kind: "pane", id: inCallerWorkspace ? "pane-farther" : "pane-beside"))
     }
 
-    @Test func withoutOneInItsWorkspaceItTakesTheSameGroupThenTheWindowNeverTheOtherWindow() async throws {
+    @Test func withoutOneInItsWorkspaceItTakesItsSidebarGroupNeverAnotherWorkspaceOfItsWindow() async throws {
         let (router, _) = install(Self.snapshot(ownBrowser: false))
         #expect(try await state(router, caller: Self.agent).get()["tab"] == "tab-near")
 
+        // ws-far sits right above the agent's workspace in window B's sidebar but is another task's.
         var ungrouped = Self.snapshot(ownBrowser: false)
         ungrouped.topology.workspaces.removeAll { $0.id == "ws-near" }
         let (window, _) = install(ungrouped)
-        #expect(try await state(window, caller: Self.agent).get()["tab"] == "tab-far")
+        let beside = await state(window, caller: Self.agent)
+        guard case .failure(let besideError) = beside else { Issue.record("drove \(beside)"); return }
+        #expect(besideError.code == "not_found")
+        #expect(besideError.data?["workspace"] == "ws-agent")
 
         let (alone, _) = install(Self.snapshot(ownBrowser: false, neighbors: false))
         let refused = await state(alone, caller: Self.agent)
@@ -232,6 +236,9 @@ import Testing
         var snapshot = Self.snapshot(ownBrowser: false)
         let near = try #require(snapshot.topology.workspaces.firstIndex { $0.id == "ws-near" })
         snapshot.topology.workspaces[near].sessionID = "session-remote"
+        // ws-far joins the group, farther in the sidebar than the remote ws-near.
+        let far = try #require(snapshot.topology.workspaces.firstIndex { $0.id == "ws-far" })
+        snapshot.topology.workspaces[far].groupID = "group-1"
         let (router, _) = install(snapshot)
         #expect(try await state(router, caller: Self.agent).get()["tab"] == "tab-far")
         let identity = try await router.handle(ControlRequest(method: "system.identify", params: ["caller": Self.agent])).get()
@@ -382,5 +389,60 @@ import Testing
         // The chat's column is the rightmost: the browser opens in a new column beside it.
         #expect(executor.last?.target == ControlTargetRef(kind: "tab", id: "tab-chat"))
         #expect(executor.last?.newColumnBeside == true)
+    }
+
+    /// #26648 as an agent chat sees it: one window holds every task's workspace, one per agent, and
+    /// the person works in the one right above the chat's, whose browser has focus. The chat
+    /// (`caller.agent_session`, what acpmux sends for claude-sr2, codex and the MCP browser tools)
+    /// drives its own workspace's browser; with none there it never takes that neighbor's: page
+    /// verbs, `identify` (which the CLI and MCP read for `current`) and browser actions all refuse,
+    /// and `page new-tab` opens its own beside the chat.
+    @Test func anAgentChatNeverDrivesTheBrowserOfTheTaskBesideItInTheSidebar() async throws {
+        func snapshot(ownBrowser: Bool) -> ControlSnapshot {
+            var snapshot = Self.snapshot(ownBrowser: false, neighbors: false)
+            let openBrowser = ControlActionInfo(id: "openBrowser", title: "New Browser Tab", category: "tab", categoryTitle: "Tab",
+                                                cliName: "tab new-browser", symbol: "globe", keywords: [], shortcut: nil, shortcutConfig: nil,
+                                                arguments: [], targets: ["tab"], requiresMask: 0, requires: [],
+                                                isBound: true, isDebugOnly: false, mainMenu: nil)
+            snapshot.catalog = ControlCatalog(actions: snapshot.catalog.actions + [openBrowser], contextMask: 1 << 1,
+                                              targetKinds: ["pane", "tab"], debugActionsAvailable: false)
+            var chat = ControlTabInfo(id: "tab-chat", surface: "tab-chat", kind: "agent", title: "Claude")
+            chat.agentSessionID = "agent-1"
+            var panes = [Self.pane("pane-chat", column: 0, [chat])]
+            if ownBrowser { panes.append(Self.pane("pane-own", column: 1, [Self.browser("tab-own")])) }
+            snapshot.topology.workspaces = [Self.workspace("ws-task-a", [Self.pane("pane-a", column: 0, [Self.browser("tab-person")])]),
+                                            Self.workspace("ws-agent", panes),
+                                            Self.workspace("ws-task-b", [Self.pane("pane-b", column: 0, [Self.browser("tab-b")])])]
+            snapshot.topology.windows = [
+                ControlWindowInfo(id: "win", workspaceID: "ws-task-a", workspaceIDs: ["ws-task-a", "ws-agent", "ws-task-b"],
+                                  isKey: true, isVisible: true, focusedPaneID: "pane-a"),
+            ]
+            snapshot.topology.focus = ControlFocus(windowID: "win", workspaceID: "ws-task-a", paneID: "pane-a", tabID: "tab-person")
+            return snapshot
+        }
+        let chat: JSONValue = ["agent_session": "agent-1"]
+
+        let (own, ownExecutor) = install(snapshot(ownBrowser: true))
+        #expect(try await state(own, caller: chat).get()["tab"] == "tab-own")
+        let ownIdentity = try await own.handle(ControlRequest(method: "system.identify", params: ["caller": chat])).get()
+        #expect(ownIdentity["browser"]?["tab"] == "tab-own")
+        #expect(ownIdentity["browser"]?["workspace"] == "ws-agent")
+        _ = try await own.handle(ControlRequest(method: "action.run", params: ["action": "browserReload", "caller": chat])).get()
+        #expect(ownExecutor.last?.target == ControlTargetRef(kind: "pane", id: "pane-own"))
+
+        let (alone, executor) = install(snapshot(ownBrowser: false))
+        #expect(await state(alone, caller: chat).failure?.code == "not_found")
+        let identity = try await alone.handle(ControlRequest(method: "system.identify", params: ["caller": chat])).get()
+        #expect(identity["browser"] == .null)
+        #expect(await alone.handle(ControlRequest(method: "action.run", params: ["action": "browserReload", "caller": chat])).failure?.code == "not_found")
+        #expect(executor.last == nil)
+        let tabs = try await alone.handle(ControlRequest(method: "browser.page.tabs", params: ["caller": chat])).get()
+        #expect(tabs["tabs"] == .array([]))
+
+        _ = try await alone.handle(ControlRequest(method: "browser.page.new_tab", params: ["caller": chat, "wait": false])).get()
+        #expect(executor.last?.actionID == "openBrowser")
+        #expect(executor.last?.callerAgentSession == "agent-1")
+        #expect(executor.last?.besideCaller == true)
+        #expect(executor.last?.target == ControlTargetRef(kind: "tab", id: "tab-chat"))
     }
 }

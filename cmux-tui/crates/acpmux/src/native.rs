@@ -40,21 +40,13 @@ pub fn locate_in(meta: &SessionMeta, home: &Path) -> Vec<(String, PathBuf)> {
             // also spares a snapshot the walk of every project.
             let own = root.join(claude_project_dir(&meta.cwd)).join(format!("{sid}.jsonl"));
             if std::fs::symlink_metadata(&own).is_ok_and(|m| m.file_type().is_file()) {
-                return vec![("claude-project".to_owned(), own)];
+                return claude_transcript_with_children(own);
             }
             for p in walk(&root, 2) {
                 let name =
                     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if name == format!("{sid}.jsonl") {
-                    // Its `Task` children's transcripts: `<session-id>/subagents/*.jsonl`
-                    // beside it, which Claude reads back for the subagents it ran.
-                    let children = p.with_extension("").join(CLAUDE_SUBAGENTS);
-                    out.push(("claude-project".to_owned(), p));
-                    for child in walk(&children, 0) {
-                        if child.extension().is_some_and(|e| e == "jsonl") {
-                            out.push((CLAUDE_SUBAGENT_LABEL.to_owned(), child));
-                        }
-                    }
+                    out.extend(claude_transcript_with_children(p));
                 }
             }
         }
@@ -82,6 +74,21 @@ fn is_codex_rollout(name: &str, sid: &str) -> bool {
 }
 
 /// The folder beside a Claude transcript (`<session-id>/subagents`) that holds its subagents'.
+/// A Claude transcript and its `Task` children's transcripts
+/// (`<session-id>/subagents/*.jsonl` beside it, which Claude reads back for the subagents
+/// it ran). Both the chat's own folder and the walk of every project list through this, so
+/// neither leaves the children behind.
+fn claude_transcript_with_children(transcript: PathBuf) -> Vec<(String, PathBuf)> {
+    let children = transcript.with_extension("").join(CLAUDE_SUBAGENTS);
+    let mut out = vec![("claude-project".to_owned(), transcript)];
+    for child in walk(&children, 0) {
+        if child.extension().is_some_and(|e| e == "jsonl") {
+            out.push((CLAUDE_SUBAGENT_LABEL.to_owned(), child));
+        }
+    }
+    out
+}
+
 const CLAUDE_SUBAGENTS: &str = "subagents";
 /// The bundle label of a Claude subagent's transcript (`<session-id>/subagents/*.jsonl`).
 pub const CLAUDE_SUBAGENT_LABEL: &str = "claude-subagent";
@@ -408,6 +415,41 @@ fn restore_as(bundle: &Path, meta: &SessionMeta, home: &Path, placing: Placing) 
     Ok(n)
 }
 
+/// The bundle's agent files a restore did not place: each `<label>/<path>` under the bundle's
+/// `native` folder (the source's manifest of what the chat owns) whose file is not at its place
+/// under the home folder, or that has no place for this chat here. A file kept as it was (the
+/// home folder held other bytes there) counts as placed. Empty when every entry landed.
+pub fn unacked(bundle: &Path, meta: &SessionMeta) -> Vec<String> {
+    unacked_in(bundle, meta, &dirs::home_dir().unwrap_or_default())
+}
+
+/// [`unacked`] under the home folder `home`.
+pub fn unacked_in(bundle: &Path, meta: &SessionMeta, home: &Path) -> Vec<String> {
+    let Ok(labels) = std::fs::read_dir(bundle.join("native")) else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    for label in labels.flatten() {
+        let label_name = label.file_name().to_string_lossy().into_owned();
+        if label_name == OPENCODE_EXPORT {
+            continue;
+        }
+        for file in walk(&label.path(), 8) {
+            let rel = file.strip_prefix(label.path()).unwrap_or(&file);
+            let entry = format!("{label_name}/{}", rel.display());
+            match restore_target(meta, &label_name, rel) {
+                None => out.push(format!("{entry}: no place for this chat")),
+                Some(target) if !home.join(&target).is_file() => {
+                    out.push(format!("{entry}: not at {}", target.display()))
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Whether `old` holds fewer bytes than `new` and they are the first bytes of `new`: an
 /// append-only agent log that grew since `old` was copied.
 fn is_strict_prefix(old: &Path, new: &Path) -> Result<bool> {
@@ -448,8 +490,11 @@ fn replace_with(src: &Path, target: &Path) -> Result<()> {
     Ok(placed?)
 }
 
-/// The most agent store files a guarded move restores, and their total size.
-pub const MAX_GUARDED_FILES: usize = 8;
+/// The most agent store files a guarded move restores, and their total size. Every file is still
+/// checked to be this chat's own ([`guarded_target`]); the count only bounds a bundle's size in
+/// files. A Claude chat brings its subagent transcripts and their meta files, so a working chat
+/// has dozens (drained chats carried 11 to 26 on 2026-11-30, all refused at 8).
+pub const MAX_GUARDED_FILES: usize = 4096;
 pub const MAX_GUARDED_BYTES: u64 = 1 << 30;
 
 /// A guarded move's agent store files (`hub/transfer_guard.rs`): each bundled file and where it
@@ -763,7 +808,7 @@ pub fn import_opencode_with(cli: &Path, bundle: &Path, meta: &SessionMeta) -> Re
     Ok(true)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod private_copy_tests {
     /// A restored transcript is the owner's only, whatever the umask (review F2 on #41462).
     #[test]
