@@ -339,7 +339,7 @@ fn antigravity_network_and_transient_entity_not_found_errors_are_continued() {
     ));
 }
 
-/// The three first replies p1 measured on moved Cloud chats (hq#46030), each a code of its own.
+/// The three failed first replies seen on moved Cloud chats, each a code of its own.
 #[test]
 fn failure_cause_names_the_moved_chats_first_replies() {
     use super::failure_cause;

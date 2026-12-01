@@ -344,10 +344,9 @@ pub fn route_refused_text() -> String {
 }
 
 /// Why a failed turn failed, as one stable code beside `chat.turn_failed` (ask-0d22d5d8ea).
-/// Leo, 2026-12-01: "thsi is the handoff state we need". The p1 measurement (hq#46030) found
-/// 36 of 39 moved Cloud chats' first replies were `chat.turn_failed`, and a reader had to
-/// parse the text to learn whether the machine was signed out, the sandbox refused it, or no
-/// gateway was online. Codes: `cloud.not_signed_in`, `cloud.sandbox_refused`,
+/// Leo, 2026-12-01: "thsi is the handoff state we need". A moved Cloud chat's first reply was
+/// often `chat.turn_failed`, and a reader had to parse the text to learn whether the machine
+/// was signed out, the sandbox refused it, or no gateway was online. Codes: `cloud.not_signed_in`, `cloud.sandbox_refused`,
 /// `gateway.offline`, `route.refused`, `route.account_signed_out`, `context`, `disk`,
 /// `rate_limit`, `capacity`, `transport`, `agent_exited`, `auth`, `refused_request`, else
 /// `unknown`.
