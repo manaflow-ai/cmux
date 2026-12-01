@@ -80,7 +80,14 @@ import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scro
 import { AnchoredTranscript, anchoredListEnabled } from "./conversation/AnchoredTranscript";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
-import { finishCarry, notePinPass, pinLiveLine, refreshPinned, pinnedLiveRow } from "./conversation/pinnedLiveLine";
+import {
+  finishCarry,
+  notePinPass,
+  pinLiveLine,
+  pinMovesRow,
+  refreshPinned,
+  pinnedLiveRow,
+} from "./conversation/pinnedLiveLine";
 import {
   createFollowChase,
   type FollowChase,
@@ -1574,21 +1581,19 @@ function TranscriptView({
       const y = Number.parseFloat(parts[1]!);
       return Number.isFinite(y) ? y : 0;
     };
-    const rowTop = (id: string, drawn: number) => {
-      const name = cssEscape(id);
-      const row = thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${name}"]`);
-      return row ? row.getBoundingClientRect().top - drawn : undefined;
-    };
+    const rowOf = (id: string) =>
+      thread.current?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(id)}"]`) ?? undefined;
+    const rowTop = (row: HTMLElement | undefined, drawn: number) =>
+      row ? row.getBoundingClientRect().top - drawn : undefined;
     const before = chaseAnchor.current;
     // Read only for a move it chases; an at-once pass never uses it.
-    const now = before && !moveAtOnce ? rowTop(before.id, drawnBy()) : undefined;
-    // Followed again after reader input held it: go on home from where it is drawn.
-    resumeFollowMotion();
-    chase.fit(below);
-    // A turn's end folding moves rows itself (turnEndFold.ts): that motion is not a move to chase.
-    const turnEnding = thread.current?.hasAttribute(TURN_END_ATTR) === true;
-    if (before && now !== undefined && !moveAtOnce && !turnEnding)
-      chase.shift(thread.current, now - before.top, below, held, arrived, sent);
+    const drawnNow = before && !moveAtOnce ? drawnBy() : 0;
+    const now = before && !moveAtOnce ? rowTop(rowOf(before.id), drawnNow) : undefined;
+    // The row in view now, the next pass's anchor, read with `now` before the chase below writes the
+    // thread's translate: a row's top less the thread's translate is its layout top either side of that
+    // write, so reading it after cost the frame a forced style recalc and layout on every streamed
+    // commit (bench/orchestrator-16.bench.ts ORCH_LAYOUT=1: chaseFollow's second read, 132 forced passes
+    // in 15 s, 13 ms/s of style). A row the pin draws on its own (pinnedLiveLine.ts) is read after.
     const view = pinView.current;
     const first = visibleLayoutRange(
       placed,
@@ -1597,7 +1602,16 @@ function TranscriptView({
       0,
     ).first;
     const id = shown[Math.min(first, shown.length - 1)]?.id;
-    const top = id === undefined ? undefined : rowTop(id, drawnBy());
+    const anchorRow = id === undefined ? undefined : rowOf(id);
+    let top = anchorRow ? rowTop(anchorRow, before && !moveAtOnce ? drawnNow : drawnBy()) : undefined;
+    // Followed again after reader input held it: go on home from where it is drawn.
+    resumeFollowMotion();
+    chase.fit(below);
+    // A turn's end folding moves rows itself (turnEndFold.ts): that motion is not a move to chase.
+    const turnEnding = thread.current?.hasAttribute(TURN_END_ATTR) === true;
+    if (before && now !== undefined && !moveAtOnce && !turnEnding)
+      chase.shift(thread.current, now - before.top, below, held, arrived, sent);
+    if (anchorRow && pinMovesRow(thread.current, anchorRow)) top = rowTop(anchorRow, drawnBy());
     chaseAnchor.current = id !== undefined && top !== undefined ? { id, top } : undefined;
   };
   /// When the view last changed size: passes settling rows after it never glide.
