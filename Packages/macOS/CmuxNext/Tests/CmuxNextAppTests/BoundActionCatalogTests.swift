@@ -37,6 +37,9 @@ struct BoundActionCatalogTests {
         "home.setMyAvatar", "agentPane.adoptAsChief", "terminal.pinTail",
         // Notify When Command Finishes binds before the re-pin carries its Rust row: until then it does nothing.
         "terminal.notifyWhenDone",
+        // Create Team… in the palette (the first-time user walkthrough, 2026-12-01) binds with its Rust row
+        // (catalog/account.rs) in the same pull request; the re-pin carries it.
+        "accounts.createTeam",
     ]
 
     @Test func everyBoundActionIsInTheCatalog() {

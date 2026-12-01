@@ -22,6 +22,8 @@ import json
 import re
 import secrets
 import shlex
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -34,11 +36,18 @@ SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
 LOG_FILE = f"{GUEST_DIR}/proof-model-stub.log"
 READY_FILE = f"{GUEST_DIR}/proof-model-stub.ready"
 GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth"
+# Codex's OAuth client: acpmux's CODEX_CLIENT_ID (cmux-tui/crates/acpmux/src/chatgpt/mod.rs); a test pins the two.
+CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+ACPMUX_CODEX_CLIENT_RS = ROOT / "cmux-tui/crates/acpmux/src/chatgpt/mod.rs"
+# acpmux saves a Claude login with this prefix without asking Anthropic (key_check.rs
+# MODEL_STUB_CLAUDE_TOKEN_PREFIX; a test pins the two), so the made-up login can be added as a connection.
+CLAUDE_LOGIN_PREFIX = "sk-ant-oat01-proofstub"
+ACPMUX_KEY_CHECK_RS = ROOT / "cmux-tui/crates/acpmux/src/key_check.rs"
 
 
 def claude_login() -> str:
     """A made-up `claude setup-token` login (claude_login_cache.valid's shape)."""
-    return "sk-ant-oat01-proofstub" + secrets.token_hex(24)
+    return CLAUDE_LOGIN_PREFIX + secrets.token_hex(24)
 
 
 def codex_login(now: float | None = None) -> str:
@@ -49,9 +58,11 @@ def codex_login(now: float | None = None) -> str:
     def b64(o: object) -> str:
         return base64.urlsafe_b64encode(json.dumps(o, separators=(",", ":")).encode()).decode().rstrip("=")
 
-    # aud: the Codex app's client id; the app's chatgpt import refuses an id_token for another client
-    # (cmux-tui/crates/acpmux/src/chatgpt/mod.rs CODEX_CLIENT_ID).
-    claims = {"aud": "app_EMoamEEZ73f0CkXaXp7hrann", "email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
+    # acpmux's import (cmux-tui/crates/acpmux/src/chatgpt/import.rs, jwt::unverified) takes only an ID token whose
+    # `aud` names Codex's OAuth client and which has a `sub`; without them every staging and prod proof stopped at
+    # "import codex chatgpt connection: chatgpt.wrong_client" (run 46450289766) once #69707 put the nightly on this stub.
+    claims = {"aud": CODEX_CLIENT_ID, "sub": f"proofstub|user_{seed[:8]}",
+              "email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
               "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct_proofstub",
                                               "chatgpt_user_id": f"user_{seed[:8]}"}}
 
@@ -118,6 +129,47 @@ CLAUDE_SETTINGS_PROGRAM = "\n".join([
     "p.write_text(json.dumps(c))",
     "print('settings.json base URL: http://127.0.0.1:' + sys.argv[1])",
 ])
+
+
+# acpmux's claude_token.add asks Anthropic about a pasted Claude token and refuses one it does not know, as it does
+# the made-up one (runs 46450242852, 46450289766: "add claude connection: Anthropic refused this Claude token").
+# The app's daemon asks this runner's own stub instead (key_check.rs ACPMUX_CI_ANTHROPIC_CHECK_BASE, loopback only),
+# whose GET /v1/models answers 200.
+CHECK_BASE_ENV = "ACPMUX_CI_ANTHROPIC_CHECK_BASE"
+
+
+def start_check_stub(home: str, wait_s: float = 15.0) -> tuple[subprocess.Popen | None, str, str]:
+    """The runner's own stub for the daemon's Claude token check: (process, base URL, why it did not start)."""
+    ready = Path(home, "check-stub.ready")
+    errlog = Path(home, "check-stub.err")
+
+    def stderr_tail() -> str:
+        try:
+            tail = errlog.read_text(encoding="utf-8", errors="replace").strip()[-600:]
+        except OSError:
+            return ""
+        return f": {tail}" if tail else ""
+
+    if not STUB_PY.is_file():
+        return None, "", f"the check stub is not checked out: {STUB_PY}"
+    try:
+        with open(errlog, "wb") as err_f:
+            proc = subprocess.Popen([sys.executable, "-I", str(STUB_PY), "--port", "0", "--ready-file", str(ready)],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err_f,
+                                    start_new_session=True)
+    except OSError as err:
+        return None, "", f"the check stub did not start: {err}"
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return None, "", f"the check stub exited {proc.returncode}{stderr_tail()}"
+        try:
+            port = int(json.loads(ready.read_text())["port"])
+            return proc, f"http://127.0.0.1:{port}", ""
+        except (OSError, ValueError, KeyError, TypeError):
+            time.sleep(0.2)
+    proc.kill()
+    return None, "", f"the check stub wrote no port in {wait_s:.0f} s{stderr_tail()}"
 
 
 def install_command(claude: bool, nonce: str, turn: dict) -> str:
