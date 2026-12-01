@@ -145,6 +145,8 @@ pub mod forum_mcp;
 pub mod frame_compress;
 /// The always-on frame tally of the visible chat (`_acpmux/perf {op:"frames"}`).
 pub mod frame_tally;
+pub mod gateway_priority;
+pub mod gateway_session;
 pub mod gauges;
 pub mod generic_goal;
 pub mod git_state;
@@ -479,8 +481,6 @@ mod stress;
 pub mod subagent_call;
 pub mod subagent_notice;
 pub mod subagents;
-pub mod subrouter_priority;
-pub mod subrouter_session;
 pub mod subsession_mcp;
 pub mod subsession_settings;
 pub mod subsession_worktree;

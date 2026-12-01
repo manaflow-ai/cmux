@@ -51,6 +51,7 @@ dependencies = [
  "cmux-felt",
  "cmux-file-lock",
  "cmux-forum-hosted",
+ "cmux-gateway-wire",
  "cmux-git",
  "cmux-host",
  "cmux-host-budget",
@@ -1747,6 +1748,7 @@ dependencies = [
 name = "cmux-chat-index"
 version = "0.1.0"
 dependencies = [
+ "cmux-gateway-wire",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1768,6 +1770,7 @@ name = "cmux-chief"
 version = "0.1.0"
 dependencies = [
  "cmux-conversation",
+ "cmux-gateway-wire",
  "serde",
  "serde_json",
 ]
@@ -2336,6 +2339,10 @@ dependencies = [
  "tokio",
  "url",
 ]
+
+[[package]]
+name = "cmux-gateway-wire"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-git"
@@ -3718,6 +3725,7 @@ dependencies = [
  "cmux-fault",
  "cmux-file-lock",
  "cmux-focus-core",
+ "cmux-gateway-wire",
  "cmux-git",
  "cmux-holder",
  "cmux-host",

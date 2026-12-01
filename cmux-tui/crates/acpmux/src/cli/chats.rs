@@ -40,7 +40,7 @@ pub enum ChatsCmd {
         /// Only chats in this folder or a folder inside it.
         #[arg(long)]
         folder: Option<String>,
-        /// Only chats of this account (a subrouter account home, for example).
+        /// Only chats of this account (a gateway account home, for example).
         #[arg(long)]
         account: Option<String>,
         /// Text in the title or the folder.

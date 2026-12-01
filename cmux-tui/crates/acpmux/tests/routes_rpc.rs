@@ -234,11 +234,11 @@ notes = "The work account"
     let a = local
         .ok(
             "_acpmux/route/add",
-            json!({"id": "proxy-a", "name": "Proxy A", "kind": "subrouter",
+            json!({"id": "proxy-a", "name": "Proxy A", "kind": "gateway",
                    "anthropicBaseUrl": "http://127.0.0.1:9/a"}),
         )
         .await;
-    assert_eq!(a["kind"], "subrouter", "{a}");
+    assert_eq!(a["kind"], "gateway", "{a}");
     assert!(root.join("config").join("routes").join("proxy-a.toml").exists());
     local
         .ok(
@@ -259,7 +259,7 @@ notes = "The work account"
     let dup = local
         .err(
             "_acpmux/route/add",
-            json!({"id": "proxy-a", "kind": "subrouter", "anthropicBaseUrl": "http://x"}),
+            json!({"id": "proxy-a", "kind": "gateway", "anthropicBaseUrl": "http://x"}),
         )
         .await;
     assert_eq!(reason(&dup), "route.exists", "{dup}");
@@ -274,7 +274,7 @@ notes = "The work account"
     let mut app = client(&hub, Origin::LocalApp);
     app.err(
         "_acpmux/route/add",
-        json!({"id": "x", "kind": "subrouter", "anthropicBaseUrl": "http://x"}),
+        json!({"id": "x", "kind": "gateway", "anthropicBaseUrl": "http://x"}),
     )
     .await;
     app.ok("_acpmux/route/list", json!({})).await;

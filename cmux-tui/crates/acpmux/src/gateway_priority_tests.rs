@@ -24,13 +24,13 @@ fn a_direct_anthropic_chat_sends_no_priority() {
     // The sr2 launcher with no base URL still reaches its gateway.
     assert_eq!(
         custom_headers(|k| plain.get(k).cloned(), true).as_deref(),
-        Some("X-Subrouter-Priority: interactive")
+        Some(concat!(cmux_gateway_wire::wire!(PRIORITY_HEADER), ": interactive"))
     );
     // A gateway base URL gets it.
     let sr2 = env(&[(ENV, BACKGROUND), ("ANTHROPIC_BASE_URL", "http://sr2-gateway.example:4016/")]);
     assert_eq!(
         custom_headers(|k| sr2.get(k).cloned(), false).as_deref(),
-        Some("X-Subrouter-Priority: background")
+        Some(concat!(cmux_gateway_wire::wire!(PRIORITY_HEADER), ": background"))
     );
 }
 
@@ -82,10 +82,29 @@ fn the_priority_tag_wins_over_the_role() {
 fn appends_after_existing_lines_and_replaces_an_older_priority() {
     let got = run(&[
         (ENV, "interactive"),
-        (HEADERS_ENV, "X-Subrouter-Session: s1\nx-subrouter-priority: background"),
+        (
+            HEADERS_ENV,
+            concat!(
+                cmux_gateway_wire::wire!(SESSION_HEADER),
+                ": s1\n",
+                cmux_gateway_wire::wire!(PRIORITY_HEADER_LOWER),
+                ": background"
+            ),
+        ),
     ]);
-    assert_eq!(got.as_deref(), Some("X-Subrouter-Session: s1\nX-Subrouter-Priority: interactive"));
-    assert_eq!(run(&[(ENV, "background")]).as_deref(), Some("X-Subrouter-Priority: background"));
+    assert_eq!(
+        got.as_deref(),
+        Some(concat!(
+            cmux_gateway_wire::wire!(SESSION_HEADER),
+            ": s1\n",
+            cmux_gateway_wire::wire!(PRIORITY_HEADER),
+            ": interactive"
+        ))
+    );
+    assert_eq!(
+        run(&[(ENV, "background")]).as_deref(),
+        Some(concat!(cmux_gateway_wire::wire!(PRIORITY_HEADER), ": background"))
+    );
 }
 
 #[test]

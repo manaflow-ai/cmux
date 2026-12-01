@@ -27,17 +27,17 @@ fn a_resume_waits_for_the_configured_provider_and_names_it() {
     // Anything else from codex is not the answer.
     assert!(pin.answer(&json!({"jsonrpc":"2.0","id":7,"result":{}})).is_none());
     let released = pin
-        .answer(&json!({"jsonrpc":"2.0","id":ask["id"],"result":{"config":{"model_provider":"subrouter"}}}))
+        .answer(&json!({"jsonrpc":"2.0","id":ask["id"],"result":{"config":{"model_provider":"team-gateway"}}}))
         .unwrap();
     assert_eq!(released.len(), 1, "the resume");
-    assert_eq!(server(&released[0])["params"]["modelProvider"], "subrouter");
+    assert_eq!(server(&released[0])["params"]["modelProvider"], "team-gateway");
     // Later resumes and forks name it at once; one that names its own keeps it.
     let fork = Out::Server(json!({"jsonrpc":"2.0","id":8,"method":"thread/fork","params":{}}));
     let own = Out::Server(
         json!({"jsonrpc":"2.0","id":9,"method":"thread/resume","params":{"modelProvider":"x"}}),
     );
     let sent = pin.outgoing(vec![fork, own]);
-    assert_eq!(server(&sent[0])["params"]["modelProvider"], "subrouter");
+    assert_eq!(server(&sent[0])["params"]["modelProvider"], "team-gateway");
     assert_eq!(server(&sent[1])["params"]["modelProvider"], "x");
 }
 

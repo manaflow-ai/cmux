@@ -404,7 +404,7 @@ fn build_harness_command(
     cmd.env_remove(crate::owner_exit::OWNER_APP_PID_ENV);
     // A tool call's bound in the daemon's env (a bounded command started the daemon) is not
     // the agent's: the fleet's orphan reaper ends a process past its CMUX_DEADLINE, so an agent
-    // that inherited it was SIGTERMed (`subrouter: exit status 143`) mid-turn, also after a
+    // that inherited it was SIGTERMed (the gateway CLI\'s `exit status 143` line) mid-turn, also after a
     // relaunch handed it to the next daemon.
     for key in CALL_BOUND_ENV {
         cmd.env_remove(key);
@@ -607,7 +607,7 @@ fn build_harness_command(
     crate::chat_secrets::apply(&mut cmd, session.map(|(id, _)| id));
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
     // A Chief turn or compactor (fresh process per turn): one sticky
-    // subrouter account, so its prompt cache stays readable (subrouter_session.rs).
+    // gateway account, so its prompt cache stays readable (gateway_session.rs).
     let claude_code = profile.kind == crate::config::HarnessKind::ClaudeStdio
         || family.is_some_and(|f| f.starts_with("claude"));
     if claude_code {
@@ -627,26 +627,26 @@ fn build_harness_command(
         if get(crate::claude_stdio::native_messaging::SWITCH_ENV).is_none() {
             cmd.env(crate::claude_stdio::native_messaging::SWITCH_ENV, "0");
         }
-        if let Some(headers) = crate::subrouter_session::custom_headers(get) {
-            cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
+        if let Some(headers) = crate::gateway_session::custom_headers(get) {
+            cmd.env(crate::gateway_session::HEADERS_ENV, headers);
         }
         // The sr and sr2 launchers reach their gateway with no base URL of their own.
         let launcher = [Some(program.as_str()), Some(name), family]
             .into_iter()
             .flatten()
             .any(|p| crate::sr2_priority::is_sr2_launcher(p) || is_sr_launcher(p));
-        // Interactive or background (subrouter_priority.rs), after the lines already set; only
+        // Interactive or background (gateway_priority.rs), after the lines already set; only
         // on a gateway's route, never on a direct Anthropic request.
         let env = command_env_with(&cmd, !remote_environment);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-        if let Some(headers) = crate::subrouter_priority::custom_headers(get, launcher) {
-            cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
+        if let Some(headers) = crate::gateway_priority::custom_headers(get, launcher) {
+            cmd.env(crate::gateway_session::HEADERS_ENV, headers);
         }
         // sr2 cost labels (sr2_cost_labels.rs), over the lines set just above.
         let env = command_env_with(&cmd, !remote_environment);
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
         if let Some(headers) = crate::sr2_cost_labels::custom_headers(get) {
-            cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
+            cmd.env(crate::gateway_session::HEADERS_ENV, headers);
         }
         // sr2 person priority (sr2_priority.rs), over the lines set just above. Never a
         // mark the daemon's own env carries.
@@ -657,7 +657,7 @@ fn build_harness_command(
             || crate::sr2_priority::is_sr2_launcher(name)
             || family.is_some_and(crate::sr2_priority::is_sr2_launcher);
         if let Some(headers) = crate::sr2_priority::custom_headers(get, sr2_launcher, sr2_person) {
-            cmd.env(crate::subrouter_session::HEADERS_ENV, headers);
+            cmd.env(crate::gateway_session::HEADERS_ENV, headers);
         }
     }
     // Claude Code's question previews in the format the hub labels them with
@@ -732,8 +732,8 @@ fn ask_opencode(cmd: &mut Command, name: &str, inherit_ambient: bool) {
     }
 }
 
-/// Whether `program` (or a profile name) is the subrouter launcher: `sr` (`sr claude ...`) or
-/// the `claude-sr` profile named for it, which runs through the subrouter gateway.
+/// Whether `program` (or a profile name) is the account gateway launcher: `sr` (`sr claude ...`) or
+/// the `claude-sr` profile named for it, which runs through the account gateway gateway.
 fn is_sr_launcher(program: &str) -> bool {
     let base = std::path::Path::new(program.trim()).file_name().and_then(|n| n.to_str());
     base.is_some_and(|b| b == "sr" || b == "claude-sr")

@@ -144,7 +144,7 @@ pub(super) fn fix_remote_executable(profile: &mut HarnessProfile) -> Result<(), 
 }
 
 /// Canonicalize one final remote program. This runs both on profile argv0
-/// and after any launcher (CODEX_PATH/subrouter) substitutes another binary.
+/// and after any launcher (CODEX_PATH/the gateway) substitutes another binary.
 pub(super) fn remote_executable(program: &str) -> Result<String, RpcError> {
     let path = Path::new(program);
     if program.contains("${")

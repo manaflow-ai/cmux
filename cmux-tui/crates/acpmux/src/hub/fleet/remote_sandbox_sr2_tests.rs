@@ -30,7 +30,7 @@ fn sr2_runs_claude_on_the_gateway_never_the_launcher() {
         assert_eq!(out, strings(&["--autocompact", "149745", "-p"]));
         assert_eq!(routed.argv, vec!["claude".to_string()]);
         assert_eq!(routed.env["ANTHROPIC_BASE_URL"], GATEWAY);
-        assert_eq!(routed.env["ANTHROPIC_AUTH_TOKEN"], "subrouter2");
+        assert_eq!(routed.env["ANTHROPIC_AUTH_TOKEN"], cmux_gateway_wire::wire!(V2_AUTH_TOKEN));
     }
     let (program, _, _) =
         sr2_plan(&sr2, args.clone(), Some("/u/.local/bin/claude".into()), Some(GATEWAY.into()))
@@ -63,7 +63,7 @@ fn sr2_without_gateway_or_with_other_words_is_refused() {
     assert!(!is_sr2(&strings(&["/u/.local/bin/claude"])));
 }
 
-/// The route: the profile's own `SUBROUTER2_BASE_URL` first; only an http(s) URL.
+/// The route: the profile's own SR2 base URL env var first; only an http(s) URL.
 #[test]
 fn sr2_route_reads_the_profile_first() {
     let p = profile(&["sr2", "claude2"], &[(ROUTE_ENV, " http://g:4016 ")]);
@@ -76,7 +76,7 @@ fn sr2_route_reads_the_profile_first() {
     }
 }
 
-/// 2026-11-28 23:32Z on: every remote Claude turn on a Mac died with "subrouter: mkdir
+/// 2026-11-28 23:32Z on: every remote Claude turn on a Mac died with "(gateway) mkdir
 /// /tmp/sr2-claude2-N: operation not permitted". Its `claude` profile is the fleet's
 /// (leo-workspace machines/harnesses/claude.toml): `claude-coord-cap COORD DENY ~/bin/sr2 claude2
 /// --autocompact N`, sr2 behind a wrapper, which a first-word test missed, so sr2 ran in the

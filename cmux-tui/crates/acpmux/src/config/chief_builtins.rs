@@ -373,8 +373,8 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
             } else if !brain {
                 flags(&mut env, &["DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_CLAUDE_MDS"], "1");
                 env.insert(AUTO_MODE_SERVER_ENV.into(), "0".into());
-                env.insert("SUBROUTER_SESSION_KEY".into(), key("turn"));
-                env.insert("SUBROUTER_SESSION_HEADER".into(), "1".into());
+                env.insert(crate::gateway_session::KEY_ENV.into(), key("turn"));
+                env.insert(crate::gateway_session::HEADER_ENV.into(), "1".into());
             }
         }
         Role::Compact(k) => {
@@ -404,8 +404,8 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
                     "1",
                 );
                 env.insert(AUTO_MODE_SERVER_ENV.into(), "0".into());
-                env.insert("SUBROUTER_SESSION_KEY".into(), key("compact"));
-                env.insert("SUBROUTER_SESSION_HEADER".into(), "1".into());
+                env.insert(crate::gateway_session::KEY_ENV.into(), key("compact"));
+                env.insert(crate::gateway_session::HEADER_ENV.into(), "1".into());
             }
         }
         Role::Sub => {
@@ -415,7 +415,7 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
             } else if !brain {
                 env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
                 env.insert(AUTO_MODE_SERVER_ENV.into(), "0".into());
-                env.insert("SUBROUTER_SESSION_KEY".into(), key("sub"));
+                env.insert(crate::gateway_session::KEY_ENV.into(), key("sub"));
             }
             env.extend(ctx.pinned.clone());
             env.insert("PATH".into(), ctx.subagent_path());

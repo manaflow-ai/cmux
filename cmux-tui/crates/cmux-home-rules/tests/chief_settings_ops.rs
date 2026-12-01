@@ -18,7 +18,7 @@ fn harness_ids_read_as_their_engine_and_route() {
     for (id, name) in [
         ("claude-sr2-pipe", format!("{claude} (SR2 Pipe)")),
         ("claude-cr", format!("{claude} (CodeRouter)")),
-        ("claude-sr", format!("{claude} (Subrouter)")),
+        ("claude-sr", format!("{claude} (Account gateway)")),
         ("gemini", "Antigravity".into()),
         ("pi", "Pi".into()),
         ("opencode", "OpenCode".into()),

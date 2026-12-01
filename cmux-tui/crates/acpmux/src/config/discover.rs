@@ -191,7 +191,7 @@ pub fn discover_harnesses_from(
         // pi (earendil-works/pi) speaks ACP through the pi-acp adapter,
         // which spawns `pi --mode rpc`: `bun add -g pi-acp`.
         ("pi", "pi-acp"),
-        // Claude through the subrouter account pool: `sr claude proxy`.
+        // Claude through the gateway account pool: `sr claude proxy`.
         // Only when a user names `claude-sr`; never a default or fallback.
         ("claude-sr", "sr"),
         // oh-my-pi (can1357/oh-my-pi), a pi fork with a native ACP server.
@@ -252,7 +252,7 @@ pub fn discover_harnesses_from(
                     argv,
                     env: BTreeMap::new(),
                     description: Some(if bin == "sr" {
-                        "Claude through the subrouter account pool".into()
+                        "Claude through the account gateway pool".into()
                     } else {
                         "found on PATH".into()
                     }),
@@ -355,7 +355,7 @@ pub fn discover_harnesses_from(
     // list still picks among the family's profiles. Without an adapter on
     // PATH no npx adapter package is offered: it reads the account through
     // codex's `account/read`, which a ChatGPT login behind a routing proxy
-    // (subrouter) fails, so its chats never started; the bridge does not.
+    // (account gateway) fails, so its chats never started; the bridge does not.
     if !codex_imported
         && let Some(codex) = which("codex").or_else(|| {
             crate::managed_codex::configured_path().map(|p| p.to_string_lossy().into_owned())

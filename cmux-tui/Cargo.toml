@@ -52,6 +52,7 @@ members = [
     "crates/cmux-share-approval",
     "crates/cmux-chief",
     "crates/cmux-upstream-error",
+    "crates/cmux-gateway-wire",
     "crates/cmux-shotdiff",
     "bindings/rust",
     "bindings/rust-sidebar",
@@ -556,6 +557,7 @@ cmux-agent-pane-policy = { path = "crates/cmux-agent-pane-policy" }
 cmux-daemon-conn-core = { path = "crates/cmux-daemon-conn-core" }
 acpmux-hot = { path = "crates/acpmux-hot" }
 cmux-chat-index = { path = "crates/cmux-chat-index" }
+cmux-gateway-wire = { path = "crates/cmux-gateway-wire" }
 cmux-palette-ranker = { path = "crates/cmux-palette-ranker" }
 cmux-keymap = { path = "crates/cmux-keymap" }
 cmux-terminal-find = { path = "crates/cmux-terminal-find" }

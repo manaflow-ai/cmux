@@ -52,7 +52,7 @@
 //! source (`--setting-sources project,local`), whose env would otherwise
 //! replace the route's endpoint and key. `sr claude proxy` (`claude-sr`)
 //! starts its own proxy, which the sandbox never allows: a remote chain runs
-//! Claude Code straight to the subrouter server that proxy would use, as
+//! Claude Code straight to the account gateway server that proxy would use, as
 //! acpmux does when that launcher cannot run (`config/launchers.rs`).
 //!
 //! Refused as well, before any process starts: a platform without either
@@ -172,12 +172,12 @@ pub(super) fn user_settings_endpoint(home: &Path) -> Option<String> {
 }
 
 /// `sr claude proxy` for a remote chain: Claude Code itself (`claude`, the
-/// first word of acpmux's own Claude profile) on the subrouter server
+/// first word of acpmux's own Claude profile) on the account gateway server
 /// `route`, as `config/launchers.rs` routes it when the launcher cannot run.
 /// The proxy `sr` would start needs a loopback listener, which the sandbox
 /// refuses. `args` are the plan's, after `claude proxy`; a profile with any
 /// other `sr` word is refused.
-pub(super) fn subrouter_plan(
+pub(super) fn gateway_plan(
     profile: &HarnessProfile,
     args: Vec<String>,
     claude: Option<String>,
@@ -187,7 +187,7 @@ pub(super) fn subrouter_plan(
         return Err("a remote chain runs `sr claude proxy` only without other sr options".into());
     }
     let route = route.ok_or(
-        "`sr claude proxy` starts its own proxy, which a remote chain may not, and no subrouter server is configured (SUBROUTER_URL or sr's default server)",
+        "`sr claude proxy` starts its own proxy, which a remote chain may not, and no account gateway server is configured (its URL env var or sr's default server)",
     )?;
     let claude = claude.ok_or(
         "`sr claude proxy` needs acpmux's own Claude Code profile (`claude`) for a remote chain",
@@ -197,8 +197,10 @@ pub(super) fn subrouter_plan(
     profile.argv = vec![claude.clone()];
     profile.env.insert("ANTHROPIC_BASE_URL".into(), route);
     // The server picks the pooled account and ignores the client token.
-    profile.env.insert("ANTHROPIC_AUTH_TOKEN".into(), "subrouter".into());
-    profile.env.insert("ANTHROPIC_CUSTOM_HEADERS".into(), "X-Subrouter-Agent: claude".into());
+    profile.env.insert("ANTHROPIC_AUTH_TOKEN".into(), cmux_gateway_wire::AUTH_TOKEN.into());
+    profile
+        .env
+        .insert("ANTHROPIC_CUSTOM_HEADERS".into(), cmux_gateway_wire::AGENT_HEADER_LINE.into());
     Ok((claude, args, profile))
 }
 
@@ -460,7 +462,7 @@ fn own_dir(dir: &Path, uid: u32) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 mod accounts;
 #[path = "fleet/remote_sandbox_sr2.rs"]
-mod sr2; // fleet-only-ok: reached only when the person's own harness is the sr2 launcher, as subrouter_plan is for `sr claude proxy`; it runs Claude Code where sr2 hangs
+mod sr2; // fleet-only-ok: reached only when the person's own harness is the sr2 launcher, as gateway_plan is for `sr claude proxy`; it runs Claude Code where sr2 hangs
 
 /// Ok when no one but `uid` can write `path` or any folder above it up to
 /// `boundary` (a sticky `boundary` such as `/tmp` excepted when
@@ -1403,7 +1405,7 @@ impl Hub {
             return Ok((plan, std::borrow::Cow::Borrowed(profile)));
         }
         let refused = |why: Refused| why.error();
-        let (plan, mut profile) = if crate::config::is_subrouter_proxy(&profile.argv) {
+        let (plan, mut profile) = if crate::config::is_gateway_proxy(&profile.argv) {
             let claude = self
                 .config
                 .read()
@@ -1414,16 +1416,16 @@ impl Hub {
                 .and_then(|c| c.argv.first().cloned());
             let route = {
                 let servers = dirs::home_dir()
-                    .map(|home| home.join(".subrouter/codex/servers.json"))
+                    .map(|home| home.join(cmux_gateway_wire::SERVERS_JSON))
                     .unwrap_or_default();
-                let env = std::env::var("SUBROUTER_URL")
+                let env = std::env::var(cmux_gateway_wire::URL_ENV)
                     .ok()
-                    .or_else(|| crate::login_env::var("SUBROUTER_URL"));
-                crate::config::subrouter_route(env.as_deref(), &servers)
+                    .or_else(|| crate::login_env::var(cmux_gateway_wire::URL_ENV));
+                crate::config::gateway_route(env.as_deref(), &servers)
             };
             let refused = |why| refused(Refused::Start(why));
             let (program, args, routed) =
-                subrouter_plan(profile, plan.args, claude, route).map_err(refused)?;
+                gateway_plan(profile, plan.args, claude, route).map_err(refused)?;
             (crate::claude_stdio::SpawnPlan { program, args }, routed)
         } else if sr2::is_sr2(&profile.argv) {
             // fleet-only-ok: only an sr2 harness

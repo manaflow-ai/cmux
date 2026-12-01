@@ -4,7 +4,7 @@
 //! - `adopt`: a Claude/Codex chat in the store of a configured profile. The
 //!   plan carries ready `session/new` params (that profile, `_meta.acpmux.adopt`),
 //!   so the trust gate and every other `session/new` rule still apply.
-//!   A Claude/Codex chat in a store no profile uses (a subrouter account
+//!   A Claude/Codex chat in a store no profile uses (a gateway account
 //!   home) adopts on its family's profile, which acpmux runs on that store
 //!   (cx-vx54).
 //! - `terminal`: every other resumable chat. The client opens a terminal tab
@@ -90,7 +90,7 @@ pub fn plan_open(
     match (&entry.resume, bare) {
         (Resume::Adopt, true) => {
             let stores = store_dirs(chat);
-            // A store no profile uses (a subrouter account home, a root the
+            // A store no profile uses (a gateway account home, a root the
             // person added) still adopts, on the family's profile: acpmux
             // runs it on that store, found in its own index (cx-vx54).
             let profile = adopting_profile(entry.harness, &stores, profiles)

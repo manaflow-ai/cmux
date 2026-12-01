@@ -68,8 +68,8 @@ impl Admitted {
     }
 }
 
-/// The team subrouter's addresses (cmux_chief::policy::harness).
-pub use cmux_chief::policy::harness::TEAM_SUBROUTER_URLS;
+/// The team account gateway's addresses (cmux_chief::policy::harness).
+pub use cmux_chief::policy::harness::TEAM_GATEWAY_URLS;
 
 /// The profile `requested` runs on, from an `_acpmux/harnesses` answer, or
 /// why the Chief refuses it.

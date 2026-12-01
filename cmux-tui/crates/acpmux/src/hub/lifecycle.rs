@@ -517,7 +517,7 @@ impl Hub {
             if let Some(value) = priority {
                 let tag = crate::store::Tag { value, expires_at: None };
                 // fleet-only-ok: every user's Cloud chat hits the gateway's class split.
-                meta.tags.insert(crate::subrouter_priority::TAG.to_owned(), tag);
+                meta.tags.insert(crate::gateway_priority::TAG.to_owned(), tag);
             }
             let session = self.make_session(meta);
             if adopt.is_none()

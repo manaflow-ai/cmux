@@ -51,7 +51,7 @@ pub fn is_account_limit(message: &str) -> bool {
 }
 
 /// The wait an error's text names, in any of the forms our upstreams print: "retry after 3596s"
-/// (the subrouter), "retry-after: 30" (a header copied into the message), "retry-after 30",
+/// (the account gateway), "retry-after: 30" (a header copied into the message), "retry-after 30",
 /// `"retry_after":30` or `"retry-after":"30"` (a JSON body).
 pub fn retry_after(message: &str) -> Option<Duration> {
     let lower = message.to_ascii_lowercase();

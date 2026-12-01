@@ -200,6 +200,7 @@ cmux-stack-auth.workspace = true
 # The event log's journal (R-DURABILITY S2; always on).
 cmux-journal.workspace = true
 cmux-chat-index.workspace = true
+cmux-gateway-wire.workspace = true
 cmux-palette-ranker.workspace = true
 cmux-local-auth.workspace = true
 # Loopback URLs a background process prints, for its preview (src/hub/process_preview.rs).

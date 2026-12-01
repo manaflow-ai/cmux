@@ -1368,7 +1368,7 @@ impl Translator {
 /// Claude Code repeats `running` every 30 seconds while it compacts; clients
 /// keep one compaction on one row.
 /// `reason` is set by a wrapper that compacted for its own purpose (the
-/// subrouter relay compacts before moving the chat to another account).
+/// account gateway relay compacts before moving the chat to another account).
 fn compaction_update(state: &str, line: &Value) -> Value {
     let meta = line.get("compact_metadata");
     let field = |key: &str| meta.and_then(|m| m.get(key)).cloned().filter(|v| !v.is_null());

@@ -76,10 +76,14 @@ fn the_route_is_its_name_its_gateway_or_direct() {
         route_label(&sr2, None, Some("http://sr2-gateway.tail:4016")),
         "SR2 gateway (sr2-gateway.tail:4016)"
     );
-    let sub = found(&[], &[], Some("subrouter.example"));
+    let sub = found(&[], &[], Some(concat!(cmux_gateway_wire::wire!(WORD), ".example")));
     assert_eq!(
-        route_label(&sub, None, Some("https://subrouter.example")),
-        "Subrouter (subrouter.example)"
+        route_label(
+            &sub,
+            None,
+            Some(concat!("https://", cmux_gateway_wire::wire!(WORD), ".example"))
+        ),
+        concat!("Account gateway (", cmux_gateway_wire::wire!(WORD), ".example)")
     );
     let api = found(&[], &[], Some("api.anthropic.com"));
     assert_eq!(
@@ -104,7 +108,7 @@ fn a_launcher_brings_its_own_sign_in_and_route() {
     );
     assert_eq!(
         launcher(&argv(&["sr", "claude", "proxy"])),
-        Some(("Subrouter account pool (sr claude proxy)", "Subrouter (sr claude proxy)"))
+        Some(("Account gateway pool (sr claude proxy)", "Account gateway (sr claude proxy)"))
     );
     // The wrapper a harness profile runs (cmux#63167): `claude-sr2` execs `sr2 claude`.
     assert_eq!(

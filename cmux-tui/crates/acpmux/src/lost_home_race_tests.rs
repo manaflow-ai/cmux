@@ -315,7 +315,7 @@ fn a_route_backup_held_past_its_check() {
         |home| {
             let routes = home.parent().unwrap().join("routes");
             let file = crate::routes::file_from_json(&serde_json::json!({
-                "kind": "subrouter", "anthropicBaseUrl": "http://127.0.0.1:9/a"
+                "kind": "gateway", "anthropicBaseUrl": "http://127.0.0.1:9/a"
             }))
             .unwrap();
             crate::routes::add(Some(&routes), "proxy-a", &file, false).unwrap();

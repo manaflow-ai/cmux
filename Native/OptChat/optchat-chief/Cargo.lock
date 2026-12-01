@@ -191,6 +191,7 @@ name = "cmux-chief"
 version = "0.1.0"
 dependencies = [
  "cmux-conversation",
+ "cmux-gateway-wire",
  "serde",
  "serde_json",
 ]
@@ -253,6 +254,10 @@ version = "0.1.0"
 dependencies = [
  "libc",
 ]
+
+[[package]]
+name = "cmux-gateway-wire"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-host-budget"

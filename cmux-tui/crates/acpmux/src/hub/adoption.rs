@@ -276,7 +276,7 @@ fn own_hosts() -> Vec<crate::adopt_live::OwnHost> {
 }
 
 /// The stores acpmux's chat index holds the `family` chat `id` in (none
-/// before the index starts): a subrouter account home or a root the person
+/// before the index starts): a gateway account home or a root the person
 /// added, which adopt may resume from though no profile's store is one.
 fn indexed_stores(
     index: Option<&crate::chats::ChatService>,

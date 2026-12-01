@@ -616,14 +616,16 @@ pub(crate) fn cmux_headers(value: &str) -> String {
         .filter(|l| {
             let l = l.trim_start().to_ascii_lowercase();
             // fleet-only-ok: the gateway priority line every user's gateway call already sends.
-            l.starts_with("x-cmux-") || l.starts_with("x-subrouter-priority:")
+            l.starts_with("x-cmux-")
+                || l.strip_prefix(cmux_gateway_wire::PRIORITY_HEADER_LOWER)
+                    .is_some_and(|r| r.starts_with(':'))
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
 /// fleet-only-ok: same all-user gateway priority line as [`cmux_headers`].
-/// `kept` with the priority line the hub decided at spawn ([`crate::subrouter_priority::ENV`]
+/// `kept` with the priority line the hub decided at spawn ([`crate::gateway_priority::ENV`]
 /// in the profile env) in place of any it had. The launch adds that line to
 /// `ANTHROPIC_CUSTOM_HEADERS` only after this (`agent/command.rs`), and team mode's `--settings`
 /// env outranks the process env, so it never reached a team-mode call.
@@ -635,7 +637,7 @@ fn with_spawn_priority(kept: String, env: &BTreeMap<String, String>) -> String {
         _ => env.get(k).cloned(),
     };
     // fleet-only-ok: the all-user gateway priority line (see cmux_headers).
-    crate::subrouter_priority::custom_headers(get, true).unwrap_or(kept)
+    crate::gateway_priority::custom_headers(get, true).unwrap_or(kept)
 }
 
 /// The team pair of a profile env [`apply_team`] marked, or None.

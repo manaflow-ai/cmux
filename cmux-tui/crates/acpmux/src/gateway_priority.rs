@@ -1,4 +1,4 @@
-//! The subrouter priority of a Claude Code session: `X-Subrouter-Priority:
+//! The account gateway priority of a Claude Code session: `the priority header:
 //! interactive` or `background` on every model request, so the gateways keep
 //! a reserved share of accounts and call slots for the chats Leo talks to
 //! ("I can't even talk to the GUI chats right now because of alleged
@@ -22,14 +22,14 @@
 //! it (Leo, 2026-11-26: "identify all the weird opinoinated fleet things we shipped into the
 //! app and remove them").
 
-use crate::subrouter_session::HEADERS_ENV;
+use crate::gateway_session::HEADERS_ENV;
 
 /// `interactive` or `background`: the priority this process's requests carry.
-/// A profile may also name one of subrouter's other classes, `coordinator` or
-/// `batch` (subrouter-internal `internal/proxy/admission_class.go`; the
+/// A profile may also name one of the gateway's other classes, `coordinator` or
+/// `batch` (the gateway repo `internal/proxy/admission_class.go`; the
 /// gateway finds a `/compact` from the request body itself).
-pub const ENV: &str = "SUBROUTER_PRIORITY";
-const HEADER: &str = "X-Subrouter-Priority";
+pub const ENV: &str = cmux_gateway_wire::PRIORITY_ENV;
+const HEADER: &str = cmux_gateway_wire::PRIORITY_HEADER;
 pub const INTERACTIVE: &str = "interactive";
 pub const BACKGROUND: &str = "background";
 
@@ -87,7 +87,7 @@ pub fn asked_tag(acpmux_meta: Option<&serde_json::Value>) -> Option<String> {
 /// coordinator runs as `cosmic-gray/interim-coord-2`, and its deputies as `coord-deputy*`,
 /// `coord-successor` and `coord-dispatcher`. None of them matched [`is_coordinator`]'s names, so
 /// they were sent as background, and the gateway's interactive reserve
-/// (subrouter-internal#85) held nothing back for them. A role is now read from what the
+/// (the gateway repo #85) held nothing back for them. A role is now read from what the
 /// session is: `leads` (live sessions report to it through `lane.reportsTo`, as `acpmux ls
 /// --leads` derives a leader), an `interim-` name (each interim coordinator's generated name)
 /// or `chief`. The tag [`TAG`] overrides all of it.
@@ -169,5 +169,5 @@ pub fn custom_headers(get: impl Fn(&str) -> Option<String>, launcher: bool) -> O
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
-#[path = "subrouter_priority_tests.rs"]
+#[path = "gateway_priority_tests.rs"]
 mod tests;

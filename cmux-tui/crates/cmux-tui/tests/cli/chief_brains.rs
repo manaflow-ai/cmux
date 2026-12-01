@@ -453,7 +453,7 @@ fn account_home() -> String {
 /// that started the app. An app started by a job runner with its own HOME
 /// (nx-remote on mac26: HOME is the job root) gave the daemon that HOME; the
 /// new Chief's host then read the person's Claude settings env (the
-/// subrouter route) from `<job root>/.claude/settings.json`, found none,
+/// account gateway route) from `<job root>/.claude/settings.json`, found none,
 /// and its turns signed in with the account's expired login.
 #[test]
 fn a_chief_brain_gets_the_accounts_home_like_the_default_chief() {

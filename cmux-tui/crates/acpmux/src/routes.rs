@@ -105,15 +105,16 @@ fn builtin_routes() -> Vec<Route> {
     vec![codex_login]
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RouteKind {
     /// The CLI's own login; no endpoint override.
     DirectSubscription,
     /// The provider's API with a key.
     DirectApiKey,
-    /// A team subrouter.
-    Subrouter,
+    /// A team account gateway (a proxy over a pool of subscription accounts). Routes saved
+    /// before it had this name carry [`cmux_gateway_wire::LEGACY_ROUTE_KIND`]; both read.
+    Gateway,
     /// CLIProxyAPI (an Anthropic/OpenAI-compatible proxy over subscription logins).
     Cliproxyapi,
     CustomAnthropic,
@@ -138,7 +139,7 @@ impl RouteKind {
     pub const ALL: &[RouteKind] = &[
         Self::DirectSubscription,
         Self::DirectApiKey,
-        Self::Subrouter,
+        Self::Gateway,
         Self::Cliproxyapi,
         Self::CustomAnthropic,
         Self::CustomOpenai,
@@ -153,7 +154,7 @@ impl RouteKind {
         match self {
             Self::DirectSubscription => "direct-subscription",
             Self::DirectApiKey => "direct-api-key",
-            Self::Subrouter => "subrouter",
+            Self::Gateway => "gateway",
             Self::Cliproxyapi => "cliproxyapi",
             Self::CustomAnthropic => "custom-anthropic",
             Self::CustomOpenai => "custom-openai",
@@ -166,6 +167,9 @@ impl RouteKind {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
+        if text == cmux_gateway_wire::LEGACY_ROUTE_KIND {
+            return Some(Self::Gateway);
+        }
         Self::ALL.iter().copied().find(|k| k.as_str() == text)
     }
 
@@ -179,10 +183,23 @@ impl RouteKind {
             | Self::CopilotPlan
             | Self::KimiPlan => Auth::Subscription,
             Self::DirectApiKey => Auth::ApiKey,
-            Self::Subrouter | Self::Cliproxyapi | Self::CustomAnthropic | Self::CustomOpenai => {
+            Self::Gateway | Self::Cliproxyapi | Self::CustomAnthropic | Self::CustomOpenai => {
                 Auth::None
             }
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for RouteKind {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(de)?;
+        Self::parse(&text).ok_or_else(|| {
+            let names: Vec<&str> = Self::ALL.iter().map(|k| k.as_str()).collect();
+            serde::de::Error::custom(format!(
+                "unknown variant `{text}`, expected one of {}",
+                names.join(", ")
+            ))
+        })
     }
 }
 
@@ -579,7 +596,7 @@ fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
     }
     let needs_url = matches!(
         file.kind,
-        RouteKind::Subrouter
+        RouteKind::Gateway
             | RouteKind::Cliproxyapi
             | RouteKind::CustomAnthropic
             | RouteKind::CustomOpenai

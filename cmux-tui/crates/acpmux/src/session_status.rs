@@ -43,7 +43,7 @@ pub struct StatusFacts {
 /// Whether a chat signed in with `auth` on `route` has plan usage limits ([`StatusFacts`]).
 pub fn has_plan_limits(auth: &str, route: &str) -> bool {
     ["Claude subscription", "Claude OAuth token"].iter().any(|k| auth.starts_with(k))
-        || ["SR2", "Subrouter"].iter().any(|k| route.starts_with(k))
+        || ["SR2", "Account gateway"].iter().any(|k| route.starts_with(k))
 }
 
 /// A launcher that brings its own sign-in and endpoint (the harness argv): the env acpmux saw
@@ -62,8 +62,8 @@ fn launcher(argv: &[String]) -> Option<(&'static str, &'static str)> {
         Some(name) if name != "sr2" && crate::sr2_priority::is_sr2_launcher(name) => {
             Some(("SR2 account pool (sr2 claude)", "SR2 (sr2 claude)"))
         }
-        _ if crate::config::is_subrouter_proxy(argv) => {
-            Some(("Subrouter account pool (sr claude proxy)", "Subrouter (sr claude proxy)"))
+        _ if crate::config::is_gateway_proxy(argv) => {
+            Some(("Account gateway pool (sr claude proxy)", "Account gateway (sr claude proxy)"))
         }
         _ => None,
     }
@@ -147,8 +147,8 @@ pub fn route_label(found: &Found, route_name: Option<&str>, base_url: Option<&st
     let name = host.split(':').next().unwrap_or(host);
     if base_url.is_some_and(crate::sr2_cost_labels::is_sr2_gateway) {
         format!("SR2 gateway ({host})")
-    } else if name.contains("subrouter") {
-        format!("Subrouter ({host})")
+    } else if cmux_gateway_wire::names_gateway(name) {
+        format!("Account gateway ({host})")
     } else if name == "anthropic.com" || name.ends_with(".anthropic.com") {
         format!("Direct ({host})")
     } else {
