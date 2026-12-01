@@ -226,6 +226,7 @@ impl LocalStore {
             strict: false,
             heads: false,
             whole: false,
+            calls: false,
         };
         if let Err(e) = self.scan_segment(id, index, &path, &scan, &mut |_| true) {
             tracing::debug!(session = %id, segment = index, "copying a filled segment failed: {e}");

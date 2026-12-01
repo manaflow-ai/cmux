@@ -27,8 +27,7 @@ fi
 venv="${CMUX_GUARDS_VENV:-$cache/venv-$(printf '%s ' "${packages[@]}" | shasum | cut -c1-12)}"
 
 if [[ ! -x "$venv/bin/python3" ]]; then
-  python3 -m venv "$venv"
-  "$venv/bin/python3" -m pip install --quiet --disable-pip-version-check --no-input "${packages[@]}"
+  bash "$root/scripts/ci/venv-with-packages.sh" "$venv" "${packages[@]}"
 fi
 
 export PATH="$venv/bin:$PATH"

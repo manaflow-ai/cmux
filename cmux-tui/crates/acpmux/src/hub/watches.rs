@@ -79,6 +79,10 @@ type ReadHook = Arc<
 // test-hook-allow: serialized by HOOK_TEST, which both tests that set it hold until they clear it
 #[cfg(test)]
 static READ_HOOK: OnceLock<Mutex<Option<ReadHook>>> = OnceLock::new();
+/// `READ_HOOK` is one per process: the tests that set it run one at a time. It lives beside the hook
+/// (the test-hook check reads one file), not in watches_tests.rs.
+#[cfg(test)]
+static HOOK_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[derive(Default)]
 struct Jobs {
     ready: VecDeque<String>,
@@ -584,6 +588,6 @@ fn drain(hub: &Arc<Hub>, retry: bool) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "watches_tests.rs"]
 mod tests;

@@ -18,6 +18,9 @@ pub(super) async fn create(
     {
         return new_on_peer(hub, conn, &params, peer_name).await;
     }
+    // A self-update swap holds while this start runs (`daemon/exe_swap.rs`, bounded).
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let _start = crate::daemon::exe_swap::start_in_flight();
     let mut cwd = str_param(&params, "cwd").map(PathBuf::from);
     let meta = mux_meta(&params);
     // The local app starts a preset by its id only: anything that
@@ -109,7 +112,7 @@ pub(super) async fn create(
     // forks/handoffs do not copy session_env, and the launcher scrubs the
     // daemon's inherited ACPMUX_* values before applying it.
     if !adopting && super::super::ephemeral::requested(&params) {
-        env.insert("ACPMUX_SESSION_EPHEMERAL".into(), "1".into());
+        env.insert(crate::session_env::EPHEMERAL.into(), "1".into());
     }
     let route = pick("route");
     if let Some(r) = &route
@@ -127,6 +130,7 @@ pub(super) async fn create(
     let disallowed_tools = disallowed_tools::disallowed_tools(meta)?;
     let additional_directories = crate::hub::additional_dirs::requested(&params).await?;
     let stop_condition = crate::hub::stop_condition::requested(meta)?;
+    let start_roles = crate::hub::Hub::start_roles(meta)?;
     // Read-only work in a folder not trusted (`hub/restricted.rs`): review, or narrower.
     let restricted = crate::hub::restricted::requested(meta)?;
     let policy = if restricted { crate::hub::restricted::start_policy(policy)? } else { policy };
@@ -276,11 +280,7 @@ pub(super) async fn create(
     };
     // This connection's own new session: what its `_acpmux/side` may tag (the tour's task).
     conn.note_created(&s.id);
-    if let Some(tags) = meta.and_then(|m| m.get("tags")).and_then(Value::as_object)
-        && !tags.is_empty()
-    {
-        hub.set_tags(&s, Some(tags), &[], None);
-    }
+    hub.start_tags_and_roles(&s, meta, &start_roles);
     if remote_start {
         let peer = super::super::remote_guard::settles_as_peer(conn.origin, conn.auth, &params);
         let cloud_mobile = super::super::remote_guard::cloud_mobile(&params);
