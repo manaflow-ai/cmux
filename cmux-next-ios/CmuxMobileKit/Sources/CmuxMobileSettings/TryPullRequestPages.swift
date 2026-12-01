@@ -41,6 +41,7 @@ struct TryPullRequestPage: View {
     let store: AppStore
     @State private var model: TryPullRequestModel
     @State private var confirming: TryPullRequest?
+    @State private var autoRetry = AutoRetry()
 
     init(macID: String, store: AppStore, service: (any TryPullRequestService)?) {
         self.macID = macID
@@ -60,13 +61,15 @@ struct TryPullRequestPage: View {
             case .failed(let message):
                 Section {
                     Text(verbatim: message).foregroundStyle(theme.colors.label2)
-                    Button("Try Again") { Task { await model.reload() } }
                 }
+                // Retried on its own (AutoRetry, jittered backoff while shown): no Try Again button.
+                .autoRetry(autoRetry, failing: true) { await model.reload() }
             case .unreachable:
                 Section {
                     Text("Not connected to this Mac.").foregroundStyle(theme.colors.label2)
-                    Button("Try Again") { Task { await model.reload() } }
                 }
+                // Retried on its own (AutoRetry, jittered backoff while shown): no Try Again button.
+                .autoRetry(autoRetry, failing: true) { await model.reload() }
             case .loaded(let list):
                 Section {
                     if let error = list.error {
@@ -86,7 +89,11 @@ struct TryPullRequestPage: View {
         }
         .settingsPage("Pull Requests")
         .refreshable { await model.reload() }
-        .task(id: store.macConnection[macID] == .connected) { await model.reload() }
+        .task(id: store.macConnection[macID] == .connected) {
+            await model.reload()
+            // An install replaces this app; the relaunched page reads how it went (F3).
+            await model.resume()
+        }
         .confirmationDialog(
             confirming.map { "Install #\($0.number) on this iPhone?" } ?? "",
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),

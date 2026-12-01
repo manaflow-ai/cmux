@@ -33,6 +33,10 @@ public struct CloudMoveStrings {
     /// Why the palette's place and Evacuate actions are refused while Settings > Experiments' Cloud Toggle
     /// (`experiments.cloudToggle`, default off) is off, as the page's controls are hidden; nil while it is on.
     public static func placeOff(_ switches: [String: Bool]?) -> String? { switches?["cloudToggle"] == true ? nil : placeExperimentOff }
+    /// Why `chatPlace.set` refuses `mode`: not a mode at all, or one this chat isn't offered (Cloud is Cloud Toggle's; AutoCloud alone offers Local and Auto).
+    public static func placeModeRefused(_ mode: String?) -> String {
+        ["local", "cloud", "auto"].contains(mode ?? "") ? placeExperimentOff : "mode must be local, cloud or auto"
+    }
     public static var retry: String { String(localized: "cloud.move.retry", defaultValue: "Retry", table: "Cloud", bundle: .localizedModule) }
     /// An agent's or a socket's run of a chat place action (Local, Cloud, Auto, Evacuate, Bring Back All, Cancel, Retry).
     public static var placeIsPersons: String {
@@ -69,6 +73,12 @@ public struct CloudMoveStrings {
                table: "Cloud", bundle: .localizedModule)
     }
     /// `cloud.startChat`: the machine list of the account signed in now could not be read.
+    public static func startChatCloudNotConnected(_ reason: String) -> String {
+        String(format: String(localized: "cloud.startChat.cloudNotConnected",
+                              defaultValue: "Cloud isn't connected in this app (%@), so this chat stays on this Mac. If this keeps happening, quit and reopen cmux.",
+                              table: "Cloud", bundle: .localizedModule), reason)
+    }
+
     public static var startChatListUnread: String {
         String(localized: "cloud.startChat.listUnread",
                defaultValue: "Couldn't read the Cloud machines of the account signed in now, so this chat stays on this Mac. Try again in a moment.",
@@ -170,7 +180,7 @@ public struct CloudMoveStrings {
     /// The move can read the chosen connection, but cannot carry it to the machine.
     package static var loginUnsupported: String {
         String(localized: "cloud.move.loginUnsupported",
-               defaultValue: "This chat stays on your Mac because Move to Cloud can't carry its model connection. Choose a different connection and try again.",
+               defaultValue: "This chat stays on your Mac because Move to Cloud can't carry its model connection. Choose a connection Cloud can carry to move it.",
                table: "Cloud", bundle: .localizedModule)
     }
     public static func tabFailed(_ machine: String, _ detail: String) -> String {
