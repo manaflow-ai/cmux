@@ -124,6 +124,9 @@ jobs:
           sparse-checkout: |
             scripts/ci/pr_router.py
             scripts/ci/pr_router.json
+            scripts/ci/pr_plan_shadow.py
+            scripts/ci/pr_plan_outside.json
+            scripts/ci/_vendor/
             docs/benches/relevance-map.toml
             scripts/bench/benchlib/__init__.py
             scripts/bench/benchlib/relevance.py
@@ -264,6 +267,17 @@ jobs:
           # Read on the App's own hour first, off the repository's shared GITHUB_TOKEN hour (head_tier.READ_FIRST_VAR).
           CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}
         run: python3 -I scripts/ci/pr_router.py route
+      # One plan per push, in shadow (cmuxterm-hq RFD 0217 part 3, RFD 0013 slice 4): which pull request workflows
+      # outside this plan (pr_router.json) GitHub starts themselves on this head, written to the summary. It changes
+      # nothing and reads only the workflows' `on:` blocks (about 0.4 s). CI_PLAN_SHADOW=0 turns it off.
+      # (scripts/ci/pr_plan_shadow.py, tests/test_ci_pr_plan_shadow.py)
+      - name: "Shadow: the workflows outside the one plan"
+        if: ${{ format('{0}', vars.CI_PLAN_SHADOW) != '0' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          ACTION: ${{ github.event.action }}
+        run: python3 -I scripts/ci/pr_plan_shadow.py plan --action "${ACTION:-synchronize}" --summary "$GITHUB_STEP_SUMMARY"
       # "does the machine channel need this commit", answered here: two tree keys from this checkout's git trees
       # (cmux_tui_tree_key.py reads no blob but the inputs list). It was a runner of its own with a fetch-depth 200
       # checkout on every full-tier head, 1,460 runner-min in 6 h (943 runs, 2026-11-26 02Z..08Z). A failure

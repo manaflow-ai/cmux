@@ -93,6 +93,24 @@ class ReadsSelectTests(unittest.TestCase):
         with mock.patch.object(step, "ROOT", root), mock.patch.dict(os.environ, {"CMUX_GUARDS_HEAD_SHA": ""}):
             self.assertEqual(step.changed(None), ["base.txt"])
 
+    def test_the_budget_is_cut_to_what_the_step_has_left(self) -> None:
+        """new_red_only.sh exports when the head run started; the base run's budget is what the step's 900 s has left
+        (less the reserve), so a slow selection under load no longer runs the step past its timeout with no verdict."""
+        import os
+        from unittest import mock
+        import python_tests_reading_changes as step
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("NEW_RED_ONLY_STARTED", None)
+            os.environ.pop("PYTHON_TESTS_READING_CHANGES_BUDGET", None)
+            self.assertEqual(step.budget(now=0), step.BUDGET_SECONDS)
+            os.environ["NEW_RED_ONLY_STARTED"] = "1000"
+            self.assertEqual(step.budget(now=1010), step.BUDGET_SECONDS)
+            left = 1000 + step.STEP_SECONDS - step.STEP_RESERVE_SECONDS - 1600
+            self.assertEqual(step.budget(now=1600), left)
+            self.assertEqual(step.budget(now=1000 + step.STEP_SECONDS), 1.0)
+            os.environ["NEW_RED_ONLY_STARTED"] = "soon"
+            self.assertEqual(step.budget(now=0), step.BUDGET_SECONDS)
+
 
 if __name__ == "__main__":
     unittest.main()

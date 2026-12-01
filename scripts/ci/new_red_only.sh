@@ -66,6 +66,9 @@ new_reds() {
 
 out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-out.XXXXXX")"
 trap 'rm -f "$out" "${base_out:-}"' EXIT
+# When the head run started (epoch seconds), for a check that bounds both runs inside one step timeout: the base run
+# inherits it, so python_tests_reading_changes.py cuts the base run's budget to what the step has left.
+export NEW_RED_ONLY_STARTED="${NEW_RED_ONLY_STARTED:-$(date +%s)}"
 "$@" 2>&1 | tee "$out"
 rc=${PIPESTATUS[0]}
 (( rc == 0 )) && exit 0

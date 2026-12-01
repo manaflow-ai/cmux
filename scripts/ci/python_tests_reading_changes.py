@@ -18,6 +18,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,12 +52,27 @@ def render(root: Path = ROOT) -> str:
 BUDGET_SECONDS = 300.0
 
 
-def budget() -> float:
+# The step's timeout (ci/steps.toml), and what a run keeps back for its grace (60 s) and new_red_only.sh's compare.
+STEP_SECONDS = 900.0
+STEP_RESERVE_SECONDS = 120.0
+
+
+def budget(now: float | None = None) -> float:
+    """BUDGET_SECONDS, cut to what the step has left since new_red_only.sh's head run started (NEW_RED_ONLY_STARTED).
+    Why: under load the selection alone took minutes, so two fixed 300 s budgets still ran past the step's 900 s with
+    no verdict (local `ci/run step python-tests-reading-changes`, 911 s, 2026-12-01). At least 1 s: a test starts."""
     try:
         value = float(os.environ.get("PYTHON_TESTS_READING_CHANGES_BUDGET", BUDGET_SECONDS))
     except ValueError:
-        return BUDGET_SECONDS
-    return value if 0 < value < float("inf") else BUDGET_SECONDS
+        value = BUDGET_SECONDS
+    if not 0 < value < float("inf"):
+        value = BUDGET_SECONDS
+    try:
+        started = float(os.environ["NEW_RED_ONLY_STARTED"])
+    except (KeyError, ValueError):
+        return value
+    left = started + STEP_SECONDS - STEP_RESERVE_SECONDS - (time.time() if now is None else now)
+    return max(1.0, min(value, left))
 
 
 def changed(paths_file: str | None) -> list[str]:
@@ -89,7 +105,7 @@ def main(argv: list[str]) -> int:
     tests = select(files)
     for t in tests:
         print(f"{t['path']}  <- {t['why']}")
-    print(f"{len(files)} changed path(s) select {len(tests)} {LANE} test(s)")
+    print(f"{len(files)} changed path(s) select {len(tests)} {LANE} test(s)", flush=True)
     if args.list or not tests:
         return 0
     # A budget, so the run and new_red_only.sh's second run on the base both end inside the step's 900 s (BUDGET).

@@ -104,6 +104,16 @@ function byteCap(events: EventRecord[], maxBytes: unknown, newestFirst: boolean)
   return newestFirst ? events.slice(events.length - take) : events.slice(0, take);
 }
 
+/// A prompt as acpmux's prompt index sends it (hub/paging.rs `prompt_index_msg`): its ids and the first 240
+/// characters of its text (`PROMPT_INDEX_TEXT_CHARS`).
+function promptIndexMsg(msg: unknown): Record<string, unknown> {
+  const from = (msg ?? {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of ["promptId", "steer", "turnId", "continues"]) if (key in from) out[key] = from[key];
+  if (typeof from.text === "string") out.text = [...from.text].slice(0, 240).join("");
+  return out;
+}
+
 export type FakeSession = { summary: Record<string, any>; history: EventRecord[] };
 
 /// A log of `scale`'s shape re-keyed to `sessionId`, records and all (godLog names its session `replay-<scale>`).
@@ -184,6 +194,14 @@ export class FakeDaemon {
         const after = params?.afterSeq ?? 0;
         const limit = typeof params?.limit === "number" ? params.limit : 5000;
         let events = history.filter((event) => event.seq > after && event.seq < before);
+        // The prompt index (hub/paging.rs `prompt_index`): the person's prompts only, each cut to its heads
+        // (`prompt_index_msg`), paged by those cut records' bytes. Paging every record of the chat whole put
+        // 24 pages and 6 MB behind each reopen (1.5 GB over chat-reopen/small's 240), and that run passed
+        // the 30 s test limit on a loaded CI runner.
+        if (params?.promptIndex === true)
+          events = events
+            .filter((event) => event.dir === "mux" && event.kind === "user_message")
+            .map((event) => ({ ...event, msg: promptIndexMsg(event.msg) }));
         const newestFirst = params?.beforeSeq !== undefined;
         let more = events.length > limit;
         events = newestFirst ? events.slice(-limit) : events.slice(0, limit);
