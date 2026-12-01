@@ -45,9 +45,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Could a report change
+    # attribute holds the cmux-bot App key, so it runs on a one-job secret JIT VM: about 5,700 a day (24 h to
+    # 2026-12-01 03Z), and 35 of 40 sampled wrote nothing ("skipped: nothing reported on this pull request": a green
+    # run into feat-cmux-next whose pull request has no attribution comment). This asks the same question on the
+    # warm pool with the job's own read token, no App key (classify_failures.py gate, one comments read): attribute
+    # runs only when it could write, or when this could not tell (any output but `false`). A red or cancelled run
+    # never asks: attribute runs at once. vars.CI_ATTRIBUTION_LINUX_GATE=0 turns it off: attribute runs for every
+    # completion. (tests/test_ci_classify_failures.py AttributionGate)
+    if: ${{ vars.CI_QUOTA_HOLD != '1' && vars.CI_ATTRIBUTION_LINUX_GATE != '0' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      need: ${{ steps.gate.outputs.need }}
+    steps:
+      - name: Checkout main's classifier
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Ask whether attribute could write anything
+        id: gate
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/classify_failures.py gate
+
   attribute:
     name: Attribute
-    if: ${{ vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","cancelled"]'), github.event.workflow_run.conclusion) }}
+    needs: gate
+    # Skipped only when the gate said need=false; a skipped (red run, switch off), failed or cancelled gate leaves
+    # need empty and attribute runs as before.
+    if: ${{ !cancelled() && vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","cancelled"]'), github.event.workflow_run.conclusion) && needs.gate.outputs.need != 'false' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: write token; the re-run must follow CI within a minute
     timeout-minutes: 10
     permissions:
