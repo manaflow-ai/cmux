@@ -149,7 +149,14 @@ const openDevices: Play = async (ctx) => {
 
 const STUDIO: MachineChipWhere = { kind: "local", name: "Studio" };
 const ATLAS: MachineChipWhere = { kind: "cloud", name: "atlas-box" };
-const ON_CLOUD = { machine: ATLAS, place: CLOUD, offloads: ["bringBack"], targets: TARGETS, card: true, resources: READING } as const;
+const ON_CLOUD = {
+  machine: ATLAS,
+  place: CLOUD,
+  offloads: ["bringBack"],
+  targets: TARGETS,
+  card: true,
+  resources: READING,
+} as const;
 
 export default componentEntry<StageProps>({
   id: "agent-pane.machine-chip",

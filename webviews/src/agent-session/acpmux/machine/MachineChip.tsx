@@ -85,7 +85,9 @@ export function MachineChipView({
   const name = machineName(where, t);
   const onCloud = where.kind === "cloud";
   const { card } = useMachineCard(
-    onCloud ? { id: name, label: name, kind: "cloud", ...(resources ? { resources, connected: true } : {}) } : undefined,
+    onCloud
+      ? { id: name, label: name, kind: "cloud", ...(resources ? { resources, connected: true } : {}) }
+      : undefined,
     onCloud,
   );
   const move = place?.move;
@@ -179,9 +181,7 @@ export function MachineChipView({
         {stopped && (
           <>
             <p className="acpmux-machine-menu-failed">
-              {move.reason
-                ? t("machineChip.lastFailed", { reason: move.reason })
-                : t("machineChip.lastFailedPlain")}
+              {move.reason ? t("machineChip.lastFailed", { reason: move.reason }) : t("machineChip.lastFailedPlain")}
             </p>
             {move.canRetry && (
               <MenuItem data-value="machine-retry-move" onSelect={actions.retry}>

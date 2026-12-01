@@ -3685,18 +3685,18 @@ function ComposerFrame({
             {!shell && !locationVisible && snapshot.sessionId && (
               <span className="acpmux-machine-chip-slot" data-place="center">
                 <MachineChip
-                session={snapshot.sessionId}
-                kind={chipMachine.kind}
-                name={chipMachine.name}
-                localName={localName}
-                ramFreeGB={chipReading?.ramFreeGB}
-                load1={chipReading?.load1}
-                cores={chipReading?.cores}
-                offloads={offloads}
-                offloadReasons={offloadReasons}
-                onOffload={onOffload}
-                onMoveTo={onMoveTo}
-                {...(onMachineNotice ? { say: onMachineNotice } : {})}
+                  session={snapshot.sessionId}
+                  kind={chipMachine.kind}
+                  name={chipMachine.name}
+                  localName={localName}
+                  ramFreeGB={chipReading?.ramFreeGB}
+                  load1={chipReading?.load1}
+                  cores={chipReading?.cores}
+                  offloads={offloads}
+                  offloadReasons={offloadReasons}
+                  onOffload={onOffload}
+                  onMoveTo={onMoveTo}
+                  {...(onMachineNotice ? { say: onMachineNotice } : {})}
                   claims={machineClaims}
                 />
               </span>
