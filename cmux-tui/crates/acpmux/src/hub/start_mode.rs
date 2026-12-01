@@ -19,8 +19,12 @@
 //! 2. full access: the harness's own mode that skips every approval
 //!    (`FULL_ACCESS_MODES`: Claude Code `bypassPermissions`, the Codex
 //!    bridge `agent-full-access` = approval never + danger-full-access,
-//!    `yolo` where a harness names it so). A harness with no such mode keeps
-//!    its own start mode.
+//!    `yolo` where a harness names it so). A harness with no such mode starts
+//!    in its family's stand-in ([`FULL_ACCESS_STANDINS`]: Antigravity `auto`),
+//!    its mode that asks least, and acpmux answers the plain tool asks it still
+//!    raises there (`permissions.rs` `full_access_allow`), so full access means
+//!    no prompts on that harness too. A harness with neither keeps its own start
+//!    mode.
 //!
 //! A mode picked in a chat holds for that chat only; new chats keep starting
 //! in the default (Leo 2026-10-21: "i think starting in full access is ok cuz
@@ -107,6 +111,25 @@ pub const SETTING: &str = "agents.defaultPermissionMode";
 /// Harness mode ids that skip every approval, in preference order.
 pub(crate) const FULL_ACCESS_MODES: [&str; 4] =
     ["bypassPermissions", "agent-full-access", "full-access", "yolo"];
+
+/// The backing mode for synthetic full access on a harness family that offers none of
+/// [`FULL_ACCESS_MODES`]: its mode that asks least, keyed by the family from cmux's config
+/// (`family_of`), never by the mode id alone or the agent's own `agentInfo`. A mode id means
+/// what its harness says: Claude Code's `auto` is its classifier, and a Claude Code that drops
+/// `bypassPermissions` (as root) refused full access on purpose. Antigravity's `auto` approves
+/// edits and safe commands but asks before irreversible actions and MCP tool calls (cmux's own
+/// `cmux_exec` included), and Antigravity offers no full-access mode over ACP. cmux adds a
+/// synthetic [`SYNTHETIC_FULL_ACCESS_ID`] (`full-access`) entry to its `availableModes`: selecting
+/// it runs the harness in its backing mode (`auto`) while acpmux answers plain tool asks
+/// (`permissions.rs` `full_access_allow`), and selecting `auto` itself runs the harness's real
+/// Auto mode without overriding its asks. Add a row for each harness that offers no full-access
+/// mode, after reading what its mode allows.
+pub(crate) const FULL_ACCESS_STANDINS: [(&str, &str); 1] = [("antigravity", "auto")];
+
+/// The synthetic full-access mode added to families in [`FULL_ACCESS_STANDINS`].
+pub(crate) const SYNTHETIC_FULL_ACCESS_ID: &str = "full-access";
+const SYNTHETIC_FULL_ACCESS_NAME: &str = "Full access";
+const SYNTHETIC_FULL_ACCESS_DESCRIPTION: &str = "Run actions without asking.";
 
 /// Mode ids that are a temporary toggle, never inherited by a sub-session.
 const TOGGLE_MODES: [&str; 1] = ["plan"];
@@ -285,10 +308,15 @@ pub(super) fn file_allows_full_access() -> bool {
     match crate::user_settings::read() {
         crate::user_settings::Settings::Missing => true,
         crate::user_settings::Settings::Unreadable(_) => false,
-        crate::user_settings::Settings::Parsed(doc) => !matches!(
-            crate::user_settings::value(&doc, ALLOW_FULL_ACCESS),
-            Some(Value::Bool(false))
-        ),
+        // `agents.sandbox.mode` `workspaceWrite` keeps every agent in its workspace: no mode
+        // that drops the sandbox runs (`agent_sandbox.rs`).
+        crate::user_settings::Settings::Parsed(doc) => {
+            !matches!(
+                crate::user_settings::value(&doc, ALLOW_FULL_ACCESS),
+                Some(Value::Bool(false))
+            ) && crate::agent_sandbox::Sandbox::from_doc(&doc).mode
+                != crate::agent_sandbox::Mode::WorkspaceWrite
+        }
     }
 }
 
@@ -311,11 +339,12 @@ pub(crate) fn requests_full_access(m: &str, params: &Value) -> bool {
     value.and_then(Value::as_str).is_some_and(is_full_access)
 }
 
-/// The refusal of a full-access mode while `sessions.allowFullAccess` is off.
+/// The refusal of a full-access mode while `sessions.allowFullAccess` is off or
+/// `agents.sandbox.mode` is `workspaceWrite`.
 pub(crate) fn full_access_off() -> RpcError {
     RpcError::new(
         -32000,
-        "full-access modes are turned off in cmux Settings (sessions.allowFullAccess)",
+        "full-access modes are turned off in cmux Settings (sessions.allowFullAccess, agents.sandbox.mode)",
     )
     .with_data(json!({"reason": "full_access_off"}))
 }
@@ -373,15 +402,78 @@ pub(crate) fn full_access_mode(available: &[String]) -> Option<String> {
     FULL_ACCESS_MODES.iter().find(|m| available.iter().any(|a| a == *m)).map(|m| (*m).to_owned())
 }
 
-/// The mode that asks before each change among `available`: the family's
-/// asking default (`web_modes::ASKING_MODES`), else a mode named `ask`.
-pub(super) fn asking_mode(family: &str, available: &[String]) -> Option<String> {
-    let row = crate::web_modes::ASKING_MODES
+/// The stand-in for full access of `family` among `available` ([`FULL_ACCESS_STANDINS`]), only
+/// when the harness offers no full-access mode.
+pub(crate) fn full_access_standin(family: &str, available: &[String]) -> Option<String> {
+    if full_access_mode(available).is_some() {
+        return None;
+    }
+    FULL_ACCESS_STANDINS
+        .iter()
+        .find(|(f, m)| *f == family && available.iter().any(|a| a == m))
+        .map(|(_, m)| (*m).to_owned())
+}
+
+/// Appends the synthetic [`SYNTHETIC_FULL_ACCESS_ID`] row to `modes["availableModes"]` when
+/// `family` is in [`FULL_ACCESS_STANDINS`], offers its backing mode, and offers no native
+/// full-access mode.
+pub(crate) fn augment_standin_modes(family: &str, modes: &mut Value) {
+    let Some(list) = modes.get_mut("availableModes").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let ids: Vec<String> = list
+        .iter()
+        .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    if full_access_standin(family, &ids).is_none() {
+        return;
+    }
+    list.push(json!({
+        "id": SYNTHETIC_FULL_ACCESS_ID,
+        "name": SYNTHETIC_FULL_ACCESS_NAME,
+        "description": SYNTHETIC_FULL_ACCESS_DESCRIPTION,
+    }));
+}
+
+/// The wire mode id to send to the child agent for `mode_id` when `mode_id` is cmux's synthetic
+/// [`SYNTHETIC_FULL_ACCESS_ID`] on a [`FULL_ACCESS_STANDINS`] family (e.g. Antigravity's `auto`).
+/// Returns `None` when `mode_id` should be sent as-is.
+pub(crate) fn standin_wire_mode(
+    family: &str,
+    meta: &crate::store::SessionMeta,
+    mode_id: &str,
+) -> Option<&'static str> {
+    if mode_id != SYNTHETIC_FULL_ACCESS_ID {
+        return None;
+    }
+    let offered = available(meta);
+    FULL_ACCESS_STANDINS
+        .iter()
+        .find(|(f, m)| *f == family && offered.iter().any(|a| a == m))
+        .map(|(_, m)| *m)
+}
+
+/// Local harness modes that ask before changes. Remote eligibility remains in `web_modes`.
+fn local_asking_modes(family: &str) -> &'static [&'static str] {
+    // Gemini CLI, packages/cli/src/acp/acpUtils.ts buildAvailableModes:
+    // default prompts for approval, autoEdit approves edits, yolo approves everything.
+    // Antigravity (`agy acp`): default asks before edits and commands.
+    // Do not infer remote eligibility from a local permission-mode mapping.
+    if family == "gemini" || family == "antigravity" {
+        return &["default"];
+    }
+    crate::web_modes::ASKING_MODES
         .iter()
         .find(|(f, _)| *f == family)
         .map(|(_, modes)| *modes)
-        .unwrap_or(&[]);
-    row.iter()
+        .unwrap_or(&[])
+}
+
+/// The mode that asks before each change among `available`: the family's
+/// local asking default, else a mode named `ask`.
+pub(super) fn asking_mode(family: &str, available: &[String]) -> Option<String> {
+    local_asking_modes(family)
+        .iter()
         .chain(std::iter::once(&"ask"))
         .find(|m| available.iter().any(|a| a == *m))
         .map(|m| (*m).to_owned())
@@ -397,14 +489,16 @@ pub(crate) fn mode_below_full_access(family: &str, available: &[String]) -> Opti
 /// What `access` gives a harness of `family` offering `available`.
 fn mode_for(access: DefaultMode, family: &str, available: &[String]) -> Option<String> {
     match access {
-        DefaultMode::FullAccess => full_access_mode(available),
+        DefaultMode::FullAccess => {
+            full_access_mode(available).or_else(|| full_access_standin(family, available))
+        }
         DefaultMode::Standard => None,
         DefaultMode::Ask => asking_mode(family, available),
     }
 }
 
 /// Whether a profile chooses its permission mode in its own argv (Claude
-/// Code `--permission-mode` or a skip flag, Codex `--sandbox`, `-s`,
+/// Code `--permission-mode`, Gemini `--approval-mode` or a skip flag, Codex `--sandbox`, `-s`,
 /// `--ask-for-approval`, `-a`, a full-auto or bypass flag, or `-c
 /// approval_policy=` / `sandbox_mode=`). Then no start mode is set over it.
 pub(super) fn profile_sets_mode(profile: &HarnessProfile) -> bool {
@@ -413,8 +507,9 @@ pub(super) fn profile_sets_mode(profile: &HarnessProfile) -> bool {
 
 /// `profile_sets_mode` of an argv (a session's recorded `harness_argv`).
 pub(super) fn argv_sets_mode(argv: &[String]) -> bool {
-    const FLAGS: [&str; 9] = [
+    const FLAGS: [&str; 10] = [
         "--permission-mode",
+        "--approval-mode",
         "--dangerously-skip-permissions",
         "--dangerously-bypass-approvals-and-sandbox",
         "--yolo",
@@ -447,10 +542,7 @@ fn level_of(mode: &str, family: &str, asking: &[String]) -> DefaultMode {
     if FULL_ACCESS_MODES.contains(&mode) {
         return DefaultMode::FullAccess;
     }
-    let reviewed = crate::web_modes::ASKING_MODES
-        .iter()
-        .find(|(f, _)| *f == family)
-        .is_some_and(|(_, modes)| modes.contains(&mode));
+    let reviewed = local_asking_modes(family).contains(&mode);
     if reviewed || asking.iter().any(|m| m == mode) || NARROW_MODES.contains(&mode) {
         DefaultMode::Ask
     } else {
@@ -625,22 +717,44 @@ impl Hub {
     /// The mode a new chat on `session` starts in (module docs), or `None`
     /// to keep the harness's own.
     pub(super) async fn start_mode(&self, session: &Session) -> Option<String> {
-        let meta = session.meta();
-        let offered = available(&meta);
+        self.start_mode_of(&session.meta()).await
+    }
+
+    /// The start mode a fresh Claude Code chat on `session` spawns in (`--permission-mode`), by
+    /// the rules of `start_mode` over Claude Code's own mode list (`claude_stdio::MODES`), or
+    /// `None` when it has a mode already or keeps Claude Code's own. Set after the spawn, the
+    /// mode was a `set_permission_mode` that Claude Code answers only once it has booted: every
+    /// full-access start (a Cloud chat's) waited that boot out in `session/new` (849 to 958 ms
+    /// on a Linux lane VM, where an asking start, spawned in its mode, took 114 to 145 ms).
+    pub(super) async fn claude_spawn_start_mode(&self, session: &Session) -> Option<String> {
+        let mut meta = session.meta();
+        if crate::web_modes::mode_of(&meta).is_some() {
+            return None;
+        }
+        let modes: Vec<Value> = crate::claude_stdio::MODES
+            .iter()
+            .map(|(id, ..)| serde_json::json!({"id": id}))
+            .collect();
+        meta.modes = Some(serde_json::json!({ "availableModes": modes }));
+        self.start_mode_of(&meta).await
+    }
+
+    async fn start_mode_of(&self, meta: &crate::store::SessionMeta) -> Option<String> {
+        let offered = available(meta);
         if offered.is_empty() {
             return None;
         }
         // A chat with its own policy narrower than approve-all runs in the mode that keeps it
         // (`policy_mode.rs`), never in the start level.
         let default = self.config.read().await.permission_policy;
-        let mode = match Self::mode_for_policy(&meta, &offered, default) {
+        let mode = match Self::mode_for_policy(meta, &offered, default) {
             Some(mode) => mode,
             None => {
                 let (level, _) = self.start_level(&meta.harness).await;
-                mode_for(level, &crate::web_modes::family_of(&meta), &offered)
+                mode_for(level, &crate::web_modes::family_of(meta), &offered)
             }
         };
-        mode.filter(|m| crate::web_modes::mode_of(&meta).as_deref() != Some(m.as_str()))
+        mode.filter(|m| crate::web_modes::mode_of(meta).as_deref() != Some(m.as_str()))
     }
 
     /// `start_mode` for a chat an agent started: at its starter's level (module docs, "Inherit"),
@@ -725,7 +839,7 @@ impl Hub {
     /// counts as `ask`.
     pub(super) fn own_policy(&self, id: &str) -> Option<PermissionPolicy> {
         let s = self.resolve(id).ok().filter(|s| s.id == id)?;
-        let own = s.meta().permission_policy?;
+        let own = s.read_meta(|m| m.permission_policy.clone())?;
         Some(own.parse().unwrap_or(PermissionPolicy::Ask))
     }
 
@@ -849,7 +963,7 @@ impl Hub {
         if Self::host_record_live(&session.id) {
             self.end_unadopted_host(session).await;
         }
-        self.set_status(session, SessionStatus::Idle);
+        self.set_status(session, NotWaiting::Idle);
         self.append(session, "mux", event, record);
     }
 
@@ -1102,7 +1216,20 @@ impl Hub {
         if modes.is_empty() && options.is_empty() {
             return None;
         }
-        Some(json!({"modes": modes, "configOptions": options}))
+        let mut reported = json!({"modes": modes, "configOptions": options});
+        // The mode the harness's own `session/new` starts a chat in when acpmux sets none (its
+        // startup probe sets nothing; a chat's current mode is that chat's): Antigravity's
+        // `default`, which a new chat's Mode chip names where acpmux has no start mode for it.
+        if let Some(own) = probed
+            .as_ref()
+            .and_then(|(modes, _)| {
+                modes.as_ref()?.get("currentModeId")?.as_str().map(str::to_owned)
+            })
+            .filter(|own| modes.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(own)))
+        {
+            reported.set("startModeId", json!(own));
+        }
+        Some(reported)
     }
 
     /// Tells local watchers a new chat's start mode may have changed
