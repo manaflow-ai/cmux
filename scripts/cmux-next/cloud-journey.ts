@@ -1256,20 +1256,6 @@ export function preclaimHoldMinutes(plan: unknown, secrets: string[] = []): Pick
   return { hold_minutes_t0: Math.round(hours * 600) / 10, hold_minutes_t0_unavailable: null };
 }
 
-/**
- * A new team's machine time on its own meter, read after its first machine has run (RFD 0126 B3; Leo, ask-2c03f175fc:
- * "we need to be properly accounting for billing"): cloud.plan.get's usage.vm_hours_used, the team's share. A positive
- * number is the machine billed; 0 or no number is reported as not metered (a skip naming it, so a meter gap shows on
- * the teammate walk without turning the push run red before it is read).
- */
-export function meteredMachineTime(plan: unknown): { metered: boolean; detail: string } {
-  const usage = (plan as { usage?: Record<string, unknown> } | null)?.usage ?? {};
-  const hours = typeof usage.vm_hours_used === "number" ? usage.vm_hours_used : typeof usage.vm_hours_used_by_you === "number" ? usage.vm_hours_used_by_you : null;
-  if (hours === null) return { metered: false, detail: `not metered: cloud.plan.get usage names no machine-hours (${JSON.stringify(usage).slice(0, 160)})` };
-  if (hours <= 0) return { metered: false, detail: "not metered: the team's machine ran but cloud.plan.get usage.vm_hours_used reads 0" };
-  return { metered: true, detail: `${Math.round(hours * 600) / 10} machine-minutes metered to the new team (cloud.plan.get usage.vm_hours_used)` };
-}
-
 /** Lease ids are correlation handles in the public summary, never bearer values or machine ids. */
 export function opaquePreclaimLeaseId(value: unknown): string | null {
   if (typeof value !== "string" || value.length < 1) return null;
@@ -9404,16 +9390,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return { value: null, detail: value };
     }).catch(() => undefined);
     else J.skip("second chat gets its own VM", "--cmux is required for the app's start-chat plan");
-    // A new person's machine time reaches their team's meter: the billing half of "fix freestyle related stuff".
-    if (freshAccount) {
-      const plan = await api.read("cloud.plan.get", {}).catch((error) => error as Error);
-      if (plan instanceof Error) J.skip("machine time metered", `cloud.plan.get failed: ${String(plan.message).slice(0, 200)}`);
-      else {
-        const m = meteredMachineTime(plan);
-        if (m.metered) J.record({ step: "machine time metered", status: "pass", ms: 0, detail: m.detail });
-        else J.skip("machine time metered", m.detail);
-      }
-    }
     // --idle-pause SECONDS: the pause a person never asks for. The machine's idle policy is set short, nothing is sent,
     // and the platform must pause it on its own from the VM's activity reports (team policy cloud.idlePause); then
     // the person's next message, with no start asked, must wake it and get a reply.

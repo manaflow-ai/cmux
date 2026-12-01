@@ -72,6 +72,16 @@ struct Inner {
     path: Option<PathBuf>,
 }
 const REMOTE_WORKERS: usize = 8;
+
+/// Run `f`, a wait on the disk, with this worker's other tasks handed to another worker
+/// (`block_in_place`): an accept or a hello queued behind a save does not wait out its fsyncs.
+/// A current-thread runtime (a test) or no runtime runs it in place.
+fn off_worker<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
 #[cfg(test)]
 type ReadHook = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<bool, RpcError>> + Send>> + Send + Sync,
@@ -121,6 +131,8 @@ impl Jobs {
 #[derive(Default)]
 pub struct Watches {
     inner: Mutex<Inner>,
+    /// Held by a change through its save (`change`), never by a reader.
+    saving: Mutex<()>,
     wake: Notify,
     /// Wakes the timer task to re-arm after an add or remove (`watch_timers.rs`).
     timers: Notify,
@@ -185,15 +197,27 @@ impl Watches {
     // Do not acknowledge a mutation that could not be saved; keep the previous
     // checkpoint so a later event/restart can retry without losing the wake.
     fn change<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> Result<T, RpcError> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut next = inner.saved.clone();
+        // The copy, its bytes and the synced write (two fsyncs) wait outside `inner`, which
+        // `list`, `snapshot` and `drain` read under: holding it through the disk stalled every
+        // worker that read the watches behind each save, and under the duress bench's bigchat
+        // leg a watch_add spent 570 ms there ("whatever we need to cut, we cut"). `saving`
+        // keeps the changes in order: every one of them goes through here, so none lands
+        // between the copy and its install.
+        let _saving = self.saving.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut next, path) = {
+            let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            (inner.saved.clone(), inner.path.clone())
+        };
         let result = f(&mut next);
-        if let Some(path) = &inner.path {
-            let bytes = serde_json::to_vec(&next).map_err(|e| RpcError::internal(e.to_string()))?;
-            crate::config::write_atomic(path, &bytes)
-                .map_err(|e| RpcError::internal(format!("cannot save watches: {e}")))?;
+        if let Some(path) = path {
+            off_worker(|| {
+                let bytes =
+                    serde_json::to_vec(&next).map_err(|e| RpcError::internal(e.to_string()))?;
+                crate::config::write_atomic(&path, &bytes)
+                    .map_err(|e| RpcError::internal(format!("cannot save watches: {e}")))
+            })?;
         }
-        inner.saved = next;
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).saved = next;
         Ok(result)
     }
     pub fn add(&self, watch: Watch) -> Result<Value, RpcError> {

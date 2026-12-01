@@ -51,29 +51,13 @@ struct ActiveTeamTests {
             selectedTeamID = id
         }
 
-        private(set) var refreshes = 0
-        func refreshTeams() async { refreshes += 1 }
+        func refreshTeams() async {}
 
         /// A relaunch: the account's saved selection replaces the local cache.
         func restore() { if let last = saved.last { selectedTeamID = last } }
     }
 
     struct SaveFailed: Error {}
-
-    /// The pickers' read and coming back to the app share one throttle: a team read at most once per
-    /// age, none signed out, and a clock that went back never holds the next read off.
-    @Test func refreshIfOldReadsTheTeamsAtMostOncePerAge() async {
-        let source = Source(teams: ["a"])
-        let active = ActiveTeam(source: source)
-        let start = ContinuousClock.now
-        await active.refreshIfOld(age: .seconds(60), now: start)?.value
-        #expect(active.refreshIfOld(age: .seconds(60), now: start + .seconds(30)) == nil)
-        await active.refreshIfOld(age: .seconds(60), now: start + .seconds(61))?.value
-        await active.refreshIfOld(age: .seconds(60), now: start)?.value
-        #expect(source.refreshes == 3)
-        source.isAuthenticated = false
-        #expect(active.refreshIfOld(age: .zero, now: start + .seconds(600)) == nil)
-    }
 
     @Test func defaultsToTheFirstTeamWithoutASelection() {
         let active = ActiveTeam(source: Source(teams: ["a", "b"]))

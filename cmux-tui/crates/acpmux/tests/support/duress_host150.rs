@@ -667,6 +667,78 @@ pub(super) struct Window {
     log_offset: u64,
     memory_high_events: Option<u64>,
     cgroup: Option<PathBuf>,
+    threads: BTreeMap<i32, ThreadTimes>,
+}
+
+/// One daemon thread's name and scheduler times (`/proc/PID/task/TID/schedstat`: ns on a CPU,
+/// ns waiting on a run queue).
+#[derive(Clone, Default)]
+struct ThreadTimes {
+    comm: String,
+    run_ns: u64,
+    wait_ns: u64,
+}
+
+/// Every thread of `pid` now, by tid. Linux only; empty elsewhere.
+fn thread_times(pid: u32) -> BTreeMap<i32, ThreadTimes> {
+    let mut out = BTreeMap::new();
+    for e in std::fs::read_dir(format!("/proc/{pid}/task")).into_iter().flatten().flatten() {
+        let Some(tid) = e.file_name().to_str().and_then(|t| t.parse::<i32>().ok()) else {
+            continue;
+        };
+        let dir = e.path();
+        let Ok(sched) = std::fs::read_to_string(dir.join("schedstat")) else { continue };
+        let mut f = sched.split_whitespace().map(|x| x.parse::<u64>().unwrap_or(0));
+        let (run_ns, wait_ns) = (f.next().unwrap_or(0), f.next().unwrap_or(0));
+        let comm = std::fs::read_to_string(dir.join("comm")).unwrap_or_default().trim().to_owned();
+        out.insert(tid, ThreadTimes { comm, run_ns, wait_ns });
+    }
+    out
+}
+
+/// What the daemon's threads ran and waited over the window, by thread name and the busiest
+/// threads, from two [`thread_times`] reads (a thread that ended between them is missing: a
+/// lower bound), and the daemon's own busy time by request (`_acpmux/callers` by busy).
+fn thread_profile(
+    before: &BTreeMap<i32, ThreadTimes>,
+    after: &BTreeMap<i32, ThreadTimes>,
+    secs: f64,
+) -> Value {
+    let mut by_comm: BTreeMap<String, (u64, f64, f64)> = BTreeMap::new();
+    let mut rows = vec![];
+    for (tid, b) in after {
+        let a = before.get(tid).cloned().unwrap_or_default();
+        let run = b.run_ns.saturating_sub(a.run_ns) as f64 / 1e6;
+        let wait = b.wait_ns.saturating_sub(a.wait_ns) as f64 / 1e6;
+        let e = by_comm.entry(b.comm.clone()).or_default();
+        e.0 += 1;
+        e.1 += run;
+        e.2 += wait;
+        rows.push((run, wait, *tid, b.comm.clone()));
+    }
+    rows.sort_by(|x, y| y.0.total_cmp(&x.0));
+    let r1 = |x: f64| (x * 10.0).round() / 10.0;
+    json!({
+        "byName": by_comm.iter().map(|(c, (n, run, wait))| (c.clone(), json!({
+            "threads": n, "runMsPerSec": r1(run / secs), "waitMsPerSec": r1(wait / secs)})))
+            .collect::<serde_json::Map<_, _>>(),
+        "busiest": rows.iter().take(12).map(|(run, wait, tid, comm)| json!({
+            "tid": tid, "name": comm, "runMsPerSec": r1(run / secs), "waitMsPerSec": r1(wait / secs)}))
+            .collect::<Vec<_>>(),
+        "threadsAtEnd": after.len(),
+    })
+}
+
+/// `_acpmux/callers` by busy time over the last `secs`: each request kind's time inside its
+/// handler's polls, and the runtime's worker busy time.
+fn callers_by_busy(socket: &Path, secs: f64) -> Value {
+    let Ok(mut r) = Rpc::connect(socket) else { return json!("connect failed") };
+    r.call(
+        "_acpmux/callers",
+        json!({"sinceSecs": secs.ceil() as u64 + 5, "by": "busy", "top": 25}),
+        CALL_LIMIT,
+    )
+    .unwrap_or_else(|e| json!(e))
 }
 
 pub(super) struct Extras {
@@ -861,6 +933,7 @@ impl Window {
             log_offset: std::fs::metadata(log).map_or(0, |m| m.len()),
             memory_high_events: cgroup.as_deref().and_then(|d| memory_event(d, "high")),
             cgroup,
+            threads: thread_times(daemon_pid),
         }
     }
 }
@@ -882,6 +955,8 @@ pub(super) fn close(
     let (sockets, to_proxies) = daemon_links(daemon_pid, proxy_ports);
     let w1 = wire.snapshot();
     let cpu1 = cpu_secs(daemon_pid);
+    let threads1 = thread_times(daemon_pid);
+    let callers = callers_by_busy(socket, secs);
     let forks1 = forks();
     let notices_end = notices(socket);
     let logs = log_counts(log, w.log_offset, peer_names);
@@ -996,6 +1071,8 @@ pub(super) fn close(
         "daemonCpu".into(),
         json!({"windowPct": w.cpu.zip(cpu1).map(|(a, b)| (b - a) / secs * 100.0)}),
     );
+    f.insert("daemonThreads".into(), thread_profile(&w.threads, &threads1, secs));
+    f.insert("daemonCallers".into(), callers);
     let mut loads = p.load1.clone();
     loads.sort_by(f64::total_cmp);
     f.insert(
