@@ -16,7 +16,7 @@ public enum CmuxMobilePreferences {
         public static let predictiveEchoFullScreen = "cmuxMobile.settings.predictiveEchoFullScreen"
         /// Settings → Terminal → Fit to Phone: on resizes the Mac's terminal to
         /// the phone (as before); off, the phone re-wraps it at its own width.
-        public static let terminalFitToPhone = "cmuxMobile.settings.terminalFitToPhone"
+        public static let terminalFitToPhone = TerminalFitDefault.globalKey
         /// Settings → Terminal → Jump to Bottom Button (CMUX-10): off removes the
         /// terminal's Jump to bottom row above the composer.
         public static let terminalJumpToBottom = "cmuxMobile.settings.terminalJumpToBottom"
@@ -91,7 +91,8 @@ public enum CmuxMobilePreferences {
     public static let defaultKeyClicks = false
     public static let defaultPredictiveEcho = true
     public static let defaultPredictiveEchoFullScreen = false
-    public static let defaultTerminalFitToPhone = true
+    /// `TerminalFitDefault` holds the value Settings reads too.
+    public static let defaultTerminalFitToPhone = TerminalFitDefault.fitToPhone
     public static let defaultTerminalJumpToBottom = true
     /// Off: a shell line is not prose. On for talking to an agent CLI in
     /// prose (Leo, 2026-11-24: "an autocorect toggle in the terminal composer").

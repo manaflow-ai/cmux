@@ -340,6 +340,19 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine drain",
+        &[
+            (
+                "Say what emptying mini-3 would carry, wait for and leave",
+                "acpmux machine drain mini-3 --dry-run",
+            ),
+            (
+                "Plan it onto one machine, within two hours",
+                "acpmux machine drain mini-3 --to mini-4 --deadline 2h --dry-run",
+            ),
+        ],
+    ),
+    (
         "machine hold",
         &[
             (
@@ -462,8 +475,8 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "machine broker-forward",
         &[(
-            "Reach huge-blue's lane-gh broker over the carrier for lane-gh here",
-            "acpmux machine broker-forward huge-blue --socket ~/.cache/lane-gh/carrier.sock",
+            "Reach build-box's lane-gh broker over the carrier for lane-gh here",
+            "acpmux machine broker-forward build-box --socket ~/.cache/lane-gh/carrier.sock",
         )],
     ),
     (

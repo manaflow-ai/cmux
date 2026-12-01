@@ -53,14 +53,15 @@ impl Hub {
     /// takes it along (cmux#57418: a fresh Cloud chat's first reply said "lost the Claude
     /// sign-in"). Called wherever a credential becomes held. None for a withdrawn credential or
     /// the machine's Claude login. Names only are logged.
-    pub(crate) fn keep_held_credential(&self, session: &Session) {
+    /// Whether the kernel took it.
+    pub(crate) fn keep_held_credential(&self, session: &Session) -> bool {
         if session.read_meta(|meta| meta.credential_withdrawn || uses_claude_machine_login(meta)) {
-            return;
+            // One kept before the withdrawal or the switch goes too: a later daemon holds none.
+            crate::kept_credential::forget(&session.id);
+            return false;
         }
         let held = session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some(credential) = held {
-            crate::kept_credential::keep(&session.id, &credential);
-        }
+        held.is_some_and(|credential| crate::kept_credential::keep(&session.id, &credential))
     }
 
     /// A chat loaded after a daemon restart or handoff: the credential its last daemon kept for
@@ -397,8 +398,18 @@ impl Hub {
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).owner_credential = true;
             self.save_meta(&session);
         }
-        self.keep_held_credential(&session);
+        let kept = self.keep_held_credential(&session);
         if self.credential_carried(&session, &credential) {
+            return Ok(json!({"sessionId": session.id, "restart": "none"}));
+        }
+        // A sleeping chat whose credential the user keyring kept: a daemon that ends before its
+        // next start reads it back (`restore_kept_credential`), so it is delivered without
+        // waking the agent. Waking it here made every resend of the same credential start a
+        // hibernated agent that went back to sleep two minutes later.
+        if kept
+            && session.status() != SessionStatus::Closed
+            && session.child.lock().await.is_none()
+        {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }
         // An identical resend is still pending if the old child has not taken it yet. Returning
@@ -623,6 +634,7 @@ impl Hub {
 /// How long a start waits for the owner's Mac to send the credential again: about one
 /// reconnect's re-send, so a turn sent as the link comes back takes the credential.
 #[cfg(not(test))]
+// timeout: about one reconnect's re-send; past it the start answers credentials.no_session and can be sent again.
 pub(super) const OWNER_CREDENTIAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 #[cfg(test)]
 pub(super) const OWNER_CREDENTIAL_WAIT: std::time::Duration = std::time::Duration::from_secs(2);

@@ -96,8 +96,8 @@ pub(crate) fn trim(v: Value) -> Value {
         "network",
         // AutoCloud enrollment: the placer's enrolled tier (`autocloud_enroll.rs`).
         "autoCloud",
-        // Which harness a start from another machine cannot sign in with here: the pick leaves
-        // the host out of such a start (`placement::claude_signin_refusal`).
+        // Broken harness sign-ins (`placement::sign_in`) and a missing Claude sign-in for a start
+        // from another machine (`placement::claude_signin_refusal`): placement skips the host.
         "signIn",
     ] {
         if let Some(x) = v.get(key).filter(|x| !x.is_null()) {
@@ -175,7 +175,12 @@ pub(crate) fn wire(v: &Value) -> Value {
     if !pressure.is_empty() {
         out.insert("pressure".into(), Value::Object(pressure));
     }
-    if let Some(build) = v.get("build").and_then(Value::as_str).filter(|b| {
+    // The build id is "<short sha> <date>" (`build_info::build`), and the hub's `MeshHostHealth.build`
+    // takes no space, so the space travels as `+`. Until 2026-11-30 the space failed the check
+    // below and no heartbeat carried a build: fleet_uname (goal fleet-core-skew) fell back to census
+    // rows 40-70 min old and to the builds old sessions started on, and read a median of 53 commits
+    // behind while every lane host ran the channel's build within a minute of it moving.
+    if let Some(build) = v.get("build").and_then(Value::as_str).map(wire_build).filter(|b| {
         (1..=64).contains(&b.len())
             && b.bytes().all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
     }) {
@@ -191,6 +196,12 @@ pub(crate) fn wire(v: &Value) -> Value {
     }
     let out = Value::Object(out);
     if out.to_string().len() > WIRE_BYTES { Value::Object(Default::default()) } else { out }
+}
+
+/// A build id as the hub's `MeshHostHealth.build` takes it: each run of whitespace becomes one `+`
+/// ("60580c43d 2026-11-30" -> "60580c43d+2026-11-30").
+pub(crate) fn wire_build(build: &str) -> String {
+    build.split_whitespace().collect::<Vec<_>>().join("+")
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

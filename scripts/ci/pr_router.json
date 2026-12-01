@@ -683,6 +683,47 @@
    ],
    "affects_why": "The walk launches the head's built app and reads the first-run setup card (CmuxNextOnboarding, the app's Onboarding service, the Home setup card and the Classic import prompt it hosts); the harness is the measure script, its Accessibility reader and side-instance.sh. A change elsewhere that breaks first run is still the nightly onboarding walk's to catch."
   },
+  "first-run-decisions-check.yml": {
+   "draft": true,
+   "draft_why": "Every PR head that touches onboarding, draft or ready (goal first-run-one-screen: \"On every PR head that touches onboarding, run the first-run flow on a clean macOS VM\"). Without draft a feat-cmux-next head is on a cheap tier (draft, ready head before land, or landing on the affected tier) and the check only ran on the hourly full tier, so no PR got its count (cmux#70435: skipped in every router run). Cost: one ephemeral macOS VM for about 10 min, only when its paths are touched.",
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView+SetupCard.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/ClassicImportPrompt.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/FirstRunSetupTests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SkipOnboardingLaunchTests.swift",
+    "scripts/measure/first-run-setup-walk.sh",
+    "scripts/measure/first-run-setup-walk.swift",
+    "scripts/cmux-next/side-instance.sh",
+    "webviews/src/pages/onboarding/**",
+    "scripts/measure/cu-driver-eval/tcc-grant.sh",
+    ".github/workflows/first-run-decisions-check.yml"
+   ],
+   "affects": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView+SetupCard.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/ClassicImportPrompt.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/FirstRunSetupTests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SkipOnboardingLaunchTests.swift",
+    "scripts/measure/first-run-setup-walk.sh",
+    "scripts/measure/first-run-setup-walk.swift",
+    "scripts/cmux-next/side-instance.sh",
+    "webviews/src/pages/onboarding/**",
+    "scripts/measure/cu-driver-eval/tcc-grant.sh",
+    ".github/workflows/first-run-decisions-check.yml"
+   ],
+   "affects_why": "The walk launches the head's built app on a clean Mac as it ships and counts the decision screens before the composer (goal first-run-one-screen): the first-run sources (CmuxNextOnboarding, the app's Onboarding service, the Home setup card, the Classic import prompt, the onboarding web pages) and the harness (the measure script, its Accessibility reader, side-instance.sh, tcc-grant.sh). A change elsewhere that adds a screen is still the nightly onboarding walk's to catch."
+  },
   "cmux-next-cef-shim-compile.yml": {
    "types": [
     "opened",
@@ -709,6 +750,41 @@
     ".github/workflows/cmux-next-cef-shim-compile.yml"
    ],
    "affects_why": "The step compiles the shim sources and its C ABI header with build-cef-shim.sh against the engine ensure-cef.sh fetches for the pinned manifest; a change to any of those can break the Embed CEF phase that the Linux PR compile never runs. Swift callers of the shim are cmux-next/compile's to check."
+  },
+  "cmux-relay-bench.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "cmux-tui/crates/cmux-relay/**",
+    ".github/workflows/cmux-relay-bench.yml"
+   ],
+   "affects": [
+    "cmux-tui/crates/cmux-relay/**",
+    ".github/workflows/cmux-relay-bench.yml"
+   ],
+   "affects_why": "The relay's at-scale bench (relay::forward_bench::at_scale_budgets) builds cmux-relay alone; nothing else changes its per-frame cost.",
+   "skip_docs_only": true
+  },
+  "cloud-ops-served-by-platform.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "affects": [
+    "backend/catalog/cloud-operations.json",
+    "first-party-apps/cloud/cmux-app.v2.json",
+    "cmux-tui/crates/**/*.rs",
+    "scripts/ci/cloud_ops_served_by_platform.py",
+    "tests/test_cloud_ops_served_by_platform.py",
+    ".github/workflows/cloud-ops-served-by-platform.yml"
+   ],
+   "affects_why": "cloud_ops_served_by_platform.py reads the client's Cloud ops from the catalog, the cmux/cloud app manifest and hand-written op constants in cmux-tui Rust, and compares them with cmux-platform main; a change touching none of those inputs names no new op."
   }
  }
 }

@@ -111,8 +111,30 @@ def as_json(text: str):
         return None
 
 
+def as_table(text: str) -> dict:
+    """A `key  value` table (`cmux app call debug.device_hub '{"action":"state"}'` prints one; its devices
+    and tabs values are JSON), as a dict; a JSON object answer as is. Run 46546421017 read this table as
+    JSON and kept nothing of the hub's devices or its last error."""
+    whole = as_json(text)
+    if isinstance(whole, dict):
+        return whole
+    table: dict = {}
+    for line in text.splitlines():
+        parts = line.strip().split(None, 1)
+        if not parts or not re.fullmatch(r"[a-z_][a-z0-9_]*", parts[0]):
+            continue
+        value = parts[1].strip() if len(parts) > 1 else ""
+        try:
+            table[parts[0]] = json.loads(value)
+        except ValueError:
+            table[parts[0]] = value
+    return table
+
+
 def call(method: str, params: dict, timeout: float = 30):
-    code, out, _ = cmux("app", "call", method, json.dumps(params), timeout=timeout)
+    # --json: without it `app call` prints a table, so every parsed answer here was None (run 46546421017's
+    # debug.device_hub read came back empty, and debug.dialog's list would have too).
+    code, out, _ = cmux("--json", "app", "call", method, json.dumps(params), timeout=timeout)
     return as_json(out) if code == 0 else None
 
 
@@ -362,6 +384,29 @@ step("target online", online, **({} if online else {"why": f"{ARGS.target} not l
 if not online:
     finish(3)
 
+# 2b. The app's own device hub connected and listing the target. Run 46546421017: the hub status was ready but its
+# connection stayed "connecting", its list held only this Mac (offline), and the open got the hub's 404 not_found
+# while `device list` (the daemon's peers) showed the target connected. A hub that never connects or never lists
+# the target fails here, named, instead of as a silent refused tab.
+hub_deadline = time.monotonic() + 300
+hub = {}
+while True:
+    hub = call("debug.device_hub", {"action": "state"}) or {}
+    ids = {d.get("id") for d in (hub.get("devices") or []) if isinstance(d, dict)}
+    hub_ok = hub.get("connection") == "connected" and (not RESULTS.get("hub_device") or RESULTS["hub_device"] in ids)
+    if hub_ok or time.monotonic() > hub_deadline:
+        break
+    time.sleep(5)
+hub_seen = {"connection": hub.get("connection"), "status": hub.get("status"), "signed_in": hub.get("signed_in"),
+            "last_error": hub.get("last_error"), "sharing_state": hub.get("sharing_state"),
+            "devices": [{k: d.get(k) for k in ("id", "name", "platform", "online", "shared", "this")}
+                        for d in (hub.get("devices") or []) if isinstance(d, dict)]}
+if not hub_ok:
+    why = ("hub.not_connected" if hub.get("connection") != "connected" else "hub.target_missing")
+    step("hub lists target", False, why=f"{why}: the app's device hub {'never connected' if why == 'hub.not_connected' else 'does not list ' + str(RESULTS.get('hub_device'))} in 300 s", hub=hub_seen)
+    finish(3)
+step("hub lists target", True, connection=hub_seen["connection"])
+
 # 3. Viewing in Full Control.
 t_view = time.monotonic()
 # Run 46332943024 opened 2 s before the target's share host was set up ("offers no screen: Screen Sharing
@@ -378,7 +423,13 @@ while True:
         break
     time.sleep(5)
 t_view = time.monotonic()
-code2, waited = wait_for_more(120)
+code2, waited = wait_for_more(60)
+if code2 != 0 and RESULTS.get("hub_device"):
+    # Run 46490250259: the CLI open's tab ended at hubRefused(notFound, requested: view). Ask the hub for Full
+    # Control in a fresh tab, as a person's Connect › Full Control click does (debug.device_hub connect).
+    call("debug.device_hub", {"action": "connect", "device": RESULTS["hub_device"], "scope": "full"}, timeout=60)
+    RESULTS["viewing_retry"] = "debug.device_hub connect full"
+    code2, waited = wait_for_more(90)
 RESULTS["viewing_s"] = round(time.monotonic() - t_view, 3) if code2 == 0 else None
 viewing_extra = {"open_exit": code, "toolbar": as_json(waited)}
 if code2 != 0:
@@ -387,6 +438,13 @@ if code2 != 0:
     # streamed, or streamed with its toolbar out of the tree.
     _, mac_state, _ = cmux("app", "call", "debug.mac_screen", json.dumps({"action": "state"}), timeout=30)
     viewing_extra["mac_screen"] = as_json(mac_state) or mac_state[-1500:]
+    # Run 46490250259: the tab ended at hubRefused(notFound) for a device the hub had shared on this team; the
+    # app's own hub list (ids, names, online, shared; no secret) says whether this app's hub knows it at all.
+    _, hub_state, _ = cmux("app", "call", "debug.device_hub", json.dumps({"action": "state"}), timeout=30)
+    hub = as_table(hub_state)
+    viewing_extra["hub_devices"] = [{k: d.get(k) for k in ("id", "name", "platform", "online", "shared")}
+                                    for d in (hub.get("devices") or []) if isinstance(d, dict)]
+    viewing_extra["hub_status"] = {k: hub.get(k) for k in ("status", "connection", "last_error") if k in hub}
     _, card, _ = ssax("wait", "macScreen.card", "1", timeout=20)
     viewing_extra["card"] = as_json(card)
     run(["/usr/sbin/screencapture", "-x", str(OUT / "viewing-failed.png")], timeout=30)
