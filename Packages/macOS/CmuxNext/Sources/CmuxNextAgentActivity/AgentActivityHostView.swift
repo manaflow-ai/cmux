@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import WebKit
 import CmuxNextDesign
 
@@ -44,7 +45,8 @@ public final class AgentActivityHostView: NSView {
         webView.autoresizingMask = [.width, .height]
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
-        if webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) { webView.setValue(false, forKey: "drawsBackground") }
+        CheckedKVC.set("drawsBackground", to: false, on: webView)
+        webView.underPageBackgroundColor = .clear
         // Web Inspector in every build (Inspect Element, Cmd-Opt-I).
         webView.isInspectable = true
         bridge.view = self
@@ -70,6 +72,11 @@ public final class AgentActivityHostView: NSView {
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyTheme()
+    }
+
+    public override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview != nil { applyTheme() }
     }
 
     public override func viewDidMoveToWindow() {
