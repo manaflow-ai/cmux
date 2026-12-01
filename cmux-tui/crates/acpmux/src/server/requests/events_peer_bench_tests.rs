@@ -172,7 +172,9 @@ fn one_size(records: u64) {
     let at_end = ask("hot", 131072, json!({"afterSeq": last}));
     // Mid-log, 3/4 into a segment: half the log falls on a segment's first chunk (segments are
     // equal), where a read from the start decodes no more than a seek does.
-    let mid = last / 2 + last / (cold + 1) * 3 / 4;
+    // With no segment cold there is no boundary to skip (and last / 1 would run past the end).
+    let mid =
+        if cold == 0 { last / 2 } else { (last / 2 + last / (cold + 1) * 3 / 4).min(last - 1) };
     let mid_hot = ask("hot", 131072, json!({"afterSeq": mid}));
     let mid_cold = ask("cold", 131072, json!({"afterSeq": mid}));
     // A peer's read: the reply cache is keyed on the unchanged log; each round of a live chat sees
