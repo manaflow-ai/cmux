@@ -326,7 +326,7 @@ impl Walks {
         }
         let walked = slot
             .get_or_init(|| async move {
-                let found = crate::stamp_pool::run(walk).await.flatten();
+                let found = tokio::task::spawn_blocking(walk).await.ok().flatten();
                 (tokio::time::Instant::now(), found)
             })
             .await;

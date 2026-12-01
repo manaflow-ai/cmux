@@ -1,4 +1,4 @@
-public import Foundation
+import Foundation
 import Observation
 
 /// A Cloud chat started from this Mac's tab shows in that tab, in place (cmux#47677). The chat runs in its own

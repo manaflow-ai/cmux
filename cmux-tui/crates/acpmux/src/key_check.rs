@@ -98,8 +98,7 @@ pub fn ci_anthropic_check_base() -> Option<String> {
 
 fn loopback_base(value: Option<&str>) -> Option<String> {
     let value = value?.trim().trim_end_matches('/');
-    let port =
-        ["http://127.0.0.1:", "http://localhost:"].iter().find_map(|p| value.strip_prefix(p))?;
+    let port = ["http://127.0.0.1:", "http://localhost:"].iter().find_map(|p| value.strip_prefix(p))?;
     (!port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()))
         .then(|| value.to_owned())
 }

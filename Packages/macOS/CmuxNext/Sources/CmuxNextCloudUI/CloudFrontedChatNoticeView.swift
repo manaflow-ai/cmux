@@ -1,5 +1,5 @@
-public import AppKit
-public import CmuxNextDesign
+import AppKit
+import CmuxNextDesign
 
 /// What a Mac tab fronting a Cloud chat shows when that Cloud chat's page is not available yet:
 /// while connecting or resuming, when the machine is paused or disconnected, or when the machine
