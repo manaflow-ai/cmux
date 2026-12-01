@@ -10,9 +10,10 @@ extension ControlMethod {
     /// fence counters `fences` reads (`debug.cef`'s tracker, its `fence*` fields).
     ///
     /// Params: `since_ms` (only records newer than that), `kinds` (only those in `events`: gesture, step, phase, tick,
-    /// busy, mark, page), `summary_only`. Off the main thread: it waits for the recorder's queue, never the main
-    /// thread's, and reads `fences` with one main-actor call.
-    public static func debugPerf(fences: @escaping @MainActor @Sendable () -> [String: Double]) -> ControlMethod {
+    /// busy, mark, page), `summary_only`. Off the main thread (`nonisolated`; the report's decode runs on the
+    /// global executor): it waits for the recorder's queue, never the main thread's, and reads `fences` with one
+    /// main-actor call.
+    public nonisolated static func debugPerf(fences: @escaping @MainActor @Sendable () -> [String: Double]) -> ControlMethod {
         .async("debug.perf") { call in
             let kinds = call.params["kinds"]?.arrayValue?.compactMap(\.stringValue)
             let data = await PerfRecorder.shared.report(sinceMilliseconds: call.params["since_ms"]?.doubleValue,
