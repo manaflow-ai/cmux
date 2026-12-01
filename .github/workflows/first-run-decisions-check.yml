@@ -20,7 +20,9 @@ name: first run decisions check
 # Narrow on purpose, as first-run-setup-check.yml is: it runs only when first-run sources or the harness change.
 # Off switch: repository variable CI_FIRST_RUN_DECISIONS_CHECK=0. Changes no product default.
 
-# Started by pr-router.yml (scripts/ci/pr_router.json holds its pull_request types and paths).
+# Started by pr-router.yml (scripts/ci/pr_router.json holds its pull_request types and paths). It is a `draft` callee:
+# a feat-cmux-next head is on a cheap tier until land, and a non-draft callee starts only on the full tier, so before
+# 11-30 it was skipped on every PR head (cmux#70435).
 on:
   workflow_call:
   workflow_dispatch:
