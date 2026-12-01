@@ -60,7 +60,7 @@ fn receipt_by_id(id: &str) -> Option<Value> {
 }
 
 /// The local session list's rows, and whether the daemon lists `session-idle-facts-v1`.
-async fn read_here(client: &Client) -> Result<(Vec<Value>, bool)> {
+pub(super) async fn read_here(client: &Client) -> Result<(Vec<Value>, bool)> {
     let status = client.request(method::MUX_STATUS, json!({})).await?;
     let facts = status
         .pointer("/capabilities")
@@ -100,7 +100,7 @@ async fn read_peer_one(host: &str, id: &str, bound: Duration) -> Result<Value, S
 }
 
 /// Runs this acpmux with `args`, bounded: its stdout as JSON (whole, else its last line).
-async fn acpmux_json(args: &[&str], bound: Duration) -> Result<Value, String> {
+pub(super) async fn acpmux_json(args: &[&str], bound: Duration) -> Result<Value, String> {
     use std::process::Stdio;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = tokio::process::Command::new(exe);
