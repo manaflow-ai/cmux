@@ -382,6 +382,19 @@ pub fn is_sign_in_failure(message: &str) -> bool {
         || m.contains("authentication_failed")
         || m.contains("authentication_error")
         || m.contains("failed to authenticate. api error")
+        || says_codex_login_dead(&m)
+}
+
+/// Codex's words for a ChatGPT sign-in that `codex login status` still calls "Logged in" but the
+/// server no longer takes: its refresh failed ("Your access token could not be refreshed. Please
+/// log out and sign in again.", "Your authentication session could not be refreshed
+/// automatically"), or its first call answered 401 ("workspace routing discovery unauthorized
+/// (401)", codex-cli 0.163 on a fleet Mac whose login was last refreshed 23 days before,
+/// 2026-12-01). `lower` is already lowercase.
+pub(crate) fn says_codex_login_dead(lower: &str) -> bool {
+    lower.contains("could not be refreshed") && lower.contains("sign in again")
+        || lower.contains("routing discovery unauthorized")
+        || lower.contains("chatgpt auth is missing a refresh token")
 }
 
 /// Whether `message` says a credential expired: "OAuth token has expired", "the token is

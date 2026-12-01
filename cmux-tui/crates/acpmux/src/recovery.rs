@@ -127,7 +127,11 @@ pub fn auth_kind(message: &str) -> Option<&'static str> {
     if crate::turn_errors::says_unreachable(message) {
         return None;
     }
-    if crate::claude_auth::is_expired_credential(message) {
+    // A Codex sign-in that is there but no longer taken reads as expired: it needs signing in
+    // again, not a first sign-in.
+    if crate::claude_auth::is_expired_credential(message)
+        || crate::claude_auth::says_codex_login_dead(&message.to_lowercase())
+    {
         Some(kind::AUTH_EXPIRED)
     } else if crate::claude_auth::is_sign_in_failure(message) || says_missing_openai_key(message) {
         Some(kind::AUTH_SIGNED_OUT)

@@ -419,7 +419,9 @@ pub fn keychain_sign_in(id: &str, profile: &crate::config::HarnessProfile) -> Op
 fn auth_failure(output: &str) -> Auth {
     if crate::turn_errors::says_unreachable(output) {
         Auth::Unknown
-    } else if crate::claude_auth::is_expired_credential(output) {
+    } else if crate::claude_auth::is_expired_credential(output)
+        || crate::claude_auth::says_codex_login_dead(&output.to_lowercase())
+    {
         Auth::Expired
     } else {
         Auth::SignedOut

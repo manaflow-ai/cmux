@@ -288,3 +288,31 @@ fn the_gateways_sign_in_marker_is_a_sign_in() {
     assert_eq!(data["errorKind"], kind::AUTH_SIGNED_OUT);
     assert_eq!(data["details"]["harness"], "gemini");
 }
+
+/// A fleet Mac whose `codex login status` said "Logged in using ChatGPT" failed its first Codex
+/// turn with "workspace routing discovery unauthorized (401)" (codex-cli 0.163, 2026-12-01): its
+/// login, last refreshed 23 days before, no longer refreshed. The person saw that raw line. Each
+/// of Codex's dead-login lines is now an expired sign-in with the sign-in-again sentence, and an
+/// MCP server's own OAuth refusal is not.
+#[test]
+fn a_codex_login_that_reports_signed_in_but_is_refused_is_expired() {
+    for message in [
+        "workspace routing discovery unauthorized (401)",
+        "ERROR: workspace routing discovery unauthorized (401)",
+        "Failed to refresh token: Your access token could not be refreshed. Please log out and sign in again.",
+        "Your authentication session could not be refreshed automatically. Please log out and sign in again.",
+        "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.",
+    ] {
+        assert_eq!(auth_kind(message), Some(kind::AUTH_EXPIRED), "{message}");
+        let (kind, recovery, _) = classify(message, &Map::new(), None, false).expect("classified");
+        assert_eq!(kind, kind::AUTH_EXPIRED, "{message}");
+        assert!(recovery.contains("Sign in again"), "{recovery}");
+        assert!(!recovery.contains("401"), "{recovery}");
+    }
+    for message in [
+        "MCP OAuth refresh token was rejected; reauthorization required",
+        "workspace routing discovery failed",
+    ] {
+        assert_eq!(auth_kind(message), None, "{message}");
+    }
+}
