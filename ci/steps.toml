@@ -5815,8 +5815,8 @@ run = 'python3 scripts/ci/generated_files_guard.py check --repo . --base "$(git 
 [step.generated-files-guard-tests]
 job = "linux"
 timeout = 600
-title = "The generated files guard's and generated merge's own tests"
-about = "tests/test_generated_files_guard.py and tests/test_generated_merge.py on fixture repos (about 2.5 min)"
+title = "The generated files guard's own tests"
+about = "tests/test_generated_files_guard.py on fixture repos (about 2.5 min)"
 inputs = [
   "scripts/ci/generated_files_guard.py",
   "scripts/ci/generated-files.json",
@@ -5824,9 +5824,20 @@ inputs = [
   "scripts/cmux-next/generated_outputs.py",
   "scripts/cmux-next/settings-exports.txt",
   "tests/test_generated_files_guard.py",
+]
+run = "python3 tests/test_generated_files_guard.py"
+
+[step.generated-merge-tests]
+job = "linux"
+timeout = 900
+title = "Generated files merge without a person"
+about = "tests/test_generated_merge.py: generated_merge.py regenerates a conflicted generated file, and every generated file routes through its driver (.gitattributes); about 5.5 min"
+inputs = [
+  ".gitattributes",
+  "scripts/ci/generated_files_guard.py",
+  "scripts/ci/generated-files.json",
+  "scripts/cmux-next/generated_*.py",
+  "tests/git_fixture_env.py",
   "tests/test_generated_merge.py",
 ]
-run = '''
-python3 tests/test_generated_files_guard.py
-python3 tests/test_generated_merge.py
-'''
+run = "python3 tests/test_generated_merge.py"
