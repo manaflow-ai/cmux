@@ -80,7 +80,7 @@ impl Hub {
                 {
                     // Publish the typed failure before the agent can acknowledge cancellation.
                     session.steer_end.send_replace(Some((turn_id.clone(), answer.clone())));
-                    let _ = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
+                    let _ = child.notify(method::SESSION_CANCEL, super::cancel::auto_cancel(&sid, "acpmux ended the turn to retry it on another route")).await;
                 }
             })
             .await;

@@ -381,6 +381,8 @@ pub mod resume_cut;
 mod resume_cut_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 mod steer_now_tests;
+#[cfg(all(test, acpmux_tests_rest))]
+mod stop_by_tests;
 // A "success" result after Claude Code's own API error line is the turn's failure.
 mod api_error;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -747,6 +749,14 @@ pub struct Translator {
     /// A Send now stopped the current step (`step_interrupt`): its result ends the turn and
     /// carries the steer Claude Code has not read (`carry.rs`). Cleared at each result.
     step_stopped: AtomicBool,
+    /// Why acpmux, not a person, stopped the current step or turn (a cancel marked
+    /// `_meta.acpmux.stopBy`, a step stopped for a steer, `MUX_STEP_NOW`). None after the
+    /// person's Stop (an unmarked cancel) and at each new prompt. A line Claude Code reads after
+    /// such a stop runs on; a rejection it writes for a call the stop cut off gets `stop_note`.
+    acpmux_stop: std::sync::Mutex<Option<String>>,
+    /// What the model is owed after Claude Code worded a call acpmux stopped as the person's
+    /// rejection: it goes ahead of the next line written (`take_stop_note`).
+    stop_note: std::sync::Mutex<Option<String>>,
     pub slash_commands: Mutex<Vec<Value>>,
     /// The skills Claude Code names in its system/init (`skills`, names
     /// without "/"): their slash commands are tagged as skills. None until
@@ -936,6 +946,8 @@ impl Translator {
             carry_owed: tokio::sync::watch::channel((0, 0)).0,
             cancelled: AtomicBool::new(false),
             step_stopped: AtomicBool::new(false),
+            acpmux_stop: std::sync::Mutex::new(None),
+            stop_note: std::sync::Mutex::new(None),
             slash_commands: Mutex::new(Vec::new()),
             skills: Mutex::new(None),
             sent_commands: Mutex::new(None),

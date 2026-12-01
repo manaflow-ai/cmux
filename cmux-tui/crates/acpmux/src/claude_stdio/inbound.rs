@@ -419,10 +419,18 @@ impl Translator {
                         let id: Id = serde_json::from_str(&k).unwrap_or(Value::String(k));
                         out.push(Message::ok(id, steered));
                     }
-                    // A turn the client stopped: Claude Code runs a line it
+                    // A turn the person stopped: Claude Code runs a line it
                     // read after the stop as one more turn, so that turn is
-                    // stopped too, and the prompt ends cancelled.
-                    if self.cancelled.load(Ordering::SeqCst) {
+                    // stopped too, and the prompt ends cancelled. After acpmux's
+                    // own stop (`acpmux_stop`) it runs: stopping it cut off the
+                    // call it made, worded as the person's rejection, and the lane
+                    // waited on it for hours (fs-agent-lane-61, 2026-12-01).
+                    let persons = self
+                        .acpmux_stop
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .is_none();
+                    if persons && self.cancelled.load(Ordering::SeqCst) {
                         let n = self.next_control.fetch_add(1, Ordering::SeqCst);
                         self.stdin_replies.lock().await.push(json!({"type": "control_request", "request_id": format!("int-{n}"), "request": {"subtype": "interrupt"}}));
                     }
@@ -475,6 +483,9 @@ impl Translator {
                         };
                         let is_err = c.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                         let tool = c.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+                        if is_err {
+                            self.rejection_seen(&text);
+                        }
                         // Claude Code words every move through Ctrl-B as the person's; one
                         // acpmux made itself (`hub/auto_background.rs`) is not.
                         let text = match self.background_shells.lock().await.get(tool) {
