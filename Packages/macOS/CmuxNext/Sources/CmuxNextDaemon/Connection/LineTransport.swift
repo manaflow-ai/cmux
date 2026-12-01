@@ -15,12 +15,12 @@ public enum TransportCloseReason: Sendable, Equatable {
 
 /// One JSON Lines connection to a cmux-tui Unix socket (raw protocol v12).
 ///
-/// A dedicated reader thread splits lines and routes them without touching
-/// any actor: responses resume their waiter by `id` (FIFO fallback for the
+/// The app's reader pool (``LineReaderPool``, a few threads for every
+/// socket) splits lines and routes them without touching any actor: responses resume their waiter by `id` (FIFO fallback for the
 /// id-less `bad request` envelope, which is safe because commands start
 /// serially per connection; a plain `identify` and `ping` are answered before
 /// the queue, #32724, but always carry an id), and events go to `onEvent` on
-/// the reader thread.
+/// the pool's thread, which other sockets share: a handler never blocks, it pauses (``pauseReading()``).
 /// The server drops slow readers (4,096-event mailbox, 2 s write deadline),
 /// so the reader never blocks on the main actor.
 final class LineTransport: Sendable {
@@ -132,6 +132,10 @@ final class LineTransport: Sendable {
 
     private let state = Mutex(State())
     private let socket: Mutex<Socket>
+    /// Reads this socket among the app's others.
+    private let readerPool: LineReaderPool
+    /// This socket's place in ``readerPool``, once started.
+    let reading = Mutex<LineReaderHandle?>(nil)
     /// Nonblocking, ordered writes (never parks the calling actor's thread).
     private let writer: SocketWriter
     /// When bytes last moved for this connection's requests: a request's deadline is silence since then.
@@ -148,7 +152,8 @@ final class LineTransport: Sendable {
 
     /// - Parameter writerLimit: The most bytes the writer queues before it refuses a write (``SocketWriter``).
     init(path: String, bridge: DaemonBridge? = nil, latency: DaemonRequestLatency? = nil, slowLog: SlowRequestLog? = nil,
-         writerLimit: Int = 64 << 20) throws(DaemonError) {
+         writerLimit: Int = 64 << 20, readerPool: LineReaderPool = .shared) throws(DaemonError) {
+        self.readerPool = readerPool
         self.latency = latency
         self.slowLog = slowLog
         self.path = path
@@ -212,15 +217,13 @@ final class LineTransport: Sendable {
         }
     }
 
-    /// Starts the reader thread. Call once.
+    /// Starts reading the socket on the app's reader pool (``LineReaderPool``). Call once.
     func start(onEvent: @escaping EventHandler, onClose: @escaping CloseHandler) {
         let fd = socket.withLock { $0.fd }
-        let thread = Thread { [self] in
-            readLoop(fd: fd, onEvent: onEvent, onClose: onClose)
+        readerPool.register(fd: fd) { handle in
+            reading.withLock { $0 = handle }
+            return SocketReader(transport: self, onEvent: onEvent, onClose: onClose)
         }
-        thread.name = "cmux-tui reader \(path)"
-        thread.qualityOfService = .userInteractive
-        thread.start()
     }
 
     var isClosed: Bool { state.withLock { $0.closed != nil } }
@@ -404,6 +407,8 @@ final class LineTransport: Sendable {
         socket.withLock { socket in
             if socket.fd >= 0 { Darwin.shutdown(socket.fd, SHUT_RDWR) }
         }
+        // A paused reader must read the EOF to end the connection.
+        resumeReading()
         child?.terminate()
     }
 
@@ -458,29 +463,8 @@ final class LineTransport: Sendable {
         }
     }
 
-    private func readLoop(fd: Int32, onEvent: EventHandler, onClose: CloseHandler) {
-        let decoder = JSONDecoder()
-        var lines = LineSplitter()
-        var chunk = [UInt8](repeating: 0, count: 256 * 1024)
-        var closeDetail = "EOF"
-        // wakeup-allow: blocking read on a dedicated thread; EOF, errors and oversize lines end it, EINTR retries
-        reading: while true {
-            let count = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
-            if count == 0 { break }
-            if count < 0 {
-                if errno == EINTR { continue }
-                closeDetail = "read: \(String(cString: strerror(errno)))"
-                break
-            }
-            lines.append(chunk.prefix(count), line: { route($0, decoder: decoder, onEvent: onEvent) },
-                         frame: { routeFrame($0, onEvent: onEvent) })
-            // Part of a line is still on its way: a reply arriving is progress for the requests waiting on it.
-            if !lines.pending.isEmpty { progress.note() }
-            if lines.pending.count > Self.maxLineBytes {
-                closeDetail = "line exceeds \(Self.maxLineBytes) bytes"
-                break reading
-            }
-        }
+    /// The socket's reader stopped (EOF, a read error, an oversize line): fail what waits, close, tell the owner.
+    func readerEnded(detail closeDetail: String, onClose: CloseHandler) {
         let reason: TransportCloseReason = state.withLock { state in
             if let closed = state.closed { return closed }
             if state.sawShutdown { return .daemonShutdown }
@@ -508,7 +492,7 @@ final class LineTransport: Sendable {
 
     /// An `attach-frames-v1` binary frame (header and payload): an event named ``outputFrameEvent``, in
     /// wire order with the lines. The daemon counts it in `lines_written` like a line.
-    private func routeFrame(_ frame: Data, onEvent: EventHandler) {
+    func routeFrame(_ frame: Data, onEvent: EventHandler) {
         let index = state.withLock { state -> UInt64 in
             state.lineCount += 1
             return state.noteEvent(line: state.lineCount)
@@ -516,7 +500,7 @@ final class LineTransport: Sendable {
         onEvent(Self.outputFrameEvent, frame, index)
     }
 
-    private func route(_ line: Data, decoder: JSONDecoder, onEvent: EventHandler) {
+    func route(_ line: Data, decoder: JSONDecoder, onEvent: EventHandler) {
         let lineNumber = state.withLock { state -> UInt64 in
             state.lineCount += 1
             return state.lineCount
