@@ -23,7 +23,8 @@ extension AcpmuxHub {
     /// A channel coming back (a redial after the app was in the background, a rebind) is ready
     /// within a few seconds; past this the request says offline.
     nonisolated static let defaultReadyGrace: Duration = .seconds(10)
-    /// A read the Mac has not answered in this long counts as stalled. A page is at most a few
+    /// A read the Mac has not answered, on a channel that heard nothing in this long, counts as
+    /// stalled. A page is at most a few
     /// hundred rows, answered in well under a second on a healthy channel, even over a relay.
     nonisolated static let defaultStallAfter: Duration = .seconds(6)
 
@@ -57,8 +58,8 @@ extension AcpmuxHub {
     }
 
     /// `body` on the current channel; for a read in ``steadyMethods``, recovered and retried once.
-    /// `stallWatch`: a read unanswered past ``stallAfter`` recovers the channel (its own reply then
-    /// fails as closed, and it is asked again on the new channel).
+    /// `stallWatch`: a read unanswered while its channel heard nothing for ``stallAfter`` recovers
+    /// the channel (its own reply then fails as closed, and it is asked again on the new channel).
     func steady<T: Sendable>(_ method: String, stallWatch: Bool,
                              _ body: @MainActor (AcpmuxConnection) async throws -> T) async throws -> T {
         guard steadyReads else {
@@ -69,8 +70,22 @@ extension AcpmuxHub {
         guard Self.steadyMethods.contains(method) else { return try await body(first) }
         let watch: Task<Void, Never>? = stallWatch && onStall != nil ? Task { @MainActor [weak self] in
             guard let self else { return }
-            try? await self.steadyClock.sleep(for: self.stallAfter)
-            guard !Task.isCancelled else { return }
+            // Stalled means silent, not slow: the read counts as stalled only once its channel
+            // heard nothing for a whole ``stallAfter``. On a loaded Mac the answer waits behind
+            // the list pages and replays the channel is still delivering; rebinding then threw that
+            // work away and asked it all again, so the next read stalled too and the phone
+            // rebound every 6 to 9 s and never settled (Leo 2026-11-27: "currently im getting a
+            // can't connect to [the Mac] (NIGHTLY) on my connected iphone"). The read keeps its
+            // own deadline, so a channel that is busy forever still ends.
+            var heard = await first.framesHeard
+            while true {
+                try? await self.steadyClock.sleep(for: self.stallAfter)
+                guard !Task.isCancelled else { return }
+                let now = await first.framesHeard
+                if now == heard { break }
+                heard = now
+                log.info("acpmux read \(method, privacy: .public) slow on a channel still delivering: not stalled")
+            }
             await self.recover(from: first, why: "stalled", method: method)
         } : nil
         defer { watch?.cancel() }

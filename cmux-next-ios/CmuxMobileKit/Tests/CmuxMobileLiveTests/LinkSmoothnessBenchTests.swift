@@ -20,9 +20,12 @@ import Testing
 
     /// A Mac's acpmux channel. `healthy` answers everything; `quiet` answers the bind
     /// (`initialize`, the watch) and then nothing; `busy` is alive but slow (it answers the bind
-    /// and the harness list, nothing else); `closing` closes when asked for the list.
+    /// and the harness list, nothing else); `closing` closes when asked for the list; `loaded`
+    /// answers the list only after ``loadedAnswerDelay``, sending other frames every 100 ms until
+    /// then (a loaded Mac draining list pages and replays ahead of the answer).
     final class BenchMac: LinkChannel, @unchecked Sendable {
-        enum Mode { case healthy, quiet, busy, closing }
+        enum Mode { case healthy, quiet, busy, closing, loaded }
+        static let loadedAnswerDelay: Duration = .milliseconds(1500)
         let id: UInt32 = 1
         let mode: Mode
         private let inbox: AsyncStream<Data>
@@ -49,7 +52,18 @@ import Testing
                     reply(#"{"sessions":[{"sessionId":"s1","harness":"fake"}],"nextCursor":null}"#)
                 case .healthy: reply("{}")
                 case .busy where method == "_acpmux/harnesses": reply(#"{"harnesses":[]}"#)
-                case .quiet, .busy: break
+                case .loaded where method == "_acpmux/sessions":
+                    let continuation = continuation
+                    Task {
+                        let clock = ContinuousClock()
+                        let answerAt = clock.now.advanced(by: Self.loadedAnswerDelay)
+                        while clock.now < answerAt {
+                            continuation.yield(Data(#"{"jsonrpc":"2.0","method":"_acpmux/bench_tick","params":{}}"#.utf8))
+                            try? await Task.sleep(for: .milliseconds(100))
+                        }
+                        continuation.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":{"sessions":[{"sessionId":"s1","harness":"fake"}],"nextCursor":null}}"#.utf8))
+                    }
+                case .quiet, .busy, .loaded: break
                 case .closing: continuation.finish()
                 }
             }
@@ -194,6 +208,26 @@ import Testing
         #expect(before.answered == 0 && after.answered == 0)
         #expect(after.errors == Array(repeating: "offline", count: Self.trials))
         #expect(after.median < 2000)
+    }
+
+    /// A read slow on a loaded Mac whose channel keeps delivering other frames is slow, not
+    /// stalled: it is never rebound, and it answers on its own channel. Before, it was rebound
+    /// after 6 s whatever the channel delivered, which threw the Mac's work away and asked it
+    /// again, so on a loaded Mac the phone rebound every 6 to 9 s and never settled (Leo
+    /// 2026-11-27: "currently im getting a can't connect to [the Mac] (NIGHTLY) on my connected
+    /// iphone"; the phone's log: 64 `channel_recover` `stalled` in 10 minutes).
+    @Test func aSlowReadOnAChannelStillDeliveringIsNotRebound() async {
+        let hub = hub(steady: true)
+        await hub.bind(BenchMac(.loaded))
+        var stalls = 0
+        hub.onStall = { stalls += 1; await hub.bind(BenchMac(.healthy)) }
+        var outcome = Outcome()
+        await read(hub, into: &outcome)
+        report("loaded_mac", true, outcome)
+        #expect(stalls == 0, "a channel still delivering frames is not stalled")
+        #expect(outcome.answered == 1)
+        // Answered by the loaded channel itself (a rebound healthy one answers at about 600 ms).
+        #expect(outcome.median >= 1400)
     }
 
     /// A mutation is never sent twice: a quiet channel's `session/new` fails at its deadline,
