@@ -8,7 +8,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { importWithDom } from "./support/importWithDom";
 
-const { CompactionNote } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/CompactionNote"));
+const { CompactionNote } = await importWithDom(() => import("../src/chat/transcript/conversation/CompactionNote"));
 
 test("a running compaction row draws the live line's shimmer and words, with no icon", () => {
   const html = renderToStaticMarkup(<CompactionNote compaction={{ state: "running" }} />);

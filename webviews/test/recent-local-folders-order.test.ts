@@ -2,7 +2,7 @@
 // change of one chat no longer sorts every listed chat (bench/session-scale-scroll.bench.ts). Its
 // order is the one a stable newest-first sort of the chats gave, ties included.
 import { expect, test } from "bun:test";
-import { recentLocalFolders, sessionEntry, type AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import { recentLocalFolders, sessionEntry, type AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 
 /// What the function returned before: a stable newest-first sort of this Mac's listed chats, then
 /// each folder at its first chat.

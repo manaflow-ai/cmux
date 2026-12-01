@@ -1,4 +1,4 @@
-// The transcript's spacing against its settled table (src/agent-session/acpmux/transcriptSpacing.ts,
+// The transcript's spacing against its settled table (src/chat/transcript/transcriptSpacing.ts,
 // leo-workspace design/transcript-spacing.md). Leo, 2026-11-02: "we need to like enforce the good
 // versions when we find them later in the specs/comments/tests or something".
 //
@@ -13,7 +13,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { BUBBLE, FOOTER, TRANSCRIPT_SPACING } from "../src/agent-session/acpmux/transcriptSpacing";
+import { BUBBLE, FOOTER, TRANSCRIPT_SPACING } from "../src/chat/transcript/transcriptSpacing";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { CLOCK_ON_LINE, pinArms } from "./support/pinArms";
 import { requireBrowserLane } from "./support/requireBrowserLane";

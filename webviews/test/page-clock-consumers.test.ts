@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const files = [
-  "src/agent-session/acpmux/clock.ts",
-  "src/agent-session/acpmux/conversation/WorkingFor.tsx",
-  "src/agent-session/acpmux/subagents/SubagentGroup.tsx",
-  "src/agent-session/acpmux/subagents/subagentGroupModel.ts",
+  "src/chat/transcript/clock.ts",
+  "src/chat/transcript/conversation/WorkingFor.tsx",
+  "src/chat/transcript/subagents/SubagentGroup.tsx",
+  "src/chat/transcript/subagents/subagentGroupModel.ts",
   // Per-card second timers (plans/cmux-next/resource-efficiency-DESIGN.md section 9, row 6).
   "src/pages/home-channels/RunCard.tsx",
-  "src/agent-session/acpmux/CloudStartView.tsx",
-  "src/agent-session/acpmux/newtab/NowPlayingPlayer.tsx",
+  "src/chat/transcript/CloudStartView.tsx",
+  "src/chat/transcript/newtab/NowPlayingPlayer.tsx",
 ];
 
 test("clock consumers use the page-owned clock and declare no private repeating timer", () => {

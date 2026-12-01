@@ -4,8 +4,8 @@
 // the note's spinner row (Leo, 2026-11-29: "this is some sort of weird special compact that occurs
 // out-of turn that doesnt have the same appearance as the usual non-icon glimmer").
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { LIVE_THINKING, THINKING, turnView, turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { LIVE_THINKING, THINKING, turnView, turnViewFrom } from "../src/chat/transcript/conversation/turns";
 
 const START = Date.UTC(2026, 10, 29, 2, 0, 0);
 const at = (second: number) => START + second * 1000;

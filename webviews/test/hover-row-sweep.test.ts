@@ -107,7 +107,7 @@ await requireBrowserLane("hover-row-sweep.test.ts", async () => {
 
   test("a fast sweep down the New Tab rows shows no half-faded fills", async () => {
     const rows = Array.from({ length: 6 }, (_, index) => `<a class="nt-row" id="r${index}">Chat ${index}</a>`).join("");
-    const css = `${sheet("pages/shared/desktop.css", "agent-session/acpmux/newtab/screen.css")}
+    const css = `${sheet("pages/shared/desktop.css", "chat/transcript/newtab/screen.css")}
       .nt-row:hover { background: rgb(200, 200, 200); }`;
     expect(await sweep(rows, css, ".nt-row")).toEqual([]);
   });
@@ -117,7 +117,7 @@ await requireBrowserLane("hover-row-sweep.test.ts", async () => {
       { length: 6 },
       (_, index) => `<div class="acpmux-question-row" id="q${index}">Option ${index}</div>`,
     ).join("");
-    const css = `${sheet("pages/shared/desktop.css", "agent-session/acpmux/styles.css")}
+    const css = `${sheet("pages/shared/desktop.css", "chat/transcript/styles.css")}
       .acpmux-question-row:hover { background: rgb(200, 200, 200); }`;
     expect(await sweep(rows, css, ".acpmux-question-row")).toEqual([]);
   });

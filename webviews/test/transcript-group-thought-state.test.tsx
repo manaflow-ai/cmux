@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -79,7 +79,7 @@ const command: AcpmuxActivity = {
 
 async function draw(list: AcpmuxActivity[], id = "activity") {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   root ??= createRoot(host);
   await act(async () => root!.render(<ToolRows row={row(list, id)} sessionId="thought-state" />));
 }
@@ -93,7 +93,7 @@ const click = (node: Element) => act(async () => node.dispatchEvent(new window.M
 
 test("an opened thought inside a group stays open as calls join", async () => {
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   await draw(items(6));
   // Six reads, every one listed: the five thoughts between them show, each closed.
@@ -112,7 +112,7 @@ test("an opened thought inside a group stays open as calls join", async () => {
 
 test("a thought that led into a run starts closed, as every thought in a run does, and keeps the reader's choice", async () => {
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   // The thought before any call draws on its own; once two searches follow it, it leads their group.
   await draw([thought(0), search(0)], "leads");
@@ -133,7 +133,7 @@ test("a thought that led into a run starts closed, as every thought in a run doe
 
 test("an opened thought stays open when the call after it finishes and joins it to a group", async () => {
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   // A live run leaves out the search still running (turns.ts codexRuns): the thought draws on its own.
   await draw([command, search(0), search(1), thought(0)], "joins");
@@ -149,7 +149,7 @@ test("an opened thought stays open when the call after it finishes and joins it 
 
 test("one activity shown twice in a group keeps two thoughts' states apart", async () => {
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   const same = thought(9);
   const list = [read(0), same, read(1), same, read(2)];
@@ -166,7 +166,7 @@ test("one activity shown twice in a group keeps two thoughts' states apart", asy
 
 test("a thought that takes another's place on its own row starts closed", async () => {
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   // The live run leaves out each read still running: thought 0 draws on its own after the group.
   await draw([command, read(0), read(1), thought(0)], "replaced");

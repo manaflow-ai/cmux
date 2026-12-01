@@ -1,4 +1,4 @@
-import { isAgentMotionOff } from "./agent-session/shared/motion";
+import { isAgentMotionOff } from "./chat/shared/motion";
 import { MOTION_MS } from "./motion/scale.generated";
 
 /**

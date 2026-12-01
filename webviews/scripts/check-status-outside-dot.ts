@@ -30,65 +30,65 @@ import * as ts from "typescript";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
 const SRC = join(ROOT, "src");
-const CATALOG = join(SRC, "agent-session/acpmux/Localizable.xcstrings.d");
-const MODEL = join(SRC, "agent-session/acpmux/composerStatusModel.ts");
+const CATALOG = join(SRC, "chat/transcript/Localizable.xcstrings.d");
+const MODEL = join(SRC, "chat/transcript/composerStatusModel.ts");
 
 /** The dot's own files: the only places a `status.<StatusKind>.*` key is named. */
 export const DOT_FILES: ReadonlySet<string> = new Set([
-  "agent-session/acpmux/ComposerStatusDot.tsx",
-  "agent-session/acpmux/composerStatusModel.ts",
-  "agent-session/acpmux/composerStatusCard.tsx",
+  "chat/transcript/ComposerStatusDot.tsx",
+  "chat/transcript/composerStatusModel.ts",
+  "chat/transcript/composerStatusCard.tsx",
 ]);
 
 /** file -> catalog key -> why these words there are not a second status row. */
 export const ALLOWED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  "agent-session/acpmux/ComposerQueue.tsx": {
+  "chat/transcript/ComposerQueue.tsx": {
     "composer.queuePaused": "the queue's note for an acpmux that sends no queuePaused item (cmux#57554)",
     "composer.queuePausedWhy": "the queue's note for an acpmux that sends no queuePaused item (cmux#57554)",
   },
-  "agent-session/acpmux/Composer.tsx": {
+  "chat/transcript/Composer.tsx": {
     "composer.sendingWhenReady": "drawn only while the dot is not mounted (`statusDotMounts`)",
   },
-  "agent-session/acpmux/newtab/NewTabScreen.tsx": {
+  "chat/transcript/newtab/NewTabScreen.tsx": {
     "composer.sendingWhenReady": "the new-tab screen has no chat yet, so no dot; its held send says so here",
   },
-  "agent-session/acpmux/HostError.tsx": {
+  "chat/transcript/HostError.tsx": {
     "host.restoringSessions": "yields to the dot once mounted (`useDotSaysRecovery`); the host line before it",
   },
-  "agent-session/acpmux/linkWords.ts": {
+  "chat/transcript/linkWords.ts": {
     "machineLink.reconnecting": "the link words the dot's own card and the sidebar machine header draw",
   },
-  "agent-session/acpmux/environmentPickerModel.ts": {
+  "chat/transcript/environmentPickerModel.ts": {
     "header.reconnecting": "an environment row's state in the picker, not this chat's",
   },
-  "agent-session/acpmux/conversation/promptDeliveryModel.ts": {
+  "chat/transcript/conversation/promptDeliveryModel.ts": {
     "prompt.delivery.whenReady": "one sent prompt's delivery mark in the transcript, not the session's status",
   },
-  "agent-session/acpmux/session-info/ConnectorsSection.tsx": {
+  "chat/transcript/session-info/ConnectorsSection.tsx": {
     "sessionInfo.connectors.reconnecting": "one MCP connector's Reconnect button while it runs",
   },
-  "agent-session/acpmux/session-info/native/connectors.ts": {
+  "chat/transcript/session-info/native/connectors.ts": {
     "sessionInfo.connectors.reconnecting": "one MCP connector's Reconnect button while it runs",
   },
-  "agent-session/guest/GuestPage.tsx": {
+  "chat/guest/GuestPage.tsx": {
     "guest.live.reconnecting": "the guest share page, which has no composer",
   },
   "chief-web/ChiefWeb.tsx": {
     "guest.live.reconnecting": "the chief web page, which has no composer",
   },
-  "agent-session/acpmux/HarnessHealthNotice.tsx": {
+  "chat/transcript/HarnessHealthNotice.tsx": {
     "auth.fix.signInTo": "a sign-in button's label, an action, not a status",
   },
-  "agent-session/acpmux/sessionAuth.ts": {
+  "chat/transcript/sessionAuth.ts": {
     "auth.fix.signInTo": "a sign-in button's label, an action, not a status",
   },
-  "agent-session/acpmux/ComposerPickers.tsx": {
+  "chat/transcript/ComposerPickers.tsx": {
     "picker.setup.signInChip": "a picker row's sign-in chip, an action, not a status",
   },
-  "agent-session/acpmux/QuickModelColumns.tsx": {
+  "chat/transcript/QuickModelColumns.tsx": {
     "picker.signInTo": "a model column's sign-in button, an action, not a status",
   },
-  "agent-session/acpmux/SwitchNotice.tsx": {
+  "chat/transcript/SwitchNotice.tsx": {
     "switch.action.signInTo": "the switch notice's sign-in button, an action, not a status",
   },
 };

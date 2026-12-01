@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { rowPresence } from "../src/agent-session/acpmux/conversation/rowPresence";
+import { rowPresence } from "../src/chat/transcript/conversation/rowPresence";
 
 const rows = (ids: string[]) => ids.map((id) => ({ id }));
 

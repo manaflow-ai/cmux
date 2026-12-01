@@ -26,7 +26,7 @@ let mock = createMockClient?.().client;
 // A first-user journey cell (`?mock&journey=HARNESS:STATE`, scripts/first-user-journey): Agents lists
 // what the mock daemon's cell has, nothing else. Production drops this.
 if (bridge === null && process.env.NODE_ENV !== "production" && search.has("journey")) {
-  const { journeyCell, journeySettingsHarnesses } = await import("../../agent-session/acpmux/journeyFixture");
+  const { journeyCell, journeySettingsHarnesses } = await import("../../chat/transcript/journeyFixture");
   const cell = journeyCell();
   if (cell && createMockClient) {
     const created = createMockClient();

@@ -3,13 +3,13 @@
 // this Mac (`video.transcript`), goes to the agent as the prompt's hidden context: checked, with its
 // times, within acpmux's 16 KiB limit, and beside the chat's workspace context when it has one.
 import { expect, test } from "bun:test";
-import { linkAttachment } from "../src/agent-session/acpmux/attachments";
+import { linkAttachment } from "../src/chat/transcript/attachments";
 import {
   MAX_CONTEXT_BYTES,
   clock,
   parseVideoTranscript,
   promptContext,
-} from "../src/agent-session/acpmux/composer/videoTranscript";
+} from "../src/chat/transcript/composer/videoTranscript";
 
 const SPEECH = {
   segments: [

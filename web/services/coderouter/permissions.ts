@@ -5,7 +5,7 @@ import {
   deadlineGatedStackCall,
   ModelPoolAuthorizationUnavailableError,
   type AuthedUser,
-} from "../vms/auth";
+} from "../platform/auth";
 
 /** Provider accounts are team resources: every member may add, change, share
  * their own imports, transfer and remove them (routeHelpers MEMBER_CAPABILITIES).

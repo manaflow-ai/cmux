@@ -6,9 +6,9 @@
 // The line keeps its id (it never leaves and comes back), and the turn's clock goes on.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
 
 const START = Date.UTC(2026, 10, 7, 10, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

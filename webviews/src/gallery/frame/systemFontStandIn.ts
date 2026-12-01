@@ -12,7 +12,7 @@
 // (chatFonts/), the nearest face to SF Pro's metrics the repo carries, and the face these tests
 // measured before. On a Mac nothing is declared: SF Pro draws, as in the app. Gallery only; the app
 // declares no face for the system font.
-import face from "../../agent-session/acpmux/chatFonts/Inter-latin-wght.woff2?url";
+import face from "../../chat/transcript/chatFonts/Inter-latin-wght.woff2?url";
 
 const APPLE_NAMES = ["-apple-system", "BlinkMacSystemFont"];
 

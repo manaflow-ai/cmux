@@ -5,12 +5,12 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { WorkedFor } from "../src/agent-session/acpmux/conversation/TurnRows";
-import { TurnTokens } from "../src/agent-session/acpmux/conversation/TurnTokens";
-import { tokenDetail } from "../src/agent-session/acpmux/conversation/turnTokensModel";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { WorkedFor } from "../src/chat/transcript/conversation/TurnRows";
+import { TurnTokens } from "../src/chat/transcript/conversation/TurnTokens";
+import { tokenDetail } from "../src/chat/transcript/conversation/turnTokensModel";
+import { turnView } from "../src/chat/transcript/conversation/turns";
+import { translatorFor } from "../src/chat/transcript/i18n";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { SPLIT, TABULAR_NUMS, tokenLineMarkup, tokenLines } from "./support/turnTokenLines";
 import { describedText, factsCardText, renderInDom } from "./support/factsCard";
 
@@ -95,7 +95,7 @@ test("a finished turn's Worked for includes its duration in the same label", () 
 
 test("inline durations inherit their label colour while separate elapsed times remain secondary", () => {
   const css = readFileSync(
-    path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+    path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
     "utf8",
   );
   const at = css.indexOf("\n.cv-worked__time {");

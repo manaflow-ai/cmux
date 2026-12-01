@@ -42,8 +42,8 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
 
 /// A PNG data URL whose header says `width`×`height` (its pixels are never decoded here); `salt`
 /// keeps each test's image its own.

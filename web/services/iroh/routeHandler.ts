@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import { after } from "next/server";
 import { env } from "../../app/env";
-import { unauthorized, verifyRequestIdentity } from "../vms/auth";
-import { authProviderErrorResponse } from "../vms/authErrors";
-import { enforceBrowserMutationProtection, jsonResponse } from "../vms/routeHelpers";
+import { unauthorized, verifyRequestIdentity } from "../platform/auth";
+import { authProviderErrorResponse } from "../platform/authErrors";
+import { enforceBrowserMutationProtection, jsonResponse } from "../platform/routeHelpers";
 import { irohExpectedError } from "./errors";
 import {
   IrohTrustBroker,

@@ -1,10 +1,10 @@
 // Shared by the run sheet and the full inline transcript; every stored step stays in order.
 import { memo, useMemo } from "react";
-import { Markdown } from "../../agent-session/acpmux/conversation/Markdown";
-import { UrlChip } from "../../agent-session/acpmux/chips/LinkChips";
-import { detailParts, type ChatDetail } from "../../agent-session/acpmux/chatDetail";
+import { Markdown } from "../../chat/transcript/conversation/Markdown";
+import { UrlChip } from "../../chat/transcript/chips/LinkChips";
+import { detailParts, type ChatDetail } from "../../chat/transcript/chatDetail";
 import { HomeToolGroup } from "./HomeToolGroup";
-import { useT as usePaneT } from "../../agent-session/acpmux/i18n";
+import { useT as usePaneT } from "../../chat/transcript/i18n";
 import { runBlocks } from "./runBlocks";
 import { safeLink } from "./runs";
 import type { HomeRun, HomeRunStep } from "./types";

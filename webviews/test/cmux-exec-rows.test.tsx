@@ -10,17 +10,17 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { translatorFor } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { translatorFor } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 const { cmuxTitle, execParts, execView, scriptCalls } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/cmuxExec"),
+  () => import("../src/chat/transcript/conversation/cmuxExec"),
 );
-const { mcpCall } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/mcpCalls"));
-const { jsTokens } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/jsHighlight"));
-const { treeText, valueTree } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/valueTree"));
+const { mcpCall } = await importWithDom(() => import("../src/chat/transcript/conversation/mcpCalls"));
+const { jsTokens } = await importWithDom(() => import("../src/chat/transcript/conversation/jsHighlight"));
+const { treeText, valueTree } = await importWithDom(() => import("../src/chat/transcript/conversation/valueTree"));
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const t = translatorFor("en");
@@ -251,7 +251,7 @@ const row = (items: AcpmuxActivity[]): AcpmuxRow => ({ id: "activity", version: 
 
 async function render(items: AcpmuxActivity[]) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   act(() => root?.unmount());
   root = createRoot(host);
   await act(async () => root!.render(<ToolRows row={row(items)} />));
@@ -326,7 +326,7 @@ test("an opened script shows highlighted JavaScript, its calls and a structured 
 });
 
 test("Find reads an opened script as it draws", async () => {
-  const { activityText } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { activityText } = await import("../src/chat/transcript/conversation/chatFind");
   const text = activityText(exec(DOCS_SCRIPT, DOCS_ANSWER));
   expect(text).toContain('return await cmux.docs("browser tab");');
   expect(text).toContain("    description:\n      Opens a browser tab.");

@@ -1,9 +1,9 @@
-// The composer's image worker (src/agent-session/acpmux/composer/imageWorker.ts) with every
+// The composer's image worker (src/chat/transcript/composer/imageWorker.ts) with every
 // createImageBitmap call in it reported to the page that started it, as `{ bigtestDecode }`, so a
 // browser test can tell whether a picture was decoded (agent-pane-attach-huge-files.test.ts serves
 // this in the worker's place). The worker's module runs first and only installs its handler; the
 // spy replaces the global before the first job arrives, and the image work calls the global by name.
-import "../../src/agent-session/acpmux/composer/imageWorker";
+import "../../src/chat/transcript/composer/imageWorker";
 
 const scope = self as unknown as {
   createImageBitmap: (source: unknown, ...rest: unknown[]) => Promise<ImageBitmap>;

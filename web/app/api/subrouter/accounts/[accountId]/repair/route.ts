@@ -4,7 +4,7 @@ import {
   normalizeAccountId,
   modelPoolErrorResponse,
 } from "../../../../../../services/modelPool/routeHelpers";
-import { jsonResponse } from "../../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../../services/platform/routeHelpers";
 import { captureCoderouterEvent } from "../../../../../../services/coderouter/analytics";
 
 

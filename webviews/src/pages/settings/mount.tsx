@@ -12,7 +12,7 @@ import { SettingsStore } from "./store";
 import { appLocale, setLocale, subscribeLocale, t } from "./strings";
 import { holdPaintUntil } from "../shared/paintGate";
 import { PARKED_NAME } from "../shared/pageClient";
-import { setHarnessSymbolHost } from "../../agent-session/shared/harnessIcons";
+import { setHarnessSymbolHost } from "../../chat/shared/harnessIcons";
 
 /** A pooled document the host has not claimed yet (pageClient.ts). */
 const parked = () => (globalThis as Record<string, unknown>)[PARKED_NAME] === true;

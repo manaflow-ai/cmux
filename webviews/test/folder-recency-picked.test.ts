@@ -2,7 +2,7 @@
 // Chief started (its `startedBy`, `spawnedBy`, `chiefChild`, or a Chief's own turn) works in a folder of its own
 // (a Chief's `session`, `tmp`), which listed as a recent folder of the person's (cmux#53226).
 import { expect, test } from "bun:test";
-import { FolderRecency, pickedFolder, type AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import { FolderRecency, pickedFolder, type AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 
 const entry = (sessionId: string, cwd: string, at: number, extra: Partial<AcpmuxSessionEntry> = {}) =>
   ({

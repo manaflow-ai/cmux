@@ -1,5 +1,5 @@
 import { expect, jest, test } from "bun:test";
-import { uploadToMachine } from "../src/agent-session/acpmux/cloudUploads";
+import { uploadToMachine } from "../src/chat/transcript/cloudUploads";
 
 function host(chunkSize = 4) {
   const calls: [string, Record<string, unknown>][] = [];

@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { ComponentEntry, ComponentVariant } from "../format";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
 import type { StageContext } from "./context";
-import { applyAgentTheme } from "../../agent-session/shared/theme";
+import { applyAgentTheme } from "../../chat/shared/theme";
 import { installChipHost } from "./chips";
 import { applyOptions } from "../options";
 import { installPaneStrings } from "./paneStrings";

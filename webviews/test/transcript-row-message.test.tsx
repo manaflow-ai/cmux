@@ -63,9 +63,9 @@ const send = (status: string, output?: string, command = 'tell-coordinator "cg-n
 
 async function render(row: object) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   act(() => root?.unmount());
   resetTranscriptDisclosure();
   root = createRoot(host);
@@ -210,10 +210,10 @@ test("a send that did not arrive says why, never Sent: a stopped agent, no such 
 
 async function renderNamed(to: string, names: Map<string, string>) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-  const { AgentNamesContext } = await import("../src/agent-session/acpmux/conversation/agentNames");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
+  const { AgentNamesContext } = await import("../src/chat/transcript/conversation/agentNames");
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   act(() => root?.unmount());
   resetTranscriptDisclosure();
   root = createRoot(host);
@@ -262,8 +262,8 @@ test("a sent message's line has no Copy; the status word, then the chevron, clos
 
 test("the shared row draws a received message too: the caller's icon, a chip that opens the chat, end actions", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { AgentMessageRow } = await import("../src/agent-session/acpmux/conversation/AgentMessageRow");
-  const { messagePreview } = await import("../src/agent-session/acpmux/conversation/agentMessageRowModel");
+  const { AgentMessageRow } = await import("../src/chat/transcript/conversation/AgentMessageRow");
+  const { messagePreview } = await import("../src/chat/transcript/conversation/agentMessageRowModel");
   act(() => root?.unmount());
   root = createRoot(host);
   const opened: string[] = [];

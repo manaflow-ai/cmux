@@ -1,6 +1,6 @@
 import { after } from "next/server";
 import { checkRateLimit } from "@vercel/firewall";
-import { verifyRequest } from "../../../../services/vms/auth";
+import { verifyRequest } from "../../../../services/platform/auth";
 import { makeCloudTelemetryHandler } from "../../../../services/observability/cloudTelemetryIngest";
 import { acceptCloudTelemetry } from "../../../../services/observability/cloudTelemetryRepository";
 import { drainCloudDiagnostics } from "../../../../services/observability/cloudTelemetryDelivery";

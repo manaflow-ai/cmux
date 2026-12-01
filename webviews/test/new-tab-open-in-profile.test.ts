@@ -4,8 +4,8 @@
 // every browser profile) and Open in New Profile under its own row; the list matches names by prefix,
 // word start, substring and in-order letters, and ends with a new profile named after the search.
 import { expect, test } from "bun:test";
-import { EMPTY_OMNIBAR, omnibarContext, type OmnibarContext } from "../src/agent-session/acpmux/omnibar";
-import { profileRows, screenRows, type ScreenRow } from "../src/agent-session/acpmux/newtab/screenModel";
+import { EMPTY_OMNIBAR, omnibarContext, type OmnibarContext } from "../src/chat/transcript/omnibar";
+import { profileRows, screenRows, type ScreenRow } from "../src/chat/transcript/newtab/screenModel";
 
 const ask = { harness: "claude", agent: "Claude Code" };
 const profiles: NonNullable<OmnibarContext["profiles"]> = [

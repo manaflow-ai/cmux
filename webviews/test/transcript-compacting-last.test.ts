@@ -3,8 +3,8 @@
 // that prompt, never a row above it (Leo, 2026-11-09: "im still seeing compacting not be at the
 // bottom"). Carried from #39825's `liveCompaction`.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
 
 const START = Date.UTC(2026, 10, 9, 19, 0, 0);
 const at = (second: number) => START + second * 1000;

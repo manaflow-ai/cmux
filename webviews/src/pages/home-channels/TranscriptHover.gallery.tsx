@@ -108,11 +108,11 @@ export default componentEntry<{ surface: Surface }>({
     "pages/home-channels/MessageRow.tsx",
     "pages/home-channels/RunSteps.tsx",
     "pages/home-channels/transcript/TranscriptRows.tsx",
-    "agent-session/acpmux/chips/LinkChips.tsx",
+    "chat/transcript/chips/LinkChips.tsx",
   ],
   styles: () =>
     Promise.all([
-      import("../../agent-session/acpmux/conversation/conversation.css"),
+      import("../../chat/transcript/conversation/conversation.css"),
       import("./styles.css"),
       import("./ledger.css"),
       import("./transcript/transcript.css"),

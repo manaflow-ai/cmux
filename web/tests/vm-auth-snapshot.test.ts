@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 
 const getUser = mock(async (): Promise<unknown> => null);
 
@@ -42,7 +42,7 @@ const tombstoneState = { blocked: false };
 const isAccountDeleted = async () => tombstoneState.blocked;
 
 const { verifyRequest, verifyRequestFromSnapshot, clearNativeAuthCacheForTests, clearStackThrottleCircuitForTests } =
-  await import("../services/vms/auth");
+  await import("../services/platform/auth");
 
 const snapshotUser: AuthedUser = {
   id: "jwt-user-1",

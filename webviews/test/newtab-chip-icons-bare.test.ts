@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
-import { newTabIconColumn } from "../src/agent-session/acpmux/newtab/iconColumn.experiment";
+import { newTabIconColumn } from "../src/chat/transcript/newtab/iconColumn.experiment";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

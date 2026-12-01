@@ -1,15 +1,15 @@
 import "virtual:cmux-gallery/agent-pane.css";
-import "../agent-session/guest/page.css";
+import "../chat/guest/page.css";
 import { createRoot } from "react-dom/client";
 import { UiProvider } from "../ui/UiProvider";
-import { installGuestHost } from "../agent-session/guest/guestHost";
-import { followBrowserTheme } from "../agent-session/guest/theme";
+import { installGuestHost } from "../chat/guest/guestHost";
+import { followBrowserTheme } from "../chat/guest/theme";
 import { installFocusModality } from "../ui/focusModality";
-import { paneLanguage, setPaneLanguage } from "../agent-session/acpmux/i18n";
+import { paneLanguage, setPaneLanguage } from "../chat/transcript/i18n";
 import { ChiefWeb } from "./ChiefWeb";
 
 if (import.meta.env?.DEV) {
-  globalThis.__cmuxPaneStrings ??= (await import("../agent-session/acpmux/generated/strings.json")).default;
+  globalThis.__cmuxPaneStrings ??= (await import("../chat/transcript/generated/strings.json")).default;
   setPaneLanguage(paneLanguage());
 }
 installGuestHost();

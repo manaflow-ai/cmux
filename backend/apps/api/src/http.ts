@@ -39,7 +39,6 @@ import { integrationCallbackUrl, signState, verifyState, type ConnectState } fro
 import { configureAfterLink, githubConnectUrl, type GithubConnectTarget } from "./integrations/github-connect.ts"
 import type { ReadResult, SubmitResult } from "./owner-do.ts"
 import type { RedeemResult } from "./user-do.ts"
-import { vmEdgeMintCheck } from "./vm-edge-mint.ts"
 import { pairApprove, pairPreview } from "./pair-routes.ts"
 import { pairInvite } from "./pair-invite-routes.ts"
 import { avatarGetRoute, avatarSetRoute, conversationMutate, conversationRead } from "./home-routes.ts"
@@ -107,8 +106,6 @@ const ownerRoute = (owner: string, p: Principal): { stub: OwnerStub; entity: str
       return { stub: requestEnv().FEED_DO.get(requestEnv().FEED_DO.idFromName(p.user!)), entity: p.user!, stream: `feed:${p.user}` }
     case "cloud:UsageMeterDO":
       return { stub: requestEnv().USAGE_METER_DO.get(requestEnv().USAGE_METER_DO.idFromName(p.team!)), entity: p.team!, stream: `usage:${p.team}` }
-    case "cloud:TeamVmDO":
-      return { stub: requestEnv().TEAM_VM_DO.get(requestEnv().TEAM_VM_DO.idFromName(p.team!)), entity: p.team!, stream: `team_vm:${p.team}` }
     // Only integration.approval.get reaches CloudDO here: a Cloud approval's catalog owner is ConnectionDO, so the
     // forwarder keeps it local, and approvalRoute picks the team's CloudDO that posted it. Every cloud.* op answers
     // cloudNotHere before any route.
@@ -131,7 +128,10 @@ const readStream = (owner: string, op: string, p: Principal, params: unknown) =>
  * reaches here (no PLATFORM_SURFACES or no PLATFORM binding, the local env) answers a retryable owner.unreachable.
  */
 const cloudNotHere = (owner: string) =>
-  owner === "cloud:CloudDO" ? new OwnerUnreachable({ code: "owner.unreachable", message: "NEXT Cloud is served by cmux-platform", retryable: true }) : undefined
+  owner === "cloud:CloudDO" ? new OwnerUnreachable({ code: "owner.unreachable", message: "NEXT Cloud is served by cmux-platform", retryable: true })
+  // The team VM (TeamVmDO) is retired: its ops refuse here, never retry (retired-vm-dos.ts).
+  : owner === "cloud:TeamVmDO" ? new OwnerUnreachable({ code: "owner.unreachable", message: "team VMs are retired", retryable: false })
+  : undefined
 
 /**
  * What a call's exception was, as a short token the prod log reader prints (never the free-text message): a
@@ -321,9 +321,6 @@ const AuthLive = HttpApiBuilder.group(CloudApi, "auth", (handlers) =>
         noteClient(requestEnv(), "mint", null, clientVersion, refusedMint?.code === "client.too_old")
         if (refusedMint) return yield* new PolicyRefused(refusedMint)
         const { token, expires_at } = yield* Effect.promise(() => mintAccessToken(requestEnv(), r))
-        // T17: a machine that signs in through its platform edge never mints with its own (copyable) install key.
-        const edge = yield* Effect.promise(() => vmEdgeMintCheck(requestEnv(), requestEnv().CLOUD_API_ORIGIN ?? "https://platform", r, token))
-        if (edge.refused) return yield* new Forbidden({ code: "auth.forbidden", message: edge.message })
         return { access_token: token, token_type: "Bearer" as const, expires_at, user: r.user, team: r.team, install: r.install, grant: r.grant }
       })
     )
@@ -399,11 +396,11 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
           const p = yield* principalFor("cloud:TeamDO", principal)
           return yield* Effect.tryPromise({ try: () => rpc<DomainReply>(requestEnv().TEAM_DO.get(requestEnv().TEAM_DO.idFromName(p.team!)).modelsPolicyOp(p.team!, p, frame)), catch: unreachable })
         }
-        // TeamDO, outside its reducer: the SSH CA (team-ssh-ca.ts; keys never enter params), a tainted team VM's owner actions (cx-q4f3), member removal via Stack (cx-3bi.4).
-        if (["team_vm.ssh_cert", "team_vm.ssh_cert.challenge", "team_vm.ssh_cert.revoke", "team_vm.ssh_ca.rotate", "team_vm.taint.accept", "team_vm.rebuild", "team_vm.retired.delete", "team_vm.retired.export", "team.members.remove"].includes(payload.op)) {
+        // TeamDO, outside its reducer: the SSH CA (team-ssh-ca.ts; keys never enter params), member removal via Stack (cx-3bi.4).
+        if (["team_vm.ssh_cert", "team_vm.ssh_cert.challenge", "team_vm.ssh_cert.revoke", "team_vm.ssh_ca.rotate", "team.members.remove"].includes(payload.op)) {
           const p = yield* principalFor("cloud:TeamDO", principal)
           const stub = requestEnv().TEAM_DO.get(requestEnv().TEAM_DO.idFromName(p.team!))
-          return yield* Effect.tryPromise({ try: () => rpc<DomainReply>(payload.op.startsWith("team_vm.ssh_") ? stub.sshOp(p.team!, p, frame) : payload.op === "team.members.remove" ? stub.memberAdminOp(p.team!, p, frame) : stub.vmAdminOp(p.team!, p, frame)), catch: unreachable })
+          return yield* Effect.tryPromise({ try: () => rpc<DomainReply>(payload.op.startsWith("team_vm.ssh_") ? stub.sshOp(p.team!, p, frame) : stub.memberAdminOp(p.team!, p, frame)), catch: unreachable })
         }
         // install.register and server pairing bind the new install to the SSO team whose sign-in created this session (P17-4). The
         // Stack session id only finds that team; owners never receive it (their ledgers record the principal).
@@ -462,20 +459,6 @@ const OpsLive = HttpApiBuilder.group(CloudApi, "ops", (handlers) =>
           if ("refusal" in r) {
             return { ok: false, op: payload.op, error: { code: r.refusal.code, message: r.refusal.message, retryable: r.refusal.retryable }, transaction: "", idempotency_key: frame.idempotency_key, replayed: false, stream: `scheduler:${p.team}`, sequence: 0 }
           }
-          return toResponse(payload.op, r.frames)
-        }
-        // The team journal: a durable append in TeamVmDO's side tables, outside the op ledger (the range is its own key).
-        if (payload.op === "team_vm.journal.append") {
-          const p = yield* principalFor(def.owner, principal)
-          const stub = requestEnv().TEAM_VM_DO.get(requestEnv().TEAM_VM_DO.idFromName(p.team!))
-          const r = yield* Effect.tryPromise({ try: () => rpc<SubmitResult>(stub.journalAppend(p.team!, p, { t: "op", ...frame })), catch: unreachable })
-          return toResponse(payload.op, r.frames)
-        }
-        // The team VM: commit the lease, then the DO runs the provider calls and answers with their outcome.
-        if (payload.op === "team_vm.ensure_awake") {
-          const p = yield* principalFor(def.owner, principal)
-          const stub = requestEnv().TEAM_VM_DO.get(requestEnv().TEAM_VM_DO.idFromName(p.team!))
-          const r = yield* Effect.tryPromise({ try: () => rpc<SubmitResult>(stub.ensureAwake(p.team!, p, { t: "op", ...frame })), catch: unreachable })
           return toResponse(payload.op, r.frames)
         }
         // Home: conversations are keyed by the op's params, inbox ops run on UserDO's second stream (home-routes.ts).

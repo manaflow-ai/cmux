@@ -28,11 +28,11 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { localImagePreview } = await import("../src/agent-session/acpmux/composer/imagePool");
-const images = await import("../src/agent-session/acpmux/conversation/imageEntries");
+const { localImagePreview } = await import("../src/chat/transcript/composer/imagePool");
+const images = await import("../src/chat/transcript/conversation/imageEntries");
 const { attachmentRetry } = await import("../src/pages/shared/attachmentRetry");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
 
 function pngBytes(width: number, height: number, salt = 0): Uint8Array {
   const bytes = new Uint8Array(40);

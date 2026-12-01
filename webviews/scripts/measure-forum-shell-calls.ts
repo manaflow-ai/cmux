@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { forumCommand } from "../src/agent-session/acpmux/conversation/forumShellCalls";
+import { forumCommand } from "../src/chat/transcript/conversation/forumShellCalls";
 
 function transcripts(): string[] {
   if (process.argv.length > 2) return process.argv.slice(2);

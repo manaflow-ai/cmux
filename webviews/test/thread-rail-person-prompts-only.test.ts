@@ -6,10 +6,10 @@
 // just... have those not show up in the scroll rail. simple"). Before: the rail drew a tick for each,
 // and a notice's card read "[notice from glaeda-land on … · WARN] glaeda land: https://gith…".
 import { expect, test } from "bun:test";
-import { incomingPrompt } from "../src/agent-session/acpmux/conversation/incomingMessage";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { PromptHeads } from "../src/agent-session/acpmux/promptHeads";
-import { minimapTurns, railEntries, railShowsOffered } from "../src/agent-session/acpmux/threadMinimap/model";
+import { incomingPrompt } from "../src/chat/transcript/conversation/incomingMessage";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { PromptHeads } from "../src/chat/transcript/promptHeads";
+import { minimapTurns, railEntries, railShowsOffered } from "../src/chat/transcript/threadMinimap/model";
 
 const CHAT = "0190a000-0000-7000-8000-0000000c0de3";
 const prompt = (n: number, text: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

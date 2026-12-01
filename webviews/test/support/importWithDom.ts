@@ -9,7 +9,7 @@
 // position, layout effects that never run (session-info-motion before
 // session-info-subagent-card-stays, #46384). import-order-lint.test.ts fails a file that does that.
 //
-//   const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
+//   const { SessionInfo } = await importWithDom(() => import("../src/chat/transcript/session-info/SessionInfo"));
 //
 // installs a throwaway jsdom window as the globals that are missing, runs `load`, and puts the
 // globals back as they were, so the file's own DOM install and teardown see what they saw before.

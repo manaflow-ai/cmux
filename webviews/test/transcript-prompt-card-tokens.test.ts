@@ -21,7 +21,7 @@ const all = cssFiles(src)
   .map((file) => readFileSync(file, "utf8"))
   .join("\n");
 const defined = new Set([...all.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]!));
-const conversation = readFileSync(path.join(src, "agent-session/acpmux/conversation/conversation.css"), "utf8").replace(
+const conversation = readFileSync(path.join(src, "chat/transcript/conversation/conversation.css"), "utf8").replace(
   /\/\*[\s\S]*?\*\//g,
   "",
 );

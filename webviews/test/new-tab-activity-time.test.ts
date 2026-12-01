@@ -6,8 +6,8 @@
 // draft or a tag is saved. Leo's list (2026-10-19, nightly fc1d07a) swapped two old, idle chats on
 // every workspace switch and labelled both "now" while their last turns were an hour or two old.
 import { expect, test } from "bun:test";
-import { recentChatCards } from "../src/agent-session/acpmux/newtab/screenModel";
-import { sessionEntry } from "../src/agent-session/acpmux/sessionList";
+import { recentChatCards } from "../src/chat/transcript/newtab/screenModel";
+import { sessionEntry } from "../src/chat/transcript/sessionList";
 
 const MINUTE = 60_000;
 const T0 = Math.floor(Date.UTC(2026, 9, 20, 2, 40) / MINUTE) * MINUTE;

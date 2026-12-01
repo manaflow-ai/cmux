@@ -1,8 +1,8 @@
 // l10n-allow-file: assertions for the English running-turn header.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { WorkingFor } from "../src/agent-session/acpmux/conversation/WorkingFor";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { WorkingFor } from "../src/chat/transcript/conversation/WorkingFor";
 
 const row: AcpmuxRow = { id: "working-prompt", version: 1, kind: "working", at: 1000 };
 const text = (elapsed: number) =>

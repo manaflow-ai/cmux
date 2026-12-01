@@ -43,8 +43,8 @@ const codexRead = (id: string, command: string, path: string) =>
 
 test("a Codex read of a loop's $f draws the loop's files, never $f", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRow } = await import("../src/agent-session/acpmux/conversation/ToolRow");
-  const { readPath } = await import("../src/agent-session/acpmux/conversation/readPath");
+  const { ToolRow } = await import("../src/chat/transcript/conversation/ToolRow");
+  const { readPath } = await import("../src/chat/transcript/conversation/readPath");
   const loop = codexRead("loop", "for f in a.md b.md; do cat $f; done", "$f");
   const one = codexRead("one", "for f in a.md; do cat $f; done", "${f}");
   expect(readPath((loop as { tool: never }).tool)).toBeUndefined();

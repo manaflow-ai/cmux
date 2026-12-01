@@ -7,7 +7,7 @@ import {
   type EventRecord,
   mergeEventRecords,
   mergeEventRecordsBySort,
-} from "../src/agent-session/acpmux/direct/records";
+} from "../src/chat/transcript/direct/records";
 import { expectGrowth, expectSpeedup, forSeeds, type Gen } from "./support/dsaBench";
 
 const record = (seq: number, tag = ""): EventRecord => ({ seq, at: seq, dir: "in", kind: "x", msg: { tag } });

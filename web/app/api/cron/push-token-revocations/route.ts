@@ -1,7 +1,7 @@
 import { authorizeCronRequest } from "../../../../services/cronAuth";
 import { pruneExpiredDeviceTokenRevocations } from "../../../../services/apns/deviceRevocationRetention";
 import { reportCronFailure, runMonitoredCron } from "../../../../services/observability/cronMonitor";
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
 
 export async function GET(request: Request): Promise<Response> {
   const auth = authorizeCronRequest(request);

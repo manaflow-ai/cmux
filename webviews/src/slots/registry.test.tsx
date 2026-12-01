@@ -21,7 +21,7 @@ import {
   thinkingIndicatorSlot,
   THINKING_INDICATOR_VARIANTS,
 } from "./thinkingIndicator";
-import { applyAgentTheme } from "../agent-session/shared/theme";
+import { applyAgentTheme } from "../chat/shared/theme";
 import { settleReact } from "../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

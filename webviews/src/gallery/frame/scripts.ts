@@ -4,7 +4,7 @@
 // stays, made from the variant's own snapshot. The beats go through the pane's real `receive`,
 // as the app's transport sends each snapshot, so every row is drawn by the shipped renderers.
 // Timers stop while the page is hidden; no script runs unless the URL names one.
-import type { AcpmuxRow, AcpmuxSnapshot } from "../../agent-session/acpmux/model";
+import type { AcpmuxRow, AcpmuxSnapshot } from "../../chat/transcript/model";
 
 export type Beat = { ms: number; snapshot: AcpmuxSnapshot };
 

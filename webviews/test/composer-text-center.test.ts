@@ -1,6 +1,6 @@
 // The drop that centres a line's capitals on its line box (composerTextCenter.ts, cmux#51039).
 import { expect, test } from "bun:test";
-import { capCenterDrop } from "../src/agent-session/acpmux/composerTextCenter";
+import { capCenterDrop } from "../src/chat/transcript/composerTextCenter";
 
 test("a line drops by the distance between its capitals' middle and its centre", () => {
   // 14 px text in a 22.75 px line: the baseline 17.13 px down, capitals 10 px tall, so their middle

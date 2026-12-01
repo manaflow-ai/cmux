@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { getStackServerApp, isStackConfigured } from "../../../lib/stack";
 import { isStripeBillingConfigured } from "../../../../services/billing/stripe";
-import { parseBearer, jsonResponse } from "../../../../services/vms/routeHelpers";
+import { parseBearer, jsonResponse } from "../../../../services/platform/routeHelpers";
 import {
   FREE_PLAN_ID,
   PRO_PLAN_ID,
@@ -12,7 +12,7 @@ import {
   resolveBillingTeam,
   type BillingTeamUserLike,
 } from "../../../../services/billing/teamResolution";
-import { authProviderErrorResponse } from "../../../../services/vms/authErrors";
+import { authProviderErrorResponse } from "../../../../services/platform/authErrors";
 import {
   explicitTeamId,
   resolveTeamBillingAccess,

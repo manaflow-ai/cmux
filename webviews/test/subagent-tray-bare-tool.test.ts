@@ -3,10 +3,10 @@
 // "running" doesn't need text). Claude's progress names a background subagent's last tool so when
 // it has no summary; its own last words lead that.
 import { expect, test } from "bun:test";
-import { setPaneLanguage, translate } from "../src/agent-session/acpmux/i18n";
-import { SubagentFold, type Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { latestLine, namedAction } from "../src/agent-session/acpmux/subagents/trayDetail";
-import { AgentProgressStore } from "../src/agent-session/acpmux/subagents/agentProgressSource";
+import { setPaneLanguage, translate } from "../src/chat/transcript/i18n";
+import { SubagentFold, type Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import { latestLine, namedAction } from "../src/chat/transcript/subagents/trayDetail";
+import { AgentProgressStore } from "../src/chat/transcript/subagents/agentProgressSource";
 
 setPaneLanguage("en");
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) =>

@@ -4,7 +4,7 @@ import { createServer } from "vite-plus";
 const server = await createServer({ configFile: "vite.config.gallery-dev.ts", server: { port: 0 } });
 try {
   await server.listen();
-  const transformed = await server.transformRequest("/src/agent-session/acpmux/icons/NekoIconGallery.gallery.tsx");
+  const transformed = await server.transformRequest("/src/chat/transcript/icons/NekoIconGallery.gallery.tsx");
   const address = server.httpServer?.address();
   if (!transformed || !address || typeof address === "string") throw new Error("Gallery server did not start");
   const origin = `http://127.0.0.1:${address.port}`;

@@ -10,14 +10,14 @@ import {
   AGENT_DIFF_THEME,
   AGENT_DIFF_THEME_LIGHT,
   registerAgentDiffTheme,
-} from "../../src/agent-session/acpmux/diffTheme";
-import { MAX_TOKENIZED_LINE } from "../../src/agent-session/acpmux/conversation/highlightLimits";
+} from "../../src/chat/transcript/diffTheme";
+import { MAX_TOKENIZED_LINE } from "../../src/chat/transcript/conversation/highlightLimits";
 import {
   HIGHLIGHT_CACHE_ENTRIES,
   type HighlightLineDiffType,
-} from "../../src/agent-session/acpmux/conversation/highlightPool";
+} from "../../src/chat/transcript/conversation/highlightPool";
 
-export * from "../../src/agent-session/acpmux/conversation/highlightPool";
+export * from "../../src/chat/transcript/conversation/highlightPool";
 
 const pools = new Map<HighlightLineDiffType, WorkerPoolManager>();
 

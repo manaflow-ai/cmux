@@ -6,16 +6,16 @@
 // y'all looked at allll the featuresets and animations and whatnot of those apps to go..."
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { WaitingOnContext } from "../src/agent-session/acpmux/conversation/waitingOn";
-import { WorkingCountsContext, type WorkingCounts } from "../src/agent-session/acpmux/conversation/workingForModel";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { WaitingOnContext } from "../src/chat/transcript/conversation/waitingOn";
+import { WorkingCountsContext, type WorkingCounts } from "../src/chat/transcript/conversation/workingForModel";
 import {
   configureLiveLineTokens,
   LIVE_LINE_TOKENS_KEY,
   LiveLineTokensContext,
   liveLineTokensOf,
   type LiveLineTokens,
-} from "../src/agent-session/acpmux/conversation/liveLineTokens";
+} from "../src/chat/transcript/conversation/liveLineTokens";
 
 const START = Date.UTC(2026, 10, 29, 9, 0, 0);
 const counts: WorkingCounts = {

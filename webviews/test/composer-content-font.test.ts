@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
-import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
+import type { MarkdownFieldElement } from "../src/chat/transcript/MarkdownField";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
@@ -40,7 +40,7 @@ await requireBrowserLane("composer-content-font.test.ts", async () => {
       await page.goto(`http://127.0.0.1:${port}${galleryFrame("agent-pane.composer", { variant: "queued-images" })}`);
       await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
       await page.evaluate(async () => {
-        const modulePath = "/gallery/src/agent-session/acpmux/chatDisplay.ts";
+        const modulePath = "/gallery/src/chat/transcript/chatDisplay.ts";
         const { setChatDisplay } = await import(modulePath);
         setChatDisplay({ "agentPane.display.font.size": 28 });
       });
@@ -78,7 +78,7 @@ await requireBrowserLane("composer-content-font.test.ts", async () => {
           if (capture) {
             for (const size of [14, 21, 28]) {
               await page.evaluate(async (size) => {
-                const modulePath = "/gallery/src/agent-session/acpmux/chatDisplay.ts";
+                const modulePath = "/gallery/src/chat/transcript/chatDisplay.ts";
                 const { setChatDisplay } = await import(modulePath);
                 setChatDisplay({ "agentPane.display.font.size": size });
               }, size);
@@ -87,7 +87,7 @@ await requireBrowserLane("composer-content-font.test.ts", async () => {
           }
           for (const size of [21, 14, 28]) {
             await page.evaluate(async (size) => {
-              const modulePath = "/gallery/src/agent-session/acpmux/chatDisplay.ts";
+              const modulePath = "/gallery/src/chat/transcript/chatDisplay.ts";
               const { setChatDisplay } = await import(modulePath);
               setChatDisplay({ "agentPane.display.font.size": size });
             }, size);

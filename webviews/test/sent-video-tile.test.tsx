@@ -6,7 +6,7 @@
 // acpmux's echo, after it and in a prompt whose attachments were placed in its text.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -45,12 +45,12 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
-const { SENT_IMAGE_HEIGHT } = await import("../src/agent-session/acpmux/conversation/userBubbleModel");
-const { linkAttachment, promptText } = await import("../src/agent-session/acpmux/attachments");
-const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { setChipHost } = await import("../src/chat/transcript/chips/host");
+const { SENT_IMAGE_HEIGHT } = await import("../src/chat/transcript/conversation/userBubbleModel");
+const { linkAttachment, promptText } = await import("../src/chat/transcript/attachments");
+const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
 // Strip is the default view since #55723; a video placed in the text draws there in the inline view.
 const inlineView = (attachmentView: "inline" | "strip") => act(async () => setComposerSettings({ attachmentView }));
 

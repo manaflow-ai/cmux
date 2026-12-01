@@ -9,13 +9,13 @@
 // we just keep the shimmer ONLY").
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { mcpCall, mcpLabel } from "../src/agent-session/acpmux/conversation/mcpCalls";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { WorkingCountsContext, type WorkingCounts } from "../src/agent-session/acpmux/conversation/workingForModel";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { toolLabel } from "../src/agent-session/acpmux/toolPaths";
+import { mcpCall, mcpLabel } from "../src/chat/transcript/conversation/mcpCalls";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
+import { WorkingCountsContext, type WorkingCounts } from "../src/chat/transcript/conversation/workingForModel";
+import { translatorFor } from "../src/chat/transcript/i18n";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { toolLabel } from "../src/chat/transcript/toolPaths";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const t = translatorFor("en");
@@ -142,7 +142,7 @@ test("the legacy split arm cannot restore live token amounts", () => {
 // A verb says what a command did (commandActions.ts), so a merge a hook blocked never reads "Merged
 // PR #101". Its label names the attempt, and the status word explains the failure.
 test("a hook-blocked merge row draws no success verb and keeps its failure", async () => {
-  const { CommandRow } = await import("../src/agent-session/acpmux/conversation/CommandRow");
+  const { CommandRow } = await import("../src/chat/transcript/conversation/CommandRow");
   const tool: Tool = {
     id: "blocked-merge",
     title: "Bash",

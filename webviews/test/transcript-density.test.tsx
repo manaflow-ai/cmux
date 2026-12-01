@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -67,9 +67,9 @@ const settledRow = (items: AcpmuxActivity[]): AcpmuxRow => ({
 
 async function render(row: AcpmuxRow) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   act(() => root?.unmount());
   root = createRoot(host);
@@ -110,9 +110,9 @@ test("an MCP call reads as what it did, with its raw id in the opened call", asy
 });
 
 test("a running MCP call's line names its server and action, never the raw id", async () => {
-  const { toolLabel } = await import("../src/agent-session/acpmux/toolPaths");
-  const { mcpTitleName } = await import("../src/agent-session/acpmux/conversation/mcpCalls");
-  const { THINKING, turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { toolLabel } = await import("../src/chat/transcript/toolPaths");
+  const { mcpTitleName } = await import("../src/chat/transcript/conversation/mcpCalls");
+  const { THINKING, turnView } = await import("../src/chat/transcript/conversation/turns");
   const call = startSession("in_progress");
   expect(toolLabel(call.tool!, call.text, (line) => line)).toBe(
     "Using cmux-subsessions: start session sidebar-drag-bugs",

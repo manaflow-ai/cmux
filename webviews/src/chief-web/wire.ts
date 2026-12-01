@@ -1,6 +1,9 @@
 // Browser side of the iOS Home wire conversation contract. Committed messages use the ordered
 // stream; chief-live-v1 text is ephemeral and hands off only when its reply is committed.
-import type { AcpmuxRow } from "../agent-session/acpmux/model";
+// Rows keep the acpmux row shape (`AcpmuxRow`, chat/transcript/model.ts) the shared transcript draws.
+// TODO(engine): when Chief runs on the cmux engine (lane E), map the engine's thread events to these
+// rows here; the transport seam is `Options.open` / `Options.ticket`.
+import type { AcpmuxRow } from "../chat/transcript/model";
 
 export type ChiefIdentity = {
   handle: string;

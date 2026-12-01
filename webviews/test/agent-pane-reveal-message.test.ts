@@ -14,11 +14,11 @@ import {
   revealMessageWhenShown,
   revealedMessage,
   scrollToRow,
-} from "../src/agent-session/acpmux/links";
-import { findRowIndex } from "../src/agent-session/acpmux/conversation/chatFind";
-import { messageRevealTarget, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { userScrollIntent } from "../src/agent-session/acpmux/conversation/userScroll";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+} from "../src/chat/transcript/links";
+import { findRowIndex } from "../src/chat/transcript/conversation/chatFind";
+import { messageRevealTarget, turnView } from "../src/chat/transcript/conversation/turns";
+import { userScrollIntent } from "../src/chat/transcript/conversation/userScroll";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 function transcript(rowIds: string[]) {
   const window = new Window();

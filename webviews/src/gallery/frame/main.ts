@@ -22,7 +22,7 @@ import { emulateMedia } from "./media";
 import { startGalleryLoad } from "./load";
 import { installSystemFontStandIn } from "./systemFontStandIn";
 import { setLastingGrace } from "../../ui/lasting";
-import { setLinkDownSaidMs } from "../../agent-session/acpmux/afterDelay";
+import { setLinkDownSaidMs } from "../../chat/transcript/afterDelay";
 import "./frame.css";
 import revision from "virtual:cmux-gallery/revision";
 import entryIndex from "virtual:cmux-gallery/entry-index";
@@ -375,16 +375,12 @@ async function mount(): Promise<void> {
   const fontStudy = env.fontStudy || entry.variants[variantName]!.fontStudy;
   if (fontStudy) await import("../fontStudy/apply").then((study) => study.applyFontStudy(fontStudy));
   switch (entry.host) {
-    case "agent-pane":
-      return (await import("./agentPane")).mountAgentPane(entry.variants[variantName]!, context);
     case "markdown-page":
       return (await import("./pages")).mountMarkdownPage(entry.variants[variantName]!, context);
     case "diff-page":
       return (await import("./pages")).mountDiffPage(entry.variants[variantName]!, context);
     case "apps-page":
       return (await import("./pages")).mountAppsPage(entry.variants[variantName]!, context);
-    case "cloud-page":
-      return (await import("./pages")).mountCloudPage(entry.variants[variantName]!, context);
     case "changelog-page":
       return (await import("./pages")).mountChangelogPage(entry.variants[variantName]!, context);
     case "icon-picker-page":

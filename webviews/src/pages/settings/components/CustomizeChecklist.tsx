@@ -37,7 +37,7 @@ import { LIBRARY_KEY, libraryQuery, STANDUP_KEY, standupQuery, type LibraryRead 
 import { Button } from "../../../ui/Button";
 import { managedOf, managedText, valueOf } from "../store";
 import { t } from "../strings";
-import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
+import { copyTextResult } from "../../../chat/transcript/conversation/clipboard";
 
 /** How the checklist draws (gallery `settings.customize-checklist`). `rows`, the shipped one, is a
  * dense list: switch, title, one help line. `chips` is a wrap of pill toggles (title only); `menu`

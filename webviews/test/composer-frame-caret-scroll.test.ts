@@ -7,7 +7,7 @@ import { EditorState, Plugin, TextSelection } from "@milkdown/kit/prose/state";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { frameCaretScroll } = await importWithDom(() => import("../src/agent-session/acpmux/composer/frameCaretScroll"));
+const { frameCaretScroll } = await importWithDom(() => import("../src/chat/transcript/composer/frameCaretScroll"));
 
 test("a typed key scrolls the caret into view on the next frame, once; a selection at once", async () => {
   const dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });

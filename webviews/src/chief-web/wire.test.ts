@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../agent-session/acpmux/model";
+import type { AcpmuxRow } from "../chat/transcript/model";
 import { ChiefWire, ExpiredSession, type ChiefIdentity, type ChiefTicket, type SocketLike } from "./wire";
 
 class FakeSocket implements SocketLike {

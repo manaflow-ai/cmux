@@ -6,14 +6,14 @@
 // first?"): Ask leads (an address or an exact name above it), then open tabs, visited pages, and
 // the web search last. The list is capped.
 import { expect, test } from "bun:test";
-import { EMPTY_OMNIBAR, type OmnibarContext } from "../src/agent-session/acpmux/omnibar";
+import { EMPTY_OMNIBAR, type OmnibarContext } from "../src/chat/transcript/omnibar";
 import {
   canonicalAddress,
   cleanTitle,
   MAX_MATCH_ROWS,
   screenRows,
   type ScreenRow,
-} from "../src/agent-session/acpmux/newtab/screenModel";
+} from "../src/chat/transcript/newtab/screenModel";
 
 const TOKEN = "eb7139b868b8d71eeb7139b868b8d71e";
 const CHALLENGE = `https://www.reddit.com/?solution=${TOKEN}&js_challenge=1&token=${TOKEN}a91f`;

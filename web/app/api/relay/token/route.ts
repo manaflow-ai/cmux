@@ -47,7 +47,7 @@ import {
   unauthorized,
   verifyRequestFromSnapshot,
   verifyRequestIdentity,
-} from "../../../../services/vms/auth";
+} from "../../../../services/platform/auth";
 import { rateLimitDeploymentPartition } from "../../../../services/rateLimitPartition";
 import {
   isAuthorizedDevRelayRateLimitBypass,

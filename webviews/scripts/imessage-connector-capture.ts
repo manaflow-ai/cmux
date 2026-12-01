@@ -9,7 +9,7 @@ if (!outputDirectory) throw new Error("Provide an artifact directory");
 const output = path.resolve(outputDirectory);
 await mkdir(output, { recursive: true });
 const root = path.resolve(import.meta.dir, "..");
-const entrySource = "src/agent-session/acpmux/session-info/IMessageConnector.gallery.tsx";
+const entrySource = "src/chat/transcript/session-info/IMessageConnector.gallery.tsx";
 const server = await createServer({
   root,
   configFile: path.join(root, "vite.config.gallery-dev.ts"),

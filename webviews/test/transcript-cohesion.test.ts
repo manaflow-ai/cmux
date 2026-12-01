@@ -4,7 +4,7 @@
 // The live-tools cases test the `runs` arm of live-turn-work, not the shipped `line` arm: the row over
 // the live line is a finished call of a turn that still runs, which only `runs` draws
 // (support/liveTurnRuns.ts). The other cases take the shipped arms.
-import { ROW_METRIC } from "../src/agent-session/acpmux/rowMetric";
+import { ROW_METRIC } from "../src/chat/transcript/rowMetric";
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -14,7 +14,7 @@ import {
   TRANSCRIPT_LIVE_STEP_HEIGHT,
   TRANSCRIPT_LINE_ROW,
   TRANSCRIPT_LIVE_LINE_BOX,
-} from "../src/agent-session/acpmux/transcriptGrid";
+} from "../src/chat/transcript/transcriptGrid";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { pinLiveTurnRuns } from "./support/liveTurnRuns";
 import { requireBrowserLane } from "./support/requireBrowserLane";

@@ -5,7 +5,7 @@
 // and a turn's Copy kept the copy glyph and said Copied for good.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -56,10 +56,10 @@ dom.window.clearTimeout = (() => {}) as never;
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { COPIED_MS } = await import("../src/agent-session/acpmux/conversation/copyButtonModel");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { COPIED_MS } = await import("../src/chat/transcript/conversation/copyButtonModel");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);

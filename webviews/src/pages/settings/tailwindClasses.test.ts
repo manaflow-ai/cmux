@@ -6,7 +6,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { compileTailwind } from "../../../scripts/agent-pane/tailwindCompile.mjs";
+import { compileTailwind } from "../../../scripts/bundle/tailwindCompile.mjs";
 
 const pageSheets = ["styles.css", "layout.css", "refined.css"];
 

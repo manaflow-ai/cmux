@@ -18,19 +18,19 @@ await requireBrowserLane("no-system-blue.test.ts", async () => {
   const pageCss = read(["pages/shared/desktop.css"]);
   const paneCss = read([
     "pages/shared/desktop.css",
-    "agent-session/shared/styles.css",
-    "agent-session/acpmux/styles.css",
+    "chat/shared/styles.css",
+    "chat/transcript/styles.css",
   ]);
   // Send in a composer, with every sheet that styles it (iMessage's blue sheet included, which the
   // composer still loads for other surfaces).
   const sendCss = read([
     "pages/shared/desktop.css",
-    "agent-session/shared/styles.css",
+    "chat/shared/styles.css",
     "theme/messages.css",
-    "agent-session/acpmux/styles.css",
-    "agent-session/acpmux/composerStates.css",
-    "agent-session/acpmux/composerLocation.css",
-    "agent-session/acpmux/newtab/screen.css",
+    "chat/transcript/styles.css",
+    "chat/transcript/composerStates.css",
+    "chat/transcript/composerLocation.css",
+    "chat/transcript/newtab/screen.css",
   ]);
 
   const engines: [string, BrowserType][] = [];

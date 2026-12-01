@@ -9,7 +9,7 @@ import {
 import { isStripeBillingConfigured } from "../../../../services/billing/stripe";
 import { applySubscriptionAction } from "../../../../services/billing/subscriptionManagement";
 import { captureBillingError } from "../../../../services/errors";
-import { enforceBrowserMutationProtection } from "../../../../services/vms/routeHelpers";
+import { enforceBrowserMutationProtection } from "../../../../services/platform/routeHelpers";
 
 /**
  * POST /api/admin/subscriptions { scope: "user" | "team", ownerId, action: "cancel" | "resume" }

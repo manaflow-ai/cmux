@@ -8,17 +8,17 @@ import { afterAll, afterEach, beforeAll, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useImperativeHandle, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { KnownPaths } from "../src/agent-session/acpmux/attachments";
-import type { UploadResult } from "../src/agent-session/acpmux/cloudUploads";
-import type { AttachmentIntakeOptions } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
+import type { KnownPaths } from "../src/chat/transcript/attachments";
+import type { UploadResult } from "../src/chat/transcript/cloudUploads";
+import type { AttachmentIntakeOptions } from "../src/chat/transcript/composer/attachmentIntakeModel";
 import { setExperimentSwitches } from "../src/experiments/switches";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { useAttachmentIntake, useSendWhenAttached } = await importWithDom(
-  () => import("../src/agent-session/acpmux/composer/attachmentIntakeModel"),
+  () => import("../src/chat/transcript/composer/attachmentIntakeModel"),
 );
-const { ChipRetries } = await importWithDom(() => import("../src/agent-session/acpmux/composer/uploadRetry"));
+const { ChipRetries } = await importWithDom(() => import("../src/chat/transcript/composer/uploadRetry"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT", "Node", "Element"] as const;

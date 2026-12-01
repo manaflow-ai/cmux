@@ -9,8 +9,8 @@ import {
   chatDisplayVariables,
   DEFAULT_CHAT_DISPLAY,
   resolveChatDisplay,
-} from "../src/agent-session/acpmux/chatDisplay";
-import { chatColumnOf } from "../src/agent-session/acpmux/chatWidth";
+} from "../src/chat/transcript/chatDisplay";
+import { chatColumnOf } from "../src/chat/transcript/chatWidth";
 import {
   gapScaleOf,
   resolveTranscriptLook,
@@ -22,7 +22,7 @@ import {
   transcriptLookVariables,
   userBubbleBox,
   validTokenValue,
-} from "../src/agent-session/acpmux/conversation/transcriptLook";
+} from "../src/chat/transcript/conversation/transcriptLook";
 
 const LOOK_VARIABLES = [
   "--cv-user-bubble-pad-block",

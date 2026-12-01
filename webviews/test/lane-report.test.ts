@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { laneNotice } from "../src/agent-session/acpmux/conversation/laneReport";
+import { laneNotice } from "../src/chat/transcript/conversation/laneReport";
 
 const message = (text: string, extra: Record<string, unknown> = {}) => ({
   name: "review-28631",

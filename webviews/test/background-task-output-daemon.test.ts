@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import {
   readBackgroundTaskOutput,
   type BackgroundTaskOutputReader,
-} from "../src/agent-session/acpmux/conversation/backgroundTaskOutput";
+} from "../src/chat/transcript/conversation/backgroundTaskOutput";
 
 function reader(row: Record<string, unknown>): { reader: BackgroundTaskOutputReader; tails: string[] } {
   const tails: string[] = [];

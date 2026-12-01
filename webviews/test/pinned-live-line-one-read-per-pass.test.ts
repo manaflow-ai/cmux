@@ -8,7 +8,7 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
-import { notePinPass, pinLiveLine, refreshPinned } from "../src/agent-session/acpmux/conversation/pinnedLiveLine";
+import { notePinPass, pinLiveLine, refreshPinned } from "../src/chat/transcript/conversation/pinnedLiveLine";
 
 test("a placement pass reads the thread's animations once and draws the pin as before", async () => {
   const dom = new JSDOM(

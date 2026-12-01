@@ -1,6 +1,6 @@
 # Chat row rhythm
 
-One owner: `transcriptGap(previous, next)` in `src/agent-session/acpmux/transcriptGrid.ts`. Row CSS carries no padding or
+One owner: `transcriptGap(previous, next)` in `src/chat/transcript/transcriptGrid.ts`. Row CSS carries no padding or
 margin, so the first layout (`layoutConversation`) and the drawn rows agree and nothing jumps.
 
 ## Rule
@@ -20,7 +20,7 @@ blank bands above its first child and between children. Measured before: any lin
 
 ## Table
 
-`src/agent-session/acpmux/rowGapTable.test.ts` holds the 11x11 table of adjacent kinds (model level, deterministic).
+`src/chat/transcript/rowGapTable.test.ts` holds the 11x11 table of adjacent kinds (model level, deterministic).
 `test/chat-row-spacing.test.ts` measures the drawn rows in Chromium with getBoundingClientRect.
 
 ## Variants

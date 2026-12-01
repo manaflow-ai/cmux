@@ -6,7 +6,7 @@ import { fileKind, kindTotals, missingTests } from "../src/fileKinds";
 
 describe("fileKind", () => {
   test("code is everything the change actually writes", () => {
-    expect(fileKind("webviews/src/agent-session/acpmux/chips/LinkChips.tsx")).toBe("code");
+    expect(fileKind("webviews/src/chat/transcript/chips/LinkChips.tsx")).toBe("code");
     expect(fileKind("Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPanePullRequest.swift")).toBe("code");
     expect(fileKind("cmux-tui/crates/cmux-tui-core/src/lib.rs")).toBe("code");
     expect(fileKind("scripts/cmux-next/prepush-gate.py")).toBe("code");
@@ -20,7 +20,7 @@ describe("fileKind", () => {
 
   test("tests are named tests, wherever they live", () => {
     expect(fileKind("webviews/test/pr-hover-card.test.tsx")).toBe("tests");
-    expect(fileKind("webviews/src/agent-session/acpmux/chips/githubRef.test.ts")).toBe("tests");
+    expect(fileKind("webviews/src/chat/transcript/chips/githubRef.test.ts")).toBe("tests");
     expect(
       fileKind("Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPanePullRequestInspectTests.swift"),
     ).toBe("tests");
@@ -39,8 +39,8 @@ describe("fileKind", () => {
   });
 
   test("mocks and fixtures are scaffolding, not tests", () => {
-    expect(fileKind("webviews/src/agent-session/acpmux/mock.ts")).toBe("mocks");
-    expect(fileKind("webviews/src/agent-session/acpmux/mockFixture.ts")).toBe("mocks");
+    expect(fileKind("webviews/src/chat/transcript/mock.ts")).toBe("mocks");
+    expect(fileKind("webviews/src/chat/transcript/mockFixture.ts")).toBe("mocks");
     expect(fileKind("Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Mock/MockHomeSource.swift")).toBe("mocks");
     expect(fileKind("cmux-tui/crates/cmux-palette-ranker/tests/corpus/fixtures/palette.json")).toBe("mocks");
     expect(fileKind("web/__mocks__/stripe.ts")).toBe("mocks");
@@ -72,7 +72,7 @@ describe("fileKind", () => {
     // and sorted them away from the code they belong to.
     expect(fileKind("web/app/lib/changelog.ts")).toBe("code");
     expect(fileKind("web/services/vm-publications/security.ts")).toBe("code");
-    expect(fileKind("webviews/src/agent-session/acpmux/changes/changes.css")).toBe("code");
+    expect(fileKind("webviews/src/chat/transcript/changes/changes.css")).toBe("code");
     expect(fileKind("CHANGELOG")).toBe("docs");
     expect(fileKind("CHANGELOG.md")).toBe("docs");
     expect(fileKind("SECURITY.md")).toBe("docs");
@@ -93,7 +93,7 @@ describe("fileKind", () => {
     expect(fileKind("webviews/src/diff/generated/protocol.ts")).toBe("generated");
     expect(fileKind("webviews/src/protocol/pane.generated.ts")).toBe("generated");
     expect(fileKind("cmux.xcodeproj/project.pbxproj")).toBe("generated");
-    expect(fileKind("webviews/src/agent-session/acpmux/Localizable.xcstrings")).toBe("generated");
+    expect(fileKind("webviews/src/chat/transcript/Localizable.xcstrings")).toBe("generated");
     expect(fileKind("web/public/vendor/highlight.min.js")).toBe("generated");
   });
 

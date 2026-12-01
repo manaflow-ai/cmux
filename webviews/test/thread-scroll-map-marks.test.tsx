@@ -4,8 +4,8 @@
 // binary search, not every row; and the arrows still reach each prompt, drawn or not.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow, ConversationLayout } from "../src/agent-session/acpmux/model";
-import { geometryFromArrays, type LayoutGeometry } from "../src/agent-session/acpmux/conversationGeometry";
+import type { AcpmuxRow, ConversationLayout } from "../src/chat/transcript/model";
+import { geometryFromArrays, type LayoutGeometry } from "../src/chat/transcript/conversationGeometry";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -45,10 +45,10 @@ afterAll(async () => {
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { ScrollMap } = await import("../src/agent-session/acpmux/threadMinimap/ScrollMap");
-const { minimapTurns } = await import("../src/agent-session/acpmux/threadMinimap/model");
-const geometry = await import("../src/agent-session/acpmux/threadMinimap/mapGeometry");
-const { acpmuxPerf } = await import("../src/agent-session/acpmux/perf");
+const { ScrollMap } = await import("../src/chat/transcript/threadMinimap/ScrollMap");
+const { minimapTurns } = await import("../src/chat/transcript/threadMinimap/model");
+const geometry = await import("../src/chat/transcript/threadMinimap/mapGeometry");
+const { acpmuxPerf } = await import("../src/chat/transcript/perf");
 const document = dom.window.document;
 
 /// The rail is 776 px: an 800 px view less MAP_MARGIN above and below.

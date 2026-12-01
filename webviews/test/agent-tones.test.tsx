@@ -5,15 +5,15 @@
 // surface: the agents list, the transcript, the tray, Session Info and the agent's own pane.
 import { beforeEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AgentIdentity } from "../src/agent-session/acpmux/subagents/AgentIdentity";
+import { AgentIdentity } from "../src/chat/transcript/subagents/AgentIdentity";
 import {
   AGENT_TONES,
   agentTone,
   agentTones,
   hashTone,
   resetAgentTones,
-} from "../src/agent-session/acpmux/subagents/agentTones";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+} from "../src/chat/transcript/subagents/agentTones";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 
 const agent = (id: string, startedAt: number) =>
   ({ id, name: id, startedAt, state: "running", parent: null, harness: "claude" }) as Subagent;

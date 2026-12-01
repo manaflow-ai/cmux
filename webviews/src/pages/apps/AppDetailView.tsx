@@ -7,7 +7,7 @@
 // (model.ts ListingStyle): a carousel with the facts in a column on its right (the default), a
 // stacked page, or one compact column.
 import type { Strings } from "../shared/i18n";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 import { GrantsPanel } from "./GrantsPanel";
 import {
   DetailSection,

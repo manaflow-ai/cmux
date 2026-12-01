@@ -5,7 +5,7 @@ import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
 const { drawPinned, pinLiveLine, refreshPinned } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/pinnedLiveLine"),
+  () => import("../src/chat/transcript/conversation/pinnedLiveLine"),
 );
 
 test.each(["finish", "cancel"])("the pinned line clips a gliding reply and clears the clip on %s", async (event) => {

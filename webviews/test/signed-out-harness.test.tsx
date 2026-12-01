@@ -44,9 +44,9 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { TurnActionsContext, chatLoginCommand } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { signedOutHarnesses } = await import("../src/agent-session/acpmux/signIn");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { TurnActionsContext, chatLoginCommand } = await import("../src/chat/transcript/conversation/turnActions");
+const { signedOutHarnesses } = await import("../src/chat/transcript/signIn");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);

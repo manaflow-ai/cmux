@@ -5,8 +5,8 @@
 // refuses own sign-ins, so the note now says Codex needs a team account and names the command that
 // adds one. A real rate limit still reads as one.
 import { expect, test } from "bun:test";
-import { failureCopy, failureKind, isAuthenticationFailure } from "../src/agent-session/acpmux/failureCopy";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
+import { failureCopy, failureKind, isAuthenticationFailure } from "../src/chat/transcript/failureCopy";
+import { translatorFor } from "../src/chat/transcript/i18n";
 
 const t = translatorFor("en");
 const codex = { name: "Codex", harness: "codex" };

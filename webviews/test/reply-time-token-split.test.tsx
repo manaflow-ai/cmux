@@ -8,10 +8,10 @@
 // transcript (assistant messages deduped by id), and a Codex rollout's token_count events.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { TurnFooter } from "../src/agent-session/acpmux/conversation/TurnRows";
-import { readTokens, replyTimeDetail, tokenRows } from "../src/agent-session/acpmux/conversation/turnTokensModel";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { TurnFooter } from "../src/chat/transcript/conversation/TurnRows";
+import { readTokens, replyTimeDetail, tokenRows } from "../src/chat/transcript/conversation/turnTokensModel";
+import { translatorFor } from "../src/chat/transcript/i18n";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import {
   addSplit,
   cachedTokens,
@@ -19,7 +19,7 @@ import {
   NO_TOKENS,
   resultTokenSplit,
   uncachedTokens,
-} from "../src/agent-session/acpmux/tokenSplit";
+} from "../src/chat/transcript/tokenSplit";
 
 const t = translatorFor("en");
 

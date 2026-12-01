@@ -39,14 +39,14 @@ import cmuxSansC from "./fonts/cmux-sans-c.woff2";
 import cmuxSansCG from "./fonts/cmux-sans-c-g.woff2";
 import cmuxSansCL from "./fonts/cmux-sans-c-l.woff2";
 import cmuxSansCLG from "./fonts/cmux-sans-c-lg.woff2";
-import geist from "../../agent-session/acpmux/chatFonts/Geist-latin-wght.woff2";
-import plexSans from "../../agent-session/acpmux/chatFonts/IBMPlexSans-latin-wght.woff2";
-import roboto from "../../agent-session/acpmux/chatFonts/Roboto-latin-wght.woff2";
-import sourceSans from "../../agent-session/acpmux/chatFonts/SourceSans3-latin-wght.woff2";
-import cmuxSans from "../../agent-session/acpmux/chatFonts/cmuxSans-latin-wght.woff2";
-import cmuxSansSquat from "../../agent-session/acpmux/chatFonts/cmuxSansSquat-latin-wght.woff2";
-import cmuxSansCandy from "../../agent-session/acpmux/chatFonts/cmuxSansCandy-latin-wght.woff2";
-import cmuxSansOpen from "../../agent-session/acpmux/chatFonts/cmuxSansOpen-latin-wght.woff2";
+import geist from "../../chat/transcript/chatFonts/Geist-latin-wght.woff2";
+import plexSans from "../../chat/transcript/chatFonts/IBMPlexSans-latin-wght.woff2";
+import roboto from "../../chat/transcript/chatFonts/Roboto-latin-wght.woff2";
+import sourceSans from "../../chat/transcript/chatFonts/SourceSans3-latin-wght.woff2";
+import cmuxSans from "../../chat/transcript/chatFonts/cmuxSans-latin-wght.woff2";
+import cmuxSansSquat from "../../chat/transcript/chatFonts/cmuxSansSquat-latin-wght.woff2";
+import cmuxSansCandy from "../../chat/transcript/chatFonts/cmuxSansCandy-latin-wght.woff2";
+import cmuxSansOpen from "../../chat/transcript/chatFonts/cmuxSansOpen-latin-wght.woff2";
 
 /// A face: its files, each a weight range (a variable axis) or one static weight.
 type Face = { family: string; files: { url: string; weight: string }[] };

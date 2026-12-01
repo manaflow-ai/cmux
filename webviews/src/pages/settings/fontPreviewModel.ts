@@ -9,7 +9,7 @@ import {
   chatUiFontVariables,
   isBundledChatFont,
   isChatUiFont,
-} from "../../agent-session/acpmux/chatUiFont";
+} from "../../chat/transcript/chatUiFont";
 import { fontFace, uiFontFace } from "./fontPickerModel";
 import { MARKDOWN_FONT_PRESETS, type MarkdownFontPreset } from "../markdown/settings";
 
@@ -106,7 +106,7 @@ export const FONT_PREVIEWS: Readonly<Record<string, FontPreview>> = {
     },
     async load(choice) {
       if (!isChatUiFont(choice) || !isBundledChatFont(choice)) return;
-      const { installChatFontFace } = await import("../../agent-session/acpmux/chatFonts/faces");
+      const { installChatFontFace } = await import("../../chat/transcript/chatFonts/faces");
       await installChatFontFace(choice);
     },
   },

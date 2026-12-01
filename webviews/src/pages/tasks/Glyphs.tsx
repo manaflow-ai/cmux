@@ -1,8 +1,8 @@
 // The Tasks page's small marks: status, priority, attention, assignee and labels. Status and label
 // colors are Ghostty palette indices drawn from the terminal theme (`--tasks-ansi-N`, palette.ts), so
 // Tasks always matches the person's theme; few words, glyphs carry status, priority and people.
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
-import { AgentMark } from "../../agent-session/shared/AgentMark";
+import { Icon } from "../../chat/transcript/icons/Icon";
+import { AgentMark } from "../../chat/shared/AgentMark";
 import { shortName, stableId } from "./model";
 import type { Attention, Category, Label, Principal, AgentRef, Priority } from "./types";
 import type { Strings } from "../shared/i18n";

@@ -6,10 +6,10 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { TranscriptDisclosureProvider } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosure"),
+  () => import("../src/chat/transcript/conversation/transcriptDisclosure"),
 );
 const { resetTranscriptDisclosure, useTranscriptDisclosure } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel"),
+  () => import("../src/chat/transcript/conversation/transcriptDisclosureModel"),
 );
 
 let dom: JSDOM | undefined;

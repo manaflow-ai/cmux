@@ -4,7 +4,7 @@
 // at rest (App.tsx `acpmux-row--final-footer`) until the person's next prompt, also when another
 // agent's message, a notice or a background line is drawn under it.
 import { expect, test } from "bun:test";
-import { type AcpmuxRow, finalFooterId } from "../src/agent-session/acpmux/model";
+import { type AcpmuxRow, finalFooterId } from "../src/chat/transcript/model";
 
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow =>
   ({ id, version: 1, at: 0, kind, ...extra }) as AcpmuxRow;

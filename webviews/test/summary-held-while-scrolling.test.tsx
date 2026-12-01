@@ -10,7 +10,7 @@ import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { HOLD_SETTLE_MS, ReaderScroll, useHeldWhileScrolling } = await importWithDom(
-  () => import("../src/agent-session/acpmux/summary/heldWhileScrolling"),
+  () => import("../src/chat/transcript/summary/heldWhileScrolling"),
 );
 
 const scope = globalThis as Record<string, unknown>;

@@ -38,8 +38,8 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
 const { attachmentRetry } = await import("../src/pages/shared/attachmentRetry");
 // A failed read is tried again on its own (pages/shared/attachmentRetry.ts): no waits here.
 attachmentRetry.delaysMs = [0, 0, 0];

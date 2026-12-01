@@ -1,4 +1,4 @@
-import type { AcpmuxRow } from "../agent-session/acpmux/model";
+import type { AcpmuxRow } from "../chat/transcript/model";
 
 /** Topology changes notify the virtualizer; token changes notify only their mounted reply.
  * The committed prefix is copied only when committed rows or live run membership changes. */

@@ -5,7 +5,7 @@ import type { VisibleListControls } from "./case";
 /** The agent pane's strings, as its dev server installs them (acpmux/i18n.ts), so rows read as words. */
 export async function paneStrings(): Promise<void> {
   const scope = globalThis as { __cmuxPaneStrings?: unknown };
-  scope.__cmuxPaneStrings ??= (await import("../../../src/agent-session/acpmux/generated/strings.json")).default;
+  scope.__cmuxPaneStrings ??= (await import("../../../src/chat/transcript/generated/strings.json")).default;
 }
 
 /** Settings' strings, as its dev server installs them (pages/settings/main.tsx). */

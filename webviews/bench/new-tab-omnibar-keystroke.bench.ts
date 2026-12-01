@@ -10,8 +10,8 @@
 //   bun bench/new-tab-omnibar-keystroke.bench.ts [--rounds 200] [--no-agents] [--json FILE]
 /// <reference types="bun" />
 import fs from "node:fs";
-import { EMPTY_OMNIBAR, type OmnibarContext } from "../src/agent-session/acpmux/omnibar";
-import { screenRows } from "../src/agent-session/acpmux/newtab/screenModel";
+import { EMPTY_OMNIBAR, type OmnibarContext } from "../src/chat/transcript/omnibar";
+import { screenRows } from "../src/chat/transcript/newtab/screenModel";
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => {

@@ -15,15 +15,15 @@
 // and the reply; opened, the messages are its first entries, then the calls, each where it came.
 // The turn's prompt stays in sight while the turn runs, and in a turn that did nothing to fold.
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { LANE_NOTICE_BATCH } from "../src/agent-session/acpmux/model";
-import { hiddenRowFolds, toggleTurnFold, turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
-import { projectInboxRows } from "../src/agent-session/acpmux/conversation/laneNoticeBatches";
-import { findMatches, isFindRow } from "../src/agent-session/acpmux/conversation/chatFind";
-import { incomingPrompt } from "../src/agent-session/acpmux/conversation/incomingMessage";
-import { inboxText } from "../src/agent-session/acpmux/conversation/inboxNotice";
-import { searchablePendingRows } from "../src/agent-session/acpmux/conversation/pendingMessages";
-import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { LANE_NOTICE_BATCH } from "../src/chat/transcript/model";
+import { hiddenRowFolds, toggleTurnFold, turnView, WORKED } from "../src/chat/transcript/conversation/turns";
+import { projectInboxRows } from "../src/chat/transcript/conversation/laneNoticeBatches";
+import { findMatches, isFindRow } from "../src/chat/transcript/conversation/chatFind";
+import { incomingPrompt } from "../src/chat/transcript/conversation/incomingMessage";
+import { inboxText } from "../src/chat/transcript/conversation/inboxNotice";
+import { searchablePendingRows } from "../src/chat/transcript/conversation/pendingMessages";
+import { minimapTurns } from "../src/chat/transcript/threadMinimap/model";
 
 afterEach(() => {
   globalThis.cmuxExperiments = undefined;

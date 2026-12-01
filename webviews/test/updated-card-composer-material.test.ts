@@ -8,8 +8,8 @@ import { readFileSync } from "node:fs";
 
 const read = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
 const material = read("ui/glass/composerMaterial.css");
-const composerStates = read("agent-session/acpmux/composerStates.css");
-const composerStyles = read("agent-session/acpmux/styles.css");
+const composerStates = read("chat/transcript/composerStates.css");
+const composerStyles = read("chat/transcript/styles.css");
 const desktop = read("pages/shared/desktop.css");
 const card = read("pages/changelog/updateSurfaces.css");
 
@@ -77,7 +77,7 @@ test("the shared box is the one-line composer's height and corner (grid.md 5.1)"
   expect(declaration(material, "--composer-material-radius")).toContain("var(--grid-composer-radius");
   expect(declaration(desktop, "--grid-composer-box")).toContain("48px");
   // The composer's box takes the same corner token.
-  expect(read("agent-session/acpmux/composerLocation.css")).toContain(
+  expect(read("chat/transcript/composerLocation.css")).toContain(
     "--acpmux-composer-radius: var(--grid-composer-radius)",
   );
 });

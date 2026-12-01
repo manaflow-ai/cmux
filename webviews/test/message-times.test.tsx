@@ -11,12 +11,12 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { exactTime, messageAge, nextMessageAge } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/relativeTime"),
+  () => import("../src/chat/transcript/conversation/relativeTime"),
 );
 const { pageClocks } = await importWithDom(() => import("../src/ui/pageClock"));
 
@@ -78,8 +78,8 @@ const assistantRow = (at: number): AcpmuxRow => ({
 // An answer's footer draws no time: the Codex app shows none (Lawrence, 2026-11-11 standup: "when I
 // hover, the time shows up on the right, which I don't think is good"). A reply's own row keeps it.
 test("an answer's footer draws no time; a reply's own row reads relative, the exact time on hover", async () => {
-  const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-  const { ReplyActions } = await import("../src/agent-session/acpmux/conversation/MessageActions");
+  const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+  const { ReplyActions } = await import("../src/chat/transcript/conversation/MessageActions");
   const at = Math.floor(Date.now() / MINUTE) * MINUTE - 10 * MINUTE - 5 * SECOND;
   const exact = exactTime(at, "en");
   const footer: AcpmuxRow = {
@@ -100,7 +100,7 @@ test("an answer's footer draws no time; a reply's own row reads relative, the ex
 });
 
 test("a prompt's row has the same age and the same exact-time tooltip", async () => {
-  const { PromptActions } = await import("../src/agent-session/acpmux/conversation/MessageActions");
+  const { PromptActions } = await import("../src/chat/transcript/conversation/MessageActions");
   const at = Math.floor(Date.now() / MINUTE) * MINUTE - 10 * MINUTE - 5 * SECOND;
   const exact = exactTime(at, "en");
   const row: AcpmuxRow = { id: "u1", version: 1, at, kind: "user", text: "Ship it" };
@@ -146,7 +146,7 @@ afterAll(async () => {
 
 async function mount(ats: number[]) {
   const { createRoot } = await import("react-dom/client");
-  const { MessageTime, ReplyTime } = await import("../src/agent-session/acpmux/conversation/MessageActions");
+  const { MessageTime, ReplyTime } = await import("../src/chat/transcript/conversation/MessageActions");
   const host = dom.window.document.getElementById("root")!;
   root = createRoot(host);
   act(() =>

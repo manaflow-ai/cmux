@@ -11,7 +11,7 @@ import {
 } from "../../../../services/vault/sessionList";
 import { withAuthedVaultApiRoute } from "../../../../services/vault/routeHelpers";
 import { setSpanAttributes } from "../../../../services/telemetry";
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
 
 
 export async function GET(request: Request): Promise<Response> {

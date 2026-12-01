@@ -2,7 +2,7 @@
 // HTML an agent might pass the render tool (acpmux conversation/renderCall.ts): small pages in the
 // frame's theme variables (`var(--cmux-text)` and the rest, renderBase.ts), with no library.
 // Pure data, as gallery files need.
-import type { AcpmuxActivity } from "../../agent-session/acpmux/model";
+import type { AcpmuxActivity } from "../../chat/transcript/model";
 import { tool } from "./acpmux";
 
 /** A completed render tool call with `input` (`html`, `title?`, `recommended?`). */

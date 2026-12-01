@@ -5,7 +5,7 @@
 // `cmux.settings.managed`). Native ops (live preview, sound) are served by the app.
 // Hand-written until the cmux-pane-protocol schemars macro generates the client.
 
-import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
+import type { AcpmuxUsageLimits } from "../../chat/transcript/model";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
 import type { AccountFamily, AccountRowWire, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";

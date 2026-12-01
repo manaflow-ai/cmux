@@ -26,8 +26,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { MOTION_SETTLE_MS } from "../src/motion/scale.generated";
-import { EXIT_LEAD_MS } from "../src/agent-session/acpmux/conversation/exitLead";
-import { TURN_END_PACE_MS } from "../src/agent-session/acpmux/conversation/turnEndFold";
+import { EXIT_LEAD_MS } from "../src/chat/transcript/conversation/exitLead";
+import { TURN_END_PACE_MS } from "../src/chat/transcript/conversation/turnEndFold";
 import { FramesUnsupported, open120Hz } from "./support/frames120";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
@@ -81,7 +81,7 @@ await requireBrowserLane("turn-end-fold-clock-growth-browser.test.ts", async () 
     scratch = await mkdtemp(path.join(os.tmpdir(), "turn-end-growth-"));
     const entry = path.join(scratch, "entry.ts");
     const clock = path.resolve(import.meta.dir, "browser/frameClock.ts");
-    const module = path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/turnEndFold.ts");
+    const module = path.resolve(import.meta.dir, "../src/chat/transcript/conversation/turnEndFold.ts");
     await writeFile(
       entry,
       `import ${JSON.stringify(clock)};\n` +

@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { AgentMark } from "../../../agent-session/shared/AgentMark";
+import { AgentMark } from "../../../chat/shared/AgentMark";
 import { useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import type { AgentSkillRow, AgentSkillsRun, AgentSkillsState } from "../ops";

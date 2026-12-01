@@ -11,7 +11,7 @@ import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
 import type { AgentHookRow, AgentHooksRun, AgentHooksState } from "../ops";
 import { t } from "../strings";
-import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 
 /** Product names, never translated. */
 const AGENT_NAMES = { claude: "Claude Code", codex: "Codex" } as const;

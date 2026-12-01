@@ -15,7 +15,7 @@ import {
   DEFAULT_CHAT_LAYOUT,
   resolveChatLayout,
   useChatLayout,
-} from "../src/agent-session/acpmux/chatLayout";
+} from "../src/chat/transcript/chatLayout";
 import { teardownDom } from "./support/domTeardown";
 
 const root = join(import.meta.dir, "..", "..");
@@ -94,7 +94,7 @@ describe("chat layout resolution", () => {
 describe("chat layout hot-applies from the display event", () => {
   test("switching looks reshapes the open page without a reload", async () => {
     const { createRoot } = await import("react-dom/client");
-    const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
+    const { setChatDisplay } = await import("../src/chat/transcript/chatDisplay");
     const html = document.documentElement;
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -149,7 +149,7 @@ describe("one set of values everywhere", () => {
     lists: { rows: { key: string; choices?: { value: string }[]; default?: unknown }[] }[];
   };
   const rows = new Map(source.lists.flatMap((list) => list.rows).map((row) => [row.key, row]));
-  const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/chatLayout.css"), "utf8");
+  const css = readFileSync(join(import.meta.dir, "../src/chat/transcript/chatLayout.css"), "utf8");
 
   for (const [slot, spec] of Object.entries(CHAT_LAYOUT)) {
     test(`${spec.key}: schema row, page arms, default and stylesheet agree`, () => {

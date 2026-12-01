@@ -4,8 +4,8 @@
 // while the turn runs and inside its opened "Worked for"; the reply before a steer stays visible
 // beside the closed fold too.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnView, WORKED } from "../src/chat/transcript/conversation/turns";
 
 const START = Date.UTC(2026, 9, 31, 20, 0, 0);
 let at = START;

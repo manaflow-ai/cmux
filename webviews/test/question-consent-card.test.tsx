@@ -7,11 +7,11 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AgentQuestion, QuestionReply } from "../src/agent-session/acpmux/question/model";
+import type { AgentQuestion, QuestionReply } from "../src/chat/transcript/question/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { QuestionCard } = await importWithDom(() => import("../src/agent-session/acpmux/question/QuestionCard"));
+const { QuestionCard } = await importWithDom(() => import("../src/chat/transcript/question/QuestionCard"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

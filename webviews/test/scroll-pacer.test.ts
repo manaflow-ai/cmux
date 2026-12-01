@@ -3,8 +3,8 @@ import {
   authoritativeScrollIntent,
   createScrollPacer,
   type ScrollFrame,
-} from "../src/agent-session/acpmux/scrollPacer";
-import { transcriptScrollPacer } from "../src/agent-session/acpmux/transcriptScrollPacer.experiment";
+} from "../src/chat/transcript/scrollPacer";
+import { transcriptScrollPacer } from "../src/chat/transcript/transcriptScrollPacer.experiment";
 
 test("stale queued latest state cannot retake a parked reader", () => {
   expect(

@@ -5,16 +5,16 @@
 // human line, offers the way out first, and keeps the agent's own words under Details with Copy.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { openClaudeCloudSettings } from "../src/agent-session/acpmux/claudeConnect";
+import { openClaudeCloudSettings } from "../src/chat/transcript/claudeConnect";
 
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { failureCopy, failureKind, failureRecovery } = await importWithDom(
-  () => import("../src/agent-session/acpmux/failureCopy"),
+  () => import("../src/chat/transcript/failureCopy"),
 );
-const { readChatAccounts } = await importWithDom(() => import("../src/agent-session/acpmux/chatAccounts"));
-const { translatorFor } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { readChatAccounts } = await importWithDom(() => import("../src/chat/transcript/chatAccounts"));
+const { translatorFor } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 
 const t = translatorFor("en");
 const claude = { name: "Claude Code", harness: "claude" };
@@ -143,8 +143,8 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
@@ -167,7 +167,7 @@ const failed = (error: string, errorCode?: string) => ({
   prompt: "Run the sidebar tests and fix what fails",
   retryRowId: "user-1",
 });
-const { FailedSendsContext } = await import("../src/agent-session/acpmux/conversation/promptDeliveryModel");
+const { FailedSendsContext } = await import("../src/chat/transcript/conversation/promptDeliveryModel");
 const card = () => host.querySelector(".cv-turn-error")!;
 const button = (label: string) =>
   [...card().querySelectorAll("button")].find((element) => element.textContent === label);
@@ -441,7 +441,7 @@ test("a harness without /compact keeps Retry as the context-full card's way out"
 });
 
 test("Compact is offered only where the agent lists /compact", async () => {
-  const { offersCompact } = await import("../src/agent-session/acpmux/conversation/turnActions");
+  const { offersCompact } = await import("../src/chat/transcript/conversation/turnActions");
   expect(offersCompact([{ name: "compact", description: "Clear history but keep a summary" }])).toBe(true);
   expect(offersCompact([{ name: "compact", description: "", source: "skill" }])).toBe(false);
   expect(offersCompact([{ name: "review", description: "" }])).toBe(false);

@@ -1,4 +1,4 @@
-// The facts hover card (src/agent-session/acpmux/chips/FactsHoverCard.tsx WithFacts) as a sighted
+// The facts hover card (src/chat/transcript/chips/FactsHoverCard.tsx WithFacts) as a sighted
 // person sees it: what the card shows when its trigger gets focus (it opens at once on focus, with
 // no dwell), not the trigger's hidden description.
 import { act, type ReactNode } from "react";

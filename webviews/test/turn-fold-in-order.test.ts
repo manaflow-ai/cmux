@@ -6,10 +6,10 @@
 // and it just shunts them to the top, like it rewrites the transcript in a way").
 // Gallery: agent-pane.one-fold-per-turn.
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { backgroundTurnRowId } from "../src/agent-session/acpmux/conversation/backgroundTurns";
-import { backgroundRunRowId } from "../src/agent-session/acpmux/conversation/backgroundRuns";
-import { messageRunRowId } from "../src/agent-session/acpmux/conversation/messageRuns";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { backgroundTurnRowId } from "../src/chat/transcript/conversation/backgroundTurns";
+import { backgroundRunRowId } from "../src/chat/transcript/conversation/backgroundRuns";
+import { messageRunRowId } from "../src/chat/transcript/conversation/messageRuns";
 import {
   closeTurnRuns,
   NEXT_STEP,
@@ -18,7 +18,7 @@ import {
   turnInsideIds,
   turnView,
   WORKED,
-} from "../src/agent-session/acpmux/conversation/turns";
+} from "../src/chat/transcript/conversation/turns";
 
 const START = Date.UTC(2026, 10, 11, 21, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

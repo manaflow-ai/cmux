@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_CHAT_DISPLAY } from "../src/agent-session/acpmux/chatDisplay";
-import { displayColumn } from "../src/agent-session/acpmux/chatWidth";
-import { transcriptColumn } from "../src/agent-session/acpmux/model";
+import { DEFAULT_CHAT_DISPLAY } from "../src/chat/transcript/chatDisplay";
+import { displayColumn } from "../src/chat/transcript/chatWidth";
+import { transcriptColumn } from "../src/chat/transcript/model";
 
 describe("chat column during repeated zoom", () => {
   const steps = Array.from({ length: 16 }, (_, index) => (index + 5) / 10);

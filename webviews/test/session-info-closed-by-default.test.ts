@@ -5,7 +5,7 @@
 // for that pane (a relaunch, a reload). Each pane is its own store over one storage, as each pane is
 // its own page over one origin's localStorage.
 import { expect, test } from "bun:test";
-import { createSessionInfoStore } from "../src/agent-session/acpmux/session-info/sessionInfoState";
+import { createSessionInfoStore } from "../src/chat/transcript/session-info/sessionInfoState";
 
 function memoryStorage(): Storage {
   const map = new Map<string, string>();

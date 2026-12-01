@@ -1,7 +1,7 @@
 import { cloudDb } from "../../../db/client";
 import { databaseTeamSeatQueue } from "../../billing/teamSeatQueue";
-import { invalidateNativeAuthCacheForUser } from "../../vms/auth";
-import { revokeTeamAccess, revokeTeamMemberAccess } from "../../vms/teamMemberRevocation";
+import { invalidateNativeAuthCacheForUser } from "../../platform/auth";
+import { revokeTeamAccess, revokeTeamMemberAccess } from "../../platform/teamMemberRevocation";
 import { deleteIdentitySnapshot } from "../identitySnapshot";
 import {
   DEAD_LETTER_RETENTION_MS,

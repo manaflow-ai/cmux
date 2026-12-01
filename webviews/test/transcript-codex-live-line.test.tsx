@@ -7,14 +7,14 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { WorkingCountsContext } from "../src/agent-session/acpmux/conversation/workingForModel";
-import { THINKING, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { shortCommand } from "../src/agent-session/acpmux/conversation/shortCommand";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { WorkingCountsContext } from "../src/chat/transcript/conversation/workingForModel";
+import { THINKING, turnView } from "../src/chat/transcript/conversation/turns";
+import { shortCommand } from "../src/chat/transcript/conversation/shortCommand";
 
 import type { ReactNode } from "react";
-import { StatusVerbContext } from "../src/agent-session/acpmux/statusVerbs";
+import { StatusVerbContext } from "../src/chat/transcript/statusVerbs";
 
 // This file covers the `runs` arm of liveTurnWork.experiment.ts: a running turn keeps each finished
 // run in sight as its folded summary line. The `line` arm (one live line, as chatgpt.com draws a running
@@ -284,7 +284,7 @@ test("an ended turn's open Worked for preserves commentary between separate runs
 });
 
 test("Find reaches each commentary and tool row by its original identity", async () => {
-  const { findRowIndex, isRevealRow } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { findRowIndex, isRevealRow } = await import("../src/chat/transcript/conversation/chatFind");
   const rows = [
     row("u", "user"),
     row("x", "activity", { items: [call("git log")] }),

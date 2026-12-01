@@ -4,7 +4,7 @@ import postgres, { type Sql } from "postgres";
 import { cloudDb, closeCloudDbForTests } from "../db/client";
 import { createDrizzleHexclaveMirrorStore, type HexclaveUserState } from "../services/auth/hexclave/mirrorStore";
 import { writeIdentitySnapshot } from "../services/auth/identitySnapshot";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 import {
   OTHER_TEAM_ID,
   projectPermission,

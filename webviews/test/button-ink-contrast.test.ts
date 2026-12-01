@@ -197,7 +197,7 @@ const AGENT_VARS: Record<string, string> = {
  *  at the top are the web pages' own sheet. A rule reads only its bundle's custom properties. */
 const bundle = (file: string) => (file.includes("/") ? file.slice(0, file.indexOf("/")) : "");
 /** The sheets that declare a bundle's base properties, read first (build-agent-pane-web.sh order). */
-const BASE_SHEETS = ["agent-session/shared/styles.css", "agent-session/acpmux/styles.css"];
+const BASE_SHEETS = ["chat/shared/styles.css", "chat/transcript/styles.css"];
 
 /** Custom properties a bundle's stylesheets declare (its base sheets first, then the first
  *  declaration wins), under the theme's own. */

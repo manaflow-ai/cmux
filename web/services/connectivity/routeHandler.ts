@@ -1,8 +1,8 @@
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
-import { unauthorized, verifyRequest } from "../vms/auth";
-import { authProviderErrorResponse } from "../vms/authErrors";
-import { jsonResponse } from "../vms/routeHelpers";
+import { unauthorized, verifyRequest } from "../platform/auth";
+import { authProviderErrorResponse } from "../platform/authErrors";
+import { jsonResponse } from "../platform/routeHelpers";
 import { irohExpectedError } from "../iroh/errors";
 import {
   ConnectivityAuthority,

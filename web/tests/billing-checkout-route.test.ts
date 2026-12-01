@@ -158,9 +158,9 @@ mock.module("../services/analytics/stripeBilling", () => ({
   captureBillingCheckoutStarted,
 }));
 
-const realVmAuth = await import("../services/vms/auth");
+const realVmAuth = await import("../services/platform/auth");
 const verifyCheckoutUser = mock(async () => ({ id: SIGNED_IN_USER_ID, isAnonymous: false }));
-mock.module("../services/vms/auth", () => ({ ...realVmAuth, verifyRequest: verifyCheckoutUser }));
+mock.module("../services/platform/auth", () => ({ ...realVmAuth, verifyRequest: verifyCheckoutUser }));
 const { GET, POST } = await import("../app/api/billing/checkout/route");
 
 beforeAll(() => {

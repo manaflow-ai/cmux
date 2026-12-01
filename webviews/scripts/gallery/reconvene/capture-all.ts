@@ -1,5 +1,5 @@
 // Captures every reconvene item's stills in one run: merges scripts/gallery/reconvene/*.json (one
-// capture-states spec per item, src/agent-session/acpmux/reconvene) and hands the merged spec to
+// capture-states spec per item, src/chat/transcript/reconvene) and hands the merged spec to
 // capture-states.mjs. Usage, on the fleet (never on an agent host):
 //   cmux-ci test --artifact /tmp/reconvene -- bash -c 'cd webviews && bun scripts/gallery/reconvene/capture-all.ts "$FAST_CHECKS_OUT" [item ...]'
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";

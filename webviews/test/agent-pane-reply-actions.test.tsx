@@ -7,12 +7,12 @@
 // level things"). A turn of tool calls alone copies its calls (G04) and draws no Read aloud.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PendingSteer } from "../src/agent-session/acpmux/conversation/PendingSteer";
-import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
-import { TurnFooter } from "../src/agent-session/acpmux/conversation/TurnRows";
-import { turnCopyText } from "../src/agent-session/acpmux/conversation/turnCopy";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import { hasReplyActions, nextDrawnRow, type AcpmuxActivity, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { PendingSteer } from "../src/chat/transcript/conversation/PendingSteer";
+import { turnView, WORKED } from "../src/chat/transcript/conversation/turns";
+import { TurnFooter } from "../src/chat/transcript/conversation/TurnRows";
+import { turnCopyText } from "../src/chat/transcript/conversation/turnCopy";
+import { translatorFor } from "../src/chat/transcript/i18n";
+import { hasReplyActions, nextDrawnRow, type AcpmuxActivity, type AcpmuxRow } from "../src/chat/transcript/model";
 
 const row = (id: string, kind: string, at: number, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

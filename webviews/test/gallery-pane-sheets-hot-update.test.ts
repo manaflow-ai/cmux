@@ -9,8 +9,8 @@ import path from "node:path";
 import { galleryModules } from "../dev-server/galleryHost";
 
 const WEBVIEWS = path.resolve(import.meta.dir, "..");
-const SHEET = path.join(WEBVIEWS, "src/agent-session/acpmux/bottomStack.css");
-const COMPONENT = path.join(WEBVIEWS, "src/agent-session/acpmux/ComposerFoot.tsx");
+const SHEET = path.join(WEBVIEWS, "src/chat/transcript/bottomStack.css");
+const COMPONENT = path.join(WEBVIEWS, "src/chat/transcript/ComposerFoot.tsx");
 const COMBINED = path.join(WEBVIEWS, "src/gallery/agent-pane.virtual.css");
 
 type Update = { file: string; modules: unknown[]; server: unknown };

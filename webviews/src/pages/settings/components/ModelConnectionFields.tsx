@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from "react";
-import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
 import { Button } from "../../../ui/Button";
 import { DialogButton } from "../../../ui/DialogButton";
 import { Input } from "../../../ui/Input";

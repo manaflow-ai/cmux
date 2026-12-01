@@ -25,9 +25,9 @@ import {
   playTurnEnd,
   settleTurnEnd,
   type TurnEndCapture,
-} from "../src/agent-session/acpmux/conversation/turnEndFold";
-import { LIVE_THINKING } from "../src/agent-session/acpmux/conversation/turns";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+} from "../src/chat/transcript/conversation/turnEndFold";
+import { LIVE_THINKING } from "../src/chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const row = (id: string, kind: AcpmuxRow["kind"] = "assistant"): AcpmuxRow => ({
   id,

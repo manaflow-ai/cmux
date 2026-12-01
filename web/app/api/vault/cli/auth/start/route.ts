@@ -8,7 +8,7 @@ import { withCliAuthApiRoute } from "../../../../../../services/vault/routeHelpe
 import { readVaultJsonObject } from "../../../../../../services/vault/validation";
 import { setSpanAttributes } from "../../../../../../services/telemetry";
 import { reportMissingRateLimitRule } from "../../../../../../services/rateLimitObservability";
-import { jsonResponse } from "../../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../../services/platform/routeHelpers";
 
 
 const USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

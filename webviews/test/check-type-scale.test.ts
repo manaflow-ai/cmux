@@ -78,16 +78,16 @@ describe("check-type-scale", () => {
     const literal = /font-size\s*:\s*\d*\.?\d+(px|rem)|(?<![\w-])font\s*:\s*\d*\.?\d+px|text-\[\d+px\]/;
     for (const file of [
       "ui/ui.css",
-      "agent-session/acpmux/ModelPicker.tsx",
-      "agent-session/acpmux/modelPicker.css",
-      "agent-session/acpmux/composerLocation.css",
-      "agent-session/acpmux/composerControls.css",
-      "agent-session/acpmux/header/header.css",
-      "agent-session/acpmux/summary/summary.css",
+      "chat/transcript/ModelPicker.tsx",
+      "chat/transcript/modelPicker.css",
+      "chat/transcript/composerLocation.css",
+      "chat/transcript/composerControls.css",
+      "chat/transcript/header/header.css",
+      "chat/transcript/summary/summary.css",
     ])
       expect(literal.test(read(file)), file).toBe(false);
     expect(read("ui/ui.css")).toContain("font-size: var(--text-control)");
-    expect(read("agent-session/acpmux/styles.css")).toMatch(/\.acpmux-menu\{[^}]*font-size:var\(--text-control\)/);
+    expect(read("chat/transcript/styles.css")).toMatch(/\.acpmux-menu\{[^}]*font-size:var\(--text-control\)/);
     const tokens = read("pages/shared/desktop.css");
     for (const step of ["caption", "detail", "body", "control", "title", "heading", "content"])
       expect(tokens).toContain(`--text-${step}:`);

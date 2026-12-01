@@ -10,9 +10,9 @@
 // here at once. Budget: at most NEW_ROWS_PER_EVENT new drawn rows per event, and the turns before the live one
 // reused (TurnView `reusedRows`) at every event. The same pipeline timed: `bun bench/transcript-view-rows.bench.ts`.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnViewFrom, type TurnView } from "../src/agent-session/acpmux/conversation/turns";
-import { subagentRowsFrom, type SubagentRows } from "../src/agent-session/acpmux/subagents/subagentRows";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnViewFrom, type TurnView } from "../src/chat/transcript/conversation/turns";
+import { subagentRowsFrom, type SubagentRows } from "../src/chat/transcript/subagents/subagentRows";
 import { activity, assistant, summary, thought, tool, user } from "../src/gallery/fixtures/acpmux";
 
 const TURNS = 25_000;

@@ -1,6 +1,6 @@
 // l10n-allow-file: test diagnostics.
 // Hover-revealed controls never stay shown by `:focus-within`. A page in the app keeps DOM focus
-// when another pane or app takes the keyboard (src/agent-session/acpmux/pageKey.ts), and a click
+// when another pane or app takes the keyboard (src/chat/transcript/pageKey.ts), and a click
 // leaves focus on what it pressed, so a reveal held by `:focus-within` stays drawn after the person
 // has gone elsewhere (Leo, 2026-11-12, on a queued prompt's Steer, trash and ⋯: "if i click into
 // the app or click into you for the workspace like focus anything the composer just the window the
@@ -30,42 +30,42 @@ const ALLOWED: Record<string, string> = {
  * its reason); the list only shrinks. */
 const KNOWN = new Set([
   // Landed on base after this list (2026-11-23 scan, cmux#50446); each still to move to :has(:focus-visible).
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-user:focus-within .cv-user__queued-hover",
-  "src/agent-session/acpmux/harnessUpdates.css: .acpmux-harness-update:is(:hover, :focus-within) .acpmux-harness-update-run[data-reveal]",
-  "src/agent-session/acpmux/header/header.css: .acpmux-header-tools[data-header-icons=contextualPeek]:is(:hover,:focus-within) [data-header-dormant]",
-  "src/agent-session/acpmux/header/header.css: .acpmux-header-tools[data-header-icons=contextualPeek]:is(:has([data-popup-open]),:focus-within) [data-header-dormant]",
-  "src/agent-session/acpmux/threadMinimap/threadMinimap.css: .acpmux-minimap__rail:is([data-hovering], :focus-within, [data-show]) .acpmux-minimap__show",
+  "src/chat/transcript/conversation/conversation.css: .cv-user:focus-within .cv-user__queued-hover",
+  "src/chat/transcript/harnessUpdates.css: .acpmux-harness-update:is(:hover, :focus-within) .acpmux-harness-update-run[data-reveal]",
+  "src/chat/transcript/header/header.css: .acpmux-header-tools[data-header-icons=contextualPeek]:is(:hover,:focus-within) [data-header-dormant]",
+  "src/chat/transcript/header/header.css: .acpmux-header-tools[data-header-icons=contextualPeek]:is(:has([data-popup-open]),:focus-within) [data-header-dormant]",
+  "src/chat/transcript/threadMinimap/threadMinimap.css: .acpmux-minimap__rail:is([data-hovering], :focus-within, [data-show]) .acpmux-minimap__show",
   "src/styles.css: .file-header:is(:hover, :focus-within) :is(.file-review-viewed, .file-header-menu-button, .file-review-stage, .file-review-revert)",
   "src/styles.css: .file-header:is(:has([data-popup-open]), :focus-within) :is(.file-review-viewed, .file-header-menu-button, .file-review-stage, .file-review-revert)",
-  "src/agent-session/acpmux/TaskGoalStrip.css: .acpmux-goal[data-look]:is(:focus-within, [data-open]) .acpmux-goal-actions",
-  "src/agent-session/acpmux/chips/chips.css: .cv-media__actions:focus-within",
-  "src/agent-session/acpmux/composerAttachments.css: .acpmux-attachment:focus-within .acpmux-attachment-remove",
-  "src/agent-session/acpmux/conversation/AgentMessageRow.css: .cv-agentmsg__line:is(:hover, :focus-within) .cv-command__ok",
-  "src/agent-session/acpmux/conversation/AgentMessageRow.css: .cv-sent-msg.look-hover .cv-agentmsg__open:focus-within .cv-sent__raw > .cv-received__more",
-  "src/agent-session/acpmux/conversation/CardCopy.css: .cv-card-copy:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-user__actions:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-received-actions:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-table-tools:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-codeblock--corner:focus-within .cv-codeblock__header",
-  'src/agent-session/acpmux/conversation/conversation.css: :root[data-code-actions="block-hover"] .cv-codeblock:focus-within .cv-codeblock__actions',
-  'src/agent-session/acpmux/conversation/conversation.css: :root[data-code-actions="block-hover"] .cv-edit-diff:focus-within .cv-edit-diff__header > .cv-iconbtn',
-  'src/agent-session/acpmux/conversation/conversation.css: :root[data-code-actions="block-hover"] .cv-shell:focus-within .cv-shell__actions',
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-shell:focus-within .cv-shell__wrap",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-sent-actions:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-received__hover:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-tool-output__actions:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-reply-actions:focus-within .cv-turn-time",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-reply-actions:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-received:focus-within .cv-received__reply",
-  "src/agent-session/acpmux/markdownField.css: .acpmux-md-inline-chip:focus-within .acpmux-md-inline-remove",
-  "src/agent-session/acpmux/needsYou/needsYou.css: .acpmux-needs-you-item:is(:hover, :focus-within) .acpmux-needs-you-tools",
-  "src/agent-session/acpmux/session-info/sessionInfo.css: .acpmux-session-info-pr:is(:hover, :focus-within) .acpmux-session-info-pr__more",
-  "src/agent-session/acpmux/session-info/sessionInfo.css: .acpmux-session-info-source:is(:hover, :focus-within) .acpmux-session-info-source__more",
-  "src/agent-session/acpmux/session-info/sessionInfo.css: .acpmux-session-info-source:is(:has([data-popup-open]), :focus-within) .acpmux-session-info-source__more",
-  "src/agent-session/acpmux/session-info/sessionInfo.css: .acpmux-session-info-task--command:is(:hover, :focus-within) > .acpmux-session-info-stop",
-  "src/agent-session/acpmux/session-info/sessionInfo.css: .acpmux-session-info-task--command:is(:has([data-popup-open]), :focus-within) > .acpmux-session-info-stop",
-  "src/agent-session/acpmux/subagents/subagents.css: .cv-subagent-stoppable:is(:hover, :focus-within) > .cv-subagent__stop",
-  "src/agent-session/acpmux/subagents/subagents.css: .cv-subagent-done__actions:focus-within",
+  "src/chat/transcript/TaskGoalStrip.css: .acpmux-goal[data-look]:is(:focus-within, [data-open]) .acpmux-goal-actions",
+  "src/chat/transcript/chips/chips.css: .cv-media__actions:focus-within",
+  "src/chat/transcript/composerAttachments.css: .acpmux-attachment:focus-within .acpmux-attachment-remove",
+  "src/chat/transcript/conversation/AgentMessageRow.css: .cv-agentmsg__line:is(:hover, :focus-within) .cv-command__ok",
+  "src/chat/transcript/conversation/AgentMessageRow.css: .cv-sent-msg.look-hover .cv-agentmsg__open:focus-within .cv-sent__raw > .cv-received__more",
+  "src/chat/transcript/conversation/CardCopy.css: .cv-card-copy:focus-within",
+  "src/chat/transcript/conversation/conversation.css: .cv-user__actions:focus-within",
+  "src/chat/transcript/conversation/conversation.css: .cv-received-actions:focus-within",
+  "src/chat/transcript/conversation/conversation.css: .cv-table-tools:focus-within",
+  "src/chat/transcript/conversation/conversation.css: .cv-codeblock--corner:focus-within .cv-codeblock__header",
+  'src/chat/transcript/conversation/conversation.css: :root[data-code-actions="block-hover"] .cv-codeblock:focus-within .cv-codeblock__actions',
+  'src/chat/transcript/conversation/conversation.css: :root[data-code-actions="block-hover"] .cv-edit-diff:focus-within .cv-edit-diff__header > .cv-iconbtn',
+  'src/chat/transcript/conversation/conversation.css: :root[data-code-actions="block-hover"] .cv-shell:focus-within .cv-shell__actions',
+  "src/chat/transcript/conversation/conversation.css: .cv-shell:focus-within .cv-shell__wrap",
+  "src/chat/transcript/conversation/conversation.css: .cv-sent-actions:focus-within",
+  "src/chat/transcript/conversation/conversation.css: .cv-received__hover:focus-within",
+  "src/chat/transcript/conversation/conversation.css: .cv-tool-output__actions:focus-within",
+  "src/chat/transcript/conversation/conversation.css: .cv-reply-actions:focus-within .cv-turn-time",
+  "src/chat/transcript/conversation/conversation.css: .cv-reply-actions:focus-within",
+  "src/chat/transcript/conversation/conversation.css: .cv-received:focus-within .cv-received__reply",
+  "src/chat/transcript/markdownField.css: .acpmux-md-inline-chip:focus-within .acpmux-md-inline-remove",
+  "src/chat/transcript/needsYou/needsYou.css: .acpmux-needs-you-item:is(:hover, :focus-within) .acpmux-needs-you-tools",
+  "src/chat/transcript/session-info/sessionInfo.css: .acpmux-session-info-pr:is(:hover, :focus-within) .acpmux-session-info-pr__more",
+  "src/chat/transcript/session-info/sessionInfo.css: .acpmux-session-info-source:is(:hover, :focus-within) .acpmux-session-info-source__more",
+  "src/chat/transcript/session-info/sessionInfo.css: .acpmux-session-info-source:is(:has([data-popup-open]), :focus-within) .acpmux-session-info-source__more",
+  "src/chat/transcript/session-info/sessionInfo.css: .acpmux-session-info-task--command:is(:hover, :focus-within) > .acpmux-session-info-stop",
+  "src/chat/transcript/session-info/sessionInfo.css: .acpmux-session-info-task--command:is(:has([data-popup-open]), :focus-within) > .acpmux-session-info-stop",
+  "src/chat/transcript/subagents/subagents.css: .cv-subagent-stoppable:is(:hover, :focus-within) > .cv-subagent__stop",
+  "src/chat/transcript/subagents/subagents.css: .cv-subagent-done__actions:focus-within",
   "src/pages/home-channels/styles.css: .hc-msg:focus-within .hc-msg-hover-time",
   "src/pages/keybindings/styles.css: .keys-row:focus-within .keys-icon-button",
   "src/pages/settings/layout.css: .channel-build:focus-within .channel-switch",
@@ -122,7 +122,7 @@ test("no webview stylesheet keeps a hover-revealed control shown by :focus-withi
   const files = execFileSync("git", ["ls-files", "src/**/*.css", "src/*.css"], { cwd: webviews, encoding: "utf8" })
     .split("\n")
     .filter((file) => file && !file.includes(".gallery."));
-  expect(files).toContain("src/agent-session/acpmux/styles.css");
+  expect(files).toContain("src/chat/transcript/styles.css");
   const found = files.flatMap((file) =>
     focusWithinReveals(readFileSync(path.join(webviews, file), "utf8"))
       .filter((selector) => !(selector in ALLOWED))

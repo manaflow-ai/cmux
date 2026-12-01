@@ -15,9 +15,9 @@
  *
  * Bun runs JavaScriptCore, the engine of the macOS and iOS web views. No React, DOM or frame claim.
  */
-import { exactTime, messageAge, replyTime } from "../src/agent-session/acpmux/conversation/relativeTime";
-import { timestampText } from "../src/agent-session/acpmux/conversation/timestamps";
-import { compactTokens } from "../src/agent-session/acpmux/conversation/turnTokensModel";
+import { exactTime, messageAge, replyTime } from "../src/chat/transcript/conversation/relativeTime";
+import { timestampText } from "../src/chat/transcript/conversation/timestamps";
+import { compactTokens } from "../src/chat/transcript/conversation/turnTokensModel";
 
 const rows = Number(process.env.ROWS ?? 1_000);
 const passes = Number(process.env.PASSES ?? 40);

@@ -6,13 +6,13 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 import { factsCardText } from "./support/factsCard";
 
-const { activityText } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/chatFind"));
-const { webSources } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/webSourceList"));
+const { activityText } = await importWithDom(() => import("../src/chat/transcript/conversation/chatFind"));
+const { webSources } = await importWithDom(() => import("../src/chat/transcript/conversation/webSourceList"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -54,8 +54,8 @@ const search: AcpmuxActivity = {
 
 async function openSources(readOnly: boolean): Promise<HTMLAnchorElement> {
   const { createRoot } = await import("react-dom/client");
-  const { WebSources } = await import("../src/agent-session/acpmux/conversation/WebSources");
-  const { TranscriptReadOnly } = await import("../src/agent-session/acpmux/conversation/readOnly");
+  const { WebSources } = await import("../src/chat/transcript/conversation/WebSources");
+  const { TranscriptReadOnly } = await import("../src/chat/transcript/conversation/readOnly");
   act(() => root?.unmount());
   root = createRoot(host);
   await act(async () =>

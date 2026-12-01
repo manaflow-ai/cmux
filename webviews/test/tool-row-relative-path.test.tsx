@@ -42,8 +42,8 @@ const tool = (kind: string, path: string) =>
 
 async function render(kind: string) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRow } = await import("../src/agent-session/acpmux/conversation/ToolRow");
-  const { SessionCwdContext } = await import("../src/agent-session/acpmux/turnChanges/sessionRows");
+  const { ToolRow } = await import("../src/chat/transcript/conversation/ToolRow");
+  const { SessionCwdContext } = await import("../src/chat/transcript/turnChanges/sessionRows");
   act(() => root?.unmount());
   root = createRoot(host);
   await act(async () =>
@@ -69,7 +69,7 @@ test("a Read row names its file by its name, with its full path in the accessibl
 });
 
 test("a failed read or a read of several files is no flat read row, so its row still opens", async () => {
-  const { readPath } = await import("../src/agent-session/acpmux/conversation/readPath");
+  const { readPath } = await import("../src/chat/transcript/conversation/readPath");
   const read = (status: string, paths: string[]) =>
     ({ id: "r", kind: "read", title: "Read File", status, locations: paths.map((path) => ({ path })) }) as never;
   expect(readPath(read("completed", ["/a/guide.md"]))).toBe("/a/guide.md");
@@ -78,7 +78,7 @@ test("a failed read or a read of several files is no flat read row, so its row s
 });
 
 test("a piped read stays a command, and a read after any cd keeps its path as written", async () => {
-  const { readPath, readFullPath } = await import("../src/agent-session/acpmux/conversation/readPath");
+  const { readPath, readFullPath } = await import("../src/chat/transcript/conversation/readPath");
   const shell = (command: string) =>
     ({ id: "s", kind: "execute", title: command, command, status: "completed", exitCode: 0 }) as never;
   expect(readPath(shell("cat build.log | grep error"))).toBeUndefined();

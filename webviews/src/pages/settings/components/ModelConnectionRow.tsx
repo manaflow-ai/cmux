@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
 import { Button } from "../../../ui/Button";
 import { useConnectionQuiet } from "../../../ui/lasting";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";

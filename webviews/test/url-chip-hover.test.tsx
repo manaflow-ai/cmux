@@ -52,9 +52,9 @@ test("URL chips expose a safe hover card with a browser Open action", async () =
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { seedLinkStore, resetLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { seedLinkStore, resetLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   const rootElement = dom.window.document.getElementById("root")!;
   const root = createRoot(rootElement);
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -114,8 +114,8 @@ test("link inspection bounds burst requests and coalesces store notifications", 
   const { act, createElement } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { resetLinkStore, seedLinkStore, usePathInfo, useSiteInfo } =
-    await import("../src/agent-session/acpmux/chips/linkStore");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+    await import("../src/chat/transcript/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   const rootElement = dom.window.document.getElementById("root")!;
   const root = createRoot(rootElement);
   const paths = Array.from({ length: 65 }, (_, index) => `/workspace/file-${index}.md`);

@@ -27,7 +27,7 @@ import {
   unauthorized,
   verifyRequest,
   type AuthedUser,
-} from "../../../../services/vms/auth";
+} from "../../../../services/platform/auth";
 import { relayAuthenticationError } from "../../../../services/relay/errors";
 import { isAuthorizedDevRelayRateLimitBypass } from "../../../../services/relay/devRateLimitBypass";
 

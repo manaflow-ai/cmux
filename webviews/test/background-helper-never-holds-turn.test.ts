@@ -6,9 +6,9 @@
 // now marks every event of background work, a background helper's own subagents too
 // (subagents.rs `mark_background_work`); this is the pane's side of that contract.
 import { expect, test } from "bun:test";
-import { SubagentFold } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { trayWaitAgents } from "../src/agent-session/acpmux/conversation/turns";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { SubagentFold } from "../src/chat/transcript/subagents/subagentFold";
+import { trayWaitAgents } from "../src/chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const update = (update: Record<string, unknown>, acpmux: Record<string, unknown>) => ({
   method: "session/update",

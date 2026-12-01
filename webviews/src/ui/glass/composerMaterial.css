@@ -2,7 +2,7 @@
    twin (the sidebar's Updated card beside it; Leo 2026-11-07: "the border styles, the glass
    intensity is different. ... the heights never match up with anything").
 
-   Each token is the composer's own formula (agent-session/acpmux/composerStates.css and styles.css),
+   Each token is the composer's own formula (chat/transcript/composerStates.css and styles.css),
    built from the host's theme tokens (WebTheme: --cmux-surface-solid, --cmux-text, --cmux-hairline)
    and the design scale (--ds-transient-web-tint, --grid-composer-box, --grid-composer-radius), so a
    theme, a see-through window, Borders: none and Reduce Transparency change both surfaces alike.

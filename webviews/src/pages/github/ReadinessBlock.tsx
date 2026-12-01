@@ -3,7 +3,7 @@
 // and log end, the hold's label or line. Merged and closed pull requests draw nothing here; the
 // header already says so.
 import { useState } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { Icon } from "../../chat/transcript/icons/Icon";
 import type { Strings } from "../shared/i18n";
 import { readiness, type Blocker, type Receipt } from "./readiness";
 import type { DashboardChecks, LinkedPullRequest, PullRequestDetails } from "./types";

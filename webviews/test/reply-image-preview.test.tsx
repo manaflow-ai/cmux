@@ -9,10 +9,10 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { isImagePath, isTemplatePath, linkPath } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/paths"),
+  () => import("../src/chat/transcript/chips/paths"),
 );
-const { bareImageSource } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/inlineMedia"));
-const { toolImages } = await importWithDom(() => import("../src/agent-session/acpmux/toolImages"));
+const { bareImageSource } = await importWithDom(() => import("../src/chat/transcript/conversation/inlineMedia"));
+const { toolImages } = await importWithDom(() => import("../src/chat/transcript/toolImages"));
 
 const TEMPLATE = "/Users/me/site/public/${variant}-320.png";
 const OUTSIDE = "/Volumes/Shots/sidebar-320.png";
@@ -87,8 +87,8 @@ describe("rendered", () => {
   ) {
     const { act, createElement } = await import("react");
     const { createRoot } = await import("react-dom/client");
-    const { resetLinkStore, seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-    const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+    const { resetLinkStore, seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+    const { setChipHost } = await import("../src/chat/transcript/chips/host");
     resetLinkStore();
     seedLinkStore({
       paths: {
@@ -113,7 +113,7 @@ describe("rendered", () => {
   }
 
   test("a template path renders no chip, only its text", async () => {
-    const { ReplyImage } = await import("../src/agent-session/acpmux/chips/ReplyImage");
+    const { ReplyImage } = await import("../src/chat/transcript/chips/ReplyImage");
     const { container, unmount } = await render(
       (h) => h(ReplyImage, { src: TEMPLATE, alt: "", fallback: "fallback", thumb: true }),
       "open",
@@ -126,7 +126,7 @@ describe("rendered", () => {
   });
 
   test("an existing image outside the folders draws its thumbnail with no click under open", async () => {
-    const { ToolImages } = await import("../src/agent-session/acpmux/conversation/ToolRow");
+    const { ToolImages } = await import("../src/chat/transcript/conversation/ToolRow");
     const { container, unmount } = await render((h) => h(ToolImages, { sources: [OUTSIDE] }), "open");
     expect(container.querySelector(".cv-tool-images .cv-thumb img.cv-thumb__img")).not.toBeNull();
     expect(container.querySelector(".cv-image-file")).toBeNull();
@@ -135,8 +135,8 @@ describe("rendered", () => {
   });
 
   test("a file that is not there has no Open, and a tool's strip draws nothing for it", async () => {
-    const { ReplyImage } = await import("../src/agent-session/acpmux/chips/ReplyImage");
-    const { ToolImages } = await import("../src/agent-session/acpmux/conversation/ToolRow");
+    const { ReplyImage } = await import("../src/chat/transcript/chips/ReplyImage");
+    const { ToolImages } = await import("../src/chat/transcript/conversation/ToolRow");
     const reply = await render((h) => h(ReplyImage, { src: GONE, alt: "", fallback: "fallback", thumb: true }), "open");
     expect(reply.container.querySelector(".cv-image-file__open")).toBeNull();
     await reply.unmount();
@@ -146,7 +146,7 @@ describe("rendered", () => {
   });
 
   test("Open asks the host to open the path the chip names", async () => {
-    const { ReplyImage } = await import("../src/agent-session/acpmux/chips/ReplyImage");
+    const { ReplyImage } = await import("../src/chat/transcript/chips/ReplyImage");
     const { container, act, unmount } = await render(
       (h) => h(ReplyImage, { src: GATED, alt: "", fallback: "fallback" }),
       "confirm",

@@ -6,9 +6,9 @@
 const scope = globalThis as Record<string, unknown>;
 const before = { window: "window" in scope, document: "document" in scope };
 // The strings table the shipped pane loads before its module runs (test/preload.ts does the same).
-scope.__cmuxPaneStrings = (await import("../../src/agent-session/acpmux/generated/strings.json")).default;
+scope.__cmuxPaneStrings = (await import("../../src/chat/transcript/generated/strings.json")).default;
 
-const { currentLanguage, setPaneLanguage, subscribeLanguage } = await import("../../src/agent-session/acpmux/i18n");
+const { currentLanguage, setPaneLanguage, subscribeLanguage } = await import("../../src/chat/transcript/i18n");
 setPaneLanguage("en");
 const atLoad = currentLanguage();
 let changes = 0;

@@ -18,7 +18,7 @@ import { appPopupHost } from "../pages/shared/pagePopupHost";
 import { UiProvider } from "../ui/UiProvider";
 import { applyDiffViewerStatusToDocument, initialDiffViewerStatus } from "../status";
 import diffViewerStyles from "../styles.css?inline";
-import gitStyles from "../agent-session/acpmux/changes/git.css?inline";
+import gitStyles from "../chat/transcript/changes/git.css?inline";
 import type { DiffViewerConfig } from "../types";
 import { sanitizeViewerPrefs } from "../viewer-prefs";
 import { installWebviewStyles } from "./installWebviewStyles";

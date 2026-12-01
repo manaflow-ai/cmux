@@ -54,12 +54,12 @@ dom.window.clearTimeout = (() => {}) as never;
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { CardCopy } = await import("../src/agent-session/acpmux/conversation/CardCopy");
-const { CardCopyLookContext } = await import("../src/agent-session/acpmux/conversation/cardCopyModel");
-const { COPIED_MS } = await import("../src/agent-session/acpmux/conversation/copyButtonModel");
-const { SubsessionCallCard } = await import("../src/agent-session/acpmux/conversation/SubsessionCallCard");
-const { subsessionCall } = await import("../src/agent-session/acpmux/conversation/subsessionCalls");
-const { TranscriptDisclosureProvider } = await import("../src/agent-session/acpmux/conversation/transcriptDisclosure");
+const { CardCopy } = await import("../src/chat/transcript/conversation/CardCopy");
+const { CardCopyLookContext } = await import("../src/chat/transcript/conversation/cardCopyModel");
+const { COPIED_MS } = await import("../src/chat/transcript/conversation/copyButtonModel");
+const { SubsessionCallCard } = await import("../src/chat/transcript/conversation/SubsessionCallCard");
+const { subsessionCall } = await import("../src/chat/transcript/conversation/subsessionCalls");
+const { TranscriptDisclosureProvider } = await import("../src/chat/transcript/conversation/transcriptDisclosure");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);

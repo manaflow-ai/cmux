@@ -1,5 +1,5 @@
-import type { AcpmuxRow } from "../../src/agent-session/acpmux/model";
-import { PromptHeads } from "../../src/agent-session/acpmux/promptHeads";
+import type { AcpmuxRow } from "../../src/chat/transcript/model";
+import { PromptHeads } from "../../src/chat/transcript/promptHeads";
 
 const held = new WeakMap<readonly AcpmuxRow[], PromptHeads>();
 

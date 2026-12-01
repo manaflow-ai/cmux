@@ -29,8 +29,8 @@ await requireBrowserLane("subagent-tray-line-motion.test.ts", async () => {
   const sheets = [
     `:root{--agent-motion-in:${MOTION_MS.micro}ms;--agent-motion-out:${MOTION_MS.quick}ms;--agent-ease-out:${MOTION_EASE_OUT}}`,
     css("ui/popupSurface.css"),
-    css("agent-session/acpmux/conversation/conversation.css"),
-    css("agent-session/acpmux/subagents/subagents.css"),
+    css("chat/transcript/conversation/conversation.css"),
+    css("chat/transcript/subagents/subagents.css"),
     css("gallery/fixtures/trayMotionArms.css"),
   ].join("\n");
   // A line that joined (`data-arrived`) the open hat.

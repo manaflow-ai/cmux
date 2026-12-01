@@ -19,7 +19,7 @@ import {
   NATIVE_HANDOFF_QUERY_PARAM,
 } from "../native-handoff-cookie";
 import { requestOrigin } from "../../lib/request-origin";
-import { hasAuthRateLimitSignal } from "../../../services/vms/authErrors";
+import { hasAuthRateLimitSignal } from "../../../services/platform/authErrors";
 
 const ANONYMOUS_IF_EXISTS = "anonymous-if-exists[deprecated]" as const;
 

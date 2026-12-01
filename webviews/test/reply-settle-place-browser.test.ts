@@ -4,9 +4,9 @@
 // compared before and after the fold change without relying on a real display refresh.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { captureTurnEnd, playTurnEnd, settleTurnEnd } from "../src/agent-session/acpmux/conversation/turnEndFold";
-import { LIVE_THINKING } from "../src/agent-session/acpmux/conversation/turns";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { captureTurnEnd, playTurnEnd, settleTurnEnd } from "../src/chat/transcript/conversation/turnEndFold";
+import { LIVE_THINKING } from "../src/chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { importWithDom } from "./support/importWithDom";
 
 const { MOTION_SETTLE_MS } = await importWithDom(() => import("../src/motion/scale.generated"));

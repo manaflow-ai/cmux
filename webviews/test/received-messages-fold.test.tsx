@@ -14,7 +14,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 
 // Claude's in-place runs (claudeTurnFold.experiment.ts arm "runs"): these tests cover that arm. The
@@ -60,16 +60,16 @@ Object.assign(scope, replacements);
 const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 const { createRoot } = await import("react-dom/client");
-const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
-const { LaneNoticeBatch } = await import("../src/agent-session/acpmux/conversation/LaneNoticeBatch");
-const { projectInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { incomingPrompt } = await import("../src/agent-session/acpmux/conversation/incomingMessage");
-const { inboxText } = await import("../src/agent-session/acpmux/conversation/inboxNotice");
-const { messageRunSummary } = await import("../src/agent-session/acpmux/conversation/messageRuns");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
-const { PromptMarksSession } = await import("../src/agent-session/acpmux/threadMinimap/promptMarks");
-const { TranscriptDisclosureProvider } = await import("../src/agent-session/acpmux/conversation/transcriptDisclosure");
+const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
+const { LaneNoticeBatch } = await import("../src/chat/transcript/conversation/LaneNoticeBatch");
+const { projectInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
+const { incomingPrompt } = await import("../src/chat/transcript/conversation/incomingMessage");
+const { inboxText } = await import("../src/chat/transcript/conversation/inboxNotice");
+const { messageRunSummary } = await import("../src/chat/transcript/conversation/messageRuns");
+const { translate } = await import("../src/chat/transcript/i18n");
+const { PromptMarksSession } = await import("../src/chat/transcript/threadMinimap/promptMarks");
+const { TranscriptDisclosureProvider } = await import("../src/chat/transcript/conversation/transcriptDisclosure");
 
 afterEach(() => {
   act(() => root?.unmount());

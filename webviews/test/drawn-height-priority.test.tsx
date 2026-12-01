@@ -8,12 +8,12 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { LayeredMap } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/layeredMap"));
+const { LayeredMap } = await importWithDom(() => import("../src/chat/transcript/conversation/layeredMap"));
 
 // Exercise the production callback with React's real priority queues, without mounting the
 // whole agent pane. In particular, an updater is not interchangeable with its eager result.
 const source = readFileSync(
-  process.env.CMUX_TEST_DRAWN_SOURCE ?? new URL("../src/agent-session/acpmux/VirtualTranscript.tsx", import.meta.url),
+  process.env.CMUX_TEST_DRAWN_SOURCE ?? new URL("../src/chat/transcript/VirtualTranscript.tsx", import.meta.url),
   "utf8",
 );
 // sameDrawn and changesDrawn, up to the end of changesDrawn's body.
@@ -53,7 +53,7 @@ type Height = {
 };
 type Heights = Map<string, Height>;
 /// The drawn heights as the transcript keeps them (conversation/layeredMap.ts).
-type Drawn = import("../src/agent-session/acpmux/conversation/layeredMap").LayeredMap<Height>;
+type Drawn = import("../src/chat/transcript/conversation/layeredMap").LayeredMap<Height>;
 type Ref<T> = { current: T };
 type Inputs = {
   drawnRef: Ref<Drawn>;

@@ -39,7 +39,7 @@ await requireBrowserLane("settings-search-results.test.ts", async () => {
 
   beforeAll(async () => {
     if (engines.length === 0) return;
-    const { compileTailwind } = await import("../scripts/agent-pane/tailwindCompile.mjs");
+    const { compileTailwind } = await import("../scripts/bundle/tailwindCompile.mjs");
     utilities = await compileTailwind(path.join(webviews, "src/pages/settings/tailwind.css"));
     // The settings dev server, in this process: `listen()` resolves once it takes requests.
     vite = await createServer({

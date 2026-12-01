@@ -2,7 +2,7 @@
 // rendered Markdown: the Markdown file page follows them through the host as kind "app" (opened
 // inside cmux), the agent pane draws them as links, and every other scheme stays inert.
 import { expect, test } from "bun:test";
-import { appHref, linkHref, safeHref } from "../src/agent-session/acpmux/replyHref";
+import { appHref, linkHref, safeHref } from "../src/chat/transcript/replyHref";
 import { MARKDOWN_OPEN_LINK_OP } from "../src/pages/markdown/host";
 import { LinkRouter } from "../src/pages/markdown/linkRouter";
 import { parseLink } from "../src/pages/markdown/links";

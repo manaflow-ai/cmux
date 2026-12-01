@@ -4,7 +4,7 @@
 // unauthenticated)", and the chip asked acpmux for that whole text, so no chat ever matched (Leo,
 // 2026-11-07, on clicking such a chip: "it just fundamentally doesn't load").
 import { expect, test } from "bun:test";
-import { inboxNotice, senderKey } from "../src/agent-session/acpmux/conversation/inboxNotice";
+import { inboxNotice, senderKey } from "../src/chat/transcript/conversation/inboxNotice";
 
 const shown = "gcp-codex-swarm-01/ask-3f0256c58a-3 (self-declared, unauthenticated)";
 const label = "gcp-codex-swarm-01/ask-3f0256c58a-3";

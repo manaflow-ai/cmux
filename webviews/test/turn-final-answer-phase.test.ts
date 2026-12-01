@@ -1,9 +1,9 @@
 // l10n-allow-file: test fixture replies and commands, not shipped UI.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { LIVE_THINKING, WORKED, toggleTurnFold, turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
-import { viewFolds } from "../src/agent-session/acpmux/conversation/viewFolds";
-import { endsTurn } from "../src/agent-session/acpmux/conversation/turnEndFold";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { LIVE_THINKING, WORKED, toggleTurnFold, turnViewFrom } from "../src/chat/transcript/conversation/turns";
+import { viewFolds } from "../src/chat/transcript/conversation/viewFolds";
+import { endsTurn } from "../src/chat/transcript/conversation/turnEndFold";
 
 const row = (id: string, kind: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,

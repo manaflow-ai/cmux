@@ -6,8 +6,8 @@
 // The replies to the person stay in sight (turn-fold-keeps-replies.test.ts); the calls between them
 // no longer draw as closed "Ran N commands" lines beside the closed fold.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { MESSAGE_RUN, type AcpmuxActivity, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
+import { MESSAGE_RUN, type AcpmuxActivity, type AcpmuxRow } from "../src/chat/transcript/model";
+import { turnView, WORKED } from "../src/chat/transcript/conversation/turns";
 
 const START = Date.UTC(2026, 10, 10, 21, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

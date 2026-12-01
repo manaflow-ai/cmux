@@ -94,7 +94,7 @@ const FIX: Record<PerfBudgetClass, string> = {
   "react-commit":
     "re-render only what changed: give a streamed item its own subscription or a memoized row, and batch updates to one commit per frame",
   "still-surface":
-    "draw the surface only on its own events: memoize it on what it shows (agent-session/acpmux/composer/composerView.ts), and put a ticking value in a leaf of its own (agent-session/acpmux/subagents/Elapsed.tsx)",
+    "draw the surface only on its own events: memoize it on what it shows (chat/transcript/composer/composerView.ts), and put a ticking value in a leaf of its own (chat/transcript/subagents/Elapsed.tsx)",
 };
 
 /** After a load or a hot update, how long the page is rebuilding and not budgeted (ms). */

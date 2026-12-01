@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { keyDroppedFrames, typingFrameInterval, typingSummary } from "../src/agent-session/acpmux/perf";
+import { keyDroppedFrames, typingFrameInterval, typingSummary } from "../src/chat/transcript/perf";
 
 test("typing retains the slow tail and detached raw samples for native dispatch joins", () => {
   const samples = Array.from({ length: 500 }, (_, index) => ({

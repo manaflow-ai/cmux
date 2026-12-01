@@ -56,7 +56,7 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
     });
     await vite.listen();
     // The page is blank; the modules the stage imports are what a cold server would make it wait for.
-    const conversation = `${vite.config.base}src/agent-session/acpmux/conversation/`;
+    const conversation = `${vite.config.base}src/chat/transcript/conversation/`;
     await warmViteServer(vite, `${conversation}turnEndFold.ts`);
     await warmViteServer(vite, `${conversation}turns.ts`);
     browser = await chromium.launch({ headless: true });
@@ -79,7 +79,7 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
       );
       await page.route(`${origin}/blank.html`, (route) => route.fulfill({ contentType: "text/html", body: blank }));
       await page.goto(`${origin}/blank.html`);
-      const base = `${vite!.config.base}src/agent-session/acpmux/conversation/`;
+      const base = `${vite!.config.base}src/chat/transcript/conversation/`;
       return await page.evaluate(
         async ({ stage, fold: foldUrl, turns: turnsUrl }) => {
           const { captureTurnEnd, playTurnEnd, settleTurnEnd, TURN_END_ATTR } = await import(foldUrl);
@@ -378,7 +378,7 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
               return out;
             },
             {
-              foldUrl: `${origin}${vite!.config.base}src/agent-session/acpmux/conversation/turnEndFold.ts`,
+              foldUrl: `${origin}${vite!.config.base}src/chat/transcript/conversation/turnEndFold.ts`,
               moving,
               variant,
             },
@@ -532,7 +532,7 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
                 };
               },
               {
-                foldUrl: `${origin}${vite!.config.base}src/agent-session/acpmux/conversation/turnEndFold.ts`,
+                foldUrl: `${origin}${vite!.config.base}src/chat/transcript/conversation/turnEndFold.ts`,
                 variant,
                 direction,
                 initialClip,
@@ -693,7 +693,7 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
               };
             },
             {
-              foldUrl: `${origin}${vite!.config.base}src/agent-session/acpmux/conversation/turnEndFold.ts`,
+              foldUrl: `${origin}${vite!.config.base}src/chat/transcript/conversation/turnEndFold.ts`,
               variant,
               refresh,
             },
@@ -797,7 +797,7 @@ await requireBrowserLane("reply-settle-frames-real-browser.test.ts", async () =>
                 };
               },
               {
-                foldUrl: `${origin}${vite!.config.base}src/agent-session/acpmux/conversation/turnEndFold.ts`,
+                foldUrl: `${origin}${vite!.config.base}src/chat/transcript/conversation/turnEndFold.ts`,
                 variant,
                 direction,
                 order,

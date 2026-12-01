@@ -16,7 +16,7 @@ import { runInNewContext } from "node:vm";
 const runsArg = process.argv.indexOf("--runs");
 const runCount = runsArg > 0 ? Number(process.argv[runsArg + 1]) : 5;
 const source = await Bun.file(
-  path.join(import.meta.dir, "../src/agent-session/acpmux/conversation/previewDocument.ts"),
+  path.join(import.meta.dir, "../src/chat/transcript/conversation/previewDocument.ts"),
 ).text();
 const script = source
   .match(/const REPORTER = `([\s\S]*?)`;/)![1]

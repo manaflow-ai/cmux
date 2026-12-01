@@ -23,10 +23,10 @@ await requireBrowserLane("new-tab-field-on-art.test.ts", async () => {
     "pages/shared/desktop.css",
     "ui/glass/glass.css",
     "ui/popupSurface.css",
-    "agent-session/shared/styles.css",
-    "agent-session/acpmux/styles.css",
-    "agent-session/acpmux/composerStates.css",
-    "agent-session/acpmux/newtab/screen.css",
+    "chat/shared/styles.css",
+    "chat/transcript/styles.css",
+    "chat/transcript/composerStates.css",
+    "chat/transcript/newtab/screen.css",
   ]
     .map((file) => fs.readFileSync(path.join(source, file), "utf8").replace(/^@import .*$/gm, ""))
     .join("\n");

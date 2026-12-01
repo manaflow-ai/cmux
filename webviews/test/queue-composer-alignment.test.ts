@@ -53,7 +53,7 @@ await requireBrowserLane("queue-composer-alignment.test.ts", async () => {
             await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
             await page.waitForSelector(".acpmux-composer-queue[data-unfolded]");
             await page.evaluate(async (look) => {
-              const source = "/gallery/src/agent-session/acpmux/composerLook.ts";
+              const source = "/gallery/src/chat/transcript/composerLook.ts";
               const { setPreviewComposerLook } = await import(/* @vite-ignore */ source);
               setPreviewComposerLook(look);
             }, look);

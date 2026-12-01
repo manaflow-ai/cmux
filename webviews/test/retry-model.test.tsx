@@ -4,7 +4,7 @@
 // the model switch, in the last turn's footer." (TurnRows.tsx TurnFooter).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -44,8 +44,8 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);

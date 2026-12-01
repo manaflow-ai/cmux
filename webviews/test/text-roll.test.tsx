@@ -20,11 +20,11 @@ describe("every live one-line label rolls on the one text roll", () => {
   // Label, file, what it must draw through. (The to-do list's activity line left with the list, #55935:
   // "let's remove tasks completely".)
   const labels: [string, string, RegExp][] = [
-    ["a subagent activity row's latest step", "agent-session/acpmux/subagents/AgentLine.tsx", /<Tick\b/],
-    ["the hat's status and counts", "agent-session/acpmux/subagents/SubagentTray.tsx", /<Tick\b/],
-    ["Working for", "agent-session/acpmux/conversation/WorkingFor.tsx", /<TextRoll\b/],
-    ["a tool group's summary", "agent-session/acpmux/conversation/ToolGroupRow.tsx", /<Tick\b/],
-    ["Tick itself", "agent-session/acpmux/subagents/trayMotion.tsx", /<TextRoll\b/],
+    ["a subagent activity row's latest step", "chat/transcript/subagents/AgentLine.tsx", /<Tick\b/],
+    ["the hat's status and counts", "chat/transcript/subagents/SubagentTray.tsx", /<Tick\b/],
+    ["Working for", "chat/transcript/conversation/WorkingFor.tsx", /<TextRoll\b/],
+    ["a tool group's summary", "chat/transcript/conversation/ToolGroupRow.tsx", /<Tick\b/],
+    ["Tick itself", "chat/transcript/subagents/trayMotion.tsx", /<TextRoll\b/],
   ];
   for (const [label, file, uses] of labels)
     test(`${label} (${file})`, () => {
@@ -34,10 +34,10 @@ describe("every live one-line label rolls on the one text roll", () => {
     });
 
   test("the thinking line rolls under the text roll's edge and clock", () => {
-    const source = read("agent-session/acpmux/conversation/Thinking.tsx");
+    const source = read("chat/transcript/conversation/Thinking.tsx");
     expect(source).toMatch(/data-text-roll-host=""/);
     expect(source).toMatch(/data-text-roll=\{/);
-    const css = read("agent-session/acpmux/conversation/conversation.css");
+    const css = read("chat/transcript/conversation/conversation.css");
     expect(css).toMatch(/var\(--ui-text-roll-ms, 180ms\) var\(--ui-text-roll-ease/);
   });
 

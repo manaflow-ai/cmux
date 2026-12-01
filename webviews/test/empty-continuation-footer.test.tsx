@@ -1,10 +1,10 @@
 // l10n-allow-file: transcript fixture text.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { TurnFooter } from "../src/agent-session/acpmux/conversation/TurnRows";
-import { TurnActionsContext } from "../src/agent-session/acpmux/conversation/turnActions";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { layoutConversation, type AcpmuxRow } from "../src/chat/transcript/model";
+import { TurnFooter } from "../src/chat/transcript/conversation/TurnRows";
+import { TurnActionsContext } from "../src/chat/transcript/conversation/turnActions";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 
 const footer = (fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id: "end",

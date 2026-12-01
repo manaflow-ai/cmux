@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DEFAULT_COMPOSER, readComposerSettings } from "../src/agent-session/acpmux/composerSettings";
+import { DEFAULT_COMPOSER, readComposerSettings } from "../src/chat/transcript/composerSettings";
 
 test("composer spell checking is opt-in and off by default", () => {
   expect(DEFAULT_COMPOSER.spellChecking).toBe(false);
@@ -39,7 +39,7 @@ test("switching the attachment view round-trips and keeps the other settings", (
 });
 
 test("the page's attachment view choice applies at once and asks the host to keep it", async () => {
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   const writes: string[] = [];
   settings.registerAttachmentViewHost((view) => writes.push(view));
   try {
@@ -53,7 +53,7 @@ test("the page's attachment view choice applies at once and asks the host to kee
 });
 
 test("send-to-bottom defaults on and the composer toggle writes the host setting", async () => {
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   const writes: [string, boolean][] = [];
   expect(readComposerSettings({}).scrollToBottomOnSend).toBe(true);
   expect(readComposerSettings({ scrollToBottomOnSend: false }).scrollToBottomOnSend).toBe(false);
@@ -72,7 +72,7 @@ test("send-to-bottom defaults on and the composer toggle writes the host setting
 });
 
 test("a rejected send-to-bottom write rolls back the optimistic choice", async () => {
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   settings.setComposerSettings({ scrollToBottomOnSend: true });
   settings.registerComposerHost(() => Promise.reject(new Error("managed")));
   try {
@@ -87,7 +87,7 @@ test("a rejected send-to-bottom write rolls back the optimistic choice", async (
 });
 
 test("a host snapshot wins over a late success from an older send-to-bottom write", async () => {
-  const settings = await import("../src/agent-session/acpmux/composerSettings");
+  const settings = await import("../src/chat/transcript/composerSettings");
   let resolveWrite!: () => void;
   settings.setComposerSettings({ scrollToBottomOnSend: true });
   settings.registerComposerHost(() => new Promise<void>((resolve) => (resolveWrite = resolve)));

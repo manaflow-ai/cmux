@@ -46,7 +46,7 @@ await requireBrowserLane("harnesses-row-text.browser.test.ts", async () => {
   const SHOWN_MS = 20_000;
 
   type Localizations = Record<string, { stringUnit?: { value?: string } }>;
-  const catalog = readCatalog(path.resolve(import.meta.dir, "../src/agent-session/acpmux/Localizable.xcstrings.d")) as {
+  const catalog = readCatalog(path.resolve(import.meta.dir, "../src/chat/transcript/Localizable.xcstrings.d")) as {
     strings: Record<string, { localizations?: Localizations }>;
   };
   /** The words the row shows in `locale`, as the page's catalog has them. */

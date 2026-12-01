@@ -59,15 +59,15 @@ Object.assign(scope, replacements);
 
 const { act, Profiler } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { PromptText } = await import("../src/agent-session/acpmux/conversation/PromptText");
-const { foldMotion } = await import("../src/agent-session/acpmux/conversation/fold");
-const { FindReveal } = await import("../src/agent-session/acpmux/conversation/chatFind");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { PromptText } = await import("../src/chat/transcript/conversation/PromptText");
+const { foldMotion } = await import("../src/chat/transcript/conversation/fold");
+const { FindReveal } = await import("../src/chat/transcript/conversation/chatFind");
 const { resetTranscriptDisclosure } =
-  await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
-const { pasteRanges, COLLAPSED_PROMPT_LINES } = await import("../src/agent-session/acpmux/conversation/promptCollapse");
-const { paintFindHighlights } = await import("../src/agent-session/acpmux/conversation/chatFind");
-const { translate } = await import("../src/agent-session/acpmux/i18n");
+  await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+const { pasteRanges, COLLAPSED_PROMPT_LINES } = await import("../src/chat/transcript/conversation/promptCollapse");
+const { paintFindHighlights } = await import("../src/chat/transcript/conversation/chatFind");
+const { translate } = await import("../src/chat/transcript/i18n");
 // Strings by key: tests never pin English copy.
 const MORE = translate("message.more");
 const LESS = translate("message.less");

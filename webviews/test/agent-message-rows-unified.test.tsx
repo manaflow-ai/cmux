@@ -12,37 +12,37 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { InboxNotice } from "../src/agent-session/acpmux/conversation/inboxNotice";
-import type { IncomingMessage } from "../src/agent-session/acpmux/conversation/incomingMessage";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { InboxNotice } from "../src/chat/transcript/conversation/inboxNotice";
+import type { IncomingMessage } from "../src/chat/transcript/conversation/incomingMessage";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { IncomingMessageLine } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/IncomingMessageCard"),
+  () => import("../src/chat/transcript/conversation/IncomingMessageCard"),
 );
 const { InboxNoticeCard } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/InboxNoticeCard"),
+  () => import("../src/chat/transcript/conversation/InboxNoticeCard"),
 );
-const { inboxNotice } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/inboxNotice"));
+const { inboxNotice } = await importWithDom(() => import("../src/chat/transcript/conversation/inboxNotice"));
 const { incomingPrompt } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/incomingMessage"),
+  () => import("../src/chat/transcript/conversation/incomingMessage"),
 );
 const { relayEnvelope, withoutRelayHead } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/relayEnvelope"),
+  () => import("../src/chat/transcript/conversation/relayEnvelope"),
 );
 const { AcpmuxSendLine } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/SentMessageLine"),
+  () => import("../src/chat/transcript/conversation/SentMessageLine"),
 );
-const { acpmuxSendCall } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/acpmuxSends"));
+const { acpmuxSendCall } = await importWithDom(() => import("../src/chat/transcript/conversation/acpmuxSends"));
 const { SubagentDoneLine } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/SubagentDoneLine"),
+  () => import("../src/chat/transcript/subagents/SubagentDoneLine"),
 );
 const { DoneReportLookContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subagentDoneLineModel"),
+  () => import("../src/chat/transcript/subagents/subagentDoneLineModel"),
 );
 const { SubagentNavContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subagentGroupModel"),
+  () => import("../src/chat/transcript/subagents/subagentGroupModel"),
 );
 
 let dom: JSDOM | undefined;
@@ -325,9 +325,9 @@ test("a send and a subagent's report draw through the same row as a received mes
 });
 
 test("a group's hover lists its messages newest first, short names, two lines each, then +N more", async () => {
-  const { MessageGroupHover } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { MessageGroupHover } = await import("../src/chat/transcript/conversation/MessageGroupHover");
   const { GroupHoverLookContext, hoverMessages } =
-    await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
+    await import("../src/chat/transcript/conversation/messageGroupHoverModel");
   const list: IncomingMessage[] = Array.from({ length: 7 }, (_, index) => ({
     name: `gcp-agent-lane-3/lane-${index} ${SUFFIX}`,
     text: relayed(`message ${index}\nsecond line ${index}`, `abcd000${index}`, `gcp-agent-lane-3/lane-${index}`),
@@ -354,9 +354,9 @@ test("a group's hover lists its messages newest first, short names, two lines ea
 });
 
 test("an inbox notice's hover lists every message of every thread, newest first, and counts the rest", async () => {
-  const { MessageGroupHover } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { MessageGroupHover } = await import("../src/chat/transcript/conversation/MessageGroupHover");
   const { GroupHoverLookContext, inboxHover } =
-    await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
+    await import("../src/chat/transcript/conversation/messageGroupHoverModel");
   const notice: InboxNotice = {
     threads: [
       {
@@ -417,7 +417,7 @@ test("an inbox notice's hover lists every message of every thread, newest first,
 });
 
 test("a lane batch's hover counts a preview-only delivery as its thread's whole count", async () => {
-  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
+  const { hoverMessages } = await import("../src/chat/transcript/conversation/messageGroupHoverModel");
   const one = (name: string, text: string): IncomingMessage => ({ name, text, raw: "" });
   const list = hoverMessages([one("a", "older"), one("b", "newer")], [undefined, 6]);
   expect(list.messages.map((m) => m.text)).toEqual(["newer", "older"]);
@@ -428,8 +428,8 @@ test("a lane batch's hover counts a preview-only delivery as its thread's whole 
 // (an inbox message's `at`, else its row's), not by the rows' order reversed: a notice lists its
 // threads in its own order, which is not the messages' age.
 test("a lane batch's hover lists its messages newest first by their time, not their order", async () => {
-  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
-  const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
+  const { hoverMessages } = await import("../src/chat/transcript/conversation/messageGroupHoverModel");
+  const { flattenInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
   const notice: InboxNotice = {
     threads: [
       {
@@ -474,10 +474,10 @@ test("a lane batch's hover lists its messages newest first by their time, not th
 // sender record, or an older acpmux's suffix on its `from`), not on each message. That message's
 // row and the group's hover still mark its sender's name as a claim.
 test("a thread's unverified sender marks its newest message's row and hover", async () => {
-  const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
-  const { MessageGroupHover } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { flattenInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
+  const { MessageGroupHover } = await import("../src/chat/transcript/conversation/MessageGroupHover");
   const { GroupHoverLookContext, hoverMessages, inboxHover } =
-    await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
+    await import("../src/chat/transcript/conversation/messageGroupHoverModel");
   const notice = inboxNotice("[inbox] New messages from other agents in 1 thread.", {
     threads: [
       {
@@ -552,7 +552,7 @@ test("a sender named only by its record's session still opens its chat", async (
 });
 
 test("an inbox delivery takes its session from the sender record when the thread names none", async () => {
-  const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
+  const { flattenInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
   const notice: InboxNotice = {
     threads: [
       {
@@ -588,9 +588,9 @@ test("an inbox delivery takes its session from the sender record when the thread
 });
 
 test("a thread whose preview was cut inside the broker's head stays an expandable row that reads its message", async () => {
-  const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
-  const { MessageRow } = await import("../src/agent-session/acpmux/rows/MessageRow");
-  const { isVisiblyEmptyMessage } = await import("../src/agent-session/acpmux/conversation/visibleMessage");
+  const { flattenInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
+  const { MessageRow } = await import("../src/chat/transcript/rows/MessageRow");
+  const { isVisiblyEmptyMessage } = await import("../src/chat/transcript/conversation/visibleMessage");
   // acpmux cut the thread's preview at 120 characters, inside the label's head, and sent no messages.
   const whole = relayed("The whole message.", "12345678", "vm/lane");
   const prompt = incomingPrompt("[inbox] New messages from other agents in 1 thread.", {
@@ -634,9 +634,9 @@ test("a thread whose preview was cut inside the broker's head stays an expandabl
 // acpmux's record (its label, never cut), not by the bare name its line shows: a label-only sender
 // whose bare name another chat shares must not open that other chat.
 test("a preview-only inbox row opens its sender by the record's label, not the bare name", async () => {
-  const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
-  const { MessageRow } = await import("../src/agent-session/acpmux/rows/MessageRow");
-  const refs = await import("../src/agent-session/acpmux/conversation/sessionRefs");
+  const { flattenInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
+  const { MessageRow } = await import("../src/chat/transcript/rows/MessageRow");
+  const refs = await import("../src/chat/transcript/conversation/sessionRefs");
   const prompt = incomingPrompt("[inbox] New messages from other agents in 1 thread.", {
     client: "acpmux",
     _meta: {
@@ -686,9 +686,9 @@ test("a preview-only inbox row opens its sender by the record's label, not the b
 // the name the sender declared, shown only; the chip asks for the chat by the relay's address
 // (cmux#38642 review).
 test("a relayed preview-only inbox row opens its sender by the relay address, not the declared label", async () => {
-  const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
-  const { MessageRow } = await import("../src/agent-session/acpmux/rows/MessageRow");
-  const refs = await import("../src/agent-session/acpmux/conversation/sessionRefs");
+  const { flattenInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
+  const { MessageRow } = await import("../src/chat/transcript/rows/MessageRow");
+  const refs = await import("../src/chat/transcript/conversation/sessionRefs");
   const prompt = incomingPrompt("[inbox] New messages from other agents in 1 thread.", {
     client: "acpmux",
     _meta: {
@@ -742,7 +742,7 @@ test("two preview-only notices from one sender whose previews clean to nothing b
   // Review of cmux#37653 (F1 at b2dc1923): a preview cut inside the broker's head cleans to "", and
   // with two prompt ids a thread names no single msgId, so the duplicate check keyed both on
   // sender + "" and dropped the second thread. Each delivery is its prompt ids.
-  const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
+  const { flattenInboxRows } = await import("../src/chat/transcript/conversation/laneNoticeBatches");
   const notice = (id: string, threadId: string, promptIds: string[], at: number): AcpmuxRow => {
     const prompt = incomingPrompt("[inbox] New messages from other agents in 1 thread.", {
       client: "acpmux",

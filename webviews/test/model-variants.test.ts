@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-const variants = () => import("../src/agent-session/acpmux/modelVariants");
+const variants = () => import("../src/chat/transcript/modelVariants");
 
 describe("groupVariants", () => {
   test("case-distinct bare IDs remain separate selectable models", async () => {

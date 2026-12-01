@@ -64,9 +64,9 @@ const REPLY = [
 async function renderReply(source: string, files: Record<string, { place: "root" | "outside"; folder: boolean }>) {
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
-  const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
-  const { resetLinkStore, seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
+  const { resetLinkStore, seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+  const { setChipHost } = await import("../src/chat/transcript/chips/host");
   const asked: string[] = [];
   resetLinkStore();
   seedLinkStore({ policy: { outsideRoots: "confirm" } });
@@ -148,7 +148,7 @@ test("a bare name is looked up in the next folder the reply names when the first
 
 test("replyFolders and bareFileNames read the shapes an agent writes", async () => {
   const { bareFileNames, replyFolders, isBareFileName } =
-    await import("../src/agent-session/acpmux/chips/replyFolders");
+    await import("../src/chat/transcript/chips/replyFolders");
   expect(replyFolders("[a](/x/y/a.png) then `/x/z/` and ~/w/q.md, again /x/y/b.png")).toEqual([
     "/x/y/",
     "/x/z/",

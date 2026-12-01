@@ -67,10 +67,10 @@ afterAll(async () => {
 
 const { Composer } = await import("../src/pages/home-channels/Composer");
 const { createStrings } = await import("../src/pages/shared/i18n");
-const { htmlText, pastedPlainText } = await import("../src/agent-session/acpmux/pasteText");
-const { pasteIsOnlyFileNames } = await import("../src/agent-session/acpmux/attachments");
+const { htmlText, pastedPlainText } = await import("../src/chat/transcript/pasteText");
+const { pasteIsOnlyFileNames } = await import("../src/chat/transcript/attachments");
 const table = (await import("../src/pages/home-channels/generated/strings.json")).default;
-type MarkdownFieldElement = import("../src/agent-session/acpmux/MarkdownField").MarkdownFieldElement;
+type MarkdownFieldElement = import("../src/chat/transcript/MarkdownField").MarkdownFieldElement;
 
 const strings = createStrings(table, ["en"]);
 /// The HTML the host writes beside a composer copy's text (AgentPaneComposerCopy.swift composerHTML).

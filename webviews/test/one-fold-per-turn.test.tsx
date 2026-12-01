@@ -11,13 +11,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:te
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
-import { TRANSCRIPT_LINE_ROW } from "../src/agent-session/acpmux/transcriptGrid";
+import { TRANSCRIPT_LINE_ROW } from "../src/chat/transcript/transcriptGrid";
 import { importWithDom } from "./support/importWithDom";
 
-const { layoutConversation } = await importWithDom(() => import("../src/agent-session/acpmux/model"));
-const { turnView, WORKED } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
+const { layoutConversation } = await importWithDom(() => import("../src/chat/transcript/model"));
+const { turnView, WORKED } = await importWithDom(() => import("../src/chat/transcript/conversation/turns"));
 
 const START = Date.UTC(2026, 10, 7, 9, 0, 0);
 const row = (id: string, kind: string, second: number, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
@@ -139,7 +139,7 @@ afterAll(async () => {
 
 async function render(shown: AcpmuxRow) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   act(() => root?.unmount());
   root = createRoot(host);
   await act(async () => root!.render(<ToolRows row={shown} sessionId={`one-fold-${shown.id}-${shown.version}`} />));
@@ -229,7 +229,7 @@ for (const [name, run, lines, bodies] of [
 const toggle = () => {};
 async function renderWorked(rows: readonly AcpmuxRow[]) {
   const { createRoot } = await import("react-dom/client");
-  const { WorkedRow } = await import("../src/agent-session/acpmux/rows/WorkedRow");
+  const { WorkedRow } = await import("../src/chat/transcript/rows/WorkedRow");
   act(() => root?.unmount());
   root = createRoot(host);
   const label = () => host.querySelector(".cv-worked__label")!.textContent ?? "";

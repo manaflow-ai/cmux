@@ -5,7 +5,7 @@ import {
 import { authenticateAppleBillingRequest } from "../../../../../services/billing/apple/routeAuth";
 import { AppleVerificationError } from "../../../../../services/billing/apple/verifier";
 import { captureBillingError } from "../../../../../services/errors";
-import { jsonResponse } from "../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../services/platform/routeHelpers";
 
 const ROUTE = "/api/billing/apple/transactions";
 const NO_STORE = { "cache-control": "no-store" } as const;

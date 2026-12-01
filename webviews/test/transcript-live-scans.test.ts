@@ -7,14 +7,14 @@
 // drop-tail sequences, with the kept prefix said exactly, said short, or not said (a walk).
 // Speed: old against new on one 100k-row chat in one process, and new at 1M rows (flat).
 import { describe, expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { retryScanOf, retryTargetIn, type RetryScan } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { retryScanOf, retryTargetIn, type RetryScan } from "../src/chat/transcript/conversation/turns";
 import {
   findMatchesByWalk,
   findMatchesIncremental,
   type FindMatchesCache,
-} from "../src/agent-session/acpmux/conversation/chatFind";
-import { noteKeptPrefix } from "../src/agent-session/acpmux/conversation/prefixFlatMap";
+} from "../src/chat/transcript/conversation/chatFind";
+import { noteKeptPrefix } from "../src/chat/transcript/conversation/prefixFlatMap";
 import { expectGrowth, expectSpeedup, forSeeds, type Gen } from "./support/dsaBench";
 
 /// A fixture row: the fields the scans read.

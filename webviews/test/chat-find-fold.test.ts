@@ -21,7 +21,7 @@ afterAll(async () => {
 });
 
 const { findMatches, foldFind, paintFindHighlights } =
-  await import("../src/agent-session/acpmux/conversation/chatFind");
+  await import("../src/chat/transcript/conversation/chatFind");
 
 test("folding keeps every character's place", () => {
   const text = "İstanbul, ISTANBUL, ǅ, ß, Σ";

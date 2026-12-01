@@ -7,7 +7,7 @@
 //   bun bench/reference-scopes.bench.ts [ROWS=6000] [WEBVIEWS_DIR=.]   (a second tree for a before/after)
 const [rowsArg, dir = `${import.meta.dir}/..`] = process.argv.slice(2);
 const { newReferenceScopeCache, referenceScopes } = await import(
-  `${dir}/src/agent-session/acpmux/conversation/bareReferences.ts`
+  `${dir}/src/chat/transcript/conversation/bareReferences.ts`
 );
 const ROWS = Number(rowsArg ?? 6000);
 let id = 0;

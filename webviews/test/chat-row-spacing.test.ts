@@ -1,6 +1,6 @@
 // The drawn rows' gaps in Chromium (design/chat-row-rhythm.md; Leo, 2026-11-21: "the spacing is just insanely shit
 // here. way too close ... we can measure all of these."). Gallery agent-pane.chat-row-spacing, one variant per look.
-// The model-level table is src/agent-session/acpmux/rowGapTable.test.ts.
+// The model-level table is src/chat/transcript/rowGapTable.test.ts.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";

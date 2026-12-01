@@ -6,11 +6,11 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { activityText } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/chatFind"));
+const { activityText } = await importWithDom(() => import("../src/chat/transcript/conversation/chatFind"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -46,7 +46,7 @@ const command = (id: string, output: string, extra: object = {}): AcpmuxActivity
 /// draws as a ToolRow; one beside another command draws as a CommandRow in their group.
 async function paintedText(item: AcpmuxActivity, grouped: boolean): Promise<string> {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   act(() => root?.unmount());
   root = createRoot(host);
   const items = grouped ? [command(`${item.tool!.id}-ok`, "", { status: "completed", command: "true" }), item] : [item];

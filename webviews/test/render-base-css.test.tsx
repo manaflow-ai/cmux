@@ -82,9 +82,9 @@ const PAGE = [
 /// Draws a render card under `theme`, runs it, and returns what the card hands its frame.
 async function frameMessage(theme: typeof LIGHT, html: string): Promise<{ html: string; css: string }> {
   const { createRoot } = await import("react-dom/client");
-  const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
-  const { ranRenders } = await import("../src/agent-session/acpmux/conversation/renderCardModel");
-  const { applyAgentTheme } = await import("../src/agent-session/shared/theme");
+  const { RenderCard } = await import("../src/chat/transcript/conversation/RenderCard");
+  const { ranRenders } = await import("../src/chat/transcript/conversation/renderCardModel");
+  const { applyAgentTheme } = await import("../src/chat/shared/theme");
   applyAgentTheme(theme as never);
   ranRenders.clear();
   act(() => root?.unmount());
@@ -243,7 +243,7 @@ test("a dark theme changes the variables a page sees", async () => {
 });
 
 test("the render tool's description names every variable the frame sets", async () => {
-  const { RENDER_TOKENS } = await import("../src/agent-session/acpmux/conversation/renderBase");
+  const { RENDER_TOKENS } = await import("../src/chat/transcript/conversation/renderBase");
   const tool = readFileSync(
     new URL("../../cmux-tui/crates/cmux-tui/src/cli/mcp/render_tool.rs", import.meta.url),
     "utf8",

@@ -9,7 +9,7 @@ import { join } from "node:path";
 // Since Leo 2026-11-02 ("WHY THE F*** ARE YOU GUYS POSSIBLY DIFFERING THE F***ING SPINNERS") the row
 // draws the one shared Spinner (ChatGPT's ring, whose faint track is part of the look), so the class
 // only places it and never draws a ring of its own.
-const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/harnesses/harnesses.css"), "utf8");
+const css = readFileSync(join(import.meta.dir, "../src/chat/transcript/harnesses/harnesses.css"), "utf8");
 
 test("the Harnesses screen's ring spinner never reaches the notice's arc", () => {
   const selectors = [...css.matchAll(/([^{}]*\.acpmux-harness-spinner[^{]*)\{/g)].flatMap((match) =>
@@ -25,7 +25,7 @@ test("the Harnesses row spinner is the shared Spinner, not a CSS ring of its own
   expect(rule).not.toBe("");
   expect(rule).not.toMatch(/border|animation/);
   const screen = readFileSync(
-    join(import.meta.dir, "../src/agent-session/acpmux/harnesses/HarnessesScreen.tsx"),
+    join(import.meta.dir, "../src/chat/transcript/harnesses/HarnessesScreen.tsx"),
     "utf8",
   );
   // Since #57699 the row draws WaitSpinner: the same shared Spinner, shown only past the wait delay.

@@ -63,9 +63,9 @@ await requireBrowserLane("chat-image-first-frame-browser.test.ts", async () => {
     const css = [
       ...(await Promise.all(
         [
-          "agent-session/shared/styles.css",
-          "agent-session/acpmux/styles.css",
-          "agent-session/acpmux/conversation/conversation.css",
+          "chat/shared/styles.css",
+          "chat/transcript/styles.css",
+          "chat/transcript/conversation/conversation.css",
         ].map((file) => readFile(path.join(src, file), "utf8")),
       )),
       ...outputs.filter((o) => o.path.endsWith(".css")).map((o) => o.text),

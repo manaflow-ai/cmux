@@ -11,15 +11,15 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { mcpCall, mcpDescription, mcpOutcome } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/mcpCalls"),
+  () => import("../src/chat/transcript/conversation/mcpCalls"),
 );
-const { translatorFor } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { toolLabel } = await importWithDom(() => import("../src/agent-session/acpmux/toolPaths"));
+const { translatorFor } = await importWithDom(() => import("../src/chat/transcript/i18n"));
+const { toolLabel } = await importWithDom(() => import("../src/chat/transcript/toolPaths"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -86,7 +86,7 @@ const row = (items: AcpmuxActivity[]): AcpmuxRow => ({ id: "activity", version: 
 
 async function render(items: AcpmuxActivity[]) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   act(() => root?.unmount());
   root = createRoot(host);
   await act(async () => root!.render(<ToolRows row={row(items)} />));

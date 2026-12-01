@@ -5,7 +5,7 @@
 // not reach it). The knobs only the native app can turn are listed in NATIVE_KNOBS with the Swift
 // test that proves them live, or the gap that keeps them from it. Leo, 2026-11-04: "we have to make
 // sure it actually propagates and that it propagates properly".
-import type { AgentSessionTheme } from "../../agent-session/shared/types";
+import type { AgentSessionTheme } from "../../chat/shared/types";
 import { deriveAppTheme, type AppAccent } from "../../theme/appTheme";
 import type { TitleAreaToneName } from "../env";
 import type { GhosttyTheme } from "./ghostty";

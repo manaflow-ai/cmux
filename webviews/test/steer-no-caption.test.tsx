@@ -8,8 +8,8 @@ import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readCatalog } from "../scripts/pages/catalog.mjs";
-import { PendingSteer } from "../src/agent-session/acpmux/conversation/PendingSteer";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { PendingSteer } from "../src/chat/transcript/conversation/PendingSteer";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const steer = (extra: Partial<AcpmuxRow>): AcpmuxRow => ({
   id: "u1",
@@ -42,7 +42,7 @@ test("a waiting steer without a prompt id shows the clock alone", () => {
 
 test("the Steering and Steered captions' words are gone from the catalog", async () => {
   const catalog = readCatalog(
-    fileURLToPath(new URL("../src/agent-session/acpmux/Localizable.xcstrings.d", import.meta.url)),
+    fileURLToPath(new URL("../src/chat/transcript/Localizable.xcstrings.d", import.meta.url)),
   );
   expect(catalog.strings["steer.waiting"]).toBeUndefined();
   expect(catalog.strings["steer.waitingDetail"]).toBeUndefined();

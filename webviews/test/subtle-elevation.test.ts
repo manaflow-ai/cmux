@@ -103,7 +103,7 @@ const declarations = css.flatMap(({ file, text }) =>
 // The definitions of each custom property, across every sheet but the composer look climbs' arms,
 // which apply only off the shipped arm (composerClimbs.css); a token's first definition is its
 // shipped one.
-const CLIMB_ARMS = ["agent-session/acpmux/composerClimbs.css"];
+const CLIMB_ARMS = ["chat/transcript/composerClimbs.css"];
 const definitions = new Map<string, string[]>();
 for (const { file, property, value } of declarations) {
   if (CLIMB_ARMS.includes(file)) continue;
@@ -248,24 +248,24 @@ describe("one subtle elevation scale", () => {
     ["styles.css", ".file-tree-context-menu", "--elevation-2"],
     ["styles.css", ".comment-card", "--elevation-1"],
     // The composer: --elevation-1 in a light theme, none in a dark one (newtab-quiet-focus.test.ts).
-    ["agent-session/acpmux/composerLocation.css", ".acpmux-composer-box", "--elevation-1"],
+    ["chat/transcript/composerLocation.css", ".acpmux-composer-box", "--elevation-1"],
     [
-      "agent-session/acpmux/composerLocation.css",
+      "chat/transcript/composerLocation.css",
       ".acpmux-permission-panel .acpmux-permission-card.acpmux-permission-surface",
       "--elevation-2",
     ],
     // New Tab's box: the popups' drop (--ui-popup-drop) since 2026-11-21, on its glass surface.
-    ["agent-session/acpmux/newtab/screen.css", ".nt-composer-surface", "--elevation-2"],
-    ["agent-session/acpmux/styles.css", ".acpmux-newtab-box", "--elevation-2"],
-    ["agent-session/acpmux/styles.css", ".acpmux-newtab-kind.is-selected", "--elevation-1"],
-    ["agent-session/acpmux/styles.css", ".acpmux-file-search", "--elevation-2"],
+    ["chat/transcript/newtab/screen.css", ".nt-composer-surface", "--elevation-2"],
+    ["chat/transcript/styles.css", ".acpmux-newtab-box", "--elevation-2"],
+    ["chat/transcript/styles.css", ".acpmux-newtab-kind.is-selected", "--elevation-1"],
+    ["chat/transcript/styles.css", ".acpmux-file-search", "--elevation-2"],
     // Every find bar (Find in Chat, Find in Diff) is the shared find pill.
     ["ui/findPill.css", ".find-pill", "--elevation-2"],
-    ["agent-session/acpmux/conversation/conversation.css", ".acpmux-jump-latest", "--elevation-2"],
-    ["agent-session/acpmux/threadMinimap/threadMinimap.css", ".acpmux-minimap__card", "--elevation-2"],
-    ["agent-session/acpmux/summary/summary.css", ".acpmux-summary-card", "--elevation-2"],
-    ["agent-session/acpmux/composerAttachments.css", ".acpmux-pdf-sheet", "--elevation-1"],
-    ["agent-session/acpmux/composerControls.css", ".acpmux-effort-thumb", "--elevation-1"],
+    ["chat/transcript/conversation/conversation.css", ".acpmux-jump-latest", "--elevation-2"],
+    ["chat/transcript/threadMinimap/threadMinimap.css", ".acpmux-minimap__card", "--elevation-2"],
+    ["chat/transcript/summary/summary.css", ".acpmux-summary-card", "--elevation-2"],
+    ["chat/transcript/composerAttachments.css", ".acpmux-pdf-sheet", "--elevation-1"],
+    ["chat/transcript/composerControls.css", ".acpmux-effort-thumb", "--elevation-1"],
   ];
 
   // A surface that drops its shadow on purpose inside one at-rule, and only there.

@@ -10,9 +10,9 @@
 // reads only the rows its held place reaches, so both counts are equal. Fake rows: no browser needed.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { drawPinned, pinLiveLine } from "../src/agent-session/acpmux/conversation/pinnedLiveLine";
-import { createTailGlide, type PlacedRows } from "../src/agent-session/acpmux/conversation/tailGlide";
-import { LIVE_THINKING } from "../src/agent-session/acpmux/conversation/turns";
+import { drawPinned, pinLiveLine } from "../src/chat/transcript/conversation/pinnedLiveLine";
+import { createTailGlide, type PlacedRows } from "../src/chat/transcript/conversation/tailGlide";
+import { LIVE_THINKING } from "../src/chat/transcript/conversation/turns";
 
 const dom = new Window();
 const saved = ["Element", "HTMLElement"].map(

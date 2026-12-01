@@ -3,7 +3,7 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { authBlocksSend, authChipText, canSessionLogin, useRouteAuthSwitch, readSessionAuth } = await importWithDom(
-  () => import("../src/agent-session/acpmux/sessionAuth"),
+  () => import("../src/chat/transcript/sessionAuth"),
 );
 
 test("pre-send recovery distinguishes first login from an expired or failed login", () => {
@@ -41,7 +41,7 @@ test("invalid or missing protocol state becomes non-blocking unknown", () => {
 });
 
 test("remote login evidence never opens a local terminal", async () => {
-  const { sessionLogin } = await import("../src/agent-session/acpmux/sessionAuth");
+  const { sessionLogin } = await import("../src/chat/transcript/sessionAuth");
   const calls: unknown[] = [];
   const auth = readSessionAuth({
     state: "expired",
@@ -79,7 +79,7 @@ test("malformed host evidence cannot turn remote login into a local command", ()
 });
 
 test("local login uses only the daemon's exact command and this chat's cwd", async () => {
-  const { sessionLogin } = await import("../src/agent-session/acpmux/sessionAuth");
+  const { sessionLogin } = await import("../src/chat/transcript/sessionAuth");
   const calls: unknown[] = [];
   const auth = readSessionAuth({
     state: "signedOut",

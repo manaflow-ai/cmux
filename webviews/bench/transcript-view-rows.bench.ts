@@ -8,9 +8,9 @@
 // conversation/viewFolds.ts has; FOLDS=normal|thinking|verbose pass viewFolds(view, ...) once, as
 // App.tsx memoizes it. Prints the median over rounds of each round's p50, p95 and max per event.
 /// <reference types="bun" />
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnViewFrom, type TurnView } from "../src/agent-session/acpmux/conversation/turns";
-import { subagentRowsFrom, type SubagentRows } from "../src/agent-session/acpmux/subagents/subagentRows";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnViewFrom, type TurnView } from "../src/chat/transcript/conversation/turns";
+import { subagentRowsFrom, type SubagentRows } from "../src/chat/transcript/subagents/subagentRows";
 import { activity, assistant, summary, thought, tool, user } from "../src/gallery/fixtures/acpmux";
 import { perfRow, TARGET_MS } from "./perfRow";
 
@@ -24,7 +24,7 @@ type Folds = Pick<ReadonlySet<string>, "has" | "size">;
 async function folds(): Promise<Folds> {
   const expanded = new Set<string>();
   if (FOLDS === "set") return expanded;
-  const { viewFolds } = await import("../src/agent-session/acpmux/conversation/viewFolds");
+  const { viewFolds } = await import("../src/chat/transcript/conversation/viewFolds");
   return viewFolds(FOLDS as "normal" | "thinking" | "verbose", expanded, new Set());
 }
 

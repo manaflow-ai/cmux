@@ -42,8 +42,8 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { OpenableImage } = await import("../src/agent-session/acpmux/chips/ReplyImage");
-const { ImageViewerContext } = await import("../src/agent-session/acpmux/conversation/imageViewerContext");
+const { OpenableImage } = await import("../src/chat/transcript/chips/ReplyImage");
+const { ImageViewerContext } = await import("../src/chat/transcript/conversation/imageViewerContext");
 
 afterAll(async () => {
   await settleReact();

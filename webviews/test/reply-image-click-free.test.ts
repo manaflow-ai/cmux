@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { loadsWithoutClick } from "../src/agent-session/acpmux/chips/replyImageModel";
-import type { ReplyPolicy } from "../src/agent-session/acpmux/chips/linkStore";
+import { loadsWithoutClick } from "../src/chat/transcript/chips/replyImageModel";
+import type { ReplyPolicy } from "../src/chat/transcript/chips/linkStore";
 
 // Which reply images load without a click under agentPane.images.remote = click: only images
 // written exactly https://<a host the host named>/…, never a lookalike, http, a port, user info or

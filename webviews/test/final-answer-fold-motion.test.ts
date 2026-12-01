@@ -1,8 +1,8 @@
 // l10n-allow-file: synthetic transcript rows for the final-answer transition.
 import { expect, test } from "bun:test";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { endsTurn } from "../src/agent-session/acpmux/conversation/turnEndFold";
-import { LIVE_THINKING, WORKED } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { endsTurn } from "../src/chat/transcript/conversation/turnEndFold";
+import { LIVE_THINKING, WORKED } from "../src/chat/transcript/conversation/turns";
 
 const row = (id: string, kind: AcpmuxRow["kind"]): AcpmuxRow => ({ id, kind, version: 1, at: 1000 });
 const prompt = row("prompt", "user");

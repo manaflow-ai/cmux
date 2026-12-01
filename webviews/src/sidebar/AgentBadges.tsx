@@ -10,8 +10,8 @@
 // Zero shift: each slot stacks every text it can show (AgentBadgesModel.ts sizers) invisibly in one
 // grid cell, so its width is the widest text's in the real font, whatever the state.
 import type { CSSProperties } from "react";
-import { AgentMark } from "../agent-session/shared/AgentMark";
-import { Spinner } from "../agent-session/acpmux/conversation/icons";
+import { AgentMark } from "../chat/shared/AgentMark";
+import { Spinner } from "../chat/transcript/conversation/icons";
 import { STATUS_UNREAD } from "../theme/statusColors";
 import {
   countSlot,

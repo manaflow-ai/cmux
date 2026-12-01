@@ -1,7 +1,7 @@
 // The pane's wire log can be exported (Save Log), so a secret card's answer (cx-ncc.42) is logged
 // without its value: the method, the session and the card's id stay, the value never does.
 import { expect, test } from "bun:test";
-import { AcpWireLog } from "../src/agent-session/acpmux/wire";
+import { AcpWireLog } from "../src/chat/transcript/wire";
 
 test("a secret card's answer is logged without its value", () => {
   const log = new AcpWireLog(

@@ -1,5 +1,5 @@
 import { checkRateLimit } from "@vercel/firewall";
-import { jsonResponse } from "./vms/routeHelpers";
+import { jsonResponse } from "./platform/routeHelpers";
 import { reportMissingRateLimitRule } from "./rateLimitObservability";
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 import { billingCatalogTeams } from "../services/billing/teamCatalog";
 import { resolveTeamBillingAccess } from "../services/billing/teamBillingAccess";
 import { selectedBillingTeamId } from "../services/billing/teamBillingView";

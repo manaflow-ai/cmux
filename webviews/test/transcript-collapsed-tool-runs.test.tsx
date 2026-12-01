@@ -9,19 +9,19 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { TRANSCRIPT_LINE_ROW } from "../src/agent-session/acpmux/transcriptGrid";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { TRANSCRIPT_LINE_ROW } from "../src/chat/transcript/transcriptGrid";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { layoutConversation } = await importWithDom(() => import("../src/agent-session/acpmux/model"));
-const { ToolRows } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/TurnRows"));
+const { layoutConversation } = await importWithDom(() => import("../src/chat/transcript/model"));
+const { ToolRows } = await importWithDom(() => import("../src/chat/transcript/conversation/TurnRows"));
 const { mainToolRunCategory } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/toolRunSummary"),
+  () => import("../src/chat/transcript/conversation/toolRunSummary"),
 );
-const { turnView } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
-const { configureToolRunLook } = await importWithDom(() => import("../src/agent-session/acpmux/toolRunLook"));
-const { isEditRow } = await importWithDom(() => import("../src/agent-session/acpmux/turnChanges/sessionRows"));
+const { turnView } = await importWithDom(() => import("../src/chat/transcript/conversation/turns"));
+const { configureToolRunLook } = await importWithDom(() => import("../src/chat/transcript/toolRunLook"));
+const { isEditRow } = await importWithDom(() => import("../src/chat/transcript/turnChanges/sessionRows"));
 
 // This file covers the `runs` arm of liveTurnWork.experiment.ts: a running turn keeps its finished
 // runs in sight until it ends. The `line` arm (one live line, as chatgpt.com draws a running
@@ -136,7 +136,7 @@ test("the line's glyph is the run's main kind of work", () => {
 test("opened, the line shows the rows it holds as they draw on their own", async () => {
   const { createRoot } = await import("react-dom/client");
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   const work = shaped(mixed).find((entry) => entry.id === "work")!;
   const root: Root = createRoot(host);
@@ -261,9 +261,9 @@ test("the gallery's quieter versions dim the line", () => {
 test("Find highlights an edit step's original full path without changing its normal heading or counts", async () => {
   const { createRoot } = await import("react-dom/client");
   const { FindReveal, findMatches, paintFindHighlights } =
-    await import("../src/agent-session/acpmux/conversation/chatFind");
+    await import("../src/chat/transcript/conversation/chatFind");
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   const work = row("find-edit-path", "activity", { foldRun: true, items: [edit("src/client.ts"), command("pwd")] });
   const view = (

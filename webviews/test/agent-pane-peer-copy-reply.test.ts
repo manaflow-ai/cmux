@@ -7,7 +7,7 @@
 // generation is the same only when both sides name the same one; and a down machine is told from
 // another failure.
 import { expect, test } from "bun:test";
-import { peerBack, peerCopyTail, peerDown, sameGeneration } from "../src/agent-session/acpmux/peerCopy";
+import { peerBack, peerCopyTail, peerDown, sameGeneration } from "../src/chat/transcript/peerCopy";
 
 const record = (seq: number) => ({ sessionId: "m1", seq, at: seq * 1000, dir: "in", kind: "agent_message_chunk" });
 

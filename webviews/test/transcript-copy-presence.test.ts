@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { hasTranscriptCopyText, transcriptCopyText } from "../src/agent-session/acpmux/conversation/transcriptCopy";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { hasTranscriptCopyText, transcriptCopyText } from "../src/chat/transcript/conversation/transcriptCopy";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 // The floating Copy asks every visible row on every scroll frame whether it has text to copy.
 // hasTranscriptCopyText answers that without building the copy string, and must agree with it.

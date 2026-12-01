@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { recentSessions } from "../src/agent-session/acpmux/newTabModel";
-import { recentChatCards } from "../src/agent-session/acpmux/newtab/screenModel";
-import { normalizedSessionEntry, type AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import { recentSessions } from "../src/chat/transcript/newTabModel";
+import { recentChatCards } from "../src/chat/transcript/newtab/screenModel";
+import { normalizedSessionEntry, type AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 
 const entry = (id: string, updatedAt: number): AcpmuxSessionEntry => ({
   sessionId: id,

@@ -4,7 +4,7 @@ import { settingArms, switchFor } from "./hostSettings";
 import { setExperimentSwitches } from "./switches";
 import { menuStyleV2 } from "../ui/menuStyleV2.experiment";
 import { menuRowStates } from "../ui/menuRowStates.experiment";
-import { trayFoldHeadLook } from "../agent-session/acpmux/subagents/trayFoldHead.experiment";
+import { trayFoldHeadLook } from "../chat/transcript/subagents/trayFoldHead.experiment";
 
 afterEach(() => setExperimentSwitches({}));
 

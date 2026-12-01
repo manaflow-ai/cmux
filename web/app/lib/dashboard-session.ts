@@ -7,8 +7,8 @@ import {
   isModelPoolAuthorizationError,
   verifyBrowserSessionRequest,
   withModelPoolAuthorizationDeadline,
-} from "../../services/vms/auth";
-import { isTransientStackFailure } from "../../services/vms/authErrors";
+} from "../../services/platform/auth";
+import { isTransientStackFailure } from "../../services/platform/authErrors";
 import {
   DASHBOARD_RETURN_PATH_HEADER,
   normalizeDashboardReturnPath,

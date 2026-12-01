@@ -1,7 +1,7 @@
 // l10n-allow-file: synthetic process commands are only test fixtures.
 import { expect, test } from "bun:test";
-import { replayProcessUpdates } from "../src/agent-session/acpmux/session-info/processUpdateReplay";
-import type { SessionInfoProcess } from "../src/agent-session/acpmux/session-info/processes";
+import { replayProcessUpdates } from "../src/chat/transcript/session-info/processUpdateReplay";
+import type { SessionInfoProcess } from "../src/chat/transcript/session-info/processes";
 
 const record = (id: string, state = "running"): SessionInfoProcess => ({
   id,

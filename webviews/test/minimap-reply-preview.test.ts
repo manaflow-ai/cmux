@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type ReplyBlock, replyPreview } from "../src/agent-session/acpmux/threadMinimap/model";
+import { type ReplyBlock, replyPreview } from "../src/chat/transcript/threadMinimap/model";
 
 // The minimap previews the live turn's reply again on every streamed token. replyPreview stops
 // reading once its preview is full, so what follows a full preview never changes the result

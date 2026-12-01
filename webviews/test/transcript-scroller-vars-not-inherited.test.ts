@@ -6,7 +6,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-const css = readFileSync(new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
 
 const registered = (name: string): string | undefined => new RegExp(`@property ${name} \\{([^}]*)\\}`).exec(css)?.[1];
 

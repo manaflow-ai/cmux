@@ -39,7 +39,7 @@ type BoundaryAllowance = {
 // semantic selector and a dated Leo decision; a new status loop must be reported for review.
 const ALLOWLIST: Allowance[] = [
   {
-    file: "agent-session/acpmux/conversation/conversation.css",
+    file: "chat/transcript/conversation/conversation.css",
     selector: ".cv-spinner[data-working]",
     keyframe: "cmux-breathe",
     why: "pre-existing default working-look breathe loop (Leo, 2026-10-20); retained as an explicit follow-up while the spinner ruling is reconciled",
@@ -50,7 +50,7 @@ const ALLOWLIST: Allowance[] = [
 // so the advisory does not create a styling obligation for Austin or Lawrence's compositor work.
 const OUT_OF_SCOPE: BoundaryAllowance[] = [
   {
-    file: "agent-session/acpmux/conversation/conversation.css",
+    file: "chat/transcript/conversation/conversation.css",
     selector: ".acpmux-jump-latest",
     owner: "Austin (af8fbaad) / Lawrence compositor details",
   },

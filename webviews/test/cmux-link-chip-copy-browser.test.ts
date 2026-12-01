@@ -46,9 +46,9 @@ await requireBrowserLane("cmux-link-chip-copy-browser.test.ts", async () => {
     const bundle = await build({
       stdin: {
         contents: [
-          'import { chipSelectionText, installSelectionCopy } from "./src/agent-session/acpmux/conversation/selectionCopy";',
-          'import { installMathCopy } from "./src/agent-session/acpmux/conversation/mathCopy";',
-          'import { selectionText } from "./src/agent-session/acpmux/conversation/chipCopy";',
+          'import { chipSelectionText, installSelectionCopy } from "./src/chat/transcript/conversation/selectionCopy";',
+          'import { installMathCopy } from "./src/chat/transcript/conversation/mathCopy";',
+          'import { selectionText } from "./src/chat/transcript/conversation/chipCopy";',
           "Object.assign(window, { chipSelectionText, installSelectionCopy, installMathCopy, selectionText });",
         ].join("\n"),
         resolveDir: webviews,

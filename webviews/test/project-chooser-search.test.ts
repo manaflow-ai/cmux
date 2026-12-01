@@ -11,7 +11,7 @@ import {
   type ProjectRepo,
   shownRepoRows,
   shownRepoRowsScan,
-} from "../src/agent-session/acpmux/projectRepos";
+} from "../src/chat/transcript/projectRepos";
 import { expectGrowth, expectSpeedup, forSeeds, type Gen } from "./support/dsaBench";
 
 type Project = { cwd: string; label: string; repo?: ProjectRepo; peer?: string; host?: string };

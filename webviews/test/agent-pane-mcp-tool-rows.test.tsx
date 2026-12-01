@@ -9,8 +9,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { FindRevealTarget } from "../src/agent-session/acpmux/conversation/chatFind";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import type { FindRevealTarget } from "../src/chat/transcript/conversation/chatFind";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -94,12 +94,12 @@ const row = (items: AcpmuxActivity[]): AcpmuxRow => ({
 
 async function render(items: AcpmuxActivity[], reveal?: FindRevealTarget) {
   const { createRoot } = await import("react-dom/client");
-  const { ToolRows } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-  const { FindReveal } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
+  const { FindReveal } = await import("../src/chat/transcript/conversation/chatFind");
   // Each mount starts from no reader choices: a call's open state is kept by its id past an unmount
   // (transcriptDisclosureModel.ts useRowDisclosure), and these fixtures reuse their call ids.
   const { resetTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   act(() => root?.unmount());
   root = createRoot(host);
@@ -282,7 +282,7 @@ for (const [harness, call] of [
       expect(details.textContent).not.toContain("Blocked:");
       if (reason) expect(details.textContent).toContain(reason);
       else expect(details.querySelector(".cv-tool-output")).toBeNull();
-      const { activityText } = await import("../src/agent-session/acpmux/conversation/chatFind");
+      const { activityText } = await import("../src/chat/transcript/conversation/chatFind");
       expect(activityText(item)).not.toContain("PreToolUse");
       expect(activityText(item)).not.toContain("guard.sh");
       if (reason) expect(activityText(item)).toContain(reason);
@@ -298,7 +298,7 @@ for (const [harness, call] of [
   });
 
   test(`${harness}: a Markdown MCP result shares full-read expansion, Raw, and Find formatting`, async () => {
-    const { activityText } = await import("../src/agent-session/acpmux/conversation/chatFind");
+    const { activityText } = await import("../src/chat/transcript/conversation/chatFind");
     const text = `${"## Sample section\n\nRead every line.\n\n".repeat(15)}The **service** is healthy.`;
     const item = call(
       "markdown",
@@ -314,7 +314,7 @@ for (const [harness, call] of [
     expect([...host.querySelectorAll("button")].some((node) => node.textContent?.startsWith("Show all"))).toBe(false);
     expect([...host.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Raw")).toBe(true);
     expect(activityText(item)).toContain("The service is healthy.");
-    const { menuPartAt } = await import("../src/agent-session/acpmux/conversation/menuParts");
+    const { menuPartAt } = await import("../src/chat/transcript/conversation/menuParts");
     expect(menuPartAt(host.querySelector(".cv-tool-output-card"))?.output).toBe(text);
   });
 
@@ -361,7 +361,7 @@ test("output that only names an internal tag keeps the text after it", async () 
 });
 
 test("a settled run of Codex MCP calls folds as tools used, not commands run", async () => {
-  const { toolRunSummary } = await import("../src/agent-session/acpmux/conversation/toolRunSummary");
+  const { toolRunSummary } = await import("../src/chat/transcript/conversation/toolRunSummary");
   const en = (key: string) => ({ "toolRun.used.other": "used tools", "toolRun.ran.other": "ran commands" })[key] ?? key;
   const items = [
     codexCall("s1", "send_message", { threadId: THREAD, message: "one" }, "{}"),
@@ -371,7 +371,7 @@ test("a settled run of Codex MCP calls folds as tools used, not commands run", a
 });
 
 test("Find reads an MCP call as it draws: its argument fields and pretty response, without internal context", async () => {
-  const { activityText } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { activityText } = await import("../src/chat/transcript/conversation/chatFind");
   const read = codexCall("r1", "read_thread", { threadId: THREAD }, readOutput);
   const text = activityText(read);
   // The fields draw their values; their keys are labels Find skips (ToolDetail.tsx).
@@ -389,7 +389,7 @@ test("Find reads an MCP call as it draws: its argument fields and pretty respons
 });
 
 test("a context block in the middle of output is the output's own text and stays", async () => {
-  const { cleanText } = await import("../src/agent-session/acpmux/conversation/mcpCalls");
+  const { cleanText } = await import("../src/chat/transcript/conversation/mcpCalls");
   const middle = `# Template\n${AMBIENT}more`;
   expect(cleanText(middle)).toBe(middle);
   expect(cleanText(`${AMBIENT}body\n${AMBIENT}`)).toBe("body\n");
@@ -397,7 +397,7 @@ test("a context block in the middle of output is the output's own text and stays
 });
 
 test("only id-named arguments resolve to titles, and a message names its recipient, not its subject", async () => {
-  const { mcpTarget } = await import("../src/agent-session/acpmux/conversation/mcpCalls");
+  const { mcpTarget } = await import("../src/chat/transcript/conversation/mcpCalls");
   const names = new Map([["x1", "Coordination hub"]]);
   expect(mcpTarget({ server: "s", tool: "list_items", args: { valid: "x1" } }, names)).toBeUndefined();
   expect(mcpTarget({ server: "s", tool: "read_thread", args: { thread_id: "x1" } }, names)).toBe("Coordination hub");
@@ -419,7 +419,7 @@ test("a hook-blocked cmux_exec call uses the same clean MCP details", async () =
   expect(host.querySelector(".cv-mcp-call")!.textContent).toContain("blocked by hook");
   expect(host.textContent).toContain("Run the checks first.");
   expect(host.textContent).not.toContain("PreToolUse");
-  const { activityText } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { activityText } = await import("../src/chat/transcript/conversation/chatFind");
   expect(activityText(item)).toContain("Run the checks first.");
   expect(activityText(item)).not.toContain("PreToolUse");
 });

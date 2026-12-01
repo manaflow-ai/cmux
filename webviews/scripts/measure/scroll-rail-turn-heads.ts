@@ -1,8 +1,8 @@
 // RFD 0199 §1: what the scroll rail's turn heads cost at 1k and 10k turns, in one harness.
 // `bun scripts/measure/scroll-rail-turn-heads.ts` (from webviews/). Prints µs per op and how many older turns
 // outside the held window the card can preview.
-import { PromptHeads, type PromptHead } from "../../src/agent-session/acpmux/promptHeads";
-import { indexedTurn } from "../../src/agent-session/acpmux/threadMinimap/railRows";
+import { PromptHeads, type PromptHead } from "../../src/chat/transcript/promptHeads";
+import { indexedTurn } from "../../src/chat/transcript/threadMinimap/railRows";
 
 const heads = (count: number): PromptHead[] =>
   Array.from({ length: count }, (_, index) => ({

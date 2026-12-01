@@ -7,22 +7,22 @@
 // in cmux-next.json with rules of one's own (commandLabelSettings.ts). The commands are real ones
 // agents ran in the background, from the tray in his screenshots and from transcripts.
 import { describe, expect, test } from "bun:test";
-import { setPaneLanguage, translate } from "../src/agent-session/acpmux/i18n";
+import { setPaneLanguage, translate } from "../src/chat/transcript/i18n";
 import {
   COMMAND_RULES,
   commandRead,
   programWords,
   type CommandRule,
-} from "../src/agent-session/acpmux/session-info/commandRules";
-import { COMMAND_RULE_PRESETS } from "../src/agent-session/acpmux/session-info/commandRulePresets";
+} from "../src/chat/transcript/session-info/commandRules";
+import { COMMAND_RULE_PRESETS } from "../src/chat/transcript/session-info/commandRulePresets";
 import {
   COMMAND_LABELS_KEY,
   configuredCommandRules,
   currentCommandRules,
-} from "../src/agent-session/acpmux/session-info/commandLabelSettings";
-import { setChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
+} from "../src/chat/transcript/session-info/commandLabelSettings";
+import { setChatDisplay } from "../src/chat/transcript/chatDisplay";
 import { isCommandLabel } from "../src/pages/settings/validate";
-import { backgroundCommands } from "../src/agent-session/acpmux/session-info/processes";
+import { backgroundCommands } from "../src/chat/transcript/session-info/processes";
 
 setPaneLanguage("en");
 const t = (key: Parameters<typeof translate>[0], values?: Parameters<typeof translate>[1]) =>

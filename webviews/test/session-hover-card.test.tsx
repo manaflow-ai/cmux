@@ -8,15 +8,15 @@ import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { sessionEntry } = await importWithDom(() => import("../src/agent-session/acpmux/sessionList"));
+const { sessionEntry } = await importWithDom(() => import("../src/chat/transcript/sessionList"));
 const { MIN_ID_MENTION, SessionHoverStore, hoverInfo, withSessionIds } = await importWithDom(
-  () => import("../src/agent-session/acpmux/started/sessionHover"),
+  () => import("../src/chat/transcript/started/sessionHover"),
 );
 const { SessionHoverContent } = await importWithDom(
-  () => import("../src/agent-session/acpmux/started/SessionHoverCard"),
+  () => import("../src/chat/transcript/started/SessionHoverCard"),
 );
 const { hoverCardSide } = await importWithDom(
-  () => import("../src/agent-session/acpmux/started/sessionHoverCardModel"),
+  () => import("../src/chat/transcript/started/sessionHoverCardModel"),
 );
 
 const ID = "01a0ebd5-0efe-721d-9edc-cf1a6ba78d98";
@@ -228,9 +228,9 @@ test("a name chip's card waits for the pointer, shows at once for focus, takes A
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { StartedSessionChip } = await import("../src/agent-session/acpmux/started/StartedSessionCard");
+  const { StartedSessionChip } = await import("../src/chat/transcript/started/StartedSessionCard");
   const { SessionHoverContext, SESSION_HOVER_DELAY } =
-    await import("../src/agent-session/acpmux/started/sessionHoverCardModel");
+    await import("../src/chat/transcript/started/sessionHoverCardModel");
   const rootElement = dom.window.document.getElementById("root")!;
   const root = createRoot(rootElement);
   const store = new SessionHoverStore();
@@ -318,7 +318,7 @@ test("a name chip's card waits for the pointer, shows at once for focus, takes A
 });
 
 test("without a hover store a chip draws no card", async () => {
-  const { StartedSessionChip } = await import("../src/agent-session/acpmux/started/StartedSessionCard");
+  const { StartedSessionChip } = await import("../src/chat/transcript/started/StartedSessionCard");
   const html = renderToStaticMarkup(
     <StartedSessionChip
       mention={{ text: ID, sessionId: ID, title: "Switch", state: "idle" }}
@@ -336,9 +336,9 @@ test("a sender's card opens its chat as the name does; neither name has a toolti
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { SessionHoverContext } = await import("../src/agent-session/acpmux/started/sessionHoverCardModel");
-  const { useSessionHover } = await import("../src/agent-session/acpmux/started/useSessionHover");
-  const { AgentTag } = await import("../src/agent-session/acpmux/conversation/AgentTag");
+  const { SessionHoverContext } = await import("../src/chat/transcript/started/sessionHoverCardModel");
+  const { useSessionHover } = await import("../src/chat/transcript/started/useSessionHover");
+  const { AgentTag } = await import("../src/chat/transcript/conversation/AgentTag");
   const rootElement = dom.window.document.getElementById("root")!;
   const root = createRoot(rootElement);
   const store = new SessionHoverStore();
@@ -383,10 +383,10 @@ test("an agent link to a listed chat shows that chat's card, opening it as the l
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { SessionHoverContext } = await import("../src/agent-session/acpmux/started/sessionHoverCardModel");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
-  const refs = await import("../src/agent-session/acpmux/conversation/sessionRefs");
+  const { SessionHoverContext } = await import("../src/chat/transcript/started/sessionHoverCardModel");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
+  const refs = await import("../src/chat/transcript/conversation/sessionRefs");
   refs.setSessionRefResolver(async () => ({ session: { sessionId: ID } }));
   await refs.resolveSessionRef(ID);
   const rootElement = dom.window.document.getElementById("root")!;
@@ -438,10 +438,10 @@ test("an agent link that resolves while its card is up shows the chat's card in 
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { SessionHoverContext } = await import("../src/agent-session/acpmux/started/sessionHoverCardModel");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
-  const refs = await import("../src/agent-session/acpmux/conversation/sessionRefs");
+  const { SessionHoverContext } = await import("../src/chat/transcript/started/sessionHoverCardModel");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
+  const refs = await import("../src/chat/transcript/conversation/sessionRefs");
   let answer: (value: unknown) => void = () => undefined;
   refs.setSessionRefResolver(() => new Promise((resolve) => (answer = resolve)));
   const rootElement = dom.window.document.getElementById("root")!;
@@ -492,9 +492,9 @@ test("a chat that leaves the list and comes back draws no card until it is hover
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { SessionHoverContext } = await import("../src/agent-session/acpmux/started/sessionHoverCardModel");
-  const { useSessionHover } = await import("../src/agent-session/acpmux/started/useSessionHover");
-  const { AgentTag } = await import("../src/agent-session/acpmux/conversation/AgentTag");
+  const { SessionHoverContext } = await import("../src/chat/transcript/started/sessionHoverCardModel");
+  const { useSessionHover } = await import("../src/chat/transcript/started/useSessionHover");
+  const { AgentTag } = await import("../src/chat/transcript/conversation/AgentTag");
   const rootElement = dom.window.document.getElementById("root")!;
   const root = createRoot(rootElement);
   const store = new SessionHoverStore();
@@ -542,10 +542,10 @@ test("an agent link whose chat leaves the list gives the link back to the site's
   const { act } = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
-  const { SessionHoverContext } = await import("../src/agent-session/acpmux/started/sessionHoverCardModel");
-  const { UrlChip } = await import("../src/agent-session/acpmux/chips/LinkChips");
-  const { SubsessionContext, SubsessionStore } = await import("../src/agent-session/acpmux/subagents/subsessions");
-  const refs = await import("../src/agent-session/acpmux/conversation/sessionRefs");
+  const { SessionHoverContext } = await import("../src/chat/transcript/started/sessionHoverCardModel");
+  const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
+  const { SubsessionContext, SubsessionStore } = await import("../src/chat/transcript/subagents/subsessions");
+  const refs = await import("../src/chat/transcript/conversation/sessionRefs");
   refs.setSessionRefResolver(async () => ({ session: { sessionId: ID } }));
   await refs.resolveSessionRef(ID);
   const rootElement = dom.window.document.getElementById("root")!;

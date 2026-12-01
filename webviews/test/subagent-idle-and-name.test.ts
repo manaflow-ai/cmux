@@ -4,9 +4,9 @@
 // progress takes its prompt's first line before its id; one whose call is open is never idle; one
 // quiet past IDLE_AFTER_MS with no call open is.
 import { expect, test } from "bun:test";
-import { SubagentFold } from "../src/agent-session/acpmux/subagents/subagentFold";
-import { IDLE_AFTER_MS } from "../src/agent-session/acpmux/subagents/idle";
-import { subagentStatus } from "../src/agent-session/acpmux/summary/subagentStatusListModel";
+import { SubagentFold } from "../src/chat/transcript/subagents/subagentFold";
+import { IDLE_AFTER_MS } from "../src/chat/transcript/subagents/idle";
+import { subagentStatus } from "../src/chat/transcript/summary/subagentStatusListModel";
 
 const update = (update: Record<string, unknown>, acpmux: Record<string, unknown>) => ({
   method: "session/update",

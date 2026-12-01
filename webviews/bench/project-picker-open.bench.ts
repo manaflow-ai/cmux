@@ -21,7 +21,7 @@ import { reactWithCompiler } from "../reactCompiler.mjs";
 const ROUNDS = Number(process.argv[2] ?? 5);
 const COUNTS = (process.argv[3] ?? "100,1000,5000").split(",").map(Number);
 const webviews = path.resolve(import.meta.dir, "..");
-const sharedStyles = path.join(webviews, "src/agent-session/shared/styles.css");
+const sharedStyles = path.join(webviews, "src/chat/shared/styles.css");
 
 const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "project-picker-bench-"));
 const { build } = await import("vite");

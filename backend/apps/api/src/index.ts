@@ -21,9 +21,6 @@ import { handleAttachmentCommit, handleAttachmentDownload, handleAttachmentInten
 import { CARD_PATH, handleContactCard, handleSendblueHook } from "./home-text.ts"
 import { GROUP_PAGE_ANY, GROUP_PAGE_PATH, groupLinkPage } from "./group-link-page.ts"
 import { handleOutboxReplay } from "./admin-outbox.ts"
-import { handleCloudAbandonedClear } from "./cloud-admin.ts"
-import { handleTeamVmAdmin } from "./team-vm-admin.ts"
-import { handleTeamVmExport } from "./team-vm-export-route.ts"
 import { signInRules, ssoGate, versionRefusal } from "./policy-gate.ts"
 import { ClientCensusDO, floorRefusal, handleClientCensus, noteClient } from "./client-census.ts"
 import type { PresenceKeyBody } from "./user-do.ts"
@@ -44,14 +41,11 @@ export { AgentGateway } from "./agent-gateway.ts"
 // Named entrypoint for cmux-platform's joined-machine GitHub token route only (integrations/machine-github.ts).
 export { MachineGitHub } from "./integrations/machine-github.ts"
 // Named entrypoint for cmux-platform's edge machine sign-in only (machine-edge-signin.ts): a vm bearer without the install key.
-export { MachineEdgeSignin } from "./machine-edge-signin.ts"
 export { ModelKeys } from "./model-keys.ts"
 export { HandoffDO } from "./handoffs/handoff-do.ts"
 export { HandoffIndexDO } from "./handoffs/index-do.ts"
 import { handleHandoffs, HANDOFFS_PATH } from "./handoffs/routes.ts"
-export { AutoSessionDO } from "./auto-sessions/session-do.ts"
-export { AutoSessionIndexDO } from "./auto-sessions/index-do.ts"
-import { AUTO_SESSIONS_PATH, handleAutoSessions } from "./auto-sessions/routes.ts"
+export { AutoSessionDO, AutoSessionIndexDO, TeamVmDO } from "./retired-vm-dos.ts"
 export { AddressDO } from "./address-do.ts"
 export { ConversationDO } from "./conversation-do.ts"
 export { MuxDO } from "./mux-do.ts"
@@ -70,7 +64,6 @@ export { PairingDO } from "./pairing-do.ts"
 export { HostDO } from "./host-do.ts"
 export { HandDO } from "./hand-do.ts"
 import { HAND_PATH, handleHands } from "./hand-routes.ts"
-export { TeamVmDO } from "./team-vm-do.ts"
 export { WireTicketDO } from "./wire-ticket.ts"
 export { TrajectoryDO } from "./cloud-trajectory-store.ts"
 export { CloudDO } from "./cloud-do-retired.ts"
@@ -280,9 +273,6 @@ export default {
     // Cloud work mode's hand-offs (handoffs/routes.ts): the owner's sessions on cloud machines, and their machines' reports.
     const handoff = url.pathname.match(HANDOFFS_PATH)
     if (handoff) return handleHandoffs(request, env, handoff)
-    // Auto mode (auto-sessions/routes.ts): chats that move to the owner's Cloud machine when the laptop goes away, and back.
-    const autoSession = url.pathname.match(AUTO_SESSIONS_PATH)
-    if (autoSession) return handleAutoSessions(request, env, autoSession)
     if (url.pathname === "/v1/presence-key" && request.method === "POST") return handlePresenceKey(request, env)
     if (url.pathname.startsWith("/v1/inference/")) return inference(url.pathname, request, env, ctx)
     // The live model catalog (models-catalog/route.ts): public reads, internal publish and kill switch.
@@ -321,10 +311,6 @@ export default {
     // Chief jobs on Upstash Workflow: QStash-signed requests only (jobs-upstash.ts).
     if (url.pathname === UPSTASH_WORKFLOW_PATH && request.method === "POST") return handleUpstashChiefJob(request, env)
     if (url.pathname === CREDITS_ADMIN_PATH) return handleCreditsAdmin(request, env)
-    if (url.pathname === "/v1/admin/cloud/abandoned/clear") return handleCloudAbandonedClear(request, env)
-    if (url.pathname.startsWith("/v1/admin/team-vm/")) return handleTeamVmAdmin(request, env)
-    const tvmExport = url.pathname.match(/^\/v1\/team-vm\/export\/(team_[A-Za-z0-9_-]{1,64})\/([0-9a-f]{64})$/)
-    if (tvmExport) return handleTeamVmExport(request, env, tvmExport[1]!, tvmExport[2]!)
     // Webhook ingress: no bearer; each route verifies its own signature before any DO call.
     if (url.pathname === STACK_WEBHOOK_PATH) return handleStackWebhook(request, env)
     // The Cloud self-test's test identities: development, local and test Workers only, behind its own secret (dev-fixtures.ts).

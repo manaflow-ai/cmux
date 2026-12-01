@@ -7,7 +7,7 @@
 // and samples curves; it starts no browser.
 import { describe, expect, test } from "bun:test";
 import { MOTION_SPRINGS, springCurve, springStepResponse } from "../src/files-panel-motion";
-import { WAVE_IN_MS, waveAmplitude } from "../src/agent-session/acpmux/threadMinimap/model";
+import { WAVE_IN_MS, waveAmplitude } from "../src/chat/transcript/threadMinimap/model";
 import { MOTION_EASE_OUT, MOTION_SETTLE, MOTION_SPRING } from "../src/motion/scale.generated";
 import {
   BOUND_TOLERANCE,
@@ -130,7 +130,7 @@ describe("the easing scan", () => {
       expect(at("pages/shared/desktop.css", MOTION_SPRING).length).toBeGreaterThanOrEqual(1);
       expect(at("pages/shared/desktop.css", MOTION_SETTLE).length).toBeGreaterThanOrEqual(1);
       // A curve written as numbers, and one handed to a scroll.
-      expect(at("agent-session/acpmux/threadMinimap/model.ts", "cubic-bezier as numbers [0.3, 0.2, 0, 1]").length).toBe(
+      expect(at("chat/transcript/threadMinimap/model.ts", "cubic-bezier as numbers [0.3, 0.2, 0, 1]").length).toBe(
         1,
       );
       expect(at("motion/scale.generated.ts", "cubic-bezier as numbers [0.16, 1, 0.3, 1]").length).toBe(1);

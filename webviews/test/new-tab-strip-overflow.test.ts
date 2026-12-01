@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
-import { translateNewTab } from "../src/agent-session/acpmux/newtab/strings";
+import { translateNewTab } from "../src/chat/transcript/newtab/strings";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("new-tab-strip-overflow.test.ts", async () => {

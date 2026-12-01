@@ -26,12 +26,10 @@
 //   virtual:cmux-gallery/revision          the checkout's commit (sha, subject, commit time, branch),
 //                                          read when the module loads; the live server pushes newer
 //                                          ones (galleryLive.ts)
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import type { Plugin } from "vite-plus";
 import { parseGhosttyTheme, type GhosttyTheme } from "../src/gallery/theme/ghostty";
 import { GOLDEN_LOOKS_FILE, readGoldenLooks } from "./goldenLooks";
@@ -42,9 +40,10 @@ export const THEMES_DIR = path.join(repoRoot, "Resources/ghostty/themes");
 /** cmux's own themes, which the app's bundle phase adds to Ghostty's themes folder. */
 export const CMUX_THEMES_DIR = path.join(repoRoot, "Resources/cmux-themes");
 const WEB_THEME_SWIFT = path.join(repoRoot, "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift");
-const PANE_BUILD_SCRIPT = path.join(repoRoot, "scripts/cmux-next/build-agent-pane-web.sh");
-const SESSION = path.join(webviewsRoot, "src/agent-session");
-const PANE_TAILWIND = path.join(SESSION, "acpmux/tailwind.css");
+const CHAT = path.join(webviewsRoot, "src/chat");
+/** The chat UI's global stylesheets in cascade order (one `import "<sheet>.css";` per line). */
+const PANE_STYLES_ENTRY = path.join(CHAT, "paneStyles.ts");
+const PANE_TAILWIND = path.join(CHAT, "transcript/tailwind.css");
 const galleryDir = path.join(webviewsRoot, "src/gallery");
 
 const FIXTURE_INDEX = path.join(repoRoot, "schemas/gallery/fixtures.json");
@@ -133,11 +132,9 @@ export function readWebThemeBootstrap(file = WEB_THEME_SWIFT): string {
 }
 
 /**
- * The pane's stylesheets in shipped order, derived as build-agent-pane-web.sh derives them: every
- * sheet dev.tsx (the dev server's entry) reaches, in the order its modules run (bundle.mjs
- * --css-inputs-only, cssInImportOrder), with Tailwind's entry last, where the script compiles it.
- * No list to parse here: a sheet a component imports lands in the gallery pane as in the app.
- * (KaTeX's stylesheet loads beside it; the shipped copy only inlines its fonts.)
+ * The chat UI's stylesheets in cascade order: the sheets src/chat/paneStyles.ts imports, in its
+ * order, with Tailwind's entry last. (The agent pane's bundler that walked its dev entry is gone
+ * with the pane; a sheet a component imports still loads with that component.)
  */
 export function agentPaneStylesheets(): string[] {
   return (paneSheets ??= derivePaneSheets());
@@ -145,87 +142,25 @@ export function agentPaneStylesheets(): string[] {
 
 let paneSheets: string[] | undefined;
 
-/** bundle.mjs's arguments: the script's own command, writing the sheet list to `list`. */
-function paneSheetsArgs(work: string, list: string): string[] {
-  return [
-    "scripts/agent-pane/bundle.mjs",
-    path.join(SESSION, "acpmux/dev.tsx"),
-    path.join(SESSION, "acpmux/shiki"),
-    path.join(work, "order/dev.js"),
-    "--split",
-    "--css-inputs",
-    list,
-    "--css-inputs-only",
-  ];
-}
-
-/** The list bundle.mjs wrote, as absolute paths, Tailwind's entry moved last. */
-function readPaneSheets(list: string): string[] {
-  const sheets = fs
-    .readFileSync(list, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((sheet) => path.join(webviewsRoot, sheet))
-    .filter((file) => file !== PANE_TAILWIND);
-  if (!sheets.some((file) => file.endsWith("shared/styles.css")))
-    throw new Error("gallery: dev.tsx's sheets leave out shared/styles.css; the pane would render unstyled");
-  return [...sheets, PANE_TAILWIND];
-}
-
-// process.execPath: bun or node, whichever runs the gallery (touched.ts, Vite).
 function derivePaneSheets(): string[] {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), "cmux-gallery-pane-sheets-"));
-  try {
-    const list = path.join(work, "page-sheets");
-    execFileSync(process.execPath, paneSheetsArgs(work, list), {
-      cwd: webviewsRoot,
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-    return readPaneSheets(list);
-  } finally {
-    fs.rmSync(work, { recursive: true, force: true });
-  }
+  const text = fs.readFileSync(PANE_STYLES_ENTRY, "utf8");
+  const sheets = [...text.matchAll(/^import "([^"]+\.css)";$/gm)].map((match) =>
+    path.resolve(path.dirname(PANE_STYLES_ENTRY), match[1]!),
+  );
+  if (!sheets.some((file) => file.endsWith("shared/styles.css")))
+    throw new Error("gallery: paneStyles.ts leaves out shared/styles.css; the chat would render unstyled");
+  return [...sheets.filter((file) => file !== PANE_TAILWIND), PANE_TAILWIND];
 }
 
-async function derivePaneSheetsAsync(): Promise<string[]> {
-  const work = await fs.promises.mkdtemp(path.join(os.tmpdir(), "cmux-gallery-pane-sheets-"));
-  try {
-    const list = path.join(work, "page-sheets");
-    await promisify(execFile)(process.execPath, paneSheetsArgs(work, list), { cwd: webviewsRoot });
-    return readPaneSheets(list);
-  } finally {
-    await fs.promises.rm(work, { recursive: true, force: true });
-  }
-}
-
-let rederiving: Promise<void> | undefined;
-let rederiveAgain = false;
-
-/**
- * The dev server's answer to a saved source, which may add or drop a stylesheet import: the list
- * derived again off the save's path, and `changed` called when it differs. A save while one runs
- * runs it once more after (it may have read the file before the save); it stops when no save came.
- */
+/** The dev server's answer to a saved source: the list read again, and `changed` called when it differs. */
 function rederivePaneSheets(changed: () => void): void {
-  if (rederiving) {
-    rederiveAgain = true;
-    return;
+  try {
+    const before = paneSheets;
+    paneSheets = derivePaneSheets();
+    if (before && before.join("\n") !== paneSheets.join("\n")) changed();
+  } catch (error) {
+    console.warn(`gallery: the chat's sheets were not read again: ${String(error)}`);
   }
-  rederiving = (async () => {
-    do {
-      rederiveAgain = false;
-      try {
-        const next = await derivePaneSheetsAsync();
-        const before = paneSheets;
-        paneSheets = next;
-        if (before && before.join("\n") !== next.join("\n")) changed();
-      } catch (error) {
-        console.warn(`gallery: the agent pane's sheets were not derived again: ${String(error)}`);
-      }
-    } while (rederiveAgain);
-  })().finally(() => {
-    rederiving = undefined;
-  });
 }
 
 export type Revision = { sha: string; subject: string; committedAt: number; branch: string };
@@ -285,10 +220,10 @@ function paneRelativeImports(css: string): string {
 /**
  * The pane's Tailwind entry scans nothing by itself (`source(none)`): the combined stylesheet sits
  * under the gallery, so it names the pane's sources by absolute path, as
- * scripts/agent-pane/tailwind-css.mjs does for the app build.
+ * the pages build does.
  */
 function tailwindSources(): string {
-  return [path.join(SESSION, "acpmux"), path.join(webviewsRoot, "src/ui")]
+  return [CHAT, path.join(webviewsRoot, "src/ui")]
     .map((dir) => `@source "${dir}/**/*.{ts,tsx}";`)
     .join("\n");
 }
@@ -446,7 +381,7 @@ export function galleryModules(): Plugin {
         THEMES_DIR,
         CMUX_THEMES_DIR,
         WEB_THEME_SWIFT,
-        PANE_BUILD_SCRIPT,
+        PANE_STYLES_ENTRY,
         FIXTURE_INDEX,
         METRICS_SWIFT,
         GOLDEN_LOOKS_FILE,
@@ -472,7 +407,7 @@ export function galleryModules(): Plugin {
                 ? `\0${THEMES_ID}`
                 : file === WEB_THEME_SWIFT
                   ? `\0${WEB_THEME_ID}`
-                  : file === PANE_BUILD_SCRIPT
+                  : file === PANE_STYLES_ENTRY
                     ? PANE_CSS_PATH
                     : undefined;
         const module = id ? server.moduleGraph.getModuleById(id) : undefined;
@@ -491,10 +426,7 @@ export function galleryModules(): Plugin {
       // list is dropped instead, so its next load derives it from the files as they are then.
       const combined = server.moduleGraph.getModuleById(PANE_CSS_PATH);
       if (!combined) {
-        if (source) {
-          paneSheets = undefined;
-          if (rederiving) rederiveAgain = true;
-        }
+        if (source) paneSheets = undefined;
         return undefined;
       }
       // A saved source may add or drop a stylesheet import: the list is derived again after this

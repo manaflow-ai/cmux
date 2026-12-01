@@ -1,4 +1,4 @@
-import { makeClientId } from "../agent-session/shared/ids";
+import { makeClientId } from "../chat/shared/ids";
 import { DIFF_PAGE_COMMENTS_OP } from "../diff/page";
 import { isPageError, type PageClient } from "../pages/shared/pageClient";
 import type { DiffCommentRecord, DiffCommentSaveInput, DiffReviewPosted, DiffReviewTarget } from "./types";

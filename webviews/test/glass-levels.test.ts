@@ -53,9 +53,9 @@ test("every popup and hover card uses the transient material and lays no veil on
   // The surfaces that kept a tint of their own (the model menu's 92%, the + menu's and New Tab
   // suggestions' 86%) and a radius of their own (the model menu's 10) read the shared ones.
   for (const file of [
-    "agent-session/acpmux/modelPicker.css",
-    "agent-session/acpmux/styles.css",
-    "agent-session/acpmux/newtab/screen.css",
+    "chat/transcript/modelPicker.css",
+    "chat/transcript/styles.css",
+    "chat/transcript/newtab/screen.css",
   ]) {
     // One rule at a time: a selector and its own declarations (the sheets hold no nested blocks there).
     const rules = source(file)
@@ -74,7 +74,7 @@ test("every popup and hover card uses the transient material and lays no veil on
       file,
     ).toEqual([]);
   }
-  const quick = source("agent-session/acpmux/modelPicker.css");
+  const quick = source("chat/transcript/modelPicker.css");
   const menu = quick.slice(
     quick.indexOf(".acpmux-quick-menu {"),
     quick.indexOf("}", quick.indexOf(".acpmux-quick-menu {")),
@@ -123,10 +123,10 @@ test("every overlay role's veil and rim is the design scale's glass material", (
 // is the popups' transient material, one family with the pickers it opens (Leo 2026-11-21: "our shitty
 // multi layer glass + web view. we need to properly do that once and for all."); it was the popover level.
 test("Session Info is the popover level; the composer and the running tray share the popups' material", () => {
-  const info = source("agent-session/acpmux/session-info/sessionInfo.css");
+  const info = source("chat/transcript/session-info/sessionInfo.css");
   expect(info).toContain("var(--ds-glass-popover-blur)");
   expect(info).toContain("var(--ds-glass-popover-art-tint)");
-  const composer = source("agent-session/acpmux/composerStates.css");
+  const composer = source("chat/transcript/composerStates.css");
   // The theme's hat fill (--cmux-composer-hat-fill, #50119) may stand in front of the material.
   expect(composer).toMatch(
     /--acpmux-stack-tint: (?:var\(\s*--cmux-composer-hat-fill,\s*)?color-mix\(in srgb, var\(--acpmux-composer-solid\) var\(--ds-transient-web-tint\)/,
@@ -134,7 +134,7 @@ test("Session Info is the popover level; the composer and the running tray share
   expect(composer).toContain(
     "--acpmux-stack-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation))",
   );
-  const tray = source("agent-session/acpmux/subagents/subagents.css");
+  const tray = source("chat/transcript/subagents/subagents.css");
   expect(tray).toContain("background: var(--acpmux-stack-tint)");
   expect(tray).toContain("--acpmux-tray-frost: var(--acpmux-stack-backdrop)");
 });
@@ -208,7 +208,7 @@ test("the native check fails a glass view or tint scale outside the levels and p
 });
 
 test("a level surface outside .ui-glass turns solid under Reduce Transparency: the New Tab box", () => {
-  const css = source("agent-session/acpmux/styles.css");
+  const css = source("chat/transcript/styles.css");
   expect(css).toMatch(
     /:root:is\(\[data-reduce-transparency\], \[data-glass="off"\]\) \.acpmux-newtab-box\{background:var\(--acpmux-composer-solid\b/,
   );

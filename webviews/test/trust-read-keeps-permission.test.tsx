@@ -29,7 +29,7 @@ Object.assign(globals, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { useFolderTrustAsk } = await import("../src/agent-session/acpmux/useFolderTrustAsk");
+const { useFolderTrustAsk } = await import("../src/chat/transcript/useFolderTrustAsk");
 type TrustAsk = ReturnType<typeof useFolderTrustAsk>;
 
 const root = createRoot(dom.window.document.getElementById("root")!);

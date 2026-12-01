@@ -11,7 +11,7 @@ import { chromium, webkit, type Browser, type BrowserType } from "playwright";
 import {
   inlinePreviewDocument,
   INLINE_PREVIEW_SANDBOX,
-} from "../src/agent-session/acpmux/conversation/previewDocument";
+} from "../src/chat/transcript/conversation/previewDocument";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
 type Message = { type?: string; result?: Record<string, unknown>; height?: number };

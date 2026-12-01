@@ -3,7 +3,7 @@
 // are (`chat.attach.dropped`) and each goes as a link to its path, with no bytes read, encoded,
 // hashed or uploaded, whatever its size. The host refuses a chat not on this Mac.
 import { expect, test } from "bun:test";
-import { droppedPaths, intakeFiles } from "../src/agent-session/acpmux/composer/intakeFiles";
+import { droppedPaths, intakeFiles } from "../src/chat/transcript/composer/intakeFiles";
 
 const MB = 1024 * 1024;
 

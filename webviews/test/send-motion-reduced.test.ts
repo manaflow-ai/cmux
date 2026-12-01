@@ -45,7 +45,7 @@ await requireBrowserLane("send-motion-reduced.test.ts", async () => {
     for (const working of [false, true])
       test(`${path.name} Reduce Motion${working ? ", under Working for" : ""}: a sent prompt, its picture and its thinking row are in place at once; the reply fades`, async () => {
         const css = readFileSync(
-          path_.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+          path_.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
           "utf8",
         );
         const page = await browser!.newPage();

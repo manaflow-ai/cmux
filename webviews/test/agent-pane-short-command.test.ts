@@ -3,7 +3,7 @@
 // words (conversation/shortCommand.ts): its working step, the program by name, never the raw
 // `export PATH=…` line Leo saw (2026-10-20, r2/bottom-notices.png).
 import { expect, test } from "bun:test";
-import { shortCommand } from "../src/agent-session/acpmux/conversation/shortCommand";
+import { shortCommand } from "../src/chat/transcript/conversation/shortCommand";
 
 test("setup steps go, the working step stays, its program by name", () => {
   expect(

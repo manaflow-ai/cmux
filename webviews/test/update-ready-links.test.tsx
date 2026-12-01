@@ -65,7 +65,7 @@ test("the ready surface keeps one PR chip in both lists and routes the shared ca
     },
     handle: () => () => {},
   } as PageClient;
-  const { setChipHost, callChipHost } = await import("../src/agent-session/acpmux/chips/host");
+  const { setChipHost, callChipHost } = await import("../src/chat/transcript/chips/host");
   try {
     const { mountUpdateSurface } = await import("../src/pages/changelog/surface");
     const host = dom.window.document.getElementById("root")!;

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
-const { watchSideways } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/sideways"));
+const { watchSideways } = await importWithDom(() => import("../src/chat/transcript/conversation/sideways"));
 const { SCROLLER_FADE_ATTRIBUTE, SCROLLING_ATTRIBUTE, SIDEWAYS_SCROLLER_ATTRIBUTE } = await importWithDom(
   () => import("../src/scrollers"),
 );

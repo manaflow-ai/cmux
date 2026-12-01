@@ -3,7 +3,7 @@
 // activity heatmap, the time of day, each agent's share, how turns ended and what needed you, then
 // the person's opt-in usage patterns (commands, splits, agents, connections; counts only).
 import { useSyncExternalStore } from "react";
-import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
+import { useAutoRetry } from "../../chat/transcript/autoRetry";
 import type { Strings } from "../shared/i18n";
 import { harnessName } from "./harnessNames";
 import {

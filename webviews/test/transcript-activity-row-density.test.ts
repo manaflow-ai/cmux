@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
-import { ROW_METRIC, ROW_METRIC_VARIANTS, type RowMetric } from "../src/agent-session/acpmux/rowMetric";
+import { ROW_METRIC, ROW_METRIC_VARIANTS, type RowMetric } from "../src/chat/transcript/rowMetric";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 

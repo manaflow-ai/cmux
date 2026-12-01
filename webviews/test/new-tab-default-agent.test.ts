@@ -3,8 +3,8 @@
 // "Qwen3.7 Flash". acpmux names its default (`defaultHarness`), but the native relay hands the
 // `_acpmux/harnesses` reply on with its keys in any order, and the page took the first key.
 import { expect, test } from "bun:test";
-import { mergeModelCatalog } from "../src/agent-session/acpmux/modelCatalog";
-import { defaultHarness } from "../src/agent-session/acpmux/newtab/screenModel";
+import { mergeModelCatalog } from "../src/chat/transcript/modelCatalog";
+import { defaultHarness } from "../src/chat/transcript/newtab/screenModel";
 
 const reply = {
   // Relay order: the router before Claude Code.

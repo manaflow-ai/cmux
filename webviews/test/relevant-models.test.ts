@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { relevantModelSections } from "../src/agent-session/acpmux/relevantModels";
+import { relevantModelSections } from "../src/chat/transcript/relevantModels";
 
 const ids = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
 const models = Array.from({ length: 12 }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}` }));

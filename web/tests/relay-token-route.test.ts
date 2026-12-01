@@ -10,7 +10,7 @@ import {
 } from "../app/api/relay/token/route";
 import type { RelayPolicyPayload } from "../services/relay/model";
 import { mintManagedRelayCredentials } from "../services/relay/token";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 import { RelayDatabaseError } from "../services/relay/errors";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");

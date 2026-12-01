@@ -9,16 +9,16 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
-import { EXIT_LEAD_MS, exitLeadMs, exitThenClose } from "../src/agent-session/acpmux/conversation/exitLead";
-import { captureTurnEnd, playTurnEnd, settleTurnEnd } from "../src/agent-session/acpmux/conversation/turnEndFold";
+import { EXIT_LEAD_MS, exitLeadMs, exitThenClose } from "../src/chat/transcript/conversation/exitLead";
+import { captureTurnEnd, playTurnEnd, settleTurnEnd } from "../src/chat/transcript/conversation/turnEndFold";
 import {
   playTurnFold,
   settleTurnFold,
   startTurnFold,
   type PlacedRows,
-} from "../src/agent-session/acpmux/conversation/turnFold";
-import { LIVE_THINKING } from "../src/agent-session/acpmux/conversation/turns";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+} from "../src/chat/transcript/conversation/turnFold";
+import { LIVE_THINKING } from "../src/chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 type Played = {
   node: HTMLElement;
@@ -241,7 +241,7 @@ test("a reader opening Worked for plays no lead: the rows move at once", () => {
 // does when it falls from the top of the screen down is wack"): no scale on the line or its rule.
 // #61543 eases New's room at the line's end (padding-inline-end): an inline width, which moves no row.
 test("the since line moves no row: it fades in place on the compositor, never animating its height", () => {
-  const css = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/conversation/unread.css"), "utf8");
+  const css = readFileSync(path.join(import.meta.dir, "../src/chat/transcript/conversation/unread.css"), "utf8");
   const motion = css.slice(css.indexOf("@media (prefers-reduced-motion: no-preference)"));
   expect(motion).toMatch(
     /\.cv-since__line \{\s*transition:\s*opacity var\(--agent-motion-calm\) var\(--agent-ease-out\);/,

@@ -4,9 +4,9 @@
 // "Messages sent from other sessions ... shouldn't they be designated as like a special sort of
 // thing?"). Before: the tick and card carried the message's words alone, as if the person typed them.
 import { expect, test } from "bun:test";
-import { incomingPrompt } from "../src/agent-session/acpmux/conversation/incomingMessage";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { minimapTurns, promptSender } from "../src/agent-session/acpmux/threadMinimap/model";
+import { incomingPrompt } from "../src/chat/transcript/conversation/incomingMessage";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { minimapTurns, promptSender } from "../src/chat/transcript/threadMinimap/model";
 
 const CHAT = "0190a000-0000-7000-8000-0000000c0de2";
 const prompt = (n: number, text: string, extra: Partial<AcpmuxRow> = {}): AcpmuxRow => ({

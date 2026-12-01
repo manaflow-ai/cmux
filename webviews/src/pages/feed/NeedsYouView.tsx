@@ -5,7 +5,7 @@
 // nothing while nothing waits. The integrations hub's approvals (Chief only, hubApprovals.ts) come
 // first, as request rows with Deny and Approve, up to HUB_ROWS (FeedNeedsYouSection.hubRows).
 import { createContext, memo, useContext, useSyncExternalStore } from "react";
-import { sameJson } from "../../agent-session/acpmux/sameJson";
+import { sameJson } from "../../chat/transcript/sameJson";
 import { cx } from "../../ui/cx";
 import { HubApprovalCard } from "./HubApprovalCard";
 import type { HubApprovals, HubSnapshot } from "./hubApprovals";

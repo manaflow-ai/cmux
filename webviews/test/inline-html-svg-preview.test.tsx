@@ -61,7 +61,7 @@ afterAll(async () => {
 const PANE = new URL("cmux-agent://pane/index.html");
 const GALLERY = new URL("http://127.0.0.1/gallery/frame.html?entry=agent-pane.inline-preview");
 const { createRoot } = await import("react-dom/client");
-const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
+const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
 const {
   INLINE_PREVIEW_MAX_HEIGHT,
   INLINE_PREVIEW_SIZE,
@@ -70,7 +70,7 @@ const {
   inlinePreviewKind,
   nativePassiveHtml,
   svgPreviewHeight,
-} = await import("../src/agent-session/acpmux/conversation/previewDocument");
+} = await import("../src/chat/transcript/conversation/previewDocument");
 
 async function show(source: string, streaming = false, page = PANE) {
   scope.location = page;
@@ -283,7 +283,7 @@ const BREAKOUTS = [
 ];
 
 test("making a document inert never makes it scripted: no rewrite opens an attribute", async () => {
-  const { artifactNeedsRun } = await import("../src/agent-session/acpmux/conversation/artifactSandbox");
+  const { artifactNeedsRun } = await import("../src/chat/transcript/conversation/artifactSandbox");
   for (const code of BREAKOUTS) {
     expect(artifactNeedsRun(code)).toBe(false);
     const html = inlinePreviewHtml("html", code);

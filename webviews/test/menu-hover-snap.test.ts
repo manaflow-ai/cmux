@@ -32,8 +32,8 @@ await requireBrowserLane("menu-hover-snap.test.ts", async () => {
     "pages/shared/desktop.css",
     "ui/ui.css",
     "ui/ghost.css",
-    "agent-session/acpmux/composerStates.css",
-    "agent-session/acpmux/composerLocation.css",
+    "chat/transcript/composerStates.css",
+    "chat/transcript/composerLocation.css",
   );
 
   let browser: Browser;

@@ -28,7 +28,7 @@ afterAll(async () => {
   await teardownDom(saved, { scope });
 });
 
-const { installMessageMenuReporter } = await import("../src/agent-session/acpmux/conversation/messageMenu");
+const { installMessageMenuReporter } = await import("../src/chat/transcript/conversation/messageMenu");
 
 const doc = dom.window.document;
 const href = "https://github.com/manaflow-ai/cmux/commit/50a4e17d";

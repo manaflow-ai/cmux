@@ -10,7 +10,7 @@ import type { PairingDO } from "./pairing-do.ts"
 import type { HostDO } from "./host-do.ts"
 import type { HandDO } from "./hand-do.ts"
 import type { WireTicketDO } from "./wire-ticket.ts"
-import type { TeamVmDO } from "./team-vm-do.ts"
+import type { AutoSessionDO, AutoSessionIndexDO, TeamVmDO } from "./retired-vm-dos.ts"
 import type { TrajectoryDO } from "./cloud-trajectory-store.ts"
 import type { ConnectionDO } from "./connection-do.ts"
 import type { FeedDO } from "./feed-do.ts"
@@ -24,8 +24,6 @@ import type { TeamDO } from "./team-do.ts"
 import type { UserDO } from "./user-do.ts"
 import type { HandoffDO } from "./handoffs/handoff-do.ts"
 import type { HandoffIndexDO } from "./handoffs/index-do.ts"
-import type { AutoSessionDO } from "./auto-sessions/session-do.ts"
-import type { AutoSessionIndexDO } from "./auto-sessions/index-do.ts"
 
 /** A build space: "" (nightly and stable) or `dev:<slug>` (one tagged dev build; build-space.ts). */
 export type BuildSpace = "" | `dev:${string}`

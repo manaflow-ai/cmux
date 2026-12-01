@@ -106,7 +106,7 @@ afterAll(async () => {
 });
 
 async function Harness() {
-  const { useStepWindow, windowedSteps } = await import("../src/agent-session/acpmux/conversation/stepWindow");
+  const { useStepWindow, windowedSteps } = await import("../src/chat/transcript/conversation/stepWindow");
   return function List({ heights, box }: { heights: readonly number[]; box: boolean }) {
     const list = useRef<HTMLDivElement>(null);
     const stepKeys = useMemo(() => heights.map((_, at) => `s${at}`), [heights.length]);

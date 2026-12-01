@@ -7,14 +7,14 @@ import { afterAll, beforeAll, expect, test, afterEach, jest } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
-import type { PlanBuildElsewhere } from "../src/agent-session/acpmux/permissions/planBuild";
+import type { AcpmuxPermission } from "../src/chat/transcript/model";
+import type { PlanBuildElsewhere } from "../src/chat/transcript/permissions/planBuild";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { PermissionCard } = await importWithDom(() => import("../src/agent-session/acpmux/PermissionCard"));
+const { PermissionCard } = await importWithDom(() => import("../src/chat/transcript/PermissionCard"));
 const { compareHarnesses, harnessName, planBuildTarget } = await importWithDom(
-  () => import("../src/agent-session/acpmux/permissions/planBuild"),
+  () => import("../src/chat/transcript/permissions/planBuild"),
 );
 
 const plan: AcpmuxPermission = {

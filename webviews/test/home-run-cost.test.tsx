@@ -12,7 +12,7 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 import { factsCardText } from "./support/factsCard";
 
-const agentRows = await importWithDom(() => import("../src/agent-session/acpmux/conversation/agentMessageRowModel"));
+const agentRows = await importWithDom(() => import("../src/chat/transcript/conversation/agentMessageRowModel"));
 const { RunCard } = await importWithDom(() => import("../src/pages/home-channels/RunCard"));
 const { RunSheet } = await importWithDom(() => import("../src/pages/home-channels/RunSheet"));
 const { createStrings } = await importWithDom(() => import("../src/pages/shared/i18n"));

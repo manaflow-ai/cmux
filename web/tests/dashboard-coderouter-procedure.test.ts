@@ -50,8 +50,8 @@ class TestModelPoolAuthorizationUnavailableError extends Error {}
 
 // The route's JSON helper imports the rest of the auth module, so only the
 // dashboard authorization entrypoints are replaced.
-const realAuth = { ...await import("../services/vms/auth") };
-mock.module("../services/vms/auth", () => ({
+const realAuth = { ...await import("../services/platform/auth") };
+mock.module("../services/platform/auth", () => ({
   ...realAuth,
   withModelPoolAuthorizationDeadline: async (
     operation: (signal: AbortSignal) => Promise<unknown>,

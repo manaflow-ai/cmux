@@ -7,10 +7,10 @@ import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { bareImageSource, imageOnlyItems, proseImages } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/inlineMedia"),
+  () => import("../src/chat/transcript/conversation/inlineMedia"),
 );
 const { codePath, isImagePath, isImageUrl, textLinks } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/paths"),
+  () => import("../src/chat/transcript/chips/paths"),
 );
 const { commitReferences, githubReferences, mentionedRepository } = await importWithDom(
   () => import("../src/githubReferences"),
@@ -273,9 +273,9 @@ describe("rendered replies", () => {
   ) {
     const { act } = await import("react");
     const { createRoot } = await import("react-dom/client");
-    const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
-    const { resetLinkStore, seedLinkStore } = await import("../src/agent-session/acpmux/chips/linkStore");
-    const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+    const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
+    const { resetLinkStore, seedLinkStore } = await import("../src/chat/transcript/chips/linkStore");
+    const { setChipHost } = await import("../src/chat/transcript/chips/host");
     resetLinkStore();
     seedLinkStore({
       paths: {

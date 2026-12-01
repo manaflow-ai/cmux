@@ -7,7 +7,7 @@
 // choice still ticks the messages (thread-minimap-filter-fades.test.tsx).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow, ConversationLayout } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow, ConversationLayout } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
@@ -38,9 +38,9 @@ Object.assign(scope, replacements);
 
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { ThreadMinimap } = await import("../src/agent-session/acpmux/threadMinimap/ThreadMinimap");
-const { setBookmarkTransport } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
-const { incomingPrompt } = await import("../src/agent-session/acpmux/conversation/incomingMessage");
+const { ThreadMinimap } = await import("../src/chat/transcript/threadMinimap/ThreadMinimap");
+const { setBookmarkTransport } = await import("../src/chat/transcript/threadMinimap/bookmarks");
+const { incomingPrompt } = await import("../src/chat/transcript/conversation/incomingMessage");
 
 afterAll(async () => {
   setBookmarkTransport(undefined);

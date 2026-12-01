@@ -34,7 +34,7 @@ const theme = {
 };
 
 test("the theme's status indicators look reaches the root, and a theme without it clears it", async () => {
-  const { applyAgentTheme } = await import("../src/agent-session/shared/theme");
+  const { applyAgentTheme } = await import("../src/chat/shared/theme");
   const root = document.documentElement;
   applyAgentTheme({ ...theme, statusIndicators: "static" } as Parameters<typeof applyAgentTheme>[0]);
   expect(root.dataset.statusIndicators).toBe("static");
@@ -45,7 +45,7 @@ test("the theme's status indicators look reaches the root, and a theme without i
 });
 
 test("focus ring setting gates transcript response outlines and defaults off", async () => {
-  const { applyAgentTheme } = await import("../src/agent-session/shared/theme");
+  const { applyAgentTheme } = await import("../src/chat/shared/theme");
   const root = document.documentElement;
   applyAgentTheme({ ...theme, focusRingEnabled: true } as Parameters<typeof applyAgentTheme>[0]);
   expect(root.dataset.focusRingEnabled).toBe("true");
@@ -56,7 +56,7 @@ test("focus ring setting gates transcript response outlines and defaults off", a
 });
 
 test("Reduce Motion's zero move duration marks the root, so the fold's chevron snaps (conversation.css)", async () => {
-  const { applyAgentTheme } = await import("../src/agent-session/shared/theme");
+  const { applyAgentTheme } = await import("../src/chat/shared/theme");
   const root = document.documentElement;
   const motion = { hover: 0.1, hoverOut: 0.1, focus: 0.1, fadeIn: 0.12, fadeOut: 0.12 };
   applyAgentTheme({ ...theme, motion: { ...motion, move: 0 } } as never);
@@ -66,7 +66,7 @@ test("Reduce Motion's zero move duration marks the root, so the fold's chevron s
   applyAgentTheme(theme as never);
   expect(root.dataset.agentMove).toBeUndefined();
   const css = await Bun.file(
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
   ).text();
   expect(css).toMatch(
     /:root:is\(\s*\[data-agent-move="instant"\],\s*\[data-agent-motion="off"\][^)]*\)\s*\.cv-rotor \{\s*transition: none;/,

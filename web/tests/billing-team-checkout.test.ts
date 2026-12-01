@@ -50,8 +50,8 @@ mock.module("../services/billing/stripe", () => ({
     billingPortal: { sessions: { create: createPortal } },
   }),
 }));
-const realVmAuth = await import("../services/vms/auth");
-mock.module("../services/vms/auth", () => ({
+const realVmAuth = await import("../services/platform/auth");
+mock.module("../services/platform/auth", () => ({
   ...realVmAuth,
   verifyRequest: async () => (currentUser ? { id: currentUser.id, isAnonymous: false } : null),
 }));

@@ -1,4 +1,4 @@
-import type { GuestPrompts } from "../agent-session/guest/guestPrompts";
+import type { GuestPrompts } from "../chat/guest/guestPrompts";
 import { ChiefUnavailable, InvalidClientMessageId, type ChiefApi } from "./api";
 import { ChiefAccessError, ExpiredSession } from "./wire";
 

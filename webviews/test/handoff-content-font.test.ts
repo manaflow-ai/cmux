@@ -46,7 +46,7 @@ await requireBrowserLane("handoff-content-font.test.ts", async () => {
         const labelSize = await label.evaluate((element) => getComputedStyle(element).fontSize);
         for (const size of [14, 21, 28, 14]) {
           await page.evaluate(async (size) => {
-            const modulePath = "/gallery/src/agent-session/acpmux/chatDisplay.ts";
+            const modulePath = "/gallery/src/chat/transcript/chatDisplay.ts";
             const { setChatDisplay } = await import(modulePath);
             setChatDisplay({ "agentPane.display.font.size": size });
           }, size);

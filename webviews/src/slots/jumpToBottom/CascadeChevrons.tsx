@@ -2,7 +2,7 @@
 // dim and a lit arrow steps from the upper place to the lower one, a cascade pointing down. One stepped
 // transform loop on `--cmux-spinner-period` (jumpToBottom.css), never a fade; idle, both rest at full
 // strength and the lit arrow is hidden.
-import { ArrowDown } from "../../agent-session/acpmux/conversation/icons";
+import { ArrowDown } from "../../chat/transcript/conversation/icons";
 import type { JumpToBottomProps } from "./slot";
 
 const STEPS = [0, 1] as const;

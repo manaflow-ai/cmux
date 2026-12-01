@@ -126,7 +126,7 @@ const ORDERED_EDGES: Record<string, string> = {
   // #32969: Session Info draws a hairline in the pane's border colour in every place, the glass over the
   // chat's column included (SessionInfo.gallery.tsx hairlineEdge checks it). Leo, 2026-11-03: "maybe it's
   // ok...? to HAVE NO BACKGROUND FOR THE SESSION INFO / but i think having a border for it might be better".
-  "agent-session/acpmux/session-info/SessionInfo.tsx: ui-glass ui-glass-floats acpmux-session-info <- agent-session/acpmux/session-info/sessionInfo.css: .acpmux-session-info[data-placement]":
+  "chat/transcript/session-info/SessionInfo.tsx: ui-glass ui-glass-floats acpmux-session-info <- chat/transcript/session-info/sessionInfo.css: .acpmux-session-info[data-placement]":
     "#32969",
 };
 

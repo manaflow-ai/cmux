@@ -1,4 +1,4 @@
-import { parseNativeStackTokens } from "../vms/auth";
+import { parseNativeStackTokens } from "../platform/auth";
 import { TeamApiError, TeamServiceUnavailableError } from "./errors";
 import { createInvitationCodeClient, type InvitationCodeClient, type InvitationCodeFailure } from "./invitationCode";
 import { normalizeInviteEmail } from "./invitations";

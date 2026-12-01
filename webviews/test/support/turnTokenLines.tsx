@@ -2,10 +2,10 @@
 // Both live-line layouts receive nonzero usage data but display elapsed time without token amounts.
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Thinking } from "../../src/agent-session/acpmux/conversation/Thinking";
-import { WorkingFor } from "../../src/agent-session/acpmux/conversation/WorkingFor";
-import { WorkingCountsContext, type WorkingCounts } from "../../src/agent-session/acpmux/conversation/workingForModel";
-import type { AcpmuxRow, TurnTokenSplit } from "../../src/agent-session/acpmux/model";
+import { Thinking } from "../../src/chat/transcript/conversation/Thinking";
+import { WorkingFor } from "../../src/chat/transcript/conversation/WorkingFor";
+import { WorkingCountsContext, type WorkingCounts } from "../../src/chat/transcript/conversation/workingForModel";
+import type { AcpmuxRow, TurnTokenSplit } from "../../src/chat/transcript/model";
 
 const START = Date.UTC(2026, 9, 21, 9, 0, 0);
 const now = () => START + 35_000;

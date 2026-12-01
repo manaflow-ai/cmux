@@ -44,9 +44,9 @@ const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
 const { createRoot } = await import("react-dom/client");
-const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
+const { IncomingMessageLine } = await import("../src/chat/transcript/conversation/IncomingMessageCard");
 const { FindReveal, findMatches, paintFindHighlights } =
-  await import("../src/agent-session/acpmux/conversation/chatFind");
+  await import("../src/chat/transcript/conversation/chatFind");
 
 afterEach(() => {
   act(() => root?.unmount());

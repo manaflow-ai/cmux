@@ -5,8 +5,8 @@
 // show it normally like the other ones? Why does it have to say background?").
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
-import { ToolGroupRow } from "../src/agent-session/acpmux/conversation/ToolGroupRow";
+import type { AcpmuxActivity } from "../src/chat/transcript/model";
+import { ToolGroupRow } from "../src/chat/transcript/conversation/ToolGroupRow";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const shell = (id: string, command: string, extra: Partial<Tool> = {}): AcpmuxActivity => {

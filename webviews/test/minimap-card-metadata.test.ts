@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { minimapTurns } from "../src/chat/transcript/threadMinimap/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { turnView } from "../src/chat/transcript/conversation/turns";
 
 // This file covers the `runs` arm of liveTurnWork.experiment.ts: a running turn keeps its finished
 // runs in sight until it ends. The `line` arm (one live line, as chatgpt.com draws a running

@@ -7,7 +7,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import slotsSchema from "../../../schemas/theme/slots.json";
-import { PresentationContext } from "../agent-session/acpmux/conversation/presentationContextModel";
+import { PresentationContext } from "../chat/transcript/conversation/presentationContextModel";
 import { settleReact } from "../../test/support/domTeardown";
 import { configureThemeSlots, registerSlotVariant, slotVariantIds, type SlotDefinition } from "./registry";
 import { Slot } from "./Slot";

@@ -7,8 +7,8 @@
 // (liveLineTimes.experiment.ts).
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { WorkingCountsContext, type WorkingCounts } from "../src/agent-session/acpmux/conversation/workingForModel";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { WorkingCountsContext, type WorkingCounts } from "../src/chat/transcript/conversation/workingForModel";
 
 const START = Date.UTC(2026, 10, 7, 9, 0, 0);
 const counts: WorkingCounts = {

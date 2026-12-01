@@ -65,7 +65,7 @@ const KNOWN: Record<string, string> = {
   "pages/server-cards/server/server.css: .sv-device:focus-within .sv-pill":
     "a focused device card swaps its last-seen text for its pill, as hover does",
   "pages/server-cards/server/server.css: .sv-device:focus-within .sv-device-seen": "the other half of the same swap",
-  "agent-session/acpmux/styles.css: .acpmux-fh-name:focus-visible .acpmux-fh-chevron":
+  "chat/transcript/styles.css: .acpmux-fh-name:focus-visible .acpmux-fh-chevron":
     "a focused file name shows its fold chevron, as hover does",
 };
 

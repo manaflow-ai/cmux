@@ -6,7 +6,7 @@ import path from "node:path";
 import { SPLIT, TABULAR_NUMS, tokenLines, tokenLineMarkup } from "./support/turnTokenLines";
 
 const conversationCss = readFileSync(
-  path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+  path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
   "utf8",
 );
 /// The declarations of the rule whose selector is exactly `selector`.

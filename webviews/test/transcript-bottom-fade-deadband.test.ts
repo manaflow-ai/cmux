@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { FOLLOW_BOTTOM_DEADBAND_PX, fadesBelow } from "../src/agent-session/acpmux/conversation/scrollAnchor";
+import { FOLLOW_BOTTOM_DEADBAND_PX, fadesBelow } from "../src/chat/transcript/conversation/scrollAnchor";
 
 // The band above the composer flickered on and off while nothing streamed: a reader resting at the
 // end had the fade toggled by every sub-pixel move of the end (Leo, 2026-10-23: "that little bit

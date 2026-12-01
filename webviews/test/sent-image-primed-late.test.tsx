@@ -45,9 +45,9 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { primeSentImages } = await import("../src/agent-session/acpmux/conversation/imageEntries");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { primeSentImages } = await import("../src/chat/transcript/conversation/imageEntries");
 
 /// A pasted PNG's base64 bytes (its header says `width`×`height`; `salt` keeps each test's image
 /// its own), and the id acpmux names it by: the SHA-256 of its bytes (hub/prompt_images.rs).

@@ -15,7 +15,7 @@
 // here. What is asserted is which motions were finished, never any timing.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { endOffscreenMotion, outOfView } from "../src/agent-session/acpmux/conversation/offscreenMotion";
+import { endOffscreenMotion, outOfView } from "../src/chat/transcript/conversation/offscreenMotion";
 
 /// A stand-in for one of the engine's animations: everything offscreenMotion.ts reads of it, and a
 /// count of the times it was finished.

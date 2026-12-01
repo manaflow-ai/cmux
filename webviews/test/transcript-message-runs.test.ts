@@ -8,11 +8,11 @@
 // turn drew a dozen flat rows that no click could fold. After: the run draws one line ("Sent 3
 // messages, read a file, ran a command, received a message") and opens to the rows as they drew.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { layoutConversation } from "../src/agent-session/acpmux/model";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { hiddenRowFolds, turnView } from "../src/agent-session/acpmux/conversation/turns";
-import { toolGroups } from "../src/agent-session/acpmux/conversation/toolGroups";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { layoutConversation } from "../src/chat/transcript/model";
+import { translate } from "../src/chat/transcript/i18n";
+import { hiddenRowFolds, turnView } from "../src/chat/transcript/conversation/turns";
+import { toolGroups } from "../src/chat/transcript/conversation/toolGroups";
 
 // Claude's in-place runs (claudeTurnFold.experiment.ts arm "runs"): these tests cover that arm. The
 // default folds a Claude turn under "Worked for", as Codex does (turnFoldStyle.test.ts).
@@ -138,7 +138,7 @@ test("the line opens on click to the rows exactly as they drew before", () => {
 });
 
 test("the line counts what the run did, each kind in the order it first came", async () => {
-  const { messageRunSummary } = await import("../src/agent-session/acpmux/conversation/messageRuns");
+  const { messageRunSummary } = await import("../src/chat/transcript/conversation/messageRuns");
   const line = turnView(turn(), new Set(), claude).find((row) => row.kind === MESSAGE_RUN)!;
   expect(messageRunSummary(translate, line.messageRun!)).toBe(
     "Sent 6 messages, read 3 files, received a message, ran a command",
@@ -257,7 +257,7 @@ test("a run whose edit waits for its permission stays in sight, not under the li
 });
 
 test("hidden discovery never invents a second line or work count beside a coordination send", async () => {
-  const { foldMessageRuns, messageRunSummary } = await import("../src/agent-session/acpmux/conversation/messageRuns");
+  const { foldMessageRuns, messageRunSummary } = await import("../src/chat/transcript/conversation/messageRuns");
   const discovery = tool("ToolSearch", "other", {
     provenance: { claudeTool: "ToolSearch" },
     output: "Loaded 2 tools",

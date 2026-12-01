@@ -4,8 +4,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AgentIdentity } from "../src/agent-session/acpmux/subagents/AgentIdentity";
-import { SUBAGENT_FALLBACK } from "../src/agent-session/acpmux/subagents/agentIdentityModel";
+import { AgentIdentity } from "../src/chat/transcript/subagents/AgentIdentity";
+import { SUBAGENT_FALLBACK } from "../src/chat/transcript/subagents/agentIdentityModel";
 
 describe("hat marks with an unknown harness", () => {
   test("blankUnknown keeps the slot and draws no glyph", () => {
@@ -31,7 +31,7 @@ describe("hat marks with an unknown harness", () => {
 
   test("a run is never named acpmux", () => {
     const fold = readFileSync(
-      new URL("../src/agent-session/acpmux/subagents/subagentFold.ts", import.meta.url),
+      new URL("../src/chat/transcript/subagents/subagentFold.ts", import.meta.url),
       "utf8",
     );
     expect(fold).not.toMatch(/\?\?\s*"acpmux"/u);

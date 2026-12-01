@@ -10,10 +10,10 @@ import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { failureCopy, failureKind, failureRecovery } = await importWithDom(
-  () => import("../src/agent-session/acpmux/failureCopy"),
+  () => import("../src/chat/transcript/failureCopy"),
 );
-const { ACCESS_ACTIONS } = await importWithDom(() => import("../src/agent-session/acpmux/accessOffer"));
-const { translatorFor } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { ACCESS_ACTIONS } = await importWithDom(() => import("../src/chat/transcript/accessOffer"));
+const { translatorFor } = await importWithDom(() => import("../src/chat/transcript/i18n"));
 
 const t = translatorFor("en");
 const router = { name: "cmux model router", harness: "cmux" };
@@ -92,8 +92,8 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);

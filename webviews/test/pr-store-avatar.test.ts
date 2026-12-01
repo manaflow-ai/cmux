@@ -1,13 +1,13 @@
 // Review of #37571 at 1eac536b: the author's picture reaches the host after the read it belongs to,
 // so the next answer carries the same `fetchedAt`; the store kept the answer without it.
 import { expect, test } from "bun:test";
-import { setChipHost } from "../src/agent-session/acpmux/chips/host";
+import { setChipHost } from "../src/chat/transcript/chips/host";
 import {
   askPullRequest,
   pullRequestAnswer,
   pullRequestsVersion,
   resetPullRequestStore,
-} from "../src/agent-session/acpmux/chips/pullRequestStore";
+} from "../src/chat/transcript/chips/pullRequestStore";
 import { until } from "./support/until";
 
 const URL = "https://github.com/manaflow-ai/cmux/pull/1";

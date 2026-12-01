@@ -1,14 +1,12 @@
 import { env } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
-import { teamVmDomain } from "../src/domains/team-vm.ts"
 import { userIdFor } from "../src/domains/user.ts"
 import { deliver, memberRow, mirroredTeam, PROJECT, stackWorld, teamIdOf, teamState, useStack } from "./team-stack-support.ts"
 
 /**
  * cx-3bi.43 live staging finding: Stack sends no team_membership.created for a team's creator
  * (creator_user_id) or for the sign-up personal team, so a mirrored team started with no members.
- * A team event now reads Stack's member list and mirrors it (adds and removals). And a removed
- * member's team VM wake lease ends with the removal notice.
+ * A team event now reads Stack's member list and mirrors it (adds and removals).
  */
 describe("Stack team member list sync (cx-3bi.43)", { timeout: 60_000 }, () => {
   it("a team.created whose creator never gets a membership event ends with the creator as a member", async () => {

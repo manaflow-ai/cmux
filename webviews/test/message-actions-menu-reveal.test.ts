@@ -9,7 +9,7 @@ import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserL
 
 await requireBrowserLane("message-actions-menu-reveal.test.ts", async () => {
   const css = readFileSync(
-    path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+    path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
     "utf8",
   );
   for (const [engine, launcher] of Object.entries({ chromium, webkit })) {

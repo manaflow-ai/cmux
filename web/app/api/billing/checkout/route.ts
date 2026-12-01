@@ -54,7 +54,7 @@ import {
   forwardCheckoutAttribution,
   type CheckoutAttribution,
 } from "../../../../services/analytics/checkoutAttribution";
-import { parseNativeStackTokens, verifyRequest } from "../../../../services/vms/auth";
+import { parseNativeStackTokens, verifyRequest } from "../../../../services/platform/auth";
 import { personalPortalSession } from "../../../../services/billing/personalPortal";
 import { isWebPlusPlanEnabled as isGoPlanEnabled } from "../../../../services/billing/goPlanFlag";
 import { vaultSignInHref } from "../../../lib/vault-auth";

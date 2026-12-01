@@ -14,7 +14,7 @@ import { paneSheets } from "./support/paneSheets";
 
 const WEBVIEWS = path.resolve(import.meta.dir, "..");
 const REPO = path.resolve(WEBVIEWS, "..");
-const NO_ENTRY_CSS = "webviews/src/agent-session/acpmux/newtab/noEntry.css";
+const NO_ENTRY_CSS = "webviews/src/chat/transcript/newtab/noEntry.css";
 
 type Rule = { file: string; line: number; selector: string; decls: [string, string][] };
 
@@ -126,9 +126,9 @@ function cssEntrances(rules: Rule[]): string[] {
 
 describe("the New Tab declares no entry animation", () => {
   test("the walk finds the New Tab's stylesheets and components", () => {
-    expect(newTabFiles).toContain("webviews/src/agent-session/acpmux/newtab/screen.css");
-    expect(newTabFiles).toContain("webviews/src/agent-session/acpmux/newtab/NewTabScreen.tsx");
-    expect(newTabFiles).toContain("webviews/src/agent-session/acpmux/newtab/listMotion.ts");
+    expect(newTabFiles).toContain("webviews/src/chat/transcript/newtab/screen.css");
+    expect(newTabFiles).toContain("webviews/src/chat/transcript/newtab/NewTabScreen.tsx");
+    expect(newTabFiles).toContain("webviews/src/chat/transcript/newtab/listMotion.ts");
   });
 
   test("its stylesheets start no animation or transition on entry", () => {
@@ -188,13 +188,13 @@ describe("what the New Tab opens appears at once", () => {
     // for a missing sheet here: the test would render different styles from the shipped pane.
     expect(paneSheets()).toContain(NO_ENTRY_CSS);
     // The hook imports it, so the dev server and the gallery load it with the page.
-    expect(read("webviews/src/agent-session/acpmux/newtab/noEntryMotion.ts")).toContain('import "./noEntry.css";');
+    expect(read("webviews/src/chat/transcript/newtab/noEntryMotion.ts")).toContain('import "./noEntry.css";');
   });
 
   test("every New Tab template marks the root while it shows", () => {
     // Every template App.tsx renders for a New Tab: the screen (Default, Minimal, Cards, ...),
     // History, and the classic page.
     for (const screen of ["newtab/NewTabScreen.tsx", "newtab/HistoryScreen.tsx", "NewTabPage.tsx"])
-      expect(read(`webviews/src/agent-session/acpmux/${screen}`)).toMatch(/\n\s+useNoEntryMotion\(\);\n/);
+      expect(read(`webviews/src/chat/transcript/${screen}`)).toMatch(/\n\s+useNoEntryMotion\(\);\n/);
   });
 });

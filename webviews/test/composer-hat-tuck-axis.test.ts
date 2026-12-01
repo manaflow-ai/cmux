@@ -11,13 +11,13 @@ const src = (file: string) => readFileSync(path.resolve(import.meta.dir, "../src
 
 describe("the open hat's tuck control axis", () => {
   test("App passes the person's handle, not the side the pill steps aside to", () => {
-    const app = src("agent-session/acpmux/App.tsx");
+    const app = src("chat/transcript/App.tsx");
     expect(app).toContain("tuckSide={trayHandle}");
     expect(app).not.toContain("tuckSide={hatHandle}");
   });
 
   test("its box is centred on the hat by default: left 50%, its own width, no side offset", () => {
-    const css = src("agent-session/acpmux/subagents/subagents.css");
+    const css = src("chat/transcript/subagents/subagents.css");
     const base = css.match(/\.acpmux-running-tray__tuck,[^{]*\{([^}]*)\}/)?.[1] ?? "";
     expect(base).toMatch(/left:\s*50%/);
     expect(base).toMatch(/translateX\(-50%\)/);

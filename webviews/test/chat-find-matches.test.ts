@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { findMatches, findMatchesIncremental } from "../src/agent-session/acpmux/conversation/chatFind";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { findMatches, findMatchesIncremental } from "../src/chat/transcript/conversation/chatFind";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const row = (id: string, text: string): AcpmuxRow => ({
   id,

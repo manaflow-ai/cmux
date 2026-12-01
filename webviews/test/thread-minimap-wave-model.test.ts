@@ -17,7 +17,7 @@ import {
   WAVE_IN_MS,
   waveProgress,
   WAVE_SHAPES,
-} from "../src/agent-session/acpmux/threadMinimap/model";
+} from "../src/chat/transcript/threadMinimap/model";
 
 describe("hover wave model", () => {
   for (const [name, shape] of Object.entries(WAVE_SHAPES)) {

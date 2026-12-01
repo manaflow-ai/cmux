@@ -1,6 +1,6 @@
 import {
   jsonResponse,
-} from "../../../../services/vms/routeHelpers";
+} from "../../../../services/platform/routeHelpers";
 import { readModelPoolAccountInput } from "../../../../services/modelPool/accountInput";
 import {
   modelPoolErrorResponse,

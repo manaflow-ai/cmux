@@ -1,5 +1,5 @@
 // l10n-allow-file: public gallery sample prose, not shipped UI.
-import { Markdown } from "../../agent-session/acpmux/conversation/Markdown";
+import { Markdown } from "../../chat/transcript/conversation/Markdown";
 
 export type GithubRefLook = "before" | "chip" | "plain-link" | "link-card";
 

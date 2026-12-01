@@ -19,7 +19,7 @@ await requireBrowserLane("agent-tone-contrast.test.ts", async () => {
     return;
   }
   const css = readFileSync(
-    path.resolve(import.meta.dir, "../src/agent-session/acpmux/subagents/subagents.css"),
+    path.resolve(import.meta.dir, "../src/chat/transcript/subagents/subagents.css"),
     "utf8",
   );
   // Apple Terminal's Basic (light) palette: green, magenta, yellow, cyan and bright magenta.

@@ -11,8 +11,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
-import { Spinner } from "../src/agent-session/acpmux/conversation/icons";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
+import { Spinner } from "../src/chat/transcript/conversation/icons";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("working-loops-compositor.test.tsx", async () => {
@@ -20,15 +20,15 @@ await requireBrowserLane("working-loops-compositor.test.tsx", async () => {
   const src = path.resolve(import.meta.dir, "../src");
   const css = [
     "pages/shared/desktop.css",
-    "agent-session/shared/styles.css",
-    "agent-session/acpmux/styles.css",
-    "agent-session/acpmux/conversation/spinner.css",
-    "agent-session/acpmux/conversation/conversation.css",
+    "chat/shared/styles.css",
+    "chat/transcript/styles.css",
+    "chat/transcript/conversation/spinner.css",
+    "chat/transcript/conversation/conversation.css",
   ]
     .map((file) => readFileSync(path.join(src, file), "utf8"))
     .join("\n");
   const cadence = new Bun.Transpiler({ loader: "ts" }).transformSync(
-    readFileSync(path.join(src, "agent-session/acpmux/conversation/shimmerCadence.ts"), "utf8"),
+    readFileSync(path.join(src, "chat/transcript/conversation/shimmerCadence.ts"), "utf8"),
   );
   const START = Date.UTC(2026, 9, 21, 9, 0, 0);
   const markup = renderToStaticMarkup(

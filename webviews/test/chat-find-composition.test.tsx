@@ -39,8 +39,8 @@ afterAll(async () => {
 
 async function mount() {
   const { createRoot } = await import("react-dom/client");
-  const { ChatFindBar } = await import("../src/agent-session/acpmux/conversation/ChatFindBar");
-  const { useChatFind } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { ChatFindBar } = await import("../src/chat/transcript/conversation/ChatFindBar");
+  const { useChatFind } = await import("../src/chat/transcript/conversation/chatFind");
   const { user } = await import("../src/gallery/fixtures/acpmux");
   const rows = [user("retry retry retry", 1)];
   function Find() {

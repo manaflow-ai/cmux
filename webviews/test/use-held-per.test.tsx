@@ -33,7 +33,7 @@ afterAll(async () => {
 
 test("the same key keeps its value, a new key computes again, and a thrown-away render leaves no trace", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { useHeldPer } = await import("../src/agent-session/acpmux/useHeldPer");
+  const { useHeldPer } = await import("../src/chat/transcript/useHeldPer");
   const computed: { key: string; rows: number }[] = [];
   const shown: { key: string; rows: number }[] = [];
   const never = new Promise<never>(() => {});

@@ -1,6 +1,6 @@
 import { PIERRE_DIFFS_SCROLLER_CSS, PIERRE_TREES_SCROLLER_CSS } from "./scrollers";
 import { DIFF_NUMBER_TINT, DIFF_WEIGHT_CSS, diffModeTint } from "./diffWeight";
-import { TREE_TITLE_CSS } from "./agent-session/acpmux/changes/treeTitles";
+import { TREE_TITLE_CSS } from "./chat/transcript/changes/treeTitles";
 import type { CodeViewOptions } from "@pierre/diffs";
 import type { WorkerInitializationRenderOptions } from "@pierre/diffs/worker";
 import {

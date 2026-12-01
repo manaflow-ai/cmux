@@ -1,4 +1,4 @@
-import { HostError, installMockHost, type HostOp } from "../../../test/latency/mock-host";
+import { HostError, installMockHost, type HostOp } from "./mockHost";
 import type { HistoryPageVariant, KeybindingsPageVariant } from "../format";
 import type { StageContext } from "./context";
 import { HistoryOps, type HistoryEntry, type HistoryKind, type HistoryRange } from "../../pages/history/types";

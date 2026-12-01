@@ -1,4 +1,4 @@
-import type { AuthedUser } from "../vms/auth";
+import type { AuthedUser } from "../platform/auth";
 import { TeamGoneError, teamErrorResponse, TeamServiceUnavailableError } from "./errors";
 import {
   grantsByUser,

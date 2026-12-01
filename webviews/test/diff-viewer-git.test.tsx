@@ -42,7 +42,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
-const { currentLanguage, setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+const { currentLanguage, setPaneLanguage } = await import("../src/chat/transcript/i18n");
 
 // diffGitSource installs the viewer's git strings over the agent pane's string tables and switches
 // the pane's language to the viewer's (diff-viewer/git.ts). Both are process-wide, and bun runs
@@ -59,8 +59,8 @@ const { createRoot } = await import("react-dom/client");
 const { loadDiffViewerLabels } = await import("../src/labels");
 await loadDiffViewerLabels("ja");
 const { diffGitSource, useDiffStageAction } = await import("../src/diff-viewer/git");
-const { GitToolbarButtons, GitWriteBar } = await import("../src/agent-session/acpmux/changes/GitActions");
-const { useGitWrite } = await import("../src/agent-session/acpmux/changes/useGitWrite");
+const { GitToolbarButtons, GitWriteBar } = await import("../src/chat/transcript/changes/GitActions");
+const { useGitWrite } = await import("../src/chat/transcript/changes/useGitWrite");
 const { FileHeader } = await import("../src/diff-viewer/FileHeader");
 const { createDiffViewerLabelResolver } = await import("../src/labels");
 

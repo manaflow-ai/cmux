@@ -78,7 +78,7 @@ const { Composer } = await import("../src/pages/home-channels/Composer");
 const { createStrings } = await import("../src/pages/shared/i18n");
 const { QUOTE_EVENT } = await import("../src/pages/home-channels/quoteSelection");
 const table = (await import("../src/pages/home-channels/generated/strings.json")).default;
-type MarkdownFieldElement = import("../src/agent-session/acpmux/MarkdownField").MarkdownFieldElement;
+type MarkdownFieldElement = import("../src/chat/transcript/MarkdownField").MarkdownFieldElement;
 
 const strings = createStrings(table, ["en"]);
 

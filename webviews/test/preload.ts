@@ -59,12 +59,10 @@ export {};
   // The design scale's Tailwind theme and token list (gen-design-scale.mjs) are build output as well.
   const { writeDesignScale } = await import("../scripts/pages/gen-design-scale.mjs");
   writeDesignScale({ log: () => {} });
-  // So are the pane and acpmux protocol types (pane-protocol-codegen.ts, acpmux-protocol-codegen.ts),
-  // made from the committed IR; each file is written only when its content changed.
+  // So are the pane protocol types (pane-protocol-codegen.ts), made from the committed IR; each
+  // file is written only when its content changed.
   const { writePaneProtocol } = await import("../scripts/pane-protocol-codegen");
   writePaneProtocol({ log: () => {} });
-  const { writeAcpmuxProtocol } = await import("../scripts/acpmux-protocol-codegen");
-  writeAcpmuxProtocol({ log: () => {} });
 }
 
 // React reads its commit hook once, when react-dom loads: install the row render counter
@@ -123,9 +121,9 @@ if (!("Element" in scope)) {
 }
 
 // The agent pane reads its strings from window.__cmuxPaneStrings, which the shipped pane loads from
-// locales/<code>.js before its module runs (acpmux/i18n.ts). Tests get the whole table.
+// locales/<code>.js before its module runs (chat/transcript/i18n.ts). Tests get the whole table.
 {
-  const table = (await import("../src/agent-session/acpmux/generated/strings.json")).default;
+  const table = (await import("../src/chat/transcript/generated/strings.json")).default;
   (scope as { __cmuxPaneStrings?: unknown }).__cmuxPaneStrings ??= table;
 }
 

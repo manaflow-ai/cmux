@@ -50,7 +50,7 @@ afterAll(async () => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { Markdown } = await import("../src/agent-session/acpmux/conversation/Markdown");
+const { Markdown } = await import("../src/chat/transcript/conversation/Markdown");
 const CHART = readFileSync(join(import.meta.dir, "fixtures", "mermaid-front-door.mmd"), "utf8").trimEnd();
 
 /// Yields to React until `ready` holds; fails after 5 s with what it waited for.

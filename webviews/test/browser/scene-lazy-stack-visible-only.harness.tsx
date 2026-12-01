@@ -9,7 +9,7 @@
 import { createRoot } from "react-dom/client";
 import "../../src/pages/shared/desktop";
 import "../../src/pages/shared/pageBase.css";
-import "../../src/agent-session/acpmux/newtab/appPage.css";
+import "../../src/chat/transcript/newtab/appPage.css";
 import { SceneRenderer } from "../../src/apps/scene/SceneRenderer";
 import { SceneStore, type SceneOp } from "../../src/apps/scene/store";
 import { mountedRowRenders } from "../support/mountedRowRenders";

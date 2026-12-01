@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { describedText } from "./support/factsCard";
 
@@ -50,9 +50,9 @@ const tooltip = (selector: string) => host.querySelector(`.cv-user__actions ${se
 
 async function draw(row: AcpmuxRow, actions: object, presentation: "transcript" | "messages" = "transcript") {
   const { createRoot } = await import("react-dom/client");
-  const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
-  const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-  const { PresentationContext } = await import("../src/agent-session/acpmux/conversation/presentationContextModel");
+  const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
+  const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+  const { PresentationContext } = await import("../src/chat/transcript/conversation/presentationContextModel");
   act(() => root?.unmount());
   root = createRoot(host);
   await act(async () =>
@@ -330,7 +330,7 @@ test("normal hover actions stay free of receipt checks across sending, delivered
 });
 
 test("the relative time words a message's age as Claude's hover row does, in the pane's language", async () => {
-  const { relativeTime } = await import("../src/agent-session/acpmux/conversation/relativeTime");
+  const { relativeTime } = await import("../src/chat/transcript/conversation/relativeTime");
   const now = Date.UTC(2026, 9, 21, 13, 16);
   const MINUTE = 60_000;
   const DAY = 24 * HOUR;
@@ -364,7 +364,7 @@ test("the relative time words a message's age as Claude's hover row does, in the
 });
 
 test("the hover tooltip writes the exact time as Claude's: Oct 20, 2026, 10:16 PM", async () => {
-  const { exactTime: exact } = await import("../src/agent-session/acpmux/conversation/relativeTime");
+  const { exactTime: exact } = await import("../src/chat/transcript/conversation/relativeTime");
   // ICU puts a narrow no-break space before AM/PM; it reads as a space.
   const exactTime = (at: number, locale?: string) => exact(at, locale).replace(/\s/g, " ");
   // Built in local time, so the fields read back the same in any time zone.
@@ -386,7 +386,7 @@ test("the time under a prompt names its exact time, shown above it", async () =>
 });
 
 test("Option-click Fork offers destinations without starting a fork", async () => {
-  const { installMessageMenuReporter } = await import("../src/agent-session/acpmux/conversation/messageMenu");
+  const { installMessageMenuReporter } = await import("../src/chat/transcript/conversation/messageMenu");
   const reports: unknown[] = [];
   const remove = installMessageMenuReporter(document, () => ({ postMessage: (report) => reports.push(report) }));
   const forked: number[] = [];

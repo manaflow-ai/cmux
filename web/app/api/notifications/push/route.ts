@@ -7,8 +7,8 @@ import * as Layer from "effect/Layer";
 import { env } from "../../../env";
 import { cloudDb } from "../../../../db/client";
 import { resolveApnsProviderConfiguration } from "../../../../services/apns/config";
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
-import { unauthorized, verifyRequest } from "../../../../services/vms/auth";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
+import { unauthorized, verifyRequest } from "../../../../services/platform/auth";
 import {
   recordApnsRouteFailure,
   recordApnsRouteOutcome,
@@ -32,7 +32,7 @@ import {
   PushDeliveryService,
   type PushDeliveryError,
 } from "../../../../services/apns/pushDeliveryService";
-import { authProviderErrorResponse } from "../../../../services/vms/authErrors";
+import { authProviderErrorResponse } from "../../../../services/platform/authErrors";
 
 // through that loop while staying comfortably below the 120s event TTL.
 export const maxDuration = 45;

@@ -211,31 +211,31 @@ const scripts = (dir: string) =>
 /// entrance anywhere under webviews/src fails until it is listed here, so a menu cannot be given
 /// one whatever shape its JSX takes.
 const ENTRANCES: Record<string, { count: number; what: string }> = {
-  "src/agent-session/acpmux/ChatUnavailableState.tsx": {
+  "src/chat/transcript/ChatUnavailableState.tsx": {
     count: 3,
     what: "a paused chat's card, its one-line form above a missing chat's kept rows, and its resume spinner into a slot already there (afterDelay.ts)",
   },
-  "src/agent-session/acpmux/ComposerQueue.tsx": { count: 1, what: "the held prompt's waking line" },
-  "src/agent-session/acpmux/DictationListening.tsx": {
+  "src/chat/transcript/ComposerQueue.tsx": { count: 1, what: "the held prompt's waking line" },
+  "src/chat/transcript/DictationListening.tsx": {
     count: 1,
     what: "the dictation waveform's pill beside the mic, from the right",
   },
-  "src/agent-session/acpmux/Inspector.tsx": { count: 1, what: "the event inspector side panel, from the right" },
-  "src/agent-session/acpmux/LiveChatChoice.tsx": { count: 1, what: "a banner at the top of the chat" },
-  "src/agent-session/acpmux/MissingChat.tsx": { count: 1, what: "a banner at the top of the chat" },
-  "src/agent-session/acpmux/PeerCopyBanner.tsx": { count: 3, what: "a banner at the top of the chat" },
-  "src/agent-session/acpmux/WatchBanner.tsx": { count: 1, what: "a banner at the top of the chat" },
-  "src/agent-session/acpmux/autoSession/AutoSessionBanner.tsx": { count: 2, what: "a banner at the top of the chat" },
-  "src/agent-session/acpmux/conversation/ArtifactPanel.tsx": { count: 1, what: "the artifact side panel" },
-  "src/agent-session/acpmux/conversation/PromptCoachCard.tsx": {
+  "src/chat/transcript/Inspector.tsx": { count: 1, what: "the event inspector side panel, from the right" },
+  "src/chat/transcript/LiveChatChoice.tsx": { count: 1, what: "a banner at the top of the chat" },
+  "src/chat/transcript/MissingChat.tsx": { count: 1, what: "a banner at the top of the chat" },
+  "src/chat/transcript/PeerCopyBanner.tsx": { count: 3, what: "a banner at the top of the chat" },
+  "src/chat/transcript/WatchBanner.tsx": { count: 1, what: "a banner at the top of the chat" },
+  "src/chat/transcript/autoSession/AutoSessionBanner.tsx": { count: 2, what: "a banner at the top of the chat" },
+  "src/chat/transcript/conversation/ArtifactPanel.tsx": { count: 1, what: "the artifact side panel" },
+  "src/chat/transcript/conversation/PromptCoachCard.tsx": {
     count: 1,
     what: "a prompt coach card arriving under a turn",
   },
-  "src/agent-session/acpmux/pane/PaneBody.tsx": { count: 1, what: "the hand-off error line under the header" },
-  "src/agent-session/acpmux/session-info/SessionInfoPresence.tsx": { count: 1, what: "the Session Info side panel" },
-  "src/agent-session/acpmux/session-info/TasksSection.tsx": { count: 1, what: "an arriving task row" },
-  "src/agent-session/acpmux/summary/SummaryCard.tsx": { count: 1, what: "the summary side panel" },
-  "src/agent-session/acpmux/summary/SummaryTasks.tsx": { count: 1, what: "an arriving task row" },
+  "src/chat/transcript/pane/PaneBody.tsx": { count: 1, what: "the hand-off error line under the header" },
+  "src/chat/transcript/session-info/SessionInfoPresence.tsx": { count: 1, what: "the Session Info side panel" },
+  "src/chat/transcript/session-info/TasksSection.tsx": { count: 1, what: "an arriving task row" },
+  "src/chat/transcript/summary/SummaryCard.tsx": { count: 1, what: "the summary side panel" },
+  "src/chat/transcript/summary/SummaryTasks.tsx": { count: 1, what: "an arriving task row" },
   "src/pages/settings/components/ReadOnlyBanner.tsx": { count: 1, what: "a banner at the top of Settings" },
   "src/pages/settings/components/TryOnBar.tsx": { count: 1, what: "the try-on bar at the top of Settings" },
   "src/ui/presence.ts": { count: 3, what: "usePresence itself (its declaration, props type and value)" },
@@ -249,82 +249,82 @@ const entranceCalls = (source: string) => source.match(/\bdata-enter\b["']?\s*[=
 /// webviews/src fails until it is listed here, so a popup cannot fade in from script, however its
 /// keyframes are built.
 const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
-  "src/agent-session/acpmux/VirtualTranscript.tsx": {
+  "src/chat/transcript/VirtualTranscript.tsx": {
     count: 7,
     what: "a cold-opened chat's transcript fades in; a bottom tool fold moves the transcript as one stack, holds the rows under the opened line and cuts what rises at it (#32943); the rows ride the composer field's growth spring and slide by the room a change above them took, and by the held room under a running turn's last row as it is given back (#70390)",
   },
-  "src/agent-session/acpmux/composer/fieldGrowth.ts": {
+  "src/chat/transcript/composer/fieldGrowth.ts": {
     count: 2,
     what: "the composer field grows and shrinks on one spring as a draft gains or loses lines; the field, never a menu",
   },
-  "src/agent-session/acpmux/composer/composerHandover.ts": {
+  "src/chat/transcript/composer/composerHandover.ts": {
     count: 3,
     what: "a started chat's composer, its card and its field glide from where New Tab's drew to their place at the bottom; the composer, never a menu",
   },
-  "src/agent-session/acpmux/chatSwitch.ts": {
+  "src/chat/transcript/chatSwitch.ts": {
     count: 1,
     what: "a chat switch: the transcript's rows, the title and Session Info move in (an opt-in experiment)",
   },
-  "src/agent-session/acpmux/changes/treeMotionDom.ts": { count: 4, what: "the changes tree's rows move and tint" },
-  "src/agent-session/acpmux/changes/treeTitles.ts": { count: 2, what: "a long tree title's marquee" },
-  "src/agent-session/acpmux/conversation/fold.ts": { count: 2, what: "a transcript block folds" },
-  "src/agent-session/acpmux/conversation/motionTransaction.ts": {
+  "src/chat/transcript/changes/treeMotionDom.ts": { count: 4, what: "the changes tree's rows move and tint" },
+  "src/chat/transcript/changes/treeTitles.ts": { count: 2, what: "a long tree title's marquee" },
+  "src/chat/transcript/conversation/fold.ts": { count: 2, what: "a transcript block folds" },
+  "src/chat/transcript/conversation/motionTransaction.ts": {
     count: 1,
     what: "one motion for the thread when several movers shift its rows at once",
   },
-  "src/agent-session/acpmux/conversation/rowFlip.ts": {
+  "src/chat/transcript/conversation/rowFlip.ts": {
     count: 1,
     what: "the transcript rows under a toggled disclosure play from where they were drawn to their new place; rows, never a menu",
   },
-  "src/agent-session/acpmux/conversation/unpopMorph.ts": {
+  "src/chat/transcript/conversation/unpopMorph.ts": {
     count: 2,
     what: "a queued prompt taken back plays its send in reverse into the field",
   },
-  "src/agent-session/acpmux/header/TopRightLayouts.tsx": {
+  "src/chat/transcript/header/TopRightLayouts.tsx": {
     count: 2,
     what: "the gallery's top-right header layouts: a control's ghost moves to its new place, its row slides",
   },
-  "src/agent-session/acpmux/newChatEntrance.ts": {
+  "src/chat/transcript/newChatEntrance.ts": {
     count: 1,
     what: "a new chat's hero, lists and composer rise into place",
   },
-  "src/agent-session/acpmux/conversation/pinnedLiveLine.ts": {
+  "src/chat/transcript/conversation/pinnedLiveLine.ts": {
     count: 2,
     what: "the live line let go of its pin plays home, and the rows over it are clipped on the same clock",
   },
-  "src/agent-session/acpmux/conversation/Thinking.tsx": {
+  "src/chat/transcript/conversation/Thinking.tsx": {
     count: 1,
     what: "the live line's token count glides sideways when its words change width",
   },
-  "src/agent-session/acpmux/header/headerMotion.ts": {
+  "src/chat/transcript/header/headerMotion.ts": {
     count: 3,
     what: "the chat header's icons (Debug agentChat.headerMotion): an arriving icon springs in, its neighbours glide, and an opening click's glyph travels to its pane's tab; buttons and a ghost, never a menu",
   },
-  "src/agent-session/acpmux/conversation/followGlide.ts": {
+  "src/chat/transcript/conversation/followGlide.ts": {
     count: 1,
     what: "a followed reply eases into each new line",
   },
-  "src/agent-session/acpmux/conversation/sendMorph.ts": {
+  "src/chat/transcript/conversation/sendMorph.ts": {
     count: 2,
     what: "a prompt sent from the latest row moves from the composer into its message (the move's clock), or fades where it is when it was queued",
   },
-  "src/agent-session/acpmux/conversation/sendTuck.ts": {
+  "src/chat/transcript/conversation/sendTuck.ts": {
     count: 2,
     what: "a prompt sent while scrolled up arcs over the composer and tucks behind it",
   },
-  "src/agent-session/acpmux/conversation/turnEndFold.ts": {
+  "src/chat/transcript/conversation/turnEndFold.ts": {
     count: 4,
     what: "a turn's end folds its work in one motion: the rows that stay slide to their place, copies of the rows it took away fade where they were",
   },
-  "src/agent-session/acpmux/conversation/tailGlide.ts": {
+  "src/chat/transcript/conversation/tailGlide.ts": {
     count: 2,
     what: "the rows under a change in a running turn (the live line, a steer, the footer) glide to their new place, and the row above one that glides down shows its new part as the room opens (a clip on the same clock); transcript rows, never a menu",
   },
-  "src/agent-session/acpmux/conversation/compoundPlay.ts": {
+  "src/chat/transcript/conversation/compoundPlay.ts": {
     count: 1,
     what: "the compound motion scenarios' composer field eases its height (the gallery and its browser harness); transcript rows, never a menu",
   },
-  "src/agent-session/acpmux/conversation/turnFold.ts": {
+  "src/chat/transcript/conversation/turnFold.ts": {
     count: 2,
     what: "a turn folds: the rows that stay move, and copies of the rows it took away fade on the lead",
   },
@@ -332,18 +332,18 @@ const WEB_ANIMATIONS: Record<string, { count: number; what: string }> = {
     count: 1,
     what: "an extension scene node's own `.animation` value changes on a spring or timed curve (js/ABI.md Motion): content the extension author asked for, never app chrome or a menu",
   },
-  "src/agent-session/acpmux/session-info/SessionInfoGroup.tsx": { count: 1, what: "Session Info sections slide" },
-  "src/agent-session/acpmux/session-info/foldMotion.ts": {
+  "src/chat/transcript/session-info/SessionInfoGroup.tsx": { count: 1, what: "Session Info sections slide" },
+  "src/chat/transcript/session-info/foldMotion.ts": {
     count: 2,
     what: "Session Info Show more / Show less grow and close in place; a scrolled list's first row slides to its place on close",
   },
-  "src/agent-session/acpmux/newtab/listMotion.ts": { count: 1, what: "New Tab rows move to their new place" },
-  "src/agent-session/acpmux/subagents/trayGlide.ts": {
+  "src/chat/transcript/newtab/listMotion.ts": { count: 1, what: "New Tab rows move to their new place" },
+  "src/chat/transcript/subagents/trayGlide.ts": {
     count: 1,
     what: "the hat's +N more and time gliding to their new place in the row",
   },
-  "src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx": { count: 1, what: "the minimap glides" },
-  "src/agent-session/acpmux/threadMinimap/scrollMotion.ts": { count: 1, what: "the minimap's scroll bubble" },
+  "src/chat/transcript/threadMinimap/ThreadMinimap.tsx": { count: 1, what: "the minimap glides" },
+  "src/chat/transcript/threadMinimap/scrollMotion.ts": { count: 1, what: "the minimap's scroll bubble" },
   "src/files-panel-motion.ts": { count: 2, what: "the files panel slides in from its edge" },
   "src/motion/SyncTitle.tsx": { count: 3, what: "a title's new text cross-fades" },
   "src/motion/useSyncListMotion.ts": { count: 3, what: "list rows arrive, move and leave" },
@@ -373,7 +373,7 @@ describe("popovers, menus, tooltips and hover cards open and close in one frame"
   // The effort track is the model menu's slider (EffortPicker), and stands on its own in the gallery:
   // it keeps its entrance there, and opens with the menu, at once, inside a popup.
   test("the effort track enters on its own but not inside a popup", () => {
-    const source = readFileSync(path.join(WEBVIEWS, "src/agent-session/acpmux/composerControls.css"), "utf8");
+    const source = readFileSync(path.join(WEBVIEWS, "src/chat/transcript/composerControls.css"), "utf8");
     const rules = cssRules(source);
     const own = rules.find((rule) => rule.selector.trim() === ".acpmux-effort-track");
     const inPopup = rules.find((rule) => rule.selector.trim() === ".ui-popup .acpmux-effort-track");

@@ -1,6 +1,6 @@
 // Constructor counts guard the mounted-row cost; real ICU supplies the expected wording.
 import { beforeEach, expect, test } from "bun:test";
-import { relativeTime } from "../src/agent-session/acpmux/conversation/relativeTime";
+import { relativeTime } from "../src/chat/transcript/conversation/relativeTime";
 import { resetIntlCacheForTests } from "../src/ui/intl";
 
 const NOW = Date.UTC(2026, 10, 3, 12);

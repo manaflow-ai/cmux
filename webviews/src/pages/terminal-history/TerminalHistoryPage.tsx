@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { isPromptMarkdown } from "../../agent-session/acpmux/conversation/promptMarkdown";
+import { isPromptMarkdown } from "../../chat/transcript/conversation/promptMarkdown";
 import { afterPaint } from "../../protocol/intents/schedule";
 import { KeyHint } from "../../ui/KeyHint";
 import type { Strings } from "../shared/i18n";

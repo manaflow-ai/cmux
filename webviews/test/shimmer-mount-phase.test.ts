@@ -9,7 +9,7 @@ await requireBrowserLane("shimmer-mount-phase.test.ts", async () => {
   setDefaultTimeout(60_000);
   const src = path.resolve(import.meta.dir, "../src");
   const css = (file: string) => readFileSync(path.join(src, file), "utf8");
-  const style = css("pages/shared/desktop.css") + css("agent-session/acpmux/conversation/conversation.css");
+  const style = css("pages/shared/desktop.css") + css("chat/transcript/conversation/conversation.css");
   const bundle = await Bun.build({
     entrypoints: ["shimmer-cadence-fixture"],
     format: "iife",
@@ -26,8 +26,8 @@ await requireBrowserLane("shimmer-mount-phase.test.ts", async () => {
             contents: `
             import { flushSync } from "react-dom";
             import { createRoot } from "react-dom/client";
-            import { RowShimmer, ShimmerText } from "./src/agent-session/acpmux/conversation/ShimmerText";
-            import { ShimmerEnabledContext } from "./src/agent-session/acpmux/conversation/shimmerEnabledContext";
+            import { RowShimmer, ShimmerText } from "./src/chat/transcript/conversation/ShimmerText";
+            import { ShimmerEnabledContext } from "./src/chat/transcript/conversation/shimmerEnabledContext";
             window.mountShimmers = (count, row, id, enabled = true) => {
               const host = document.createElement("div"); host.id = id; document.body.append(host);
               flushSync(() => createRoot(host).render(<ShimmerEnabledContext value={enabled}>

@@ -7,7 +7,7 @@ import path from "node:path";
 import type { Plugin } from "vite";
 
 const webviews = path.resolve(import.meta.dir, "../..");
-const REAL_POOL = path.join(webviews, "src/agent-session/acpmux/conversation/highlightPool.ts");
+const REAL_POOL = path.join(webviews, "src/chat/transcript/conversation/highlightPool.ts");
 const DEV_POOL = path.join(webviews, "test/support/devHighlightPool.ts");
 
 /// The plugin; pass it in the test's `createServer({ plugins: [devHighlightWorker()] })`.

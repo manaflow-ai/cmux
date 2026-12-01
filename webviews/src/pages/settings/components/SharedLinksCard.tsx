@@ -7,14 +7,14 @@
 // section (sectionQueries) and after each revoke; it does not poll.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../../chat/transcript/stableHandlers";
 import { Button } from "../../../ui/Button";
 import { useStore } from "../context";
 import { SHARES_KEY, sharesQuery } from "../sectionQueries";
 import { useCardWindow, windowGap, type CardWindow, cardBusy } from "../cardWindow";
 import { keepUnchangedLinks, shareDate, sharedLinkRows, startOfDay, type SharedLinkRow } from "../sharedLinks";
 import { locale, t } from "../strings";
-import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 
 export function SharedLinksCard({ reveal = false }: { reveal?: boolean }) {
   const store = useStore();

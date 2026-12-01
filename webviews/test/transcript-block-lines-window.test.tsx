@@ -12,10 +12,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
-const { ShellBlock } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ShellBlock"));
-const { ToolOutput } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolOutputBody"));
-const { FileResultCard } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/FileResultCard"));
-const { PREVIEW_LINES } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/blockPartsModel"));
+const { ShellBlock } = await importWithDom(() => import("../src/chat/transcript/conversation/ShellBlock"));
+const { ToolOutput } = await importWithDom(() => import("../src/chat/transcript/conversation/ToolOutputBody"));
+const { FileResultCard } = await importWithDom(() => import("../src/chat/transcript/conversation/FileResultCard"));
+const { PREVIEW_LINES } = await importWithDom(() => import("../src/chat/transcript/conversation/blockPartsModel"));
 
 const LINE = 18;
 const BOX = PREVIEW_LINES * LINE;

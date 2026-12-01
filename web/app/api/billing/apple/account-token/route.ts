@@ -6,7 +6,7 @@ import {
 } from "../../../../../services/billing/apple/accountToken";
 import { authenticateAppleBillingRequest } from "../../../../../services/billing/apple/routeAuth";
 import { captureBillingError } from "../../../../../services/errors";
-import { jsonResponse } from "../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../services/platform/routeHelpers";
 
 const ROUTE = "/api/billing/apple/account-token";
 

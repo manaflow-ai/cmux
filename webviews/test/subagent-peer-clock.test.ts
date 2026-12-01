@@ -8,9 +8,9 @@
 import { expect, test } from "bun:test";
 import { type Context, createContext, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { SubagentGroupHeader } from "../src/agent-session/acpmux/subagents/SubagentGroup";
-import * as groupModel from "../src/agent-session/acpmux/subagents/subagentGroupModel";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import { SubagentGroupHeader } from "../src/chat/transcript/subagents/SubagentGroup";
+import * as groupModel from "../src/chat/transcript/subagents/subagentGroupModel";
 
 // Read loosely so a pane without the context fails on the times, not on the import.
 const SubagentClockContext =

@@ -13,9 +13,9 @@
 // - O14 a held Worked closing on return: the capture is taken without a live line and plays the fold
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { captureTurnEnd, playTurnEnd, settleTurnEnd } from "../src/agent-session/acpmux/conversation/turnEndFold";
-import { LIVE_THINKING } from "../src/agent-session/acpmux/conversation/turns";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { captureTurnEnd, playTurnEnd, settleTurnEnd } from "../src/chat/transcript/conversation/turnEndFold";
+import { LIVE_THINKING } from "../src/chat/transcript/conversation/turns";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 type Played = {
   node: HTMLElement;

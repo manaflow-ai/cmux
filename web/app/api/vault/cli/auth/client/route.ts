@@ -1,6 +1,6 @@
 import { pendingCliAuthClientForUserCode } from "@/services/vault/cliAuth";
 import { withAuthedCliAuthApiRoute } from "@/services/vault/routeHelpers";
-import { jsonResponse } from "@/services/vms/routeHelpers";
+import { jsonResponse } from "@/services/platform/routeHelpers";
 
 const USER_CODE_RE = /^[A-Z2-9]{8}$/;
 

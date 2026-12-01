@@ -21,11 +21,11 @@ const source = (file: string) => readFileSync(new URL(`../src/${file}`, import.m
 
 /// The chat's stylesheets in the order the pane loads them (build-agent-pane-web.sh).
 const SHEETS = [
-  "agent-session/acpmux/styles.css",
-  "agent-session/acpmux/conversation/conversation.css",
-  "agent-session/acpmux/conversation/EditedFilesCard.css",
-  "agent-session/acpmux/turnChanges/turnChanges.css",
-  "agent-session/acpmux/subagents/AgentCard.css",
+  "chat/transcript/styles.css",
+  "chat/transcript/conversation/conversation.css",
+  "chat/transcript/conversation/EditedFilesCard.css",
+  "chat/transcript/turnChanges/turnChanges.css",
+  "chat/transcript/subagents/AgentCard.css",
 ];
 
 type Rule = { sheet: string; selectors: string[]; body: string };
@@ -101,7 +101,7 @@ test("the edit card and the error card from the screenshot are one surface level
     expect(declarations(card, /^(-webkit-)?backdrop-filter$|^--glass-tint$/)).toEqual([]);
   }
   // The error card's card arm is not a floating glass surface.
-  const rows = source("agent-session/acpmux/conversation/TurnRows.tsx");
+  const rows = source("chat/transcript/conversation/TurnRows.tsx");
   expect(rows).not.toMatch(/cv-turn-error--\$\{arm\}[^`]*ui-glass/);
   expect(rows).not.toContain("ui-transient-error");
   // The tile inside the edit card is the inset level, never the page colour mixed with black.
@@ -146,9 +146,9 @@ test("the levels are card, inset, hover and control, the page's ink over clear, 
       );
   }
   // The pane's ink is its own text colour.
-  expect(source("agent-session/shared/styles.css")).toContain("--ds-surface-ink: var(--agent-text);");
+  expect(source("chat/shared/styles.css")).toContain("--ds-surface-ink: var(--agent-text);");
   // The chat's own aliases name the levels.
-  const conversation = source("agent-session/acpmux/conversation/conversation.css");
+  const conversation = source("chat/transcript/conversation/conversation.css");
   expect(conversation).toContain("--cv-codeblock-bg: var(--ds-surface-card);");
   expect(conversation).toContain("--cv-code-bg: var(--ds-surface-inset);");
 });
@@ -193,7 +193,7 @@ test("a control in the page hovers at the hover level, between clear and the pre
   const share = (name: string) => designScale.surfaces.levels.find((level) => level.name === name)?.fill ?? 0;
   expect(share("hover")).toBeGreaterThan(share("card"));
   expect(share("hover")).toBeLessThan(share("inset"));
-  const edited = source("agent-session/acpmux/styles.css");
+  const edited = source("chat/transcript/styles.css");
   for (const selector of [".acpmux-edited-undo:hover:not(:disabled)", ".acpmux-review-changes:hover"])
     expect(edited).toContain(`${selector}{background:var(--ds-surface-hover)`);
   expect(source("pages/shared/desktop.css")).toContain(

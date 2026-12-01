@@ -60,11 +60,11 @@ const SURFACE_SCOPES = ["ui/", "agent-session/"];
 
 /** Agent-pane files whose floating surfaces are not yet on one decided material, with why. Shrink only. */
 export const PENDING: Record<string, string> = {
-  "agent-session/acpmux/SlashMenu.tsx":
+  "chat/transcript/SlashMenu.tsx":
     "the slash menu's Listbox shell (shellClassName) takes no host-glass mark yet: page glass",
-  "agent-session/acpmux/MentionMenu.tsx":
+  "chat/transcript/MentionMenu.tsx":
     "the mention menu's Listbox shell (shellClassName) takes no host-glass mark yet: page glass",
-  "agent-session/acpmux/HelpSheet.tsx":
+  "chat/transcript/HelpSheet.tsx":
     "drawn in the slash list's place and material (SlashMenu, above); they move to host glass together: page glass",
 };
 /** Files that render a floating class but no live surface. */

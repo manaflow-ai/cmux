@@ -7,19 +7,19 @@
 //   - the chat's reply under a finished subagent's line is counted in the row's estimate.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { SubagentDoneLine } from "../src/agent-session/acpmux/subagents/SubagentDoneLine";
+import { layoutConversation, type AcpmuxRow } from "../src/chat/transcript/model";
+import { SubagentDoneLine } from "../src/chat/transcript/subagents/SubagentDoneLine";
 import {
   SubsessionContext,
   SubsessionStore,
   subagentTaskLabel,
   subsessionName,
-} from "../src/agent-session/acpmux/subagents/subsessions";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
-import { SubsessionCallCard } from "../src/agent-session/acpmux/conversation/SubsessionCallCard";
-import { subsessionCall } from "../src/agent-session/acpmux/conversation/subsessionCalls";
-import { startedNames, StartedNamesContext } from "../src/agent-session/acpmux/conversation/startedNames";
+} from "../src/chat/transcript/subagents/subsessions";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
+import { SubsessionCallCard } from "../src/chat/transcript/conversation/SubsessionCallCard";
+import { subsessionCall } from "../src/chat/transcript/conversation/subsessionCalls";
+import { startedNames, StartedNamesContext } from "../src/chat/transcript/conversation/startedNames";
 
 const t = ((key: string) => (key === "tray.kind.subagent" ? "Subagent" : key)) as never;
 const CHILD = "optchat-5e2a91c4b7d0-3f";

@@ -20,7 +20,7 @@ import {
   AccountDeletionUserMutationInProgressError,
   withAccountDeletionUserMutation,
 } from "../../../services/account/deletionLock";
-import { browserMutationOriginAllowed } from "../../../services/vms/routeHelpers";
+import { browserMutationOriginAllowed } from "../../../services/platform/routeHelpers";
 
 
 type TestflightAction = "join" | "leave";

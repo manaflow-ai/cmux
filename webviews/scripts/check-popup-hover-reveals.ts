@@ -27,97 +27,97 @@ type Rule = { selector: string; body: string; line: number; context: string };
 // These reveal a visual affordance, not a control that can own a popup. Keep each exemption
 // exact and named so a new row/action cannot silently skip the popup contract.
 const NON_POPUP_REVEALS = new Map<string, string>([
-  ["agent-session/acpmux/conversation/conversation.css|.cv-table-block:hover .cv-table-tools", "table tools"],
-  ["agent-session/acpmux/conversation/conversation.css|.cv-worked:hover .cv-command__bg", "command status"],
-  ["agent-session/acpmux/conversation/conversation.css|.cv-activity:hover .cv-command__bg", "command status"],
+  ["chat/transcript/conversation/conversation.css|.cv-table-block:hover .cv-table-tools", "table tools"],
+  ["chat/transcript/conversation/conversation.css|.cv-worked:hover .cv-command__bg", "command status"],
+  ["chat/transcript/conversation/conversation.css|.cv-activity:hover .cv-command__bg", "command status"],
   [
-    "agent-session/acpmux/conversation/conversation.css|:is(.cv-worked, .cv-activity):hover .cv-command__bg",
+    "chat/transcript/conversation/conversation.css|:is(.cv-worked, .cv-activity):hover .cv-command__bg",
     "command status",
   ],
-  ["agent-session/acpmux/conversation/conversation.css|.cv-message:hover .cv-sent-actions", "copy affordance"],
-  ["agent-session/acpmux/conversation/conversation.css|.cv-sent:hover .cv-sent-actions", "copy affordance"],
+  ["chat/transcript/conversation/conversation.css|.cv-message:hover .cv-sent-actions", "copy affordance"],
+  ["chat/transcript/conversation/conversation.css|.cv-sent:hover .cv-sent-actions", "copy affordance"],
   // EditedFilesCard's aggregate opens the turn diff directly; its alternate label owns no popup.
   [
-    "agent-session/acpmux/conversation/EditedFilesCard.css|.acpmux-edited-summary:hover .acpmux-edited-summary-link",
+    "chat/transcript/conversation/EditedFilesCard.css|.acpmux-edited-summary:hover .acpmux-edited-summary-link",
     "direct diff navigation label",
   ],
   // The closed card's "View changes" is text in place of its counts, never a control: no popup to keep open.
   [
-    "agent-session/acpmux/conversation/EditedFilesCard.css|.acpmux-edited:not([data-open]) .acpmux-edited-head[data-interactive]:not([data-hover-quiet]):is(:hover:not(:has(button:not(.acpmux-edited-toggle):hover)), :has(.acpmux-edited-toggle:focus-visible)) .acpmux-edited-counts > .acpmux-edited-hover-label",
+    "chat/transcript/conversation/EditedFilesCard.css|.acpmux-edited:not([data-open]) .acpmux-edited-head[data-interactive]:not([data-hover-quiet]):is(:hover:not(:has(button:not(.acpmux-edited-toggle):hover)), :has(.acpmux-edited-toggle:focus-visible)) .acpmux-edited-counts > .acpmux-edited-hover-label",
     "alternate label",
   ],
-  ["agent-session/acpmux/conversation/CardCopy.css|.cv-disclosure__panel:hover > .cv-card-copy", "copy affordance"],
+  ["chat/transcript/conversation/CardCopy.css|.cv-disclosure__panel:hover > .cv-card-copy", "copy affordance"],
   // Pull request card check-log external arrows open no popup.
   [
-    "agent-session/acpmux/chips/linkCard.css|a.acpmux-pr-card__checkRow:is(:hover,:focus-visible) .acpmux-pr-card__checkArrow",
+    "chat/transcript/chips/linkCard.css|a.acpmux-pr-card__checkRow:is(:hover,:focus-visible) .acpmux-pr-card__checkArrow",
     "external link affordance",
   ],
   [
-    "agent-session/acpmux/conversation/conversation.css|.cv-tool-output__box:hover .cv-tool-output__actions",
+    "chat/transcript/conversation/conversation.css|.cv-tool-output__box:hover .cv-tool-output__actions",
     "copy affordance",
   ],
-  ["agent-session/acpmux/conversation/conversation.css|.cv-received:hover .cv-received__reply", "reply affordance"],
+  ["chat/transcript/conversation/conversation.css|.cv-received:hover .cv-received__reply", "reply affordance"],
   // Only the strip's own menu keeps it shown (.cv-received-actions:has([aria-haspopup="menu"][data-popup-open]),
   // #27064); another popup in the row does not (message-actions-menu-reveal.test.ts).
-  ["agent-session/acpmux/conversation/conversation.css|.cv-received:hover .cv-received-actions", "own-menu rule"],
-  ["agent-session/acpmux/styles.css|.acpmux-file-header:hover .acpmux-fh-chevron", "disclosure chevron"],
+  ["chat/transcript/conversation/conversation.css|.cv-received:hover .cv-received-actions", "own-menu rule"],
+  ["chat/transcript/styles.css|.acpmux-file-header:hover .acpmux-fh-chevron", "disclosure chevron"],
   // The ⋯ keeps itself shown while its menu is open (.acpmux-session-info-pr__more:is([data-popup-open], …)).
   [
-    "agent-session/acpmux/session-info/sessionInfo.css|.acpmux-session-info-pr:is(:hover, :focus-within) .acpmux-session-info-pr__more",
+    "chat/transcript/session-info/sessionInfo.css|.acpmux-session-info-pr:is(:hover, :focus-within) .acpmux-session-info-pr__more",
     "own-menu rule",
   ],
   // A grant's Revoke is a plain button that revokes on click (EnvironmentSection.tsx); it opens no menu.
   [
-    "agent-session/acpmux/session-info/sessionInfo.css|.acpmux-session-info-row--grant:is(:hover, :focus-within) > .acpmux-session-info-link",
+    "chat/transcript/session-info/sessionInfo.css|.acpmux-session-info-row--grant:is(:hover, :focus-within) > .acpmux-session-info-link",
     "revoke affordance",
   ],
   // A running subagent's Stop (SubagentGroup.tsx StopButton) stops it on the click; it opens no menu.
   [
-    "agent-session/acpmux/subagents/subagents.css|.cv-subagent-stoppable:is(:hover, :focus-within) > .cv-subagent__stop",
+    "chat/transcript/subagents/subagents.css|.cv-subagent-stoppable:is(:hover, :focus-within) > .cv-subagent__stop",
     "stop button",
   ],
   [
-    "agent-session/acpmux/subagents/subagents.css|.cv-subagent-stoppable:is(:hover, :focus-within) > .cv-subagent__stop:disabled",
+    "chat/transcript/subagents/subagents.css|.cv-subagent-stoppable:is(:hover, :focus-within) > .cv-subagent__stop:disabled",
     "stop button",
   ],
   // A Shell block's Wrap lines is a pressed toggle (BlockParts.tsx WrapButton); it opens no menu.
-  ["agent-session/acpmux/conversation/conversation.css|.cv-shell:hover .cv-shell__wrap", "wrap toggle"],
+  ["chat/transcript/conversation/conversation.css|.cv-shell:hover .cv-shell__wrap", "wrap toggle"],
   // The model star is a pressed toggle (QuickModelMenu.tsx); it opens no menu.
   [
-    "agent-session/acpmux/modelPicker.css|.acpmux-quick-model-effort:is(:hover, :has([data-highlighted])) .acpmux-quick-star",
+    "chat/transcript/modelPicker.css|.acpmux-quick-model-effort:is(:hover, :has([data-highlighted])) .acpmux-quick-star",
     "favourite toggle",
   ],
   // A harness update row's Update (HarnessUpdates.tsx) starts that update on the click; it opens no menu.
   [
-    "agent-session/acpmux/harnessUpdates.css|.acpmux-harness-update:is(:hover, :focus-within) .acpmux-harness-update-run[data-reveal]",
+    "chat/transcript/harnessUpdates.css|.acpmux-harness-update:is(:hover, :focus-within) .acpmux-harness-update-run[data-reveal]",
     "update button",
   ],
   // Suggestion rows sit in .nt-popover, which the New Tab page's ContextMenu ignores: no menu opens from them.
-  ["agent-session/acpmux/newtab/screen.css|.nt-row:hover .nt-row-action", "suggestion row hint"],
+  ["chat/transcript/newtab/screen.css|.nt-row:hover .nt-row-action", "suggestion row hint"],
   [
-    "agent-session/acpmux/composerAttachments.css|.acpmux-attachment:hover .acpmux-attachment-remove",
+    "chat/transcript/composerAttachments.css|.acpmux-attachment:hover .acpmux-attachment-remove",
     "remove affordance",
   ],
   // An inline attachment chip's ×, Retry and Expand are plain buttons (composer/inlineAttachments.tsx).
-  ["agent-session/acpmux/markdownField.css|.acpmux-md-inline-chip:hover .acpmux-md-inline-remove", "remove affordance"],
+  ["chat/transcript/markdownField.css|.acpmux-md-inline-chip:hover .acpmux-md-inline-remove", "remove affordance"],
   ["pages/changelog/updateSurfaces.css|.wn-card:is(:hover, :has(:focus-visible)) .wn-card-close", "close affordance"],
   [
-    "agent-session/acpmux/needsYou/needsYou.css|.acpmux-needs-you-item:is(:hover, :focus-within) .acpmux-needs-you-tools",
+    "chat/transcript/needsYou/needsYou.css|.acpmux-needs-you-item:is(:hover, :focus-within) .acpmux-needs-you-tools",
     "needs-you actions",
   ],
   [
-    "agent-session/acpmux/conversation/conversation.css|.cv-tool:is(:hover, :focus-visible) :is(.cv-command__ok, .cv-command__time)",
+    "chat/transcript/conversation/conversation.css|.cv-tool:is(:hover, :focus-visible) :is(.cv-command__ok, .cv-command__time)",
     "command status",
   ],
   [
-    "agent-session/acpmux/conversation/AgentMessageRow.css|.cv-agentmsg__line:is(:hover, :focus-within) .cv-command__ok",
+    "chat/transcript/conversation/AgentMessageRow.css|.cv-agentmsg__line:is(:hover, :focus-within) .cv-command__ok",
     "command status",
   ],
-  ["agent-session/acpmux/newtab/screen.css|.nt-all-row:hover .nt-all-glyph", "state glyph"],
-  ["agent-session/acpmux/changes/changes.css|.acpmux-file-header:hover .acpmux-fh-chevron", "disclosure chevron"],
-  ["agent-session/acpmux/chips/chips.css|.cv-media:hover .cv-media__actions", "media controls"],
+  ["chat/transcript/newtab/screen.css|.nt-all-row:hover .nt-all-glyph", "state glyph"],
+  ["chat/transcript/changes/changes.css|.acpmux-file-header:hover .acpmux-fh-chevron", "disclosure chevron"],
+  ["chat/transcript/chips/chips.css|.cv-media:hover .cv-media__actions", "media controls"],
   [
-    "agent-session/acpmux/subagents/subagents.css|.cv-subagent-done-row:hover .cv-subagent-done__actions",
+    "chat/transcript/subagents/subagents.css|.cv-subagent-done-row:hover .cv-subagent-done__actions",
     "copy affordance",
   ],
   ["pages/settings/styles.css|.backdrop-pending:hover .backdrop-thumb", "pending wallpaper brightness"],
@@ -136,27 +136,27 @@ const NON_POPUP_REVEALS = new Map<string, string>([
   ["pages/home-channels/ledger.css|.hc-tray-item:hover .hc-tray-remove", "remove affordance"],
   ["styles.css|.comment-card:hover .comment-card-actions", "comment affordance"],
   ["optchat-inspector/styles.css|.term:hover .tip", "inspector tooltip"],
-  ["agent-session/acpmux/styles.css|.acpmux-omni-row:hover .acpmux-omni-action", "new-tab affordance"],
+  ["chat/transcript/styles.css|.acpmux-omni-row:hover .acpmux-omni-action", "new-tab affordance"],
   // A section's six-dot handle (left of its title) is a drag grip and its fold chevron a disclosure mark:
   // neither opens a menu.
   [
-    "agent-session/acpmux/session-info/sessionInfo.css|.acpmux-session-info-section:has(> .acpmux-session-info-section__disclosure > .ui-disclosure-trigger:hover) > .acpmux-session-info-section__handle",
+    "chat/transcript/session-info/sessionInfo.css|.acpmux-session-info-section:has(> .acpmux-session-info-section__disclosure > .ui-disclosure-trigger:hover) > .acpmux-session-info-section__handle",
     "drag handle",
   ],
   [
-    "agent-session/acpmux/session-info/sessionInfo.css|.acpmux-session-info-section:has(> .acpmux-session-info-section__head:hover) > .acpmux-session-info-section__handle",
+    "chat/transcript/session-info/sessionInfo.css|.acpmux-session-info-section:has(> .acpmux-session-info-section__head:hover) > .acpmux-session-info-section__handle",
     "drag handle",
   ],
   [
-    "agent-session/acpmux/session-info/sessionInfo.css|.acpmux-session-info-section[data-bare]:has(> :not(.acpmux-session-info-section__handle) > :first-child:hover) > .acpmux-session-info-section__handle",
+    "chat/transcript/session-info/sessionInfo.css|.acpmux-session-info-section[data-bare]:has(> :not(.acpmux-session-info-section__handle) > :first-child:hover) > .acpmux-session-info-section__handle",
     "drag handle",
   ],
   [
-    "agent-session/acpmux/session-info/sessionInfo.css|.acpmux-session-info-section .ui-disclosure-trigger:hover > .acpmux-session-info-section__fold",
+    "chat/transcript/session-info/sessionInfo.css|.acpmux-session-info-section .ui-disclosure-trigger:hover > .acpmux-session-info-section__fold",
     "disclosure chevron",
   ],
   [
-    "agent-session/acpmux/subagents/DisclosureRow.css|.cv-disclosure__line:hover .cv-disclosure__open",
+    "chat/transcript/subagents/DisclosureRow.css|.cv-disclosure__line:hover .cv-disclosure__open",
     "open affordance",
   ],
 ]);

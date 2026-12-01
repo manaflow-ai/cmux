@@ -13,7 +13,7 @@
 // to previous nightly is really slow/doesn't work very well sometimes?/needs less shitty ui").
 import { Button } from "../../../ui/Button";
 import { memo, useEffect, useRef, useState, type ReactNode, useLayoutEffect } from "react";
-import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
+import { useStableHandlers } from "../../../chat/transcript/stableHandlers";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
@@ -26,9 +26,9 @@ import type {
   ChannelsProgress,
   ChannelsState,
 } from "../ops";
-import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
-import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
-import { WithFacts } from "../../../agent-session/acpmux/chips/FactsHoverCard";
+import { LOAD_FADE_CLASS, useLoadFade } from "../../../chat/shared/loadFade";
+import { Spinner } from "../../../chat/transcript/conversation/icons";
+import { WithFacts } from "../../../chat/transcript/chips/FactsHoverCard";
 
 /** One of the card's restart controls: a track's Switch or the way back's Go Back. */
 type Target = { kind: "switch" | "go_back"; ring: string; build: string };

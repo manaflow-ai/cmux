@@ -7,7 +7,7 @@ import {
 } from "../app/api/relay/preferences/route";
 import { RelayPreferenceConflictError } from "../services/relay/errors";
 import type { RelayCatalog } from "../services/relay/model";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 
 const CATALOG: RelayCatalog = {
   version: 1,

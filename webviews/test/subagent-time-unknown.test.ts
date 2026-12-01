@@ -2,8 +2,8 @@
 // A subagent's time comes from its real start and end; unknown, it shows none (Leo, 2026-11-22, on a
 // card reading "Disconnected · 0s" after a restart: "and more bullshit somehow happened here").
 import { expect, test } from "bun:test";
-import { subagentTime } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import { subagentTime } from "../src/chat/transcript/subagents/subagentGroupModel";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 
 const helper = (fields: Partial<Subagent> = {}): Subagent => ({
   id: "helper",

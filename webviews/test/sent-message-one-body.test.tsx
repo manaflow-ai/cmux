@@ -47,9 +47,9 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { UserBubble } = await import("../src/agent-session/acpmux/conversation/UserBubble");
+const { UserBubble } = await import("../src/chat/transcript/conversation/UserBubble");
 const { resetTranscriptDisclosure } =
-  await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+  await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
@@ -123,10 +123,10 @@ test("a sent message whose three pastes the composer placed reads as the draft d
 // current match there opens the chip's disclosure (`prompt:<row>:paste:<index>`) and the fold. At
 // 38fb9cad Find left the body out and found nothing.
 test("Find matches a sent text file's body behind its chip, and the match opens the chip", async () => {
-  const { findMatches, FindReveal } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { findMatches, FindReveal } = await import("../src/chat/transcript/conversation/chatFind");
   const { foldFind } = await import("../src/find/fold");
   const { useTranscriptDisclosure } =
-    await import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel");
+    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   const body = "notes.txt\n```\nzanzibar rollout plan\n```";
   const inlineParts = [
     { kind: "text", text: "See the notes" },
@@ -180,7 +180,7 @@ test("Find matches a sent text file's body behind its chip, and the match opens 
   // Its label is outside Find, as the paste card's was: Find counts the body, not the chip's name.
   expect(render(row).querySelector("button.cv-user__file-open")!.hasAttribute("data-find-skip")).toBe(true);
   // The strip view keeps the text file in the bubble, and its match opens the chip there too.
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   try {
     act(() => setComposerSettings({ attachmentView: "strip" }));
     render(row);
@@ -217,9 +217,9 @@ test("Find matches a sent text file's body behind its chip, and the match opens 
 // A huge prompt collapsed draws only its head, so a text file past it has no chip mounted to open:
 // the prompt's own fold opens to the match in its body first.
 test("Find's match in a text file past a huge prompt's head opens the fold, then the chip", async () => {
-  const { FindReveal } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { FindReveal } = await import("../src/chat/transcript/conversation/chatFind");
   const { foldFind } = await import("../src/find/fold");
-  const { HUGE_PROMPT_CHARS } = await import("../src/agent-session/acpmux/conversation/promptCollapse");
+  const { HUGE_PROMPT_CHARS } = await import("../src/chat/transcript/conversation/promptCollapse");
   const typed = "word ".repeat(Math.ceil(HUGE_PROMPT_CHARS / 5) + 10);
   const body = "plan.txt\nzanzibar rollout plan";
   const row = {
@@ -255,7 +255,7 @@ test("Find's match in a text file past a huge prompt's head opens the fold, then
 // recorded text in the bubble, so Find reads that text. At ac67fede Find read the parts' drawn text,
 // which has no file's words, and found nothing of the typed sentence.
 test("Find reads a legacy prompt's typed text when its parts are only for its file band", async () => {
-  const { findMatches } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { findMatches } = await import("../src/chat/transcript/conversation/chatFind");
   const typed = "Please review the quarterly report before Friday";
   const row = {
     id: "legacy-files",
@@ -278,7 +278,7 @@ test("Find reads a legacy prompt's typed text when its parts are only for its fi
 // A placed prompt's image the composer left in the strip draws in the band, so the bubble joins the
 // words on either side of it as one run; Find reads that same run, not the recorded parts' join.
 test("Find reads a placed prompt's words as joined where a strip image left the bubble", async () => {
-  const { findMatches } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { findMatches } = await import("../src/chat/transcript/conversation/chatFind");
   const inlineParts = [
     { kind: "text", text: "the quick " },
     { kind: "image", id: "strip", mimeType: "image/png", name: "strip.png" },
@@ -304,8 +304,8 @@ test("Find reads a placed prompt's words as joined where a strip image left the 
 // stands between them, and Find reads them apart. At 38fb9cad Find always read the inline layout,
 // and "quick brown" found nothing in the strip view.
 test("Find reads a prompt as the active attachment view draws it", async () => {
-  const { findMatches, useChatFind } = await import("../src/agent-session/acpmux/conversation/chatFind");
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  const { findMatches, useChatFind } = await import("../src/chat/transcript/conversation/chatFind");
+  const { setComposerSettings } = await import("../src/chat/transcript/composerSettings");
   const inlineParts = [
     { kind: "text", text: "the quick " },
     { kind: "image", id: "placed", mimeType: "image/png", name: "placed.png", placed: true },
@@ -392,7 +392,7 @@ test("a sent text file's chip opens to the body it stored, and closes again", ()
 test("Find matches words across a paste's edge as the bubble draws them, and opens the fold", async () => {
   // Typed "Please check " then a pasted "the upload…": the bubble reads "Please check the upload",
   // so Find must find that, and its match in a collapsed bubble must open it.
-  const { findMatches, FindReveal } = await import("../src/agent-session/acpmux/conversation/chatFind");
+  const { findMatches, FindReveal } = await import("../src/chat/transcript/conversation/chatFind");
   const { foldFind } = await import("../src/find/fold");
   const pasted = `the upload ${FIRST} ${SECOND}`;
   const inlineParts = [

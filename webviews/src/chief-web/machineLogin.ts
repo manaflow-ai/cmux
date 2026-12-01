@@ -1,4 +1,4 @@
-import { signInURL, type LoginAgent, type LoginStart } from "../agent-session/acpmux/cloudAgentLogin";
+import { signInURL, type LoginAgent, type LoginStart } from "../chat/transcript/cloudAgentLogin";
 import { ExpiredSession } from "./wire";
 
 export type MachineLoginStatus =

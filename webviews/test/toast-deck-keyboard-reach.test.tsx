@@ -14,7 +14,7 @@ import { JSDOM } from "jsdom";
 import { importWithDom } from "./support/importWithDom";
 
 const { createNoticeQueue, NoticeStack } = await importWithDom(() => import("../src/ui/NoticeStack"));
-const { JumpToLatest } = await importWithDom(() => import("../src/agent-session/acpmux/VirtualTranscript"));
+const { JumpToLatest } = await importWithDom(() => import("../src/chat/transcript/VirtualTranscript"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;

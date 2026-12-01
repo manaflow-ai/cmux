@@ -1,8 +1,8 @@
 import type { NextRequest } from "next/server";
 
 import { getStackServerApp, isStackConfigured } from "../../app/lib/stack";
-import { authProviderErrorResponse } from "../vms/authErrors";
-import { jsonResponse, parseBearer } from "../vms/routeHelpers";
+import { authProviderErrorResponse } from "../platform/authErrors";
+import { jsonResponse, parseBearer } from "../platform/routeHelpers";
 import { isAdminUser } from "./access";
 import { findActiveAdminMember } from "./members";
 import { withStackAuthSpan } from "../auth/stackTelemetry";

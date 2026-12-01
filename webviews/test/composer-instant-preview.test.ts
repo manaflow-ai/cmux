@@ -3,7 +3,7 @@
 // pass the limit its preview is held to: a few hundred KB of PNG can decode to gigabytes. The file
 // still attaches; its tile just waits for the preview.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { instantPreview } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
+import { instantPreview } from "../src/chat/transcript/composer/attachmentIntakeModel";
 
 /// A minimal FileReader over Bun's Blob, for `readAsDataURL` only.
 class TestFileReader {

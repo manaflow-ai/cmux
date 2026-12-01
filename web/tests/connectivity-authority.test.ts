@@ -7,7 +7,7 @@ import {
   handleConnectivitySync,
   handleScopedConnectivitySync,
 } from "../services/connectivity/routeHandler";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 
 const USER: AuthedUser = {
   id: "connectivity-user",

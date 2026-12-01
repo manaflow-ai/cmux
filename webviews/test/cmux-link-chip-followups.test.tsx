@@ -10,24 +10,24 @@ import { JSDOM } from "jsdom";
 import { act, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Root } from "react-dom/client";
-import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
+import type { AcpmuxSessionEntry } from "../src/chat/transcript/sessionList";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-type SessionHoverStore = import("../src/agent-session/acpmux/started/sessionHover").SessionHoverStore;
-const { appHref, linkHref } = await importWithDom(() => import("../src/agent-session/acpmux/replyHref"));
+type SessionHoverStore = import("../src/chat/transcript/started/sessionHover").SessionHoverStore;
+const { appHref, linkHref } = await importWithDom(() => import("../src/chat/transcript/replyHref"));
 const { parseLink } = await importWithDom(() => import("../src/pages/markdown/links"));
-const { setLinkPlaces } = await importWithDom(() => import("../src/agent-session/acpmux/chips/cmuxLinkPlaces"));
-const { setPageChats } = await importWithDom(() => import("../src/agent-session/acpmux/chips/cmuxLinkResolve"));
-const { linkedText } = await importWithDom(() => import("../src/agent-session/acpmux/chips/linkedText"));
-const { renderInline } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/inlineMarkdown"));
-const { chipsAsLinks } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/chipCopy"));
-const { SessionHoverStore } = await importWithDom(() => import("../src/agent-session/acpmux/started/sessionHover"));
+const { setLinkPlaces } = await importWithDom(() => import("../src/chat/transcript/chips/cmuxLinkPlaces"));
+const { setPageChats } = await importWithDom(() => import("../src/chat/transcript/chips/cmuxLinkResolve"));
+const { linkedText } = await importWithDom(() => import("../src/chat/transcript/chips/linkedText"));
+const { renderInline } = await importWithDom(() => import("../src/chat/transcript/conversation/inlineMarkdown"));
+const { chipsAsLinks } = await importWithDom(() => import("../src/chat/transcript/conversation/chipCopy"));
+const { SessionHoverStore } = await importWithDom(() => import("../src/chat/transcript/started/sessionHover"));
 const { SessionHoverContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/started/sessionHoverCardModel"),
+  () => import("../src/chat/transcript/started/sessionHoverCardModel"),
 );
 const { resetSessionRefs, setSessionRefResolver } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/sessionRefs"),
+  () => import("../src/chat/transcript/conversation/sessionRefs"),
 );
 
 const HEX = "16c92e4354fcaf05540386720d78e251";

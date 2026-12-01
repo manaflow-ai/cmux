@@ -6,12 +6,12 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
-import { ForkedFromLine, forkedFromParts } from "../src/agent-session/acpmux/conversation/ForkedFromLine";
-import { NoticeRow } from "../src/agent-session/acpmux/rows/NoticeRow";
-import { SubsessionContext, SubsessionStore } from "../src/agent-session/acpmux/subagents/subsessions";
-import { type AcpmuxRow, gridMark, isStatusRow, layoutConversation } from "../src/agent-session/acpmux/model";
-import { MARK_STATUS, transcriptGap } from "../src/agent-session/acpmux/transcriptGrid";
+import { translatorFor } from "../src/chat/transcript/i18n";
+import { ForkedFromLine, forkedFromParts } from "../src/chat/transcript/conversation/ForkedFromLine";
+import { NoticeRow } from "../src/chat/transcript/rows/NoticeRow";
+import { SubsessionContext, SubsessionStore } from "../src/chat/transcript/subagents/subsessions";
+import { type AcpmuxRow, gridMark, isStatusRow, layoutConversation } from "../src/chat/transcript/model";
+import { MARK_STATUS, transcriptGap } from "../src/chat/transcript/transcriptGrid";
 
 const t = translatorFor("en");
 const scope = globalThis as Record<string, unknown>;

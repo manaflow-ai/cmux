@@ -5,8 +5,8 @@
 // three pulsing dots were "the blinking ascii"; the ticking time says the turn is alive).
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Thinking } from "../src/agent-session/acpmux/conversation/Thinking";
-import { translate } from "../src/agent-session/acpmux/i18n";
+import { Thinking } from "../src/chat/transcript/conversation/Thinking";
+import { translate } from "../src/chat/transcript/i18n";
 
 const at = 1_000;
 
@@ -56,7 +56,7 @@ test("the line while the agent starts is Thinking, with no Cancel", () => {
 
 test("no dots loop on the running line; only the word Thinking shimmers, in the theme foreground", async () => {
   const css = await Bun.file(
-    new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
+    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
   ).text();
   expect(css).not.toContain("cv-thinking-sweep");
   expect(css).not.toMatch(/cv-working-mark|cv-working-dot|cv-activity__dots|cv-activity-dot/);

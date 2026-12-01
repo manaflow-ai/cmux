@@ -34,7 +34,7 @@ mock.module("../services/iroh/deviceRegistryWithdrawal", () => ({
 }));
 
 const { PATCH } = await import("../app/api/devices/route");
-const { clearNativeAuthCacheForTests } = await import("../services/vms/auth");
+const { clearNativeAuthCacheForTests } = await import("../services/platform/auth");
 
 const DEVICE = "6f1f6f0e-8f5a-4d55-9a37-7f6c0b1a2c3d";
 

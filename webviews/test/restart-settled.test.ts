@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test";
 import { LinkPipe, linkProfile, linkProfiles, schedule, ZLIB_MIN_BYTES, zlibWire } from "../bench/linkModel";
 import { movedPx, restartSettled, goneRows } from "../bench/restartSettled";
-import { classifyFrames, type FrameRecord } from "../src/agent-session/acpmux/firstLoadFrames";
+import { classifyFrames, type FrameRecord } from "../src/chat/transcript/firstLoadFrames";
 
 describe("link model", () => {
   test("every profile the harness names exists, and local is free", () => {

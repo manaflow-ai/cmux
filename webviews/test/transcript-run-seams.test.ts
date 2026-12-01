@@ -9,8 +9,8 @@
 // two runs), an agent message with no visible text, and a compaction with no message beside it.
 // After: those runs draw as one line, in every family fold and both Claude arms.
 import { afterEach, expect, test } from "bun:test";
-import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { mergeShortNotes, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import type { AcpmuxActivity, AcpmuxRow } from "../src/chat/transcript/model";
+import { mergeShortNotes, turnView } from "../src/chat/transcript/conversation/turns";
 
 afterEach(() => {
   globalThis.cmuxExperiments = undefined;

@@ -4,7 +4,7 @@ import {
   cmuxCommandRefusal,
   CMUX_COMMANDS,
   harnessTakesToo,
-} from "../src/agent-session/acpmux/cmuxCommands";
+} from "../src/chat/transcript/cmuxCommands";
 
 const state = {
   summary: true,

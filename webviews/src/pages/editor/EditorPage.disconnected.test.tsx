@@ -1,4 +1,4 @@
-// The editor page reads again on its own while the link is lost (agent-session/acpmux/autoRetry.ts) and says
+// The editor page reads again on its own while the link is lost (chat/transcript/autoRetry.ts) and says
 // "Not connected to cmux." only once it lasts (ui/lasting.ts), in a quiet line with no button: a launch or
 // a daemon restart drops the link for a few seconds (Leo, 2026-11-22: a "try again" is a vacuous decision).
 import { act } from "react";

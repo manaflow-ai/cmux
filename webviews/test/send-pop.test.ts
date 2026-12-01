@@ -11,7 +11,7 @@ import {
 } from "../src/motion/scale.generated";
 
 const css = fs.readFileSync(
-  path.join(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
+  path.join(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
   "utf8",
 );
 const keyframes = (name: string) => {
@@ -101,7 +101,7 @@ describe("sent prompt pop", () => {
     const saved = scope.document;
     scope.document = new JSDOM("<!doctype html>").window.document;
     try {
-      const { SEND_POP_KEY, sendPopEnabled, setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
+      const { SEND_POP_KEY, sendPopEnabled, setChatDisplay } = await import("../src/chat/transcript/chatDisplay");
       const root = (scope.document as Document).documentElement;
       setChatDisplay({});
       expect(root.hasAttribute("data-send-pop")).toBe(false);

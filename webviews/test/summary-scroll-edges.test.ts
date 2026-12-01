@@ -32,7 +32,7 @@ const sized = (scrollHeight: number, clientHeight: number) => {
 };
 
 test("rows below a capped card fade its bottom edge, and scrolling to the end moves it to the top", async () => {
-  const { followScrollEdges } = await import("../src/agent-session/acpmux/summary/scrollEdges");
+  const { followScrollEdges } = await import("../src/chat/transcript/summary/scrollEdges");
   const node = sized(600, 200);
   const stop = followScrollEdges(node);
   expect([node.hasAttribute("data-fade-top"), node.hasAttribute("data-fade-bottom")]).toEqual([false, true]);
@@ -43,14 +43,14 @@ test("rows below a capped card fade its bottom edge, and scrolling to the end mo
 });
 
 test("a card whose rows all fit fades neither edge", async () => {
-  const { followScrollEdges } = await import("../src/agent-session/acpmux/summary/scrollEdges");
+  const { followScrollEdges } = await import("../src/chat/transcript/summary/scrollEdges");
   const node = sized(200, 200);
   followScrollEdges(node)();
   expect([node.hasAttribute("data-fade-top"), node.hasAttribute("data-fade-bottom")]).toEqual([false, false]);
 });
 
 test("the card body is the scroller that follows its edges, and Reduce Transparency drops the fade", () => {
-  const dir = path.join(import.meta.dir, "../src/agent-session/acpmux/summary");
+  const dir = path.join(import.meta.dir, "../src/chat/transcript/summary");
   expect(readFileSync(path.join(dir, "SummaryCard.tsx"), "utf8")).toContain(
     '<div className="acpmux-summary-card__body" ref={edges}>',
   );

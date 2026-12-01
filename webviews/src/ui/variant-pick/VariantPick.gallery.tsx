@@ -10,7 +10,7 @@ export default componentEntry<VariantPickDemoProps>({
     "ui/variant-pick/VariantPick.tsx",
     "ui/variant-pick/RecordedVariantPick.tsx",
     "ui/variant-pick/VariantPickDemo.tsx",
-    "agent-session/acpmux/conversation/RenderVariantsPick.tsx",
+    "chat/transcript/conversation/RenderVariantsPick.tsx",
   ],
   pick: { beadId: "cx-czd", recommendedId: "a" },
   load: () => import("./VariantPickDemo").then((module) => module.VariantPickDemo),

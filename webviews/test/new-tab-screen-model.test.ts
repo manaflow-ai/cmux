@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { inlineCompletion } from "../src/agent-session/acpmux/newtab/screenModel";
+import { inlineCompletion } from "../src/chat/transcript/newtab/screenModel";
 
 test("top-site open rows provide an inline completion", () => {
   expect(inlineCompletion("reddi", [{ type: "open", url: "https://reddit.com", text: "reddit.com" }])).toBe(

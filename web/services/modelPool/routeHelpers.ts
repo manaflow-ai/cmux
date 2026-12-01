@@ -1,8 +1,8 @@
 import {
   jsonResponse,
-  requestedVmTeamIdFromRequest,
-} from "../vms/routeHelpers";
-import type { AuthedUser } from "../vms/auth";
+  requestedTeamIdFromRequest,
+} from "../platform/routeHelpers";
+import type { AuthedUser } from "../platform/auth";
 import { HostedModelPoolError } from "./hostedClient";
 
 export type TeamResolution =
@@ -39,7 +39,7 @@ export function resolveTeam(
   request: Request,
   user: AuthedUser,
 ): TeamResolution {
-  const requested = requestedVmTeamIdFromRequest(request);
+  const requested = requestedTeamIdFromRequest(request);
   let teamId: string;
   if (requested) {
     const isMember = user.teamIds.includes(requested) || requested === user.id;

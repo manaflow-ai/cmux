@@ -24,9 +24,9 @@ Object.assign(scope, {
 
 const { installAppLanguage, setAppLanguage, appLanguages } = await import("../src/pages/shared/appLanguage");
 installAppLanguage();
-const { useT, currentLanguage, setPaneLanguage, paneLanguage } = await import("../src/agent-session/acpmux/i18n");
-const { useNt } = await import("../src/agent-session/acpmux/newtab/strings");
-const table = (await import("../src/agent-session/acpmux/generated/strings.json")).default as Record<
+const { useT, currentLanguage, setPaneLanguage, paneLanguage } = await import("../src/chat/transcript/i18n");
+const { useNt } = await import("../src/chat/transcript/newtab/strings");
+const table = (await import("../src/chat/transcript/generated/strings.json")).default as Record<
   string,
   Record<string, string>
 >;

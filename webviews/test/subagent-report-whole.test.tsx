@@ -7,27 +7,27 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
+import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
 const { SubagentDoneLine } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/SubagentDoneLine"),
+  () => import("../src/chat/transcript/subagents/SubagentDoneLine"),
 );
 const { SubagentNavContext, SubagentViewsContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subagentGroupModel"),
+  () => import("../src/chat/transcript/subagents/subagentGroupModel"),
 );
-const { SubagentReplyContext } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/wholeReport"));
+const { SubagentReplyContext } = await importWithDom(() => import("../src/chat/transcript/subagents/wholeReport"));
 const { DoneReportLookContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subagentDoneLineModel"),
+  () => import("../src/chat/transcript/subagents/subagentDoneLineModel"),
 );
 const { TurnActionsContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/turnActions"),
+  () => import("../src/chat/transcript/conversation/turnActions"),
 );
-const { SUBAGENT_DONE } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentRows"));
+const { SUBAGENT_DONE } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentRows"));
 const { isCappedPreview, shownOfCut, wholeBlocksAfter, wholeBlocksBefore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/markdownCut"),
+  () => import("../src/chat/transcript/conversation/markdownCut"),
 );
 
 // The report from Leo's screenshot, long enough that acpmux's 240-character cut lands in the

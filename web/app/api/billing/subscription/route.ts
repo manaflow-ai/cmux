@@ -14,7 +14,7 @@ import {
   type SubscriptionAction,
 } from "../../../../services/billing/subscriptionManagement";
 import { captureBillingError } from "../../../../services/errors";
-import { browserMutationOriginAllowed } from "../../../../services/vms/routeHelpers";
+import { browserMutationOriginAllowed } from "../../../../services/platform/routeHelpers";
 import {
   explicitTeamId,
   resolveTeamBillingAccess,

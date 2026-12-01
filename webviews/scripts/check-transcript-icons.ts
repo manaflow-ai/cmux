@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import * as ts from "typescript";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const TRANSCRIPT = join(HERE, "../src/agent-session/acpmux/conversation");
+const TRANSCRIPT = join(HERE, "../src/chat/transcript/conversation");
 
 export const INLINE_SVG_EXCEPTIONS: Readonly<Record<string, { count: number; reason: string }>> = {
   "icons.tsx": { count: 2, reason: "The GitHub/arXiv brand marks." },

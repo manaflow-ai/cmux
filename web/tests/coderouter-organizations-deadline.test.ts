@@ -78,7 +78,7 @@ mock.module("../services/auth/identitySnapshot", () => ({
 
 const { organizationsGet } = await import("../app/api/subrouter/teams/route");
 const { authorizedCoderouterTeams } = await import("../services/coderouter/permissions");
-const { clearNativeAuthCacheForTests } = await import("../services/vms/auth");
+const { clearNativeAuthCacheForTests } = await import("../services/platform/auth");
 
 const originalTimeout = process.env.SUBROUTER_STACK_AUTH_TIMEOUT_MS;
 

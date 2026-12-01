@@ -8,7 +8,7 @@
 // first tab stop so Return runs it, and the palette, CLI and MCP reach the same path (`continueAfterError`).
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -48,10 +48,10 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { TurnFooter } = await import("../src/agent-session/acpmux/conversation/TurnRows");
-const { TurnActionsContext } = await import("../src/agent-session/acpmux/conversation/turnActions");
-const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
-const { errorRecovery, lastFailedTurn } = await import("../src/agent-session/acpmux/conversation/errorRecovery");
+const { TurnFooter } = await import("../src/chat/transcript/conversation/TurnRows");
+const { TurnActionsContext } = await import("../src/chat/transcript/conversation/turnActions");
+const { turnView } = await import("../src/chat/transcript/conversation/turns");
+const { errorRecovery, lastFailedTurn } = await import("../src/chat/transcript/conversation/errorRecovery");
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
@@ -321,7 +321,7 @@ test("a failed turn paged in without its prompt is recovered by a later turn too
 });
 
 test("a recovered mark follows incremental snapshots: it lands when the later turn completes", async () => {
-  const { turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
+  const { turnViewFrom } = await import("../src/chat/transcript/conversation/turns");
   const base = [prompt("p1", 1_000), answer("a1", 30_000), summary("s1", 223_000), prompt("p2", 230_000)];
   const folds = new Set<string>();
   const first = turnViewFrom(base, folds, { now: 300_000, working: true });
@@ -339,8 +339,8 @@ test("a recovered mark follows incremental snapshots: it lands when the later tu
 });
 
 test("the card's × closes it for good, and only that chat's turn", async () => {
-  const { isFailureDismissed } = await import("../src/agent-session/acpmux/conversation/dismissedFailures");
-  const { SteerChatContext } = await import("../src/agent-session/acpmux/conversation/pendingSteerModel");
+  const { isFailureDismissed } = await import("../src/chat/transcript/conversation/dismissedFailures");
+  const { SteerChatContext } = await import("../src/chat/transcript/conversation/pendingSteerModel");
   const [row] = footers([prompt("p1", 1_000), answer("a1", 30_000), summary("summary-12", 223_000)]);
   const inChat = (chat: string, footer: AcpmuxRow) => (
     <SteerChatContext.Provider value={chat}>

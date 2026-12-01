@@ -1,7 +1,7 @@
 // l10n-allow-file: benchmark output, not shipped UI.
 // The god chat's length curve. It checks that what a streamed update costs, and what the chat holds, does not grow with
 // the transcript. Replay cost should follow what is on screen, not the transcript's length. A chat holds the newest
-// page it opened on plus a bounded live window (src/agent-session/acpmux/direct/heldRecords.ts `HELD_RECORDS`),
+// page it opened on plus a bounded live window (src/chat/transcript/direct/heldRecords.ts `HELD_RECORDS`),
 // reads older pages only when scrolled to (`loadOlder`), and keeps the rail's prompts as columns (promptHeads.ts).
 // This bench measures that claim at three lengths.
 // It plays the god session (bench/godFixture.ts) through transcript-replay.bench.ts at TURNS_LIST turns (default

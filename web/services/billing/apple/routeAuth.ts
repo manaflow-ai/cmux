@@ -1,6 +1,6 @@
 import { getStackServerApp, isStackConfigured } from "../../../app/lib/stack";
-import { authProviderErrorResponse } from "../../vms/authErrors";
-import { jsonResponse, parseBearer } from "../../vms/routeHelpers";
+import { authProviderErrorResponse } from "../../platform/authErrors";
+import { jsonResponse, parseBearer } from "../../platform/routeHelpers";
 
 function loadUser(request: Request) {
   const app = getStackServerApp();

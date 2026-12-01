@@ -23,8 +23,8 @@ await requireBrowserLane("transcript-spacer-reduce-motion.test.ts", async () => 
   const src = path.resolve(import.meta.dir, "../src");
   const css = [
     "pages/shared/desktop.css",
-    "agent-session/acpmux/styles.css",
-    "agent-session/acpmux/conversation/conversation.css",
+    "chat/transcript/styles.css",
+    "chat/transcript/conversation/conversation.css",
   ]
     .map((file) => readFileSync(path.join(src, file), "utf8"))
     .join("\n");

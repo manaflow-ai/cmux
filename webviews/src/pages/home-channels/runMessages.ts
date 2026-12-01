@@ -1,6 +1,6 @@
 // Preserve full message arguments before producing ordinary tool summaries.
-import type { AcpmuxActivity } from "../../agent-session/acpmux/model";
-import { agentMessage, type AgentMessage } from "../../agent-session/acpmux/conversation/agentMessages";
+import type { AcpmuxActivity } from "../../chat/transcript/model";
+import { agentMessage, type AgentMessage } from "../../chat/transcript/conversation/agentMessages";
 import type { HomeRunStep } from "./types";
 
 /** A tool or thought step as the agent pane's activity item (ToolRow, ThoughtRow). */

@@ -3,8 +3,8 @@
 // its work, under the prompt, where "Worked for" lands when the turn ends, and a bottom line that
 // says only "Thinking", with no clock (conversation/liveTurnClock.experiment.ts).
 import { afterEach, expect, test } from "bun:test";
-import { layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { THINKING, WORKED, turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { layoutConversation, type AcpmuxRow } from "../src/chat/transcript/model";
+import { THINKING, WORKED, turnView } from "../src/chat/transcript/conversation/turns";
 
 const scope = globalThis as { cmuxExperiments?: Record<string, string> };
 afterEach(() => {

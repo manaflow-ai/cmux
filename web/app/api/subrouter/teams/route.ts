@@ -9,14 +9,14 @@ import {
   jsonResponse,
   parseBearer,
   requiresBrowserMutationProtection,
-} from "../../../../services/vms/routeHelpers";
+} from "../../../../services/platform/routeHelpers";
 import {
   isModelPoolAuthorizationError,
   unauthorized,
   verifyModelPoolRequest,
   withModelPoolAuthorizationDeadline,
   type AuthedUser,
-} from "../../../../services/vms/auth";
+} from "../../../../services/platform/auth";
 import {
   authorizedModelPoolTeams,
   serviceUnavailableResponse,

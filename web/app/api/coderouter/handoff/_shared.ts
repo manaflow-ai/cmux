@@ -4,7 +4,7 @@ import { env } from "../../../env";
 import {
   isValidCoderouterHandoffLease,
 } from "../../../../services/coderouter/repository";
-import { parseNativeStackTokens } from "../../../../services/vms/auth";
+import { parseNativeStackTokens } from "../../../../services/platform/auth";
 
 export const CODEROUTER_HANDOFF_MAX_BODY_BYTES = 2 * 1_024;
 export const CODEROUTER_HANDOFF_MAX_AUTH_HEADER_BYTES = 16 * 1_024;

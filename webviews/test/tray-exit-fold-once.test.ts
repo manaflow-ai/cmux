@@ -93,7 +93,7 @@ function paint(at: number): number {
   return leave.currentTime;
 }
 
-const { playTrayExit, settleTrayExit } = await import("../src/agent-session/acpmux/subagents/trayMotionModel");
+const { playTrayExit, settleTrayExit } = await import("../src/chat/transcript/subagents/trayMotionModel");
 
 /// Starts the copy's fold at time 0 and paints a frame at each of `times`; the clock each frame showed.
 function fold(times: readonly number[]): number[] {

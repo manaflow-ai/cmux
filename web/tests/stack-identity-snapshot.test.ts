@@ -6,7 +6,7 @@ import {
   readIdentitySnapshot,
   writeIdentitySnapshot,
 } from "../services/auth/identitySnapshot";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 
 type Row = Record<string, unknown>;
 

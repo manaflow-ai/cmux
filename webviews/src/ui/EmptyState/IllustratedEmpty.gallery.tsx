@@ -8,9 +8,9 @@
 //   no-prs (GitHub page): ships `mascot-above`. A whole page, room to center the Moon over the line.
 //   no-results (Messages list): ships `mascot-above`. The list column centers its empty slot already;
 //     the Orb over No Results and Clear Search reads at every list width.
-import mascotMochi from "../../agent-session/acpmux/mascots/ChiefMascotMochi.png";
-import mascotMoon from "../../agent-session/acpmux/mascots/ChiefMascotMoon.png";
-import mascotOrb from "../../agent-session/acpmux/mascots/ChiefMascotOrb.png";
+import mascotMochi from "../../chat/transcript/mascots/ChiefMascotMochi.png";
+import mascotMoon from "../../chat/transcript/mascots/ChiefMascotMoon.png";
+import mascotOrb from "../../chat/transcript/mascots/ChiefMascotOrb.png";
 import { componentEntry } from "../../gallery/format";
 import type { IllustratedEmptyProps } from "./IllustratedEmpty";
 

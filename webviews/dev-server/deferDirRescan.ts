@@ -1,7 +1,7 @@
 // A save no longer waits behind a re-read of its whole folder. Vite's watcher (chokidar 3, bundled in
 // vite-plus) watches each folder with fs.watch and, on any event in it, a content change of one file
 // included, re-reads the folder (readdirp: an lstat, a filter match and path math per entry) to find
-// added and removed files. src/agent-session/acpmux/ holds about 1,260 files, so every save there ran
+// added and removed files. src/chat/transcript/ holds about 1,260 files, so every save there ran
 // about 40 ms of that on the dev server's only thread, in 8–12 ms slices, during the very request
 // the page makes for the saved module: its fetch reached the server 12–18 ms late and its
 // transform ran 17–30 ms against a 6 ms floor (web_swap loop of goal dev-loop-ceiling, 2026-11-27).

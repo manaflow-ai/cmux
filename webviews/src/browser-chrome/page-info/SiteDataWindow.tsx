@@ -2,7 +2,7 @@
 // page was open, each with a delete button, and Done. The web twin of the native SiteDataWindow; the
 // host (PageInfoWindows) deletes and pushes the new list.
 import type { FormEvent } from "react";
-import { Icon } from "../../agent-session/acpmux/icons/Icon";
+import { Icon } from "../../chat/transcript/icons/Icon";
 import type { Strings } from "../../pages/shared/i18n";
 import { Button } from "../../ui/Button";
 import { DialogButton } from "../../ui/DialogButton";

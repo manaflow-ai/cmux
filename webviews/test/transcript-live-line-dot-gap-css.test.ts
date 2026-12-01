@@ -9,7 +9,7 @@ import path from "node:path";
 import { withFixedSpacing } from "./support/gridTokens";
 
 const css = withFixedSpacing(
-  readFileSync(path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"), "utf8"),
+  readFileSync(path.resolve(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"), "utf8"),
 );
 const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, selector, body]) => ({
   selectors: selector!.split(",").map((part) => part.trim()),

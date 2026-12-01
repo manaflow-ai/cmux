@@ -1,7 +1,7 @@
 // The rows the compact rail draws (tickWindow.ts): the list's view and some past each edge, the
 // rows focus or the card need, and the end of the list for an offset past it.
 import { expect, test } from "bun:test";
-import { TICK_OVERSCAN, tickOverscan, tickRanges } from "../src/agent-session/acpmux/threadMinimap/tickWindow";
+import { TICK_OVERSCAN, tickOverscan, tickRanges } from "../src/chat/transcript/threadMinimap/tickWindow";
 
 test("the window is the list's view with the overscan, plus each kept row", () => {
   // A 300 px view is 30 rows: TICK_OVERSCAN past each edge, its ends on steps of 6 rows.

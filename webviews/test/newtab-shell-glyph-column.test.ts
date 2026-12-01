@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/newtab/screen.css"), "utf8");
+const css = readFileSync(join(import.meta.dir, "../src/chat/transcript/newtab/screen.css"), "utf8");
 
 function selectorsPadding(prop: RegExp): string[] {
   return [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)]

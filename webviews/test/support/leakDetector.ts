@@ -7,7 +7,7 @@
 // every checked test file (CHECKED below) this file looks at what the file left behind:
 //
 // - Module state. A loader hook registers every top-level `let` binding and every top-level
-//   `new Map` / `new Set` of every source module under src/agent-session in one registry, with the
+//   `new Map` / `new Set` of every source module under src/chat in one registry, with the
 //   value it held when the module finished loading (a change one module's load makes to another's
 //   state counts as loaded too: a registry other modules fill as they load). No module opts in, so
 //   a store is in the registry the moment a test loads it. After each file the registry is drained:
@@ -26,7 +26,7 @@
 // most files leave a cache or counter behind (`CMUX_TEST_LEAKS=report` lists them all), and the
 // drain already gives the next file a clean start. `CMUX_TEST_LEAKS=strict` fails those too.
 // `CMUX_TEST_LEAKS=off` turns the detector off. `CMUX_TEST_LEAKS_SCOPE=all` checks every test file,
-// not only src/agent-session's.
+// not only src/chat's.
 import { mock } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -489,7 +489,7 @@ function testOperands(): string[] | undefined {
 }
 
 // A file path, not the URL's: a checkout under a folder with a space reads "%20" in `pathname`.
-const AGENT_SESSION = fileURLToPath(new URL("../../src/agent-session", import.meta.url));
+const AGENT_SESSION = fileURLToPath(new URL("../../src/chat", import.meta.url));
 
 /// Whether this `bun test` can reach a checked test file. One that runs only files outside the
 /// checked folder (CI runs each file in its own process) gets no loader, timer or listener wrapper

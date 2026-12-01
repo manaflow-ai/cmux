@@ -6,11 +6,11 @@
 // id, which is always its own bytes.
 import { beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import type { PromptContentPart } from "../src/agent-session/acpmux/model";
+import type { ComposerAttachment } from "../src/chat/transcript/attachments";
+import type { PromptContentPart } from "../src/chat/transcript/model";
 
-const images = await import("../src/agent-session/acpmux/conversation/imageEntries");
-const { recordedPromptParts } = await import("../src/agent-session/acpmux/inlinePrompt");
+const images = await import("../src/chat/transcript/conversation/imageEntries");
+const { recordedPromptParts } = await import("../src/chat/transcript/inlinePrompt");
 
 /// A PNG header `width`×`height`, its bytes told apart by `salt`.
 function pngData(width: number, height: number, salt: number): string {

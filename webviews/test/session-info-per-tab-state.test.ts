@@ -12,7 +12,7 @@ import {
   SESSION_INFO_INDEX_KEY,
   SESSION_INFO_PANE_PREFIX,
   tabEntry,
-} from "../src/agent-session/acpmux/session-info/sessionInfoState";
+} from "../src/chat/transcript/session-info/sessionInfoState";
 
 function memoryStorage(): Storage {
   const map = new Map<string, string>();

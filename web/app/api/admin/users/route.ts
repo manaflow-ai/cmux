@@ -18,7 +18,7 @@ import {
   readJsonBody,
   requireAdmin,
 } from "../../../../services/admin/routeAuth";
-import { enforceBrowserMutationProtection } from "../../../../services/vms/routeHelpers";
+import { enforceBrowserMutationProtection } from "../../../../services/platform/routeHelpers";
 
 const MAX_QUERY_LENGTH = 200;
 

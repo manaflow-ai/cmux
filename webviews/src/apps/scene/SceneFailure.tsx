@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { copyTextResult } from "../../agent-session/acpmux/conversation/clipboard";
-import { useT, type Translate } from "../../agent-session/acpmux/i18n";
+import { copyTextResult } from "../../chat/transcript/conversation/clipboard";
+import { useT, type Translate } from "../../chat/transcript/i18n";
 import type { SceneStatus } from "./store";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts } from "../../chat/transcript/chips/FactsHoverCard";
 
 /** What a failed mount says, in plain words: the native `AppFailureCopy`. The title says what
  * happened; `location` says where and why for a script error (`main.js · Line 2, column 12:

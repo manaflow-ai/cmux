@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { BtwNotes } from "../src/agent-session/acpmux/aside/btwNotes";
-import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { BtwNotes } from "../src/chat/transcript/aside/btwNotes";
+import type { AcpmuxRow } from "../src/chat/transcript/model";
 
 const row = (id: string, at = Date.now() - 1000): AcpmuxRow => ({
   id,

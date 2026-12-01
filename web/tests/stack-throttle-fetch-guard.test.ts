@@ -5,7 +5,7 @@ import {
   installStackThrottleFetchGuard,
   resetStackThrottleFetchGuardForTests,
 } from "../services/auth/stackThrottleFetchGuard";
-import { hasAuthRateLimitSignal } from "../services/vms/authErrors";
+import { hasAuthRateLimitSignal } from "../services/platform/authErrors";
 
 // The Stack SDK answers a 429 by sleeping for Retry-After and then walking its
 // three API hosts twice: one throttled call becomes six, each one waiting,

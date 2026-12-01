@@ -5,10 +5,10 @@
 // (AgentPaneTheme.swift `script`); the pane's code variables follow the terminal's face.
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { AgentSessionTheme } from "../src/agent-session/shared/types";
+import type { AgentSessionTheme } from "../src/chat/shared/types";
 import { importWithDom } from "./support/importWithDom";
 
-const { applyAgentTheme } = await importWithDom(() => import("../src/agent-session/shared/theme"));
+const { applyAgentTheme } = await importWithDom(() => import("../src/chat/shared/theme"));
 
 type ThemeWindow = Window & { cmuxTheme?: { current?: unknown } };
 

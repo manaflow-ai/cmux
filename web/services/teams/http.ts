@@ -1,13 +1,13 @@
 import type { z } from "zod";
 import { readBoundedJsonRecord } from "../modelPool/boundedJson";
-import { hasAuthRateLimitSignal } from "../vms/authErrors";
-import { verifyRequest, type AuthedUser } from "../vms/auth";
+import { hasAuthRateLimitSignal } from "../platform/authErrors";
+import { verifyRequest, type AuthedUser } from "../platform/auth";
 import {
   browserMutationOriginAllowed,
   jsonResponse,
   parseBearer,
   requiresBrowserMutationProtection,
-} from "../vms/routeHelpers";
+} from "../platform/routeHelpers";
 import { TeamApiError, teamErrorResponse, TeamGoneError, TeamServiceUnavailableError } from "./errors";
 
 export const TEAM_REQUEST_BODY_LIMIT_BYTES = 16 * 1024;

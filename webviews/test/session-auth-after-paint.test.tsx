@@ -67,7 +67,7 @@ const until = async (ready: () => boolean) => {
 
 test("a switched chat reads its sign-in after the frame that draws it", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { useSessionAuth } = await import("../src/agent-session/acpmux/sessionAuth");
+  const { useSessionAuth } = await import("../src/chat/transcript/sessionAuth");
   const reads: string[] = [];
   const read = async (query: { sessionId: string } | { target: unknown }) => {
     reads.push("sessionId" in query ? query.sessionId : "target");
@@ -102,7 +102,7 @@ test("a switched chat reads its sign-in after the frame that draws it", async ()
 
 test("a switch away before the frame never reads the chat it left", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { useSessionAuth } = await import("../src/agent-session/acpmux/sessionAuth");
+  const { useSessionAuth } = await import("../src/chat/transcript/sessionAuth");
   const reads: string[] = [];
   const read = async (query: { sessionId: string } | { target: unknown }) => {
     reads.push("sessionId" in query ? query.sessionId : "target");
@@ -129,7 +129,7 @@ test("a switch away before the frame never reads the chat it left", async () => 
 
 test("a re-run before the frame keeps the switch's fresh read", async () => {
   const { createRoot } = await import("react-dom/client");
-  const { useSessionAuth } = await import("../src/agent-session/acpmux/sessionAuth");
+  const { useSessionAuth } = await import("../src/chat/transcript/sessionAuth");
   const reads: string[] = [];
   const read = async (query: { sessionId: string } | { target: unknown }, refresh?: boolean) => {
     reads.push(`${"sessionId" in query ? query.sessionId : "target"}:${refresh ? "probe" : "cached"}`);

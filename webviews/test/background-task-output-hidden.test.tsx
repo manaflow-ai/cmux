@@ -30,7 +30,7 @@ afterAll(async () => {
 });
 
 const { BackgroundTaskOutputContext, useLiveBackgroundTaskOutput } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/backgroundTaskOutput"),
+  () => import("../src/chat/transcript/conversation/backgroundTaskOutput"),
 );
 
 // The cadence is the behavior, so the clock is fake: advance it, then let the reads' replies land.

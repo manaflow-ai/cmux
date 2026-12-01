@@ -31,8 +31,8 @@ test("the context menu rows' buttons lie over their titles", () => {
 });
 
 test("a removable attachment chip keeps no room for its hover-only ×", () => {
-  const css = read("agent-session/acpmux/composerAttachments.css");
+  const css = read("chat/transcript/composerAttachments.css");
   expect(css).not.toMatch(/acpmux-file-chip--removable\s*\{\s*padding-right/);
   expect(rule(css, ".acpmux-attachment-document-meta")).not.toContain("24px");
-  expect(read("agent-session/acpmux/FileAttachment.tsx")).toContain("ui-reveal-text");
+  expect(read("chat/transcript/FileAttachment.tsx")).toContain("ui-reveal-text");
 });

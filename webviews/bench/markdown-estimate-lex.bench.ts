@@ -26,7 +26,7 @@ import {
   type ConversationLayout,
   type PreparedRow,
   type RowHeights,
-} from "../src/agent-session/acpmux/model";
+} from "../src/chat/transcript/model";
 import { perfRow, TARGET_MS } from "./perfRow";
 
 const argv = process.argv.slice(2);

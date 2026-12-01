@@ -8,7 +8,7 @@ import {
   type IrohRouteOperation,
 } from "../services/iroh/routeHandler";
 import type { IrohTrustBrokerShape } from "../services/iroh/trustBroker";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 import { GET as retentionGet } from "../app/api/internal/iroh/retention/route";
 
 const USER: AuthedUser = {

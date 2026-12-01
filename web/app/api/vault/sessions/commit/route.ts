@@ -16,7 +16,7 @@ import {
 } from "../../../../../services/vault/usage";
 import { readVaultJsonObject, validateVaultBatch } from "../../../../../services/vault/validation";
 import { setSpanAttributes } from "../../../../../services/telemetry";
-import { jsonResponse } from "../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../services/platform/routeHelpers";
 
 
 export async function POST(request: Request): Promise<Response> {

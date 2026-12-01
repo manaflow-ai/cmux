@@ -21,7 +21,7 @@ await requireBrowserLane("ui-pointer-overlay-browser.test.ts", async () => {
   fs.writeFileSync(
     strings,
     `
-    import table from "../../src/agent-session/acpmux/generated/strings.json";
+    import table from "../../src/chat/transcript/generated/strings.json";
     (globalThis as any).__cmuxPaneStrings = table;
   `,
   );
@@ -29,7 +29,7 @@ await requireBrowserLane("ui-pointer-overlay-browser.test.ts", async () => {
     entry,
     `
     import "./strings";
-    import { installUiPointer } from "../../src/agent-session/acpmux/uiPointer/picker";
+    import { installUiPointer } from "../../src/chat/transcript/uiPointer/picker";
     const state = (window as any).state = { now: 0, cancels: 0, reports: [] as { text_content: string }[] };
     (window as any).picker = installUiPointer(document, {
       post: (r) => state.reports.push(r),
@@ -44,7 +44,7 @@ await requireBrowserLane("ui-pointer-overlay-browser.test.ts", async () => {
   if (!built.success) throw new Error(built.logs.join("\n"));
   const script = await built.outputs[0].text();
   const css = fs.readFileSync(
-    path.join(import.meta.dir, "../src/agent-session/acpmux/uiPointer/uiPointer.css"),
+    path.join(import.meta.dir, "../src/chat/transcript/uiPointer/uiPointer.css"),
     "utf8",
   );
 

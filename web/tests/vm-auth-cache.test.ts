@@ -21,7 +21,7 @@ const {
   clearNativeAuthCacheForTests,
   clearStackThrottleCircuitForTests,
   invalidateNativeAuthCacheForTokens,
-} = await import("../services/vms/auth");
+} = await import("../services/platform/auth");
 
 const fakeStackUser = {
   id: "user-1",
