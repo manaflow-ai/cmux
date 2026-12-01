@@ -7292,7 +7292,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         const chips = keptChips(list.flatMap((entry) => entry.attachments));
         if (!chips.length) return;
         // A closing page writes the shown chat's at once: it may be gone before a read answers.
-        const kept = shownChips && chat === snapshot.sessionId ? shownChips : await keptAttachments.read(chat);
+        const kept =
+          shownChips && chat === snapshot.sessionId ? shownChips : await keptAttachments.read(chat).catch(() => []);
         await keptAttachments
           .write(chat, [...chips, ...kept.filter((chip) => !chips.some((back) => back.id === chip.id))])
           .catch(() => undefined);

@@ -24,11 +24,11 @@ export const postNewChatDraft = () =>
   );
 /// The host's store of each chat's unsent chips (AgentPaneDraftAttachments.swift), where they lived
 /// before acpmux kept them. A host without the store (the gallery, an older app) keeps none.
+/// A read the host did not answer rejects: it is no answer that the chat keeps no chips.
 const hostKeptAttachments: KeptAttachments = {
   read: (sessionId) =>
-    callNative<unknown>("chat.draftAttachments.get", { sessionId }).then(
-      (kept) => (Array.isArray(kept) ? (kept as ComposerAttachment[]) : []),
-      () => [],
+    callNative<unknown>("chat.draftAttachments.get", { sessionId }).then((kept) =>
+      Array.isArray(kept) ? (kept as ComposerAttachment[]) : [],
     ),
   write: (sessionId, attachments) =>
     callNative<{ held?: unknown } | null>("chat.draftAttachments", { sessionId, attachments }),

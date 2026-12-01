@@ -10,14 +10,14 @@ import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
   useEffect,
-  useId,
   useImperativeHandle,
-  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  useId,
+  useInsertionEffect,
 } from "react";
 import type { ExtraFolderControl } from "./extraFolders";
 import { createPortal, flushSync } from "react-dom";
@@ -218,6 +218,29 @@ const STOP_GUARD_MS = 600;
 
 /// Max rate a new chat's text goes to the host while typing (`onUnsentDraft`).
 const UNSENT_DRAFT_INTERVAL_MS = 300;
+/// How long a draft rests before its places with no attachment are looked up in the host's kept
+/// chips: a paste's placeholder is the composer's before then.
+const LOST_PLACES_SETTLE_MS = 400;
+/// A look-up of lost places the host did not answer asks again after this long, doubling, this many times.
+const LOST_READ_RETRY_MS = 500;
+const LOST_READ_TRIES = 5;
+
+/// Reads `chat`'s kept chips, asking again (doubling the wait) while the host does not answer, until
+/// `stillShown` says the chat left. Outside the component: the React Compiler skips one whose closure
+/// reassigns a local (check:compiler-bails).
+async function readKeptAgain(
+  kept: KeptAttachments,
+  chat: string,
+  stillShown: () => boolean,
+): Promise<ComposerAttachment[] | undefined> {
+  for (let tries = 0; tries < LOST_READ_TRIES; tries = tries + 1) {
+    if (tries) await new Promise((resolve) => setTimeout(resolve, LOST_READ_RETRY_MS * 2 ** (tries - 1)));
+    if (!stillShown()) return undefined;
+    const read = await kept.read(chat).catch(() => undefined);
+    if (read !== undefined) return read;
+  }
+  return undefined;
+}
 /// A field change this soon after a key, text input or composition is the person's edit.
 const TYPED_WINDOW_MS = 250;
 /// How long a typed change's draft writes wait (`flushTyped`), so the key's own task does none.
@@ -2035,6 +2058,114 @@ function ComposerFrame({
     if (!field.current?.replaceBeforeCaret(1 + mentionAt.query.length, shown.trimEnd(), true)) return;
     field.current.focus();
   };
+  /// The chat the composer shows now, for work that answers after an await.
+  const shownChat = useRef(sessionId);
+  useLayoutEffect(() => {
+    shownChat.current = sessionId;
+  }, [sessionId]);
+  /// The places in the text whose attachment the composer has not drawn: no chip of that id, staged
+  /// or still being read. Read against the drawn chips, as the send's `placeInline` reads them.
+  const lostPlaces = () =>
+    (field.current?.inlineIds() ?? []).filter(
+      (id) => !attachments.some((chip) => chip.id === id) && !pending.some((chip) => chip.id === id),
+    );
+  /// A look-up of lost places in the host's kept chips is out (`recoverLost`).
+  const recovering = useRef(false);
+  /// The send that waits for its lost places to come back: it goes once the composer draws them.
+  const queuedSend = useRef<(() => void) | undefined>(undefined);
+  /// Brings back the attachments of `ids` from the host's kept copy of this chat's chips
+  /// (keptAttachments.ts). A read the host does not answer is asked again; the places stay. With a
+  /// send waiting (`queuedSend`), a place the host answered it does not hold leaves the text and the
+  /// prompt stays here with a note, never sent as the bare id; a host that never answers leaves the
+  /// places and the prompt as they are, with a note.
+  /// Reads `ids` from the host's kept chips for `chat` and draws the ones it holds; true when it
+  /// drew some. No `try` here: the React Compiler skips a component with one (check:compiler-bails),
+  /// so `recoverLost` takes a throw with `.catch`.
+  const restoreLost = async (chat: string, ids: readonly string[]): Promise<boolean> => {
+    if (!keptAttachments) return false;
+    const kept = await readKeptAgain(keptAttachments, chat, () => shownChat.current === chat);
+    if (shownChat.current !== chat) return false;
+    if (kept === undefined) {
+      if (queuedSend.current) {
+        queuedSend.current = undefined;
+        setAttachError(t("composer.attachmentsUnread"));
+      }
+      return false;
+    }
+    const found = kept.filter((chip) => ids.includes(chip.id) && !attachmentId(chip.id));
+    const missing = ids.filter((id) => !attachmentId(id) && !found.some((chip) => chip.id === id));
+    if (queuedSend.current && missing.length) {
+      queuedSend.current = undefined;
+      for (const id of missing) field.current?.removeInline(id);
+      setAttachError(t("composer.attachmentsLost"));
+    }
+    if (!found.length) return false;
+    attachmentsRef.current = appendAttachments(attachmentsRef.current, found);
+    setAttachments((current) => appendAttachments(current, found));
+    return true;
+  };
+  const recoverLost = async (ids: readonly string[]) => {
+    if (recovering.current || !keptAttachments || !sessionId) return;
+    recovering.current = true;
+    const chat = sessionId;
+    // A failed recovery leaves the draft in place for the next attachment read.
+    const drew = await restoreLost(chat, ids).catch(() => false);
+    recovering.current = false;
+    if (!drew) return;
+    // A send that came while this look-up was out (it served other places) looks up its own now:
+    // the places still with no chip, read from the text and the chips held right now.
+    if (queuedSend.current && shownChat.current === chat) {
+      const still = (field.current?.inlineIds() ?? []).filter((id) => !attachmentId(id));
+      if (still.some((id) => !ids.includes(id))) void recoverLostNow.current(still);
+    }
+  };
+  const recoverLostNow = useRef(recoverLost);
+  useLayoutEffect(() => {
+    recoverLostNow.current = recoverLost;
+  });
+  /// The places already looked up in the host's kept chips for this chat (`recoverLost`).
+  const triedLost = useRef(new Set<string>());
+  useEffect(() => {
+    triedLost.current.clear();
+    // A send waiting for its chips is the chat's it was typed in: another chat never runs it. Its
+    // prompt stays, and the composer says to send it again.
+    if (queuedSend.current) setAttachError(t("composer.attachmentsUnread"));
+    queuedSend.current = undefined;
+  }, [sessionId, t, setAttachError]);
+  // A draft that comes back with places whose chips the composer does not hold (a reconnect, a
+  // relaunch, a Not sent prompt put back) gets them from the host's kept copy, drawn as chips.
+  // Text lives outside React state (promptRef), so the settle restarts on its text signal as well
+  // as on a chip or chat change.
+  const settleLost = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    settleLost.current = () => {
+      const lost = lostPlaces().filter((id) => !triedLost.current.has(id));
+      if (!lost.length) return;
+      for (const id of lost) triedLost.current.add(id);
+      void recoverLost(lost);
+    };
+  });
+  useEffect(() => {
+    if (!keptAttachments || !sessionId) return;
+    // A holder, not a `let` the closure reassigns: the React Compiler skips a component with one.
+    const timer = { id: setTimeout(() => settleLost.current(), LOST_PLACES_SETTLE_MS) };
+    const stop = promptRef.current.subscribeText(() => {
+      clearTimeout(timer.id);
+      timer.id = setTimeout(() => settleLost.current(), LOST_PLACES_SETTLE_MS);
+    });
+    return () => {
+      stop();
+      clearTimeout(timer.id);
+    };
+  }, [attachments, sessionId, keptAttachments]);
+  // The waiting send goes once every place it holds is a chip the composer drew.
+  useEffect(() => {
+    const again = queuedSend.current;
+    if (!again || lostPlaces().length) return;
+    queuedSend.current = undefined;
+    again();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- runs when the drawn chips change.
+  }, [attachments]);
   const resumeSend = <T,>(run: () => T): T => runResumed(sendResuming, run);
   /// `kept`: the gesture an earlier hold of this send bound (`useSendWhenAttached`). `route`
   /// "side": the draft goes as `/side`'s prompt to a side chat forked from this one.
@@ -2083,6 +2214,18 @@ function ComposerFrame({
       commands,
       pickedSkills.current,
     );
+    // An attachment's place in the text whose attachment the composer no longer holds (its chip
+    // went while the draft kept its place: a reconnect, a read of the chat's chips that failed)
+    // never goes as its bare id. The chips come back from the host's kept copy and the prompt
+    // goes then; one the host does not hold leaves the text, and the composer says so (Leo,
+    // 2026-11-11: six pasted images went as "130e68ee-…" text, with no image).
+    const lost = lostPlaces();
+    if (lost.length) {
+      // One waiting send: a second Enter while its chips come back replaces it, never adds one.
+      queuedSend.current = () => submitNow.current(force, steer, kept, route);
+      void recoverLost(lost);
+      return false;
+    }
     const inText = placeInline(typedText.trim(), attachments, {
       dropped: (id) => pending.some((chip) => chip.id === id),
     });
