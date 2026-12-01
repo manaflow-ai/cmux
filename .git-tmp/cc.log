@@ -1,0 +1,11 @@
+compile check job 2b74c0754e9eff0b010035df
+compile check CmuxNext: failed (204 s)
+compile check cmux-tui: passed (268 s)
+compile check errors (6):
+  [CmuxNext] Packages/macOS/CmuxNext/Sources/CmuxNextSettings/ComputerUseMenuBarExtra.swift:156:86: error: type 'ActionOrigin' has no member 'menu'
+  [CmuxNext] Packages/macOS/CmuxNext/Sources/CmuxNextSettings/ComputerUseMenuBarExtra.swift:158:107: error: type 'ActionOrigin' has no member 'menu'
+  [CmuxNext] error: emit-module command failed with exit code 1 (use -v to see invocation)
+  [CmuxNext] Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudWait.swift:400:36: error: method cannot be declared public because its parameter uses an internal type
+  [CmuxNext] Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudWait.swift:400:81: error: class property 'standard' is internal and cannot be referenced from a default argument value
+  [CmuxNext] Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudWait.swift:401:53: error: failed to produce diagnostic for expression; please submit a bug report (https://swift.org/contributing/#reporting-bugs)
+EXIT 1
