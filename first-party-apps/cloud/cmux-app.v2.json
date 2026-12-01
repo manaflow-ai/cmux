@@ -29,10 +29,10 @@
   "server": {
     "kind": "native",
     "binaries": {
-      "darwin-arm64": "cmux-cloud",
-      "darwin-x64": "cmux-cloud",
-      "linux-arm64": "cmux-cloud",
-      "linux-x64": "cmux-cloud"
+      "darwin-arm64": "cmux-cloud-plugin",
+      "darwin-x64": "cmux-cloud-plugin",
+      "linux-arm64": "cmux-cloud-plugin",
+      "linux-x64": "cmux-cloud-plugin"
     },
     "instances": "machine",
     "hosts": ["local", "cmux-server"],
@@ -58,6 +58,8 @@
   },
   "serves": {
     "ops": [
+      "cloud.allotment.get",
+      "cloud.allotment.set",
       "cloud.billing.checkout",
       "cloud.environment.boot",
       "cloud.environment.build",
@@ -84,7 +86,8 @@
       "cloud.snapshot.create",
       "cloud.snapshot.delete",
       "cloud.snapshot.list",
-      "cloud.snapshot.restore"
+      "cloud.snapshot.restore",
+      "cloud.usage.current"
     ]
   },
   "scopes": {

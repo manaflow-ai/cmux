@@ -529,7 +529,7 @@ pub(super) fn attach_test_view(
     writer: &MessageWriter,
 ) {
     let stream = writer.start_stream(&attach_overflow_json(surface)).unwrap();
-    mux.control_clients.attach_surface(client, surface, stream.clone()).unwrap();
+    mux.control_clients().attach_surface(client, surface, stream.clone()).unwrap();
     commit_client_attach(mux, client, surface, stream.id, None, None).unwrap();
 }
 
@@ -539,7 +539,9 @@ fn run_json_command(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
 }
 
 mod activity_roster_replay;
+mod agent_app_control;
 mod agent_hook_at_rest_receipt;
+mod agent_presence_replay;
 mod agent_reply_append;
 mod classic_import_transport;
 mod detach_and_browser;
@@ -561,6 +563,7 @@ mod list_request_counts;
 mod list_workspaces_cost;
 mod list_workspaces_shared_text;
 mod long_connections;
+mod notification_delivery_receipt;
 mod outbound_and_scheduler;
 mod rds_input_lane;
 mod read_barrier;
@@ -568,6 +571,7 @@ mod reply_value;
 mod resource_attach;
 mod resource_waits;
 mod send_expect_agent_replay;
+mod send_typed_submit;
 mod session_streams;
 mod shutdown_refusal;
 mod sizing;
@@ -576,6 +580,8 @@ mod socket_and_render;
 mod stop_if_idle;
 mod subscribe_cap;
 mod subscribe_scroll_on_attach;
+#[cfg(unix)]
+mod team_policy_fetch;
 mod terminal_close_if_unplaced;
 mod terminal_progress_follower;
 #[cfg(unix)]
