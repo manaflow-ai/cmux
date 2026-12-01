@@ -285,8 +285,8 @@ extension IPhoneHostService {
     /// The iPhone apps named `dev.cmux.mobile.<name>` that carry no cloud build space, so their Mac is NIGHTLY, RC or
     /// release (the space with none): the Production configuration (`prod`, project.yml), the shared Demo build (`demo`,
     /// demo-build.sh) and cmux Dev (`dev`, try.sh, which shows the person's real data). These names are reserved tags
-    /// (CMUX_ATTACH_RESERVED_TAGS), so no tagged dev build has them. The quiet ask still holds them from the prompt, but the
-    /// person's setting pairs them on a Mac with no dev tag, as before 2026-11-24.
+    /// (CMUX_ATTACH_RESERVED_TAGS), so no tagged dev build has them. On a Mac with no dev tag they prompt (the quiet ask
+    /// lets them through since 11-28, Rust `BUILD_SPACELESS_PHONE_TAGS`) and the person's setting pairs them, as before 2026-11-24.
     static let buildSpacelessPhones: Set<String> = ["prod", "demo", "dev"]
 
     static func pairsWithoutBuildSpace(_ request: MobileHostPairRequest, macDevTag: String?) -> Bool {
@@ -306,10 +306,12 @@ extension IPhoneHostService {
     /// Whether the dev auto-approve pairs `request` without the prompt: a tagged dev build's
     /// (`devAutoApprove`, nil otherwise), for a phone of this tag's iPhone app, on the paired list of
     /// the signed-in user. Never true for a machine, another tag, no account or another user's list.
+    /// The rule is Rust's (`cmux-mobile-host-core` `dev_auto_approve::approves`).
     static func devAutoApproves(_ request: MobileHostPairRequest, devAutoApprove: IPhoneDevAutoApprove?,
                                 pairedUserID: String, accountUserID: String?) -> Bool {
-        guard let devAutoApprove, let accountUserID, !accountUserID.isEmpty, pairedUserID == accountUserID else { return false }
-        return devAutoApprove.matches(request)
+        guard let devAutoApprove else { return false }
+        return IPhoneDevAutoApprove.ask(request, autoTag: devAutoApprove.tag, pairedUserID: pairedUserID,
+                                        accountUserID: accountUserID)?["approves"] as? Bool ?? false
     }
 
     /// Idle sleep is held off only while a phone this account allowed can reach this Mac: phone

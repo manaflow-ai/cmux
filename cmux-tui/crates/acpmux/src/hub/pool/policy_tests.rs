@@ -20,6 +20,7 @@ fn key(cwd: &str, harness: &str) -> PoolKey {
         settings_file: PathBuf::new(),
         model: None,
         effort: None,
+        binding: None,
     }
 }
 
@@ -189,6 +190,22 @@ fn a_reserved_entry_neither_moves_nor_is_moved_by_a_spare() {
 }
 
 #[test]
+fn a_spare_on_another_model_never_replaces_the_reserved_entry_in_its_folder() {
+    let mut pool = Pool::new(IDLE);
+    let r = key("/chats/r1", "claude");
+    let now = Duration::from_secs(1);
+    let generation = pool.want(Role::Reserved, r.clone(), now).start.unwrap();
+    assert!(pool.complete(&r, generation, "reserved", now).is_none());
+    let spare = PoolKey { model: Some("claude-sonnet".to_owned()), ..r.clone() };
+    let wanted = pool.want(Role::Spare, spare.clone(), Duration::from_secs(2));
+    assert!(wanted.start.is_none() && wanted.evicted.is_empty(), "the spare yields");
+    assert!(matches!(pool.take(&r), Take::Ready("reserved")), "the home chat takes it warm");
+    // Once taken, the folder holds no reserved entry and the spare may start there.
+    assert!(pool.end_reserved(&r).0);
+    assert!(pool.want(Role::Spare, spare, Duration::from_secs(3)).start.is_some());
+}
+
+#[test]
 fn a_taken_reserved_entry_is_reserved_no_more_and_leaves_room_for_the_next_folder() {
     let mut pool = Pool::new(IDLE);
     pool.set_spare_idle(IDLE * 6);
@@ -206,4 +223,26 @@ fn a_taken_reserved_entry_is_reserved_no_more_and_leaves_room_for_the_next_folde
     let generation = pool.want(Role::Reserved, r2.clone(), now).start.expect("a start");
     assert!(pool.complete(&r2, generation, "second", now).is_none());
     assert!(matches!(pool.take(&r2), Take::Ready("second")));
+}
+
+/// A withdrawn binding ends its entries whatever they hold: a ready one comes back to be ended,
+/// and a start still warming finds its key gone, so its session comes back from `complete`.
+#[test]
+fn removing_a_bindings_keys_ends_its_ready_and_warming_entries_only() {
+    let mut pool = Pool::new(IDLE);
+    let now = Duration::from_secs(1);
+    // One harness each: the hinted cap per harness keeps each entry.
+    let bound = |cwd: &str, harness: &str| PoolKey {
+        binding: Some("claude-token:x".into()),
+        ..key(cwd, harness)
+    };
+    assert!(hint_ready(&mut pool, bound("/a", "claude"), 1, "bound-ready").is_empty());
+    let warming = bound("/b", "codex");
+    let generation = pool.want(Role::Hinted, warming.clone(), now).start.expect("a start");
+    let other = PoolKey { binding: Some("claude-token:y".into()), ..key("/c", "opencode") };
+    assert!(hint_ready(&mut pool, other, 1, "other").is_empty());
+    let ended = pool.remove_keys(|k| k.binding.as_deref() == Some("claude-token:x"));
+    assert_eq!(ended, vec!["bound-ready"]);
+    assert_eq!(pool.complete(&warming, generation, "late", now), Some("late"));
+    assert_eq!(cwds(&pool), vec!["/c".to_owned()]);
 }
