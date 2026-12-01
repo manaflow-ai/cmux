@@ -16,8 +16,11 @@ eturnal:
   relay_max_port: 65535
   max_allocations: 5000                # per user, a guard on a leaked credential
   max_bps: 4000000                     # 4 MB/s per allocation: a screen-share ceiling, not a file-copy pipe
-  blacklist_clients: [recommended]     # never relay to private ranges: a relay is not a way into our network
+  # Never relay to private ranges: a relay is not a way into our network. Clients are not blacklisted:
+  # eturnal takes `recommended` for peers only, and a TLS client behind a 443 front arrives from loopback.
   blacklist_peers: [recommended]
   tls_crt_file: @TLS_CERT@
   tls_key_file: @TLS_KEY@
+  log_dir: /var/log/eturnal               # install.sh makes it, owned by eturnal ($PREFIX is root's)
+  run_dir: /run/eturnal                   # the unit's RuntimeDirectory
   log_level: notice

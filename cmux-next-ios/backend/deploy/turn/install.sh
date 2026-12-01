@@ -53,22 +53,55 @@ if [[ ! -s "$TLS_CERT" || ! -s "$TLS_KEY" ]]; then
     certbot certonly --standalone -d "$RELAY_DOMAIN" --non-interactive --agree-tos --register-unsafely-without-email
   TLS_CERT="/etc/letsencrypt/live/$RELAY_DOMAIN/fullchain.pem"; TLS_KEY="/etc/letsencrypt/live/$RELAY_DOMAIN/privkey.pem"
 fi
-# eturnal runs as its own user, which cannot read a key under /etc/letsencrypt (root-only): it reads copies in
-# $ETC/tls, which a certbot deploy hook refreshes (and restarts eturnal) on every renewal.
-if [[ "$TLS_CERT" == /etc/letsencrypt/live/* ]]; then
-  live="$(dirname "$TLS_CERT")"
-  mkdir -p /etc/letsencrypt/renewal-hooks/deploy
-  cat > /etc/letsencrypt/renewal-hooks/deploy/eturnal <<H
+# eturnal runs as its own user, which cannot read a key owned by certbot (root) or Caddy (caddy, 0600): it
+# reads copies in $ETC/tls. eturnal-cert-sync makes them and restarts eturnal when they changed; a systemd path
+# unit runs it whenever the source certificate's folder changes (a certbot or Caddy renewal), and a daily timer
+# backs that up. TLS_CERT/TLS_KEY already in $ETC/tls are used as they are.
+if [[ "$TLS_CERT" != "$ETC/tls/fullchain.pem" || "$TLS_KEY" != "$ETC/tls/privkey.pem" ]]; then
+  cat > /usr/local/sbin/eturnal-cert-sync <<H
 #!/bin/sh
-# install.sh (cmux RFD 0088): eturnal reads copies of the certificate it can open; restart it on renewal.
-[ -z "\$RENEWED_LINEAGE" ] || [ "\$RENEWED_LINEAGE" = "$live" ] || exit 0
-install -m 644 -o root -g eturnal "$live/fullchain.pem" "$ETC/tls/fullchain.pem"
-install -m 640 -o root -g eturnal "$live/privkey.pem" "$ETC/tls/privkey.pem"
+# install.sh (cmux RFD 0088): copy the relay certificate where eturnal can read it; restart eturnal on a change.
+set -e
+src_crt="$TLS_CERT"; src_key="$TLS_KEY"
+[ -s "\$src_crt" ] && [ -s "\$src_key" ] || { echo "eturnal-cert-sync: no certificate at \$src_crt" >&2; exit 1; }
+if cmp -s "\$src_crt" "$ETC/tls/fullchain.pem" && cmp -s "\$src_key" "$ETC/tls/privkey.pem"; then exit 0; fi
+install -m 644 -o root -g eturnal "\$src_crt" "$ETC/tls/fullchain.pem"
+install -m 640 -o root -g eturnal "\$src_key" "$ETC/tls/privkey.pem"
 systemctl try-restart eturnal
 H
-  chmod 755 /etc/letsencrypt/renewal-hooks/deploy/eturnal
-  RENEWED_LINEAGE="$live" /etc/letsencrypt/renewal-hooks/deploy/eturnal
+  chmod 755 /usr/local/sbin/eturnal-cert-sync
+  cat > /etc/systemd/system/eturnal-cert-sync.service <<U
+[Unit]
+Description=Copy the relay certificate for eturnal (cmux RFD 0088)
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/eturnal-cert-sync
+U
+  cat > /etc/systemd/system/eturnal-cert-sync.path <<U
+[Unit]
+Description=Watch the relay certificate for renewals (cmux RFD 0088)
+[Path]
+PathChanged=$TLS_CERT
+PathModified=$(dirname "$TLS_CERT")
+Unit=eturnal-cert-sync.service
+[Install]
+WantedBy=multi-user.target
+U
+  cat > /etc/systemd/system/eturnal-cert-sync.timer <<U
+[Unit]
+Description=Daily relay certificate copy check (cmux RFD 0088)
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+Unit=eturnal-cert-sync.service
+[Install]
+WantedBy=timers.target
+U
+  [[ "$TLS_CERT" != /etc/letsencrypt/live/* ]] || rm -f /etc/letsencrypt/renewal-hooks/deploy/eturnal
+  /usr/local/sbin/eturnal-cert-sync
   TLS_CERT="$ETC/tls/fullchain.pem"; TLS_KEY="$ETC/tls/privkey.pem"
+  sync_units=1
 fi
 
 listen="$(printf '    - {ip: "%s", port: 3478, transport: udp}\n    - {ip: "%s", port: 3478, transport: tcp}\n' "$LISTEN_IP" "$LISTEN_IP")"
@@ -89,7 +122,11 @@ Wants=network-online.target
 
 [Service]
 User=eturnal
-Environment=ETURNAL_ETC_DIR=$ETC HOME=$PREFIX
+# HOME must be writable by eturnal (the Erlang VM writes its .erlang.cookie there); $PREFIX is root's.
+StateDirectory=eturnal
+RuntimeDirectory=eturnal
+WorkingDirectory=/var/lib/eturnal
+Environment=ETURNAL_ETC_DIR=$ETC HOME=/var/lib/eturnal
 ExecStart=$PREFIX/bin/eturnal foreground
 # TLS on 443 needs the low port without root.
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -104,9 +141,12 @@ WantedBy=multi-user.target
 U
 systemctl daemon-reload
 systemctl enable eturnal >/dev/null
+[[ -z "${sync_units:-}" ]] || systemctl enable --now eturnal-cert-sync.path eturnal-cert-sync.timer >/dev/null
 systemctl restart eturnal
 sleep 3
 systemctl is-active --quiet eturnal || { journalctl -u eturnal -n 30 --no-pager >&2; exit 1; }
 echo "eturnal $VERSION is up on $RELAY_PUBLIC_IPV4: udp+tcp 3478 on $LISTEN_IP$([[ "$UDP_443" == 0 ]] || echo ", udp 443"), tls on $TLS_IP:$TLS_PORT."
-echo "Open udp+tcp 3478, udp+tcp 443, udp 49152-65535 in the firewall. Then set the Worker's secrets:"
-echo "  TURN_SELF_SECRET=<the same secret>  TURN_SELF_URLS=turn:${RELAY_DOMAIN:-$RELAY_PUBLIC_IPV4}:3478?transport=udp,turn:${RELAY_DOMAIN:-$RELAY_PUBLIC_IPV4}:3478?transport=tcp,turn:${RELAY_DOMAIN:-$RELAY_PUBLIC_IPV4}:443?transport=udp,turns:${RELAY_DOMAIN:-$RELAY_PUBLIC_IPV4}:443?transport=tcp"
+h="${RELAY_DOMAIN:-$RELAY_PUBLIC_IPV4}"
+udp443="$([[ "$UDP_443" == 0 ]] || echo ",turn:$h:443?transport=udp")"
+echo "Open udp+tcp 3478, $([[ "$UDP_443" == 0 ]] || echo "udp+")tcp 443, udp 49152-65535 in the firewall. Then set the Worker's secrets:"
+echo "  TURN_SELF_SECRET=<the same secret>  TURN_SELF_URLS=turn:$h:3478?transport=udp,turn:$h:3478?transport=tcp$udp443,turns:$h:443?transport=tcp"

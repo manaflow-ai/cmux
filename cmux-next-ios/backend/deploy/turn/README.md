@@ -37,6 +37,8 @@ there is no udp 443 listener:
       TLS_CERT=/etc/letsencrypt/live/relay.cmux.dev/fullchain.pem TLS_KEY=/etc/letsencrypt/live/relay.cmux.dev/privkey.pem \
       ./install.sh
 
-A certificate under `/etc/letsencrypt` is copied into `/etc/eturnal/tls` (eturnal's own user cannot read the
-root-only original) and a certbot deploy hook refreshes the copy and restarts eturnal on each renewal.
+A certificate outside `/etc/eturnal/tls` (certbot's, or Caddy's under `/var/lib/caddy`, which ovh-1 uses for
+`relay-15-204-46-6.sslip.io`) is copied there, since eturnal's own user cannot read the original;
+`eturnal-cert-sync.path` recopies it and restarts eturnal whenever the source folder changes (a renewal), with a
+daily timer behind it. A secret change is the same command again with the new `/root/eturnal.secret`.
 `TURN_SELF_URLS` then lists no `turn:...:443?transport=udp`.
