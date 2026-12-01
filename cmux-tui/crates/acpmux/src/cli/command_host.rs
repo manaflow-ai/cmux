@@ -319,13 +319,16 @@ pub enum PeerCmd {
         #[arg(long)]
         allow_downgrade: bool,
     },
-    /// Say what emptying a machine would do with each of its chats, before a
-    /// machine is serviced, retired or replaced: what a move carries (its
-    /// history, folder, queue, draft, the waits it starts again there), what
-    /// it waits for (a running turn, a task near its end), and what holds a
-    /// chat where it is (a timer, a task, chats that report to it), each by
-    /// name. Nothing is ever ended unnamed. This build plans only: pass
-    /// --dry-run.
+    /// Empty a machine of its chats without losing anything, before it is
+    /// serviced, retired or replaced. It first holds the machine (this
+    /// daemon places no new work there), then moves every chat that can
+    /// leave with its history, folder, queue, draft and uncommitted
+    /// changes, starts its waits again where it lands, waits (with a bound)
+    /// for what ends by itself, and says of every chat that stays what
+    /// holds it. Nothing is ever ended unnamed. Run again, it resumes.
+    /// --dry-run prints the plan and changes nothing. It ends with a
+    /// report: what moved and how long each chat could not take a prompt,
+    /// what stays, and what is still only on the machine.
     Drain {
         /// The machine to empty: this one, or a machine of this daemon.
         name: String,
@@ -350,6 +353,16 @@ pub enum PeerCmd {
         /// The longest to wait for a thing that ends by itself (default 10m).
         #[arg(long, value_name = "DURATION")]
         wait: Option<String>,
+        /// Once empty, keep watching and move what arrives, until `machine
+        /// undrain` ends the hold.
+        #[arg(long, conflicts_with = "dry_run")]
+        sweep: bool,
+    },
+    /// End a drain's hold on a machine: work is placed there again. The
+    /// chats the drain moved stay where they are.
+    Undrain {
+        /// The machine that was being emptied.
+        name: String,
     },
     /// Hold a machine (a machine name or its ssh host) off `machine update`: the
     /// update, `--all` and the app's own update queue leave it alone (`held`)

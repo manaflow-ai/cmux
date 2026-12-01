@@ -1,12 +1,13 @@
 @testable import CmuxNextAgentIntegrations
 import CmuxNextPages
+import CmuxNextSettings
 import Foundation
 import Testing
 
 /// Settings > Accounts > Billing names the plan with the app's one product-name mapping (the app passes
 /// `BillingStrings.planName`), not the CLI's short name, and passes every number through untouched.
 @MainActor struct SettingsBillingUsageTests {
-    static let answer = #"{"plan_id":"next_pro","plan_name":"Pro","has_plan":true,"meters":[{"id":"machine_hours","limit":7}]}"#
+    nonisolated static let answer = #"{"plan_id":"next_pro","plan_name":"Pro","has_plan":true,"meters":[{"id":"machine_hours","limit":7}]}"#
 
     func provider(_ planName: @escaping @MainActor (String) -> String?) -> SettingsBillingUsage {
         SettingsBillingUsage(cli: { URL(fileURLWithPath: "/bin/true") }, planName: planName,
