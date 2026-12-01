@@ -55,6 +55,20 @@ def plan_step(name: str) -> dict:
     return found[0]
 
 
+# The bundler's resolution of an extension-less specifier (scripts/cmux-next/web-bundle-key.py FILE_SUFFIXES and
+# INDEX_FILES): `from "../../../../web/services/upstreamError"` is web/services/upstreamError.ts. Matched as written,
+# it named no file, so the first test below skipped it and the second asked for a path no checkout lists, while
+# every gallery:build failed with "Could not resolve" (base red, 2026-11-29, cmux#62023).
+IMPORT_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".json", "/index.ts", "/index.tsx", "/index.js")
+
+
+def resolve_import(target: str) -> str:
+    for suffix in IMPORT_SUFFIXES:
+        if (ROOT / (target + suffix)).is_file():
+            return target + suffix
+    return target
+
+
 class GalleryHealthMergeRef(unittest.TestCase):
     def test_a_pull_request_renders_its_merge_with_base(self) -> None:
         checkout = step("Checkout")
@@ -139,6 +153,16 @@ class GalleryHealthBaseReds(unittest.TestCase):
         self.assertIn('--manifest "$RUNNER_TEMP/base-manifest.json"', run)
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         self.assertLess(int(judge["timeout-minutes"]), int(workflow["jobs"]["health"]["timeout-minutes"]))
+
+    def test_a_shared_slot_render_gets_its_verdict_before_the_job_ends(self) -> None:
+        # Batch run 46515698998: 7 of 10 red shards on shared pool hosts (2 CPUs each) were cut at a 20-minute
+        # render step after ~4 min of build and ~16 of render, with no health.json and so no verdict.
+        render = step("Render the gallery and judge it")
+        judge = step("Judge the red states against the base")
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(int(render["timeout-minutes"]), 30)
+        self.assertLess(int(render["timeout-minutes"]) + int(judge["timeout-minutes"]),
+                        int(workflow["jobs"]["health"]["timeout-minutes"]))
 
     def test_the_shard_count_matches_the_matrix(self) -> None:
         # The plan job sizes the matrix; health.ts splits the cases over exactly the shards that started.
@@ -338,6 +362,7 @@ class GalleryHealthBrowserConsistency(unittest.TestCase):
             stubs = {
                 "scripts/ci/ensure-system-chrome.sh":
                     '#!/bin/sh\nprintf "CMUX_CHROME_HEADLESS_SHELL=%s\\n" "$TEST_BROWSER" >> "$GITHUB_ENV"\n',
+                "scripts/ci/pin-browser-test-font.sh": "#!/bin/sh\nexit 0\n",
                 "bin/git": '#!/bin/sh\nprintf "%s\\n" "$GITHUB_WORKSPACE"\n',
                 "bin/bun": '#!/bin/sh\nif [ "$1" = health.ts ]; then\n'
                     '  printf "%s\\n" "${CMUX_CHROME_HEADLESS_SHELL:-chrome}" >> "$TEST_LAUNCHES"\nfi\n',
@@ -454,7 +479,7 @@ class GalleryHealthPathRouting(unittest.TestCase):
         on = triggers()
         self.assertNotIn("pull_request", on)
         self.assertNotIn("push", on)
-        self.assertEqual(set(on["workflow_call"]["inputs"]), {"sha", "only", "base"})
+        self.assertEqual(set(on["workflow_call"]["inputs"]), {"sha", "only", "job", "base", "states"})
         self.assertIn("workflow_dispatch", on)
         self.assertEqual(json.loads(BATCH_MANIFEST.read_text(encoding="utf-8"))["suites"]["gallery-health"]["workflow"],
                          "gallery-health.yml")
@@ -575,8 +600,10 @@ class GalleryHealthPathRouting(unittest.TestCase):
             if not triggered(name, paths):
                 continue
             text = (ROOT / name).read_text(encoding="utf-8", errors="replace")
+            # `import type`/`export type` is erased by the bundler: no render reads it.
+            text = re.sub(r"""^\s*(?:import|export)\s+type\b[^;"']*?\bfrom\s+["'][^"']+["']""", "", text, flags=re.MULTILINE)
             for match in pattern.finditer(text):
-                target = os.path.normpath(os.path.join(os.path.dirname(name), match.group(1)))
+                target = resolve_import(os.path.normpath(os.path.join(os.path.dirname(name), match.group(1))))
                 # Inside webviews/, only a test helper a gallery stage imports (test/latency/mock-host.ts) sits
                 # outside the routed folders.
                 if target.startswith("webviews/") and not target.startswith("webviews/test/"):
@@ -616,6 +643,7 @@ class GalleryHealthPathRouting(unittest.TestCase):
         touched = {"all": False, "entries": ["a"], "reasons": {"a": [
             "Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/cancelled.json"]}}
         for path in ("Resources/ghostty/themes/Token Dark", "webviews/bun.lock", "scripts/ci/test_reds.py",
+                     "scripts/ci/pin-browser-test-font.sh",
                      "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings"):
             self.assertEqual(unplaced_tool.unplaced(paths, [path], touched), [path])
         # An imported fixture renders only the entries that import it; an unreached webviews/src file and an
@@ -706,6 +734,7 @@ class GalleryHealthTime(unittest.TestCase):
                             re.MULTILINE)
         dynamic = re.compile(r"""(?:\bimport\s*\(\s*|import\.meta\.glob(?:<[^>]*>)?\(\s*)["'](\.\.?/[^"']+)["']""")
         missing: set[str] = set()
+        outside_imports: set[str] = set()
         for source in tracked("webviews/src"):
             if not source.endswith((".ts", ".tsx")) or source.endswith((".test.ts", ".test.tsx")):
                 continue
@@ -718,10 +747,23 @@ class GalleryHealthTime(unittest.TestCase):
                 if "*" in resolved:
                     files = [p for p in tracked(resolved.split("*")[0]) if unplaced_tool.glob_regex(resolved).match(p)]
                 else:
-                    files = [resolved]
+                    files = [resolve_import(resolved)]
                 missing.update(f"{source} -> {path}" for path in files if not in_sparse(path, patterns))
+                outside_imports.update(files)
         self.assertEqual(sorted(missing), [], "add these to the Checkout step's sparse-checkout")
         self.assertFalse(in_sparse("Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift", patterns))
+
+        # The advisory builds both sides of a PR with its own sparse list. The base gallery, the plan
+        # (it builds the gallery to count the cases) and first-user journey also bundle these imports in
+        # independent sparse checkouts: each needs every one (base red 2026-11-29: the plan lacked
+        # web/services/upstreamError.ts and no shard rendered).
+        for name, job in (("gallery-advisory.yml", "capture"), ("gallery-health.yml", "base-gallery"),
+                          ("gallery-health.yml", "plan"), ("first-user-journey-web.yml", "journey")):
+            with self.subTest(workflow=name, job=job):
+                workflow = yaml.safe_load((WORKFLOW.parent / name).read_text(encoding="utf-8"))
+                checkout = next(s for s in workflow["jobs"][job]["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+                included = checkout["with"]["sparse-checkout"].splitlines()
+                self.assertEqual(sorted(p for p in outside_imports if not in_sparse(p, included)), [])
 
     def test_a_shard_past_its_case_budget_fails_naming_the_shard_count(self) -> None:
         cap = step("Hold each shard within its time budget")
@@ -812,6 +854,26 @@ class GalleryHealthTime(unittest.TestCase):
                              "a push that touched entries renders them all")
             self.assertEqual(shards(per + 1, all_="true", ids="", RUN_NUMBER="3", **push), [0, 1],
                              "a split no wider than the slice renders whole")
+
+            # A bisect probe of one red leg renders that leg alone, at the same split (2026-11-27, Leo: "de facto,
+            # im asking for 99% fewer minutes of ci time, period."): 22 legs were ~440 runner-minutes a probe.
+            self.assertEqual(size["env"]["PROBE_JOB"], "${{ inputs.job }}")
+            self.assertEqual(size["env"]["PROBE_ALL_LEGS"], "${{ vars.GALLERY_HEALTH_PROBE_ALL_LEGS }}")
+            probe = {"EVENT": "workflow_dispatch", "PROBE_JOB": "gallery-health / health (8)"}
+            self.assertEqual(shards(17000, all_="true", ids="", **probe), [8])
+            self.assertEqual(shards(17000, all_="true", ids="", PROBE_ALL_LEGS="1", **probe), list(range(22)),
+                             "the off switch")
+            self.assertEqual(shards(17000, all_="true", ids="", EVENT="workflow_dispatch",
+                                    PROBE_JOB="gallery-health / health"), list(range(22)), "no leg: every leg")
+            self.assertEqual(shards(per + 1, all_="true", ids="", **probe), [0, 1],
+                             "a leg past the probe's split: every leg")
+
+    def test_a_probe_passes_its_red_job_and_a_batch_none(self) -> None:
+        caller = yaml.safe_load((ROOT / ".github/workflows/cmux-next-post-merge.yml").read_text(encoding="utf-8"))
+        self.assertEqual(caller["jobs"]["gallery-health"]["with"]["job"], "${{ needs.plan.outputs.job }}")
+        self.assertEqual(caller["jobs"]["plan"]["outputs"]["job"], "${{ inputs.mode == 'probe' && inputs.job || '' }}")
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        self.assertEqual(workflow[True]["workflow_call"]["inputs"]["job"]["default"], "")
 
     def test_the_plan_checks_out_what_the_shards_do(self) -> None:
         self.assertEqual(plan_step("Checkout")["with"], step("Checkout")["with"])

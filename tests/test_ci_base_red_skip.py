@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import os
+import re
 import sys
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -84,10 +87,42 @@ class BaseRedSkip(unittest.TestCase):
                          ["base_red=false"])
 
     def test_workflows_pass_a_fallback_token(self):
-        for name in ("cmux-next-guards.yml", "cloud-journey-pr.yml", "cmux-next.yml"):
+        # name: (decide sites, of which mint the routing App as the 403 fallback while BASE_RED_READ_TOKEN is unset)
+        sites = {"cmux-next-guards.yml": (1, 1), "cloud-journey-pr.yml": (1, 1), "cmux-next.yml": (2, 2),
+                 "pr-pipeline.yml": (1, 0), "cmux-next-pr-pipeline-linux-batch.yml": (1, 0)}
+        for name, (count, mints) in sites.items():
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 text = fh.read()
-            self.assertIn("GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token }}", text, name)
+            # Their own App's pushed token reads first (leo-workspace quota-goblin-9021, actions_only): not
+            # GITHUB_TOKEN's bucket, and not the routing App installation the controller and 57 steps share.
+            self.assertEqual(text.count("GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}"), count, name)
+            # Unset, GITHUB_TOKEN reads first and the routing App answers only its 403 (#54723's order).
+            fallback = "steps.base-red-token.outputs.token || " if mints else ""
+            self.assertEqual(text.count(
+                "GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || " + fallback + "'' }}"),
+                count, name)
+            # the routing token step itself; its pool and mint inputs (base-red-token-pool, -mint) are not it
+            self.assertEqual(len(re.findall(r"^\s*id: base-red-token$", text, re.M)), mints, name)
+
+    def test_reusable_pipeline_declares_and_receives_the_read_token(self):
+        """A reusable workflow reads only the secrets it declares and its caller passes (actionlint refuses the rest)."""
+        with open(os.path.join(WORKFLOWS, "pr-pipeline.yml"), encoding="utf-8") as fh:
+            self.assertIn("      BASE_RED_READ_TOKEN:\n        required: false", fh.read())
+        for name, callers in (("pr-router.yml", 2), ("ios-fast-verdict-dispatch.yml", 1)):
+            with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
+                self.assertEqual(fh.read().count("BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}"), callers, name)
+
+    def test_cmux_next_reads_the_base_only_when_cargo_is_routed(self):
+        """The walk reads up to 61 pages on github.token; a PR run that does not route cargo (its only reader)
+        must not spend them (2026-11-27: the repo's 5000 calls an hour gone ~8 min after each reset)."""
+        with open(os.path.join(WORKFLOWS, "cmux-next.yml"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        gate = "steps.route.outputs.fast_tier_cargo != 'false'"
+        for step_id in ("base-red-token", "base-red"):
+            at = lines.index(f"        id: {step_id}")
+            cond = lines[at + 1]
+            self.assertTrue(cond.lstrip().startswith("if:"), step_id)
+            self.assertIn(gate, cond, step_id)
 
     def test_push_runs_never_skip(self):
         env = dict(PR, GITHUB_EVENT_NAME="push")
@@ -253,6 +288,96 @@ class BaseRedSkip(unittest.TestCase):
             self.assertIn("'full-ci'", text, name)
         with open(os.path.join(WORKFLOWS, "cmux-next-ios-kit.yml"), encoding="utf-8") as fh:
             self.assertNotIn("base_red_skip.py", fh.read(), "Leo wants every PR to get a proper kit run")
+
+    # One writer per shared answer: the base push run's saved verdict answers with no API read.
+    def entry(self, tmp, name="v.json", **kw):
+        e = {"v": 1, "workflow": "w.yml", "job": "kit", "red": True, "url": "run/9", "created_at": "2026-11-23T22:30:00Z"}
+        e.update(kw)
+        path = os.path.join(tmp, name)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(e, fh)
+        return path
+
+    def no_read(self, path):
+        raise AssertionError(f"read {path} on a cache hit")
+
+    def test_a_fresh_cached_verdict_answers_with_no_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = brs.decide(args(cached=[self.entry(tmp)]), PR, now=NOW, read=self.no_read)
+            self.assertEqual(out, ["base_red=true", "base_run=run/9"])
+            out = brs.decide(args(cached=[self.entry(tmp, red=False)]), PR, now=NOW, read=self.no_read)
+            self.assertEqual(out, ["base_red=false"])
+
+    def test_a_cached_red_is_still_audited(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = brs.decide(args(audit_percent=100, cached=[self.entry(tmp)]), PR, now=NOW, read=self.no_read)
+            self.assertEqual(out, ["base_red=false", "base_run=run/9"])
+
+    def test_push_runs_never_skip_on_a_cached_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(PR, GITHUB_EVENT_NAME="push")
+            self.assertEqual(brs.decide(args(cached=[self.entry(tmp)]), env, now=NOW, read=self.no_read),
+                             ["base_red=false"])
+
+    def test_stale_foreign_or_broken_cache_reads_the_api(self):
+        api = reader([(3, [("kit", "success")])])
+        with tempfile.TemporaryDirectory() as tmp:
+            broken = os.path.join(tmp, "broken.json")
+            with open(broken, "w", encoding="utf-8") as fh:
+                fh.write("{not json")
+            for bad in (self.entry(tmp, created_at="2026-11-23T20:00:00Z"),  # past --cached-max-age-hours (2)
+                        self.entry(tmp, created_at="2026-11-24T02:00:00Z"),  # from the future
+                        self.entry(tmp, workflow="other.yml"), self.entry(tmp, job="other"),
+                        self.entry(tmp, v=2), self.entry(tmp, red="yes"), self.entry(tmp, created_at="nope"),
+                        os.path.join(tmp, "missing.json"), broken):
+                self.assertEqual(brs.decide(args(cached=[bad]), PR, now=NOW, read=api), ["base_red=false"], bad)
+            # --max-age-hours under the cache bound bounds the cache too, and so does --cached-max-age-hours.
+            old = self.entry(tmp, created_at="2026-11-23T22:00:00Z")
+            self.assertEqual(brs.decide(args(cached=[old], max_age_hours=0.5), PR, now=NOW, read=api),
+                             ["base_red=false"])
+            self.assertEqual(brs.decide(args(cached=[old], cached_max_age_hours=0.5), PR, now=NOW, read=api),
+                             ["base_red=false"])
+
+    def test_decide_many_reads_only_when_the_cache_misses_a_job(self):
+        paths = []
+
+        def api(path):
+            paths.append(path)
+            return reader([(3, [("a", "failure"), ("b", "failure")])])(path)
+        with tempfile.TemporaryDirectory() as tmp:
+            a = self.entry(tmp, "a.json", job="a", red=False)
+            b = self.entry(tmp, "b.json", job="b")
+            out = brs.decide_many(args(job=["a", "b"], cached=[a, b]), PR, now=NOW, read=self.no_read)
+            self.assertEqual(out, ['red_jobs=["b"]'])
+            out = brs.decide_many(args(job=["a", "b"], cached=[a]), PR, now=NOW, read=api)
+            self.assertEqual(out, ['red_jobs=["b"]'], "a's cached green holds; b is read")
+            self.assertTrue(paths)
+
+    def test_record_writes_a_decided_result_only(self):
+        env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "9", "GITHUB_SERVER_URL": "https://github.com"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "d", "v.json")
+            for result in ("skipped", "cancelled", ""):
+                brs.record(argparse.Namespace(workflow="w.yml", job="kit", result=result, out=out), env, NOW)
+                self.assertFalse(os.path.exists(out), result)
+            brs.record(argparse.Namespace(workflow="w.yml", job="kit", result="failure", out=out), env, NOW)
+            with open(out, encoding="utf-8") as fh:
+                e = json.load(fh)
+            self.assertEqual(e, {"v": 1, "workflow": "w.yml", "job": "kit", "red": True,
+                                 "url": "https://github.com/o/r/actions/runs/9", "created_at": "2026-11-23T23:00:00Z"})
+            self.assertEqual(brs.decide(args(cached=[out]), PR, now=NOW, read=self.no_read)[0], "base_red=true")
+
+    def test_tooling_tests_has_one_writer_and_its_readers_restore_it(self):
+        with open(os.path.join(WORKFLOWS, "cmux-next-guards.yml"), encoding="utf-8") as fh:
+            guards = fh.read()
+        self.assertIn("base_red_skip.py record --workflow cmux-next-guards.yml --job tooling-tests", guards)
+        self.assertIn("key: base-red-v1-cmux-next-guards-tooling-tests-${{ github.run_id }}-${{ github.run_attempt }}",
+                      guards)
+        for name in ("cmux-next-guards.yml", "pr-pipeline.yml", "cmux-next-pr-pipeline-linux-batch.yml"):
+            with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIn("restore-keys: base-red-v1-cmux-next-guards-tooling-tests-", text, name)
+            self.assertIn("--cached .base-red-verdict/tooling-tests.json", text, name)
 
 
 if __name__ == "__main__":

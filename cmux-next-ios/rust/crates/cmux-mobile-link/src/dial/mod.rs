@@ -21,8 +21,11 @@ pub mod relay;
 pub(crate) mod turn;
 #[doc(hidden)]
 pub use dpi::dropped_wireguard_datagrams;
+pub mod turn_hold;
 /// Measurement support (cmux-mobile-path-probe).
 pub use turn::{TimedAllocation, TurnTransport, timed_allocation};
+pub mod tailnet;
+pub use turn_hold::{HOLD_MAX_AGE, TurnHold};
 pub use wireguard::EarlyTurn;
 pub mod webrtc;
 pub mod wireguard;
@@ -32,6 +35,10 @@ pub mod wireguard;
 pub enum TransportKind {
     WebRtc,
     WireGuard,
+    /// Tailscale only (PROTOCOL.md "Tailscale-only links"): plain TCP between
+    /// the two sides' tailnet addresses, through the Tailscale app's tunnel;
+    /// nothing of the built-in transport runs.
+    Tailnet,
 }
 
 impl TransportKind {
@@ -42,7 +49,10 @@ impl TransportKind {
         match payload {
             SignalPayload::WebrtcOffer { media_for: Some(_), .. } => None,
             SignalPayload::WebrtcOffer { .. } => Some(Self::WebRtc),
-            SignalPayload::WgInit { .. } | SignalPayload::WgResumed { .. } => Some(Self::WireGuard),
+            SignalPayload::WgInit { .. }
+            | SignalPayload::WgRelay { .. }
+            | SignalPayload::WgResumed { .. } => Some(Self::WireGuard),
+            SignalPayload::TailnetInit { .. } => Some(Self::Tailnet),
             _ => None,
         }
     }
@@ -51,6 +61,7 @@ impl TransportKind {
         match self {
             Self::WebRtc => Box::new(webrtc::WebRtcDialer),
             Self::WireGuard => Box::new(wireguard::WireGuardDialer),
+            Self::Tailnet => Box::new(tailnet::TailnetDialer),
         }
     }
 }
@@ -78,6 +89,8 @@ pub enum LinkPath {
     /// Through a TURN server whose client leg is TCP or TLS (a network that
     /// blocks UDP); WireGuard only.
     TurnTls,
+    /// Through the hop/1 UDP PoP relay, with per-leg repair.
+    Hop,
     /// Through cmux's own WebSocket relay over HTTPS (PROTOCOL.md "WebSocket
     /// relay"), the last resort when neither UDP nor TURN gets through;
     /// WireGuard only.
@@ -89,12 +102,13 @@ pub enum LinkPath {
 
 impl LinkPath {
     /// The path's wire name (`link_stat`, the debug probes): `direct`, `turn`, `turn-tls`,
-    /// `https-relay`, `none`.
+    /// `hop`, `https-relay`, `none`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Direct => "direct",
             Self::Turn => "turn",
             Self::TurnTls => "turn-tls",
+            Self::Hop => "hop",
             Self::HttpsRelay => "https-relay",
             Self::NoPath => "none",
         }
@@ -102,11 +116,12 @@ impl LinkPath {
 }
 
 impl TransportKind {
-    /// The transport's wire name (`link_stat`): `webrtc` or `wireguard`.
+    /// The transport's wire name (`link_stat`): `webrtc`, `wireguard` or `tailnet`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::WebRtc => "webrtc",
             Self::WireGuard => "wireguard",
+            Self::Tailnet => "tailnet",
         }
     }
 }
@@ -155,6 +170,13 @@ pub struct DialOptions {
     /// side joins it when neither plain UDP nor TURN reaches the peer.
     /// `None`: no relay (tests, tools, and the dial fails as before).
     pub relay: Option<relay::RelayEndpoint>,
+    /// Which relay a join uses (RFD 0142 T-d, [`crate::peer_relay`]): the
+    /// host picks it with [`crate::peer_relay::choose`] before the dial, and both
+    /// ends of a session pass the same one. A [`crate::peer_relay::RelayChoice::Peer`]
+    /// joins that device's relay URL instead of [`Self::relay`]'s, with the same
+    /// device id, token and egress; only while [`crate::peer_relay::enabled`], so
+    /// with `CMUX_MOBILE_PEER_RELAY` unset every join is where it was.
+    pub relay_choice: crate::peer_relay::RelayChoice,
     /// Debug "Relay via cmux (HTTPS) only" (and the rig's
     /// `CMUX_MOBILE_DEV_FORCE_RELAY`): WireGuard sends no plain UDP, takes no
     /// TURN allocation, and joins the relay at once, so the link rides it
@@ -165,6 +187,21 @@ pub struct DialOptions {
     /// after nothing reached it. On by default; off dials as a build before
     /// relay-first did (tests of the older join rules).
     pub relay_first: bool,
+    /// The phone joins the relay right after its early `wg-relay` (PROTOCOL.md "Early
+    /// join"), with its Bearer token, so the join runs beside the gather and the signaling
+    /// round trip. Needs [`Self::relay_first`] and a Mac that offers `first` too (else the
+    /// join ends unused). On by default; off dials as a build before it did (the phone
+    /// joins as its tunnel starts on the Mac's answer).
+    pub relay_join_early: bool,
+    /// Keep cmux's relay joined as the warm second path while a direct path
+    /// carries the session and nothing else could take over (no TURN
+    /// allocation, no hop leg): RFD 0229 Next 4. The leave rule otherwise
+    /// lets it go after [`Self::relay_leave_after`], and a direct path that
+    /// then dies waits out a fresh join. While it is held the selector keeps
+    /// it probed, and keystrokes and screen frames are copied onto it (RFD
+    /// 0229 Next 2), so whichever path is faster delivers them. Off unless
+    /// `CMUX_LINK_WARM_RELAY=on` until a real-phone test; both sides read it.
+    pub warm_relay: bool,
     /// Where a WireGuard dial records each path's failure, for the error it
     /// returns when none works ([`DialError::Blocked`]). Shared by clones.
     pub diagnosis: diagnosis::Diagnosis,
@@ -195,6 +232,15 @@ pub struct DialOptions {
     /// side's route to the LAN is broken but the internet works.
     #[doc(hidden)]
     pub drop_udp_to: Option<fn(&std::net::SocketAddr) -> bool>,
+    /// Measurement only: in relay first the phone sends `wg-init` after its
+    /// STUN and TURN gather, as before the offer went out first. Off.
+    #[doc(hidden)]
+    pub init_after_gather: bool,
+    /// Measurement only: in relay first, an answer that comes before the
+    /// phone's gather ended waits for it before the tunnel starts, as before
+    /// the tunnel went first. Off.
+    #[doc(hidden)]
+    pub tunnel_after_gather: bool,
     /// Test support: called with each plain UDP datagram's length as
     /// WireGuard hands it to the OS (the bytes a radio sends).
     #[doc(hidden)]
@@ -332,8 +378,11 @@ impl Default for DialOptions {
         Self {
             ice_servers: Vec::new(),
             relay: None,
+            relay_choice: crate::peer_relay::RelayChoice::Pop,
             force_relay: false,
             relay_first: true,
+            relay_join_early: true,
+            warm_relay: std::env::var("CMUX_LINK_WARM_RELAY").is_ok_and(|value| value == "on"),
             diagnosis: diagnosis::Diagnosis::default(),
             relay_leave_after: None,
             include_loopback: false,
@@ -347,6 +396,8 @@ impl Default for DialOptions {
             drop_outbound_udp: false,
             refuse_udp_to: None,
             drop_udp_to: None,
+            init_after_gather: false,
+            tunnel_after_gather: false,
             on_udp_sent: None,
             restrict_inbound_udp: false,
             impair_inbound: None,
@@ -402,13 +453,13 @@ pub fn is_lan(ip: std::net::IpAddr) -> bool {
 
 /// The route a link's bytes take, as one word: `direct-lan` (a peer address on this network),
 /// `direct-wan` (routed: the internet, a tailnet, CGNAT), `direct` (direct, address unknown),
-/// `relay` (a TURN server, over UDP, TCP or TLS) or `none`.
+/// `relay` (a TURN or hop server, over UDP, TCP or TLS) or `none`.
 pub fn route_name(path: LinkPath, peer: Option<std::net::IpAddr>) -> &'static str {
     match (path, peer) {
         (LinkPath::Direct, Some(ip)) if is_lan(ip) => "direct-lan",
         (LinkPath::Direct, Some(_)) => "direct-wan",
         (LinkPath::Direct, None) => "direct",
-        (LinkPath::Turn | LinkPath::TurnTls | LinkPath::HttpsRelay, _) => "relay",
+        (LinkPath::Turn | LinkPath::TurnTls | LinkPath::Hop | LinkPath::HttpsRelay, _) => "relay",
         (LinkPath::NoPath, _) => "none",
     }
 }
@@ -577,9 +628,16 @@ pub(crate) fn video_lane_listed(peer_lanes: &[String]) -> bool {
     peer_lanes.iter().any(|lane| lane == crate::media::VIDEO_LANE)
 }
 
-/// Whether both sides support the input lane.
+/// Whether both sides open the input lane: both offered it, and they did not
+/// agree on the reliable link, which carries input on its main carrier.
+/// Both sides decide it from the same two offers, so the phone never opens a
+/// lane the Mac does not take: on WireGuard the Mac's listener then reads
+/// the next connection as a resumed link, which ends the live one
+/// (2026-11-26: every reliable WireGuard link closed on its first send).
 pub(crate) fn input_lane_agreed(options: &DialOptions, peer_lanes: &[String]) -> bool {
-    options.input_lane && peer_lanes.iter().any(|lane| lane == crate::link::INPUT_LANE)
+    options.input_lane
+        && peer_lanes.iter().any(|lane| lane == crate::link::INPUT_LANE)
+        && !reliable_agreed(options, peer_lanes)
 }
 
 /// Attach the lane to `link` when it opens, or fall back when it fails.
@@ -741,6 +799,21 @@ pub async fn connect_with_early_turn(
         .await
 }
 
+/// [`connect_with_early_turn`], a WireGuard dial taking `held`'s allocation
+/// when it has a good one ([`TurnHold`]): no Allocate on the dial's path.
+/// Without one the dial is [`connect`]'s.
+pub async fn connect_held(
+    signaling: &SignalingClient,
+    mac: &str,
+    kind: TransportKind,
+    options: &DialOptions,
+    link_config: LinkConfig,
+    held: Option<&TurnHold>,
+) -> Result<Connected, DialError> {
+    let early = held.filter(|_| kind == TransportKind::WireGuard).and_then(|held| held.take(options));
+    connect_with_early_turn(signaling, mac, kind, options, link_config, early).await
+}
+
 /// Phone side, a redial: `signaling` is the signaling reconnect, and the
 /// dial ([`connect`]) follows it on the client it gives. A WireGuard dial's
 /// TURN allocation starts now, beside the reconnect, instead of after it:
@@ -757,8 +830,26 @@ pub async fn connect_after<E: std::fmt::Display>(
     options: &DialOptions,
     link_config: LinkConfig,
 ) -> Result<(SignalingClient, Connected), DialError> {
+    connect_after_held(signaling, mac, kind, options, link_config, None).await
+}
+
+/// [`connect_after`], a WireGuard redial taking `held`'s allocation when it
+/// has a good one ([`TurnHold`]) instead of starting one beside the
+/// reconnect: no Allocate on the redial's path. Without one it is
+/// [`connect_after`]'s.
+pub async fn connect_after_held<E: std::fmt::Display>(
+    signaling: impl Future<Output = Result<SignalingClient, E>>,
+    mac: &str,
+    kind: TransportKind,
+    options: &DialOptions,
+    link_config: LinkConfig,
+    held: Option<&TurnHold>,
+) -> Result<(SignalingClient, Connected), DialError> {
     refuse_unreachable(kind, options)?;
-    let early = EarlyTurn::for_dial(kind, options);
+    let early = held
+        .filter(|_| kind == TransportKind::WireGuard)
+        .and_then(|held| held.take(options))
+        .or_else(|| EarlyTurn::for_dial(kind, options));
     let signaling = signaling.await.map_err(|error| DialError::Signaling(error.to_string()))?;
     options.timeline.mark("signaling_connected");
     let connected = connect_on(&signaling, mac, kind, options, link_config, early).await?;
@@ -941,8 +1032,14 @@ pub async fn answer(
     let dialed = match result {
         Ok(Ok(dialed)) => dialed,
         Ok(Err(error)) => {
-            let _ =
-                signaling.send_signal(&peer, &session_id, SignalPayload::Bye { reason: error.to_string() });
+            // No bye for an early cue that no `wg-init` followed.
+            if !matches!(&error, DialError::Bye(reason) if reason == wireguard::EARLY_CUE_STALE) {
+                let _ = signaling.send_signal(
+                    &peer,
+                    &session_id,
+                    SignalPayload::Bye { reason: error.to_string() },
+                );
+            }
             return Err(error);
         }
         Err(_) => {
@@ -1064,7 +1161,39 @@ mod tests {
         assert_eq!(route_name(LinkPath::Direct, None), "direct");
         assert_eq!(route_name(LinkPath::Turn, ip("192.168.1.23")), "relay");
         assert_eq!(route_name(LinkPath::TurnTls, None), "relay");
+        assert_eq!(route_name(LinkPath::Hop, None), "relay");
         assert_eq!(route_name(LinkPath::NoPath, None), "none");
+    }
+
+    /// The phone and the Mac decide the input lane from the same two offers,
+    /// for every mix of input lane and reliable link: a lane one side opens
+    /// and the other does not take is read as a resumed link on WireGuard.
+    #[test]
+    fn both_sides_agree_on_the_input_lane() {
+        for phone_lane in [false, true] {
+            for mac_lane in [false, true] {
+                for phone_reliable in [false, true] {
+                    for mac_reliable in [false, true] {
+                        let phone = DialOptions {
+                            input_lane: phone_lane,
+                            reliable: phone_reliable,
+                            ..DialOptions::default()
+                        };
+                        let mac = DialOptions {
+                            input_lane: mac_lane,
+                            reliable: mac_reliable,
+                            ..DialOptions::default()
+                        };
+                        let phone_says = input_lane_agreed(&phone, &offered_lanes(&mac, false, false));
+                        let mac_says = input_lane_agreed(&mac, &offered_lanes(&phone, false, false));
+                        let case = (phone_lane, mac_lane, phone_reliable, mac_reliable);
+                        assert_eq!(phone_says, mac_says, "{case:?}");
+                        let reliable = phone_reliable && mac_reliable;
+                        assert_eq!(phone_says, phone_lane && mac_lane && !reliable, "{case:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

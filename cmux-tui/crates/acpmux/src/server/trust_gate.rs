@@ -80,7 +80,7 @@ pub(super) async fn check(
         let family = resolve_family(hub, harness).await;
         return folder_answered(
             paths.clone(),
-            source.meta().cwd.to_string_lossy().into_owned(),
+            source.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned(),
             family,
             web,
         )
@@ -127,7 +127,7 @@ pub(super) async fn check(
     .map(str::trim);
     let family = match target.filter(|h| !h.is_empty()) {
         Some(target) => resolve_family(hub, target).await,
-        None => meta.family.clone().unwrap_or_else(|| meta.harness.clone()),
+        None => hub.session_trust_family(&meta).await,
     };
     let answered = folder_answered(paths, cwd, family, web).await;
     // A fork, a side session and a handoff start an agent of their own: not a running chat's.
@@ -166,7 +166,7 @@ fn is_untrusted(e: &RpcError) -> bool {
 /// prompt yet) is not one, nor are the turns of a conversation it adopted (replayed, not run, so
 /// no `last_turn`) or a fork's copy of its parent's: the pane's first prompt still waits.
 fn running(session: &crate::hub::Session) -> bool {
-    session.meta().last_turn.is_some() || session.turn().is_some()
+    session.read_meta(|m| m.last_turn.clone()).is_some() || session.turn().is_some()
 }
 
 /// A chat whose agent already runs is never held up by an open trust question (a lane a
@@ -199,13 +199,9 @@ pub(crate) async fn check_dispatch(
     }
     let Some(paths) = hub.trust_gate() else { return Ok(()) };
     let meta = session.meta();
-    let answered = folder_answered(
-        paths,
-        meta.cwd.to_string_lossy().into_owned(),
-        meta.family.clone().unwrap_or(meta.harness.clone()),
-        web,
-    )
-    .await;
+    let family = hub.session_trust_family(&meta).await;
+    let answered =
+        folder_answered(paths, meta.cwd.to_string_lossy().into_owned(), family, web).await;
     if !web && meta.restricted {
         return restricted_passes(answered);
     }
@@ -249,7 +245,9 @@ async fn check_new(
     let (profile, family) = if family.is_empty() {
         (String::new(), String::new())
     } else {
-        resolve_harness(hub, &family).await
+        let (profile, family) = resolve_harness(hub, &family).await;
+        let family = hub.trust_family_of(&profile, family).await;
+        (profile, family)
     };
     let answered = folder_answered(paths.clone(), cwd, family, web).await;
     if restricted && !web {
@@ -300,7 +298,7 @@ async fn resolve_family(hub: &Arc<Hub>, name: &str) -> String {
     if name.is_empty() {
         return String::new();
     }
-    resolve_harness(hub, name).await.1
+    hub.trust_family(name).await
 }
 
 /// The profile a harness name (a family or profile name, as `session/new` takes it) resolves to,
@@ -402,48 +400,26 @@ pub(super) async fn answer(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
         // A sub-session start waiting on this folder's card goes on (`hub/trust_wait.rs`).
         hub.trust_changed();
     }
+    // A read for a chat (`sessionId`) names the agent whose level the gate takes for it
+    // (`Hub::session_trust_family`), so the pane asks what the gate asks: a launcher such as
+    // `claude-sr2` is Claude here, never the stricter of Claude's and Codex's (cmux#66062).
+    let reply = match reply {
+        Ok(mut value) if !setting => {
+            let session = super::session_key(params).ok().and_then(|key| hub.resolve(key).ok());
+            if let (Some(session), Some(fields)) = (session, value.as_object_mut()) {
+                let family = hub.session_trust_family(&session.meta()).await;
+                fields.insert("family".into(), json!(family));
+            }
+            Ok(value)
+        }
+        reply => reply,
+    };
     reply.map_err(|failure| match failure {
         crate::trust::Failure::Invalid(message) => RpcError::invalid_params(message),
         crate::trust::Failure::Record(message) => RpcError::internal(message),
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn local_inline_btw_app_marker_is_trust_gated() {
-        let params = serde_json::json!({"_meta": {"acpmux": {"via": "app"}}});
-        assert!(gated(Origin::Local, &params));
-        assert!(!gated(Origin::Local, &serde_json::json!({})));
-        assert!(gated(Origin::LocalApp, &serde_json::json!({})));
-    }
-
-    /// The cmux-tui mobile relay reaches acpmux over the local socket: a phone's
-    /// prompt there is folder-trust gated, on Web decisions only, and the queued
-    /// prompt keeps that gate (`PromptRun::trust_gate` comes from `gated`).
-    #[test]
-    fn local_cloud_mobile_marker_is_trust_gated_for_the_web() {
-        let phone = serde_json::json!({"_meta": {"acpmux": {"via": "cloud-mobile"}}});
-        assert!(gated(Origin::Local, &phone));
-        assert!(for_web(Origin::Local, &phone));
-        assert!(!for_web(Origin::Local, &serde_json::json!({"_meta": {"acpmux": {"via": "app"}}})));
-        assert!(!for_web(Origin::LocalApp, &phone));
-    }
-
-    fn refusal(reason: &str) -> Result<(), RpcError> {
-        Err(RpcError::invalid_params(reason).with_data(json!({"reason": reason, "cwd": "/x"})))
-    }
-
-    /// Don't trust is what a restricted chat is for; an open question still waits, and any
-    /// other refusal stands.
-    #[test]
-    fn a_restricted_chat_passes_only_dont_trust() {
-        assert!(restricted_passes(refusal("trust.untrusted")).is_ok());
-        assert!(restricted_passes(Ok(())).is_ok());
-        let pending = restricted_passes(refusal("trust.pending")).unwrap_err();
-        assert!(is_pending(&pending));
-        assert!(restricted_passes(refusal("trust.peer_unsupported")).is_err());
-    }
-}
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "trust_gate_tests.rs"]
+mod tests;

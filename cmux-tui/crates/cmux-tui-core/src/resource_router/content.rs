@@ -1,5 +1,3 @@
-#[cfg(target_os = "macos")]
-use std::mem::size_of;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -182,7 +180,10 @@ fn terminal_history_read(
         )
     })?;
     let styled = request.fields.get("styled").and_then(Value::as_bool).unwrap_or(true);
-    let (start, next, rows) = surface
+    // Only the copy of the rows holds the terminal lock; the JSON is built
+    // after it is released, so a long page never stalls the terminal's
+    // writer behind a serializer (RFD 0199, section 10).
+    let (start, next, cells) = surface
         .try_with_terminal(|terminal| {
             let total = u64::from(terminal.history_rows());
             let end = before.unwrap_or(total).min(total);
@@ -190,14 +191,11 @@ fn terminal_history_read(
             // start is at most `limit` rows before end, so the page fits in a u16.
             let count = u16::try_from(end.saturating_sub(start)).unwrap_or(limit);
             let cells = terminal.styled_history_rows(start as u32, count)?;
-            Ok::<_, ghostty_vt::Error>((
-                start,
-                (start > 0).then_some(start),
-                history_rows_json(&cells, styled),
-            ))
+            Ok::<_, ghostty_vt::Error>((start, (start > 0).then_some(start), cells))
         })
         .map_err(resource_operation_error)?
         .map_err(|error| resource_operation_error(error.into()))?;
+    let rows = history_rows_json(&cells, styled);
     Ok(json!({
         "start":start.to_string(),
         "next":next.map(|value| value.to_string()),
@@ -761,7 +759,7 @@ fn terminal_project(
         commit.result.get("value").filter(|value| value.is_object()).cloned().ok_or_else(|| {
             ResourceError::operation_failed(
                 "terminal.project",
-                "terminal could not be added to the destination; refresh the session and try again",
+                "the projection was committed but returned no terminal; refresh the session to see it",
                 json!({}),
             )
         })?;
@@ -773,7 +771,34 @@ fn confirmed_terminal_write(
     bytes: &[u8],
     operation: &str,
 ) -> Result<(), ActionFailure> {
-    surface.write_bytes_confirmed(bytes).map_err(|error| confirmed_input_error(operation, error))
+    confirmed_write_while_busy(|| surface.write_bytes_confirmed(bytes))
+        .map_err(|error| confirmed_input_error(operation, error))
+}
+
+/// How long a receipted write waits for a full input port to drain before
+/// it answers `terminal_input_unavailable`.
+const INPUT_BUSY_PATIENCE: Duration = Duration::from_secs(5);
+
+/// A full input port (`WouldBlock`) refuses the bytes before any of them are
+/// written, so the write is repeated while the writer drains it instead of
+/// asking the person to send it again.
+fn confirmed_write_while_busy(
+    mut write: impl FnMut() -> Result<(), crate::surface::ConfirmedInputFailure>,
+) -> Result<(), crate::surface::ConfirmedInputFailure> {
+    use crate::retry::{Attempt, Patience};
+    use crate::surface::ConfirmedInputFailure;
+    Patience::new("terminal input", INPUT_BUSY_PATIENCE)
+        .quiet()
+        .spaced(Duration::from_millis(10), Duration::from_millis(250))
+        .run(|| match write() {
+            Ok(()) => Ok(()),
+            Err(ConfirmedInputFailure::Known(error))
+                if error.kind() == std::io::ErrorKind::WouldBlock =>
+            {
+                Err(Attempt::Retry(ConfirmedInputFailure::Known(error)))
+            }
+            Err(error) => Err(Attempt::Fail(error)),
+        })
 }
 
 fn confirmed_input_error(

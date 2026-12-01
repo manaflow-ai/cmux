@@ -437,6 +437,10 @@
       "scope": "cloud:write",
       "class": "mutation"
     },
+    "cloud.machine.board": {
+      "scope": "cloud:read",
+      "class": "read"
+    },
     "cloud.machine.connect": {
       "scope": "cloud:write",
       "class": "mutation"
@@ -538,6 +542,10 @@
       "class": "mutation"
     },
     "cloud.vm.event.emit": {
+      "scope": "cloud:execute",
+      "class": "mutation"
+    },
+    "cloud.vm.machine.keep_warm": {
       "scope": "cloud:execute",
       "class": "mutation"
     },
@@ -2230,6 +2238,8 @@
     "client.metadata.update",
     "client.sizing.release",
     "client.sizing.set",
+    "cloud.allotment.set",
+    "cloud.artifacts.read",
     "cloud.billing.checkout",
     "cloud.environment.boot",
     "cloud.environment.build",
@@ -2244,6 +2254,7 @@
     "cloud.machine.fork",
     "cloud.machine.io",
     "cloud.machine.link_token",
+    "cloud.machine.place",
     "cloud.machine.resize",
     "cloud.machine.setup_desktop",
     "cloud.machine.share_chat",
@@ -2262,6 +2273,8 @@
     "cloud.owner.handoffs",
     "cloud.owner.harness_login_copy",
     "cloud.owner.op",
+    "cloud.owner.slack",
+    "cloud.owner.slack_awake",
     "cloud.owner.turn_checkpoint",
     "cloud.owner.turn_rewind",
     "cloud.owner.turns",
@@ -2278,6 +2291,7 @@
     "cloud.snapshot.delete",
     "cloud.snapshot.restore",
     "cloud.surge.create",
+    "cloud.vm.agent_key_create",
     "cloud.vm.domains",
     "cloud.vm.firewall_create",
     "cloud.vm.firewall_delete",
@@ -2381,6 +2395,7 @@
     "sidebar_view.attach",
     "sso.connection.activate",
     "sso.connection.create",
+    "sso.connection.create_saml",
     "sso.connection.disable",
     "sso.connection.list",
     "sso.connection.set_secret",
@@ -2400,6 +2415,10 @@
     "team.members.remove",
     "team.models_policy.get",
     "team.models_policy.set",
+    "team.provider_key.remove",
+    "team.provider_key.set",
+    "team.provider_key.status",
+    "team.provider_key.test",
     "team_vm.rebuild",
     "team_vm.retired.delete",
     "team_vm.retired.export",

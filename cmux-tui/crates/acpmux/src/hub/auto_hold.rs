@@ -105,7 +105,7 @@ impl Hub {
             hub.follow_policy(&followed).await;
             followed.queue_moved.notify_waiters();
         });
-        self.resume_queues();
+        self.resume_queue_of(session);
     }
 
     /// What the holder loop does once it accepted the import of chat `id` (`effects.rs`): for a

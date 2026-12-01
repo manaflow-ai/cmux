@@ -10,16 +10,24 @@ public struct LiveAPI: Sendable {
     public let baseURL: URL
     /// A Stack access token; `true` forces a refresh after a 401.
     let accessToken: @Sendable (_ forceRefresh: Bool) async throws -> String
-    let session: URLSession
+    /// The session it sends on, replaced after a stale-connection failure (``APISessions``).
+    let sessions: APISessions
     /// A dev build's cloud data space (`X-Cmux-Build-Space`), on every request and the signaling
     /// upgrade; `.nightly` (nightly, TestFlight, App Store, Demo) sends no header, and a misconfigured
     /// dev build's requests throw ``CMUXBuildSpaceError``.
     public let buildSpace: CMUXBuildSpaceState
 
-    public init(baseURL: URL, session: URLSession = CmuxEgress.shared(site: "CmuxMobileLive.LiveAPI"), buildSpace: CMUXBuildSpaceState = .nightly,
+    public init(baseURL: URL, session: URLSession? = nil, buildSpace: CMUXBuildSpaceState = .nightly,
                 accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String) {
+        self.init(baseURL: baseURL, sessions: session.map { first in
+            APISessions(first, make: { CmuxEgress.session(site: "CmuxMobileLive.LiveAPI", configuration: first.configuration) })
+        } ?? .shared, buildSpace: buildSpace, accessToken: accessToken)
+    }
+
+    init(baseURL: URL, sessions: APISessions, buildSpace: CMUXBuildSpaceState = .nightly,
+         accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String) {
         self.baseURL = baseURL
-        self.session = session
+        self.sessions = sessions
         self.buildSpace = buildSpace
         self.accessToken = accessToken
     }
@@ -40,10 +48,13 @@ public struct LiveAPI: Sendable {
         /// Milliseconds since the service last heard the Mac's heartbeat; only for an online Mac
         /// (PROTOCOL.md "Mac freshness"). An older Worker sends none.
         public var quietMs: Int?
+        /// The device kind used by the shared glyph table (nil from older Workers).
+        public var kind: String?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
-                    machineId: String? = nil, quietMs: Int? = nil) {
+                    machineId: String? = nil, quietMs: Int? = nil, kind: String? = nil) {
             self.quietMs = quietMs
+            self.kind = kind
             self.deviceId = deviceId
             self.name = name
             self.online = online
@@ -81,6 +92,8 @@ public struct LiveAPI: Sendable {
     public struct Device: Codable, Hashable, Sendable {
         public var deviceId: String
         public var kind: String
+        /// Hardware model for glyphs; `kind` remains the platform discriminator.
+        public var modelKind: String?
         public var name: String
         public var teamId: String
         /// When the account first registered the device (ISO 8601).
@@ -94,7 +107,8 @@ public struct LiveAPI: Sendable {
         public var machineId: String?
 
         public init(deviceId: String, kind: String, name: String, teamId: String, createdAt: String? = nil, lastSeenAt: String? = nil, online: Bool? = nil, push: Bool? = nil,
-                    machineId: String? = nil) {
+                    machineId: String? = nil, modelKind: String? = nil) {
+            self.modelKind = modelKind
             self.machineId = machineId
             self.deviceId = deviceId
             self.kind = kind
@@ -160,15 +174,16 @@ public struct LiveAPI: Sendable {
     }
 
     /// `POST /v1/devices` (upsert).
-    public func registerDevice(id: String, kind: String, name: String, teamID: String) async throws {
-        let body: [String: Any] = ["deviceId": id, "kind": kind, "name": name, "teamId": teamID]
+    public func registerDevice(id: String, kind: String, name: String, teamID: String, modelKind: String? = nil) async throws {
+        var body: [String: Any] = ["deviceId": id, "kind": kind, "name": name, "teamId": teamID]
+        if let modelKind { body["modelKind"] = modelKind }
         _ = try await call("POST", "v1/devices", body: body)
     }
 
     /// `POST /v1/me/bootstrap`: the launch in one round trip. Registers `devices` in `teamID`
     /// and returns that team's Macs and the account's Macs everywhere. Nil when the service
     /// predates it (404), so the caller takes the separate calls.
-    public func bootstrap(teamID: String, devices: [(id: String, kind: String, name: String)]) async throws -> (macs: [Mac], myMacs: [Mac]?)? {
+    public func bootstrap(teamID: String, devices: [(id: String, kind: String, name: String)], modelKind: String? = nil) async throws -> (macs: [Mac], myMacs: [Mac]?)? {
         struct Part<T: Decodable>: Decodable {
             var macs: T?
             var error: Envelope.Body?
@@ -180,7 +195,11 @@ public struct LiveAPI: Sendable {
             var macs: Part<[Mac]>
             var myMacs: Part<[Mac]>
         }
-        let body: [String: Any] = ["teamId": teamID, "devices": devices.map { ["deviceId": $0.id, "kind": $0.kind, "name": $0.name] }]
+        let body: [String: Any] = ["teamId": teamID, "devices": devices.map { device in
+            var record: [String: Any] = ["deviceId": device.id, "kind": device.kind, "name": device.name]
+            if let modelKind { record["modelKind"] = modelKind }
+            return record
+        }]
         let data: Data
         do {
             data = try await call("POST", "v1/me/bootstrap", body: body)
@@ -264,7 +283,7 @@ public struct LiveAPI: Sendable {
     func pinningToken() async throws -> LiveAPI {
         let token = try await accessToken(false)
         let provider = accessToken
-        return LiveAPI(baseURL: baseURL, session: session, buildSpace: buildSpace, accessToken: { forceRefresh in
+        return LiveAPI(baseURL: baseURL, sessions: sessions, buildSpace: buildSpace, accessToken: { forceRefresh in
             if forceRefresh { return try await provider(true) }
             return token
         })
@@ -333,7 +352,7 @@ public struct LiveAPI: Sendable {
         try buildSpace.apply(to: &request)
         for forceRefresh in [false, true] {
             request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await send(request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401, !forceRefresh { continue }
             guard (200..<300).contains(status) else {
@@ -362,7 +381,7 @@ public struct LiveAPI: Sendable {
         // A rejected token (expired while the app slept) is refreshed once.
         for forceRefresh in [false, true] {
             request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await send(request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401, !forceRefresh { continue }
             guard (200..<300).contains(status) else {
@@ -371,6 +390,34 @@ public struct LiveAPI: Sendable {
             return data
         }
         throw Failure(status: 401, code: "unauthorized", message: "token refresh failed")
+    }
+
+    /// How long the first try of an idempotent request waits for bytes before it is sent again on a fresh session
+    /// (``APISessions``): a stale pooled connection answers nothing, so its full 15 s was 15 s of a blank list.
+    static let firstTryTimeout: TimeInterval = 8
+
+    static func isIdempotent(_ request: URLRequest) -> Bool {
+        ["GET", "HEAD", "PUT", "DELETE", "OPTIONS"].contains((request.httpMethod ?? "GET").uppercased())
+    }
+
+    static func firstTry(_ request: URLRequest) -> URLRequest {
+        guard isIdempotent(request) else { return request }
+        var first = request
+        first.timeoutInterval = min(request.timeoutInterval, firstTryTimeout)
+        return first
+    }
+
+    /// `request` on the current session. After a stale-connection failure (``APISessions``) later requests use a
+    /// fresh session, and an idempotent request, or one that never left, is sent once more there at its full timeout.
+    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let session = sessions.session
+        do {
+            return try await session.data(for: Self.firstTry(request))
+        } catch let error where APISessions.isStale(error) {
+            let fresh = sessions.renew(after: session)
+            guard Self.isIdempotent(request) || APISessions.wasNotSent(error) else { throw error }
+            return try await fresh.data(for: request)
+        }
     }
 
     static func failure(status: Int, data: Data, requestID: String? = nil) -> Failure {
@@ -479,7 +526,7 @@ extension LiveAPI {
 /// What a person reads for a failed service call: never the HTTP status, the code
 /// or the type. The service's own message shows when it reads as a sentence. Shown for loads
 /// (retried on their own) and actions alike, so only a server-enforced wait names a retry.
-extension LiveAPI.Failure: LocalizedError {
+extension LiveAPI.Failure: LocalizedError, LinkServiceFailure {
     public var errorDescription: String? {
         switch status {
         case 401: return "Your session expired. Sign in again."

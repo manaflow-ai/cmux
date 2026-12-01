@@ -146,6 +146,9 @@ REGENERATE: dict[str, Regen] = {
     "schemas/defaults/cmux-next.json": here((PY, "scripts/ci/defaults_guard.py", "snapshot")),
     "web/data/cmux-shortcuts.generated.json": here(("bun", "web/scripts/export-docs-shortcuts.ts")),
     "cmux-tui/crates/cmux-app-host/generated/*": here(("bun", "cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts")),
+    "cmux-tui/spec/api-compat.surface.json": line(
+        "compatibility comparison evidence: preserve conflicts; base autofix runs api-compat-check --write "
+        "against the surviving baseline and refuses uncovered breaks"),
     "cmux-tui/bindings/*.cmux-sdk-manifest.json": here(*SDK),
     "clients/ts/cloud/src/generated.ts": here(*CLOUD),
     "scripts/ghosttykit-checksums.txt": autofix("the base autofix's GhosttyKit pin"),
@@ -161,18 +164,12 @@ REGENERATE: dict[str, Regen] = {
     "webviews/src/pages/shared/generated/pageRouter.ts": here((PY, "cmux-tui/bindings/codegen/page_router.py", "--write")),
     "clients/ts/cloud/src/automation-cmux.ts": here(*CLOUD),
     "web/services/vms/hygiene/script.generated.ts": here(in_dir("web", "bun", "scripts/generate-machine-hygiene-script.ts")),
-    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt.swift": here(
-        (PY, "scripts/cmux-next/art/generate_backdrop_art.py")),
-    "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt+Entries.swift": here(
-        (PY, "scripts/cmux-next/art/generate_backdrop_art.py")),
     # A host cargo build of cmux-mobile-link-ffi (rustup reads cmux-next-ios/rust/rust-toolchain.toml).
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift": here(
         ("bash", "scripts/ios-ffi-bindings.sh")),
     "Resources/markdown-viewer/ondine.min.js": line("a vendored upstream release (vendor-ondine.mjs)"),
     "THIRD_PARTY_LICENSES.md": line("written by the release build's license collector"),
     "cmux-tui/build-support/notices/REVIEW.md": line("written by pin-cmux-tui.sh when the cmux-tui pin moves"),
-    "cmux-tui/build-support/notices/browser-host/THIRD_PARTY_LICENSES.linux.md": line(
-        "written by browser-host-release.py's release packaging"),
     "cmux-tui/crates/acpmux/rules/secrets/gitleaks.toml": line("a vendored upstream rule set"),
     "cmux-tui/crates/cmux-app-host/js/dist/cmux-app-runtime.js": line(
         "an esbuild bundle (js/build.ts); rebuilt with the app host, not on a merge host"),
