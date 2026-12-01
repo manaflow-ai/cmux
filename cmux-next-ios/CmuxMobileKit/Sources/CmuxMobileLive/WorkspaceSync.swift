@@ -30,6 +30,11 @@ public final class WorkspaceSync {
     }
     /// Updates explicit diagnostics when a later refresh fails or recovers.
     @ObservationIgnored var onErrorChanged: (@MainActor () -> Void)?
+    /// The bound `daemon` channel was lost under this sync, not unbound by it: it closed (the
+    /// Mac's daemon dropped a connection its link could not drain in time) or its setup got no
+    /// answer. The sync is unbound by then (`daemon` nil); only a new channel brings the list
+    /// back, so the coordinator binds one on the same link.
+    @ObservationIgnored var onChannelLost: (@MainActor () -> Void)?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
@@ -88,6 +93,12 @@ public final class WorkspaceSync {
     /// actor hop or a main actor busy with a queued bind would.
     enum HandOnStep { case checked, written }
     @ObservationIgnored var onHandOn: (@MainActor (HandOnStep) async -> Void)?
+    /// Where a catch-up is: its line named, about to read where it starts (`catchUpStart`); its
+    /// turn come after the drain before it (`applyCatchUp`); or its projection call landed, about
+    /// to touch the rows. Tests bind a newer line at each step, as a redial does while the main
+    /// actor or the projection actor is busy.
+    enum CatchUpStep: Sendable { case named, waited, landed }
+    @ObservationIgnored var onCatchUp: (@MainActor (CatchUpStep) async -> Void)?
     /// Where a list's tree is read back for `noteHeld`: a hop to the projection actor between the
     /// list and its rows, in the setup's list or a `refresh()`. Tests bind another line there, as a
     /// redial queued on the main actor would.
@@ -140,6 +151,11 @@ public final class WorkspaceSync {
 
     /// The live client (nil while unbound), for Chief and other daemon users.
     public var daemon: DaemonClient? { client }
+
+    /// A channel is bound and its setup answered, so what the Mac is asked now reaches a list it
+    /// serves. Edits wait for it (`LiveWorkspaceCreationBackend.canCreate`): a channel whose setup
+    /// the Mac never answers took folder taps, which then failed under "Couldn't expand …".
+    public var isBound: Bool { client != nil && !initializing }
 
     /// Binds a fresh `daemon` channel for `macID` (nil unbinds). `cached` is
     /// what the list shows for the Mac before this answer (the launch
@@ -290,6 +306,9 @@ public final class WorkspaceSync {
                 let event = DaemonEvent.parse(line.data)
                 await self?.receive(event, sequence: line.sequence, from: client)
             }
+            // The stream ends with its channel. An unbind of this sync's own cancels this task first.
+            guard !Task.isCancelled else { return }
+            await self?.channelClosed(client)
         }
         // Publish the new owner before closing the old one; close can suspend
         // while another bind arrives. Stale cleanup must never replace that owner.
@@ -317,6 +336,7 @@ public final class WorkspaceSync {
             lastError = LinkController.reason(error)
             identity = nil
             await closeFailedClient(client)
+            onChannelLost?()
             return
         }
         do {
@@ -526,6 +546,20 @@ public final class WorkspaceSync {
         if asksWaiting { handOnAsks() }
         initializing = false
         dirty = false
+    }
+
+    /// The bound channel closed under this sync while it was bound (2026-11-28: the Mac's daemon
+    /// dropped the phone's connection when a 505 KB list could not drain over a stalled link).
+    /// Before, the dead client stayed bound: the list stopped updating, `daemon` stayed set, so
+    /// the Mac still read as connected, and every folder tap failed at once on the closed channel
+    /// ("Couldn't expand …") until the link itself dropped. Now the sync unbinds (edits wait for
+    /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
+    private func channelClosed(_ closed: DaemonClient) async {
+        guard client === closed else { return }
+        log.error("daemon channel closed under the workspaces list")
+        if tree != nil { isStale = true }
+        await closeFailedClient(closed)
+        onChannelLost?()
     }
 
     /// The chats' asks the line handed on as it went: mapped on the projection it left and their rows
@@ -1003,29 +1037,44 @@ extension WorkspaceSync {
     /// for its own read, so its tree reads as this line's does.
     nonisolated static let clientCapabilities = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"]
 
-    /// Where a `catch-up` starts: the held tree's `known` and the line position its answer will
-    /// cover (taken before the channel opens, as ``refresh()`` takes it before its list). Nil
-    /// while the line sets up or lists, or on a daemon that does not take `known`: today's
-    /// list answers then.
-    func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64)? {
+    /// Where a `catch-up` starts: the held tree's `known`, the line position its answer will
+    /// cover (taken before the channel opens, as ``refresh()`` takes it before its list), and
+    /// the line it starts on (`line`), whose answer it is. Nil while the line sets up or lists,
+    /// or on a daemon that does not take `known`: today's list answers then.
+    func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64, line: Int)? {
         guard let client, !initializing, refreshTask == nil, listsKnown else { return nil }
+        let line = connectionSerial
+        // The line's projection, named with it: a test that binds another line at `named` still
+        // reads this line's `known`.
+        let projection = projection
+        await onCatchUp?(.named)
         let known = await projection.known
-        return (known, await client.receivedPosition)
+        return (known, await client.receivedPosition, line)
     }
 
     /// Applies a `catch-up` reply's tree (`data`, the daemon's `list-workspaces` answer) as
     /// ``refresh()`` applies its own list's: `unchanged` keeps the tree and orders it again, a
-    /// whole tree replaces it. False when it was not applied (a list ran meanwhile, the line
-    /// changed): the caller lists as today.
+    /// whole tree replaces it. Only on the line the catch-up started on (`line`, from
+    /// ``catchUpStart()``): on a newer line (a redial while it read, which the foreground return
+    /// both catches up and does) its tree is older than that line's own list, and its
+    /// `coveredThrough` counts the old line's wire, so on the new line's count it would drop
+    /// the events below it. The line is checked as it starts and again after each await (`owns`;
+    /// a line that still owns the rows still has its client).
+    ///
+    /// False when it was not applied: the line changed, as it starts the line is setting up or a
+    /// list is running, or a whole tree failed to parse. A list that ran and ended since
+    /// ``catchUpStart()`` is not seen. The foreground caller then lists, on the line that holds the
+    /// rows; the relay's caller ignores it.
     @discardableResult
-    func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64) async -> Bool {
-        guard let client, !initializing, refreshTask == nil else { return false }
+    func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64, line: Int) async -> Bool {
+        guard owns(line), !initializing, refreshTask == nil else { return false }
         let projection = projection
         let task = Task { [weak self] () -> Bool in
             guard let self else { return false }
             await updateTask?.value
+            await onCatchUp?(.waited)
             defer {
-                if self.client === client {
+                if owns(line) {
                     refreshTask = nil
                     // A refresh() asked while this applied lists after it, as its own loop would.
                     if dirty {
@@ -1036,12 +1085,13 @@ extension WorkspaceSync {
                     }
                 }
             }
-            guard self.client === client, !Task.isCancelled else { return false }
+            guard owns(line), !Task.isCancelled else { return false }
             // As in `refresh()`: the tree this applies replaces what the frame gathered, which
             // the next frame would otherwise publish over it.
             if unchanged {
                 let next = await projection.rearrange(arrangement)
-                guard self.client === client, !Task.isCancelled else { return false }
+                await onCatchUp?(.landed)
+                guard owns(line), !Task.isCancelled else { return false }
                 snapshotSequence = max(snapshotSequence, coveredThrough)
                 discardBeforeSnapshot()
                 lastError = nil
@@ -1058,7 +1108,8 @@ extension WorkspaceSync {
                 let next = try await projection.reset(snapshot: data, macID: macID,
                                                       previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [],
                                                       agents: agents, activity: activity, arrangement: arrangement)
-                guard self.client === client, !Task.isCancelled else { return false }
+                await onCatchUp?(.landed)
+                guard owns(line), !Task.isCancelled else { return false }
                 snapshotSequence = max(snapshotSequence, coveredThrough)
                 discardBeforeSnapshot()
                 dropPendingPublication()
