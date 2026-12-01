@@ -234,7 +234,7 @@
   padding: var(--grid-half-step);
   gap: var(--grid-half-step);
   border-radius: var(--ds-radius-control, 8px);
-  background: var(--ds-surface-inset); /* the segmented track: a filled secondary control */
+  background: color-mix(in srgb, var(--agent-text) 6%, transparent);
 }
 .acpmux-machine-place-seg[data-look="stacked"] {
   display: grid;
@@ -259,7 +259,7 @@
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn[data-on="true"] {
-  background: var(--ds-color-selection); /* the checked segment */
+  background: color-mix(in srgb, var(--agent-text) 12%, transparent);
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn:focus-visible {

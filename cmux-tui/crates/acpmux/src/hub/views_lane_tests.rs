@@ -40,18 +40,6 @@ fn sidebar_requires_open_only_marks_agent_started_sessions() {
     );
 }
 
-/// ask-99c2bbb13e: an ephemeral one-shot (`acpmux exec`, `run --ephemeral`) is background work
-/// that lives for seconds; it never projects into a sidebar row by itself.
-#[test]
-fn an_ephemeral_session_requires_open() {
-    assert_eq!(lane(&json!({"status": "running", "ephemeral": true}))["requiresOpen"], true);
-    assert_eq!(lane(&json!({"status": "running", "ephemeral": false}))["requiresOpen"], false);
-    assert_eq!(
-        lane(&json!({"status": "running", "createdBy": {"kind": "script"}}))["requiresOpen"],
-        false
-    );
-}
-
 #[test]
 fn a_running_turns_step_is_its_prompt_on_one_line() {
     assert_eq!(lane(&running("Run the guard\n  tests"))["step"], "Run the guard tests");

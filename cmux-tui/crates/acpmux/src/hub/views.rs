@@ -130,11 +130,8 @@ fn live_activity_tag<'a>(m: &'a SessionMeta, key: &str, at: u64) -> Option<&'a s
     tag.expires_at.is_none_or(|expires| expires > at).then_some(tag.value.as_str())
 }
 
-/// Whether a session is agent-started or ephemeral background work and therefore must be
-/// explicitly opened before a client projects it into an automatic sidebar row. An ephemeral
-/// one-shot (`acpmux exec`, `run --ephemeral`, fs-slot-gate's probes) lives for seconds: drawn,
-/// it is a row that appears and is gone (Leo, 2026-11-30: "the sidebar keeps redrawing adjusting
-/// things keep moving and getting added"). The durable `parent` and validated `spawnedBy`
+/// Whether a session is agent-started and therefore must be explicitly opened before a client
+/// projects it into an automatic sidebar row. The durable `parent` and validated `spawnedBy`
 /// fields cover current and older daemons; the raw tags preserve the classification when a
 /// parent is gone or a coordinator child predates lineage recording.
 fn sidebar_requires_open(summary: &Value) -> bool {
@@ -142,8 +139,7 @@ fn sidebar_requires_open(summary: &Value) -> bool {
         value.and_then(Value::as_str).is_some_and(|value| !value.is_empty())
     };
     let tags = summary.get("tags");
-    summary.get("ephemeral").and_then(Value::as_bool) == Some(true)
-        || nonempty(summary.get("parent"))
+    nonempty(summary.get("parent"))
         || nonempty(summary.get("spawnedBy"))
         || nonempty(tags.and_then(|tags| tags.get(SPAWNED_BY_TAG)))
         || nonempty(tags.and_then(|tags| tags.get(COORDINATOR_PARENT_TAG)))
@@ -886,7 +882,6 @@ impl Hub {
             root: lineage.as_ref().map_or_else(|| m.id.clone(), |l| l.root.clone()),
             spawn_tool_call_id: lineage.as_ref().and_then(|l| l.tool_call_id.clone()),
             created_by: m.created_by.clone(),
-            ephemeral: crate::session_env::ephemeral(&m.session_env),
             pull_requests: m.pull_requests.clone(),
             taint: super::taint::letters(&m.taint),
             started_by: m.subsession.as_ref().map(|l| l.started_by.clone()),

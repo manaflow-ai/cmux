@@ -138,7 +138,6 @@ if [ "$fleet" = 1 ]; then
   fargs=("--seconds=$seconds" "--cpu-json=$cpu_json")
   [ "$drive_scroll" = 1 ] && fargs+=("--drive-scroll")
   [ -n "${CHATS_FELT_SIZES:-}" ] && fargs+=("--sizes=$CHATS_FELT_SIZES")
-  [ -n "$vdisplay_line" ] && fargs+=("--vdisplay-line=$vdisplay_line")
   scripts/ci/frame-pacing/console-session.sh python3 -I scripts/measure/chats-felt-fleet.py "$out/report.json" "${fargs[@]}"
   status=$?
   cleanup
@@ -184,8 +183,7 @@ try:
 except Exception as e:  # a host with no display answer still gets a report
     displays.append({"error": str(e)[:200]})
 facts["displays"] = displays
-facts["any_120hz"] = any((d.get("hz") or 0) >= 119 or d.get("promotion") for d in displays) \
-    or ((facts.get("vdisplay") or {}).get("refresh_ms") or 99) <= 8.4  # --vdisplay's display: system_profiler never lists it
+facts["any_120hz"] = any((d.get("hz") or 0) >= 119 or d.get("promotion") for d in displays)
 
 nightly = {"app": app or None}
 if app:
@@ -322,8 +320,7 @@ bounds = {
         "reading": {"opens": len(opens), "p50_ms": pct(opens, 50), "p99_ms": pct(opens, 99), "not_loaded": not_loaded},
         "note": "Release chat-open log lines from the last hour (AgentPaneOpenTiming); warm/cold is not split there, "
         "and nothing here opens a chat"},
-    "jump_to_bottom<100ms": {"reading": None, "unreadable": "this mode drives no chat; --fleet reads it per size "
-                             "(perf.drive.jump End presses timed by agent.chat.perf's jump.to_visible)"},
+    "jump_to_bottom<100ms": {"reading": None, "unreadable": "no Release timing or driver for jump-to-bottom"},
 }
 report = {"schema": "chats-felt-nightly/v1", "facts": facts, "nightly": nightly, "answers": answers,
           "debug_methods_answer": debug_answers, "frames": frames, "input_latency": input_latency, "scroll": scroll, "cpu_load": json.loads(cpu_json), "bounds": bounds}

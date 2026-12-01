@@ -21,18 +21,10 @@ every socket call refused). This mode makes its own:
      the drive: its typing.to_paint (keydown to after the frame that drew the glyph) is the reading, its p99 judged
      against 50 ms and the 1k chat's (key_to_glyph_p99<50ms). No key delivered, or no key the page timed, is
      unreadable, never a pass. --keys=0 skips it.
-  7. per chat, after the keys: jump-to-bottom. perf.drive.jump {focus: true, blur: true} gives the chat's page the
-     keyboard outside its composer (Escape: the stand-in chats run no turn) and JUMPS times scrolls --jump-away-px toward
-     older rows, rests, and presses End, one jump per --jump-interval-ms, while agent.chat.perf captures the page: its
-     jump.to_visible (End's keydown to after the first painted frame that shows the chat's latest message, perf.ts
-     timeJump) is the reading. report.json's `jump_to_bottom` has per size its p50, p95 and samples and ratio_to_1k (p95
-     over the 1k chat's); the bound is p95 <= 100 ms and ratio <= 1.2 (jump_to_bottom<100ms). No End delivered, or no
-     jump the page saw show the latest message, is unreadable, never a pass. --jumps=0 skips it.
 
 The 120 Hz bounds are judged against the display: on a panel that is not 120 Hz (fleet Macs' virtual screens are
-60 Hz) a frame bound is `met: false, why: "unmet: <hz> Hz panel"`, never a pass. A virtual display that
-chats-felt-nightly.sh --vdisplay=HZ made (passed here as --vdisplay-line=, its `ready ID MS` line) counts as the
-panel: system_profiler never lists it, so without this a measured 8.33 ms read still printed "unmet: 120 Hz panel".
+60 Hz) a frame bound is `met: false, why: "unmet: <hz> Hz panel"`, never a pass. Jump-to-bottom has no Release driver
+and stays `unreadable` with the reason.
 
 Exits 5 when the run read no frame interval for some size (or none ran): the report is still written, with why.
 
@@ -41,7 +33,6 @@ Refuses (exit 4) off a fleet Mac: it needs CMUX_CI_STEP_KEY (a cmux-ci step) and
 copy through the smoke harness (its own PIDs under its private root), the scratch dirs.
 
   chats-felt-fleet.py REPORT [--seconds=N] [--drive-scroll] [--sizes=1000,100000,1000000] [--keys=60] [--key-interval-ms=120]
-                       [--jumps=20] [--jump-interval-ms=1500] [--jump-away-px=4000]
 """
 
 import importlib.util
@@ -66,7 +57,6 @@ HARNESS = "felt-fleet"
 ROWS_PER_ITEM = 2
 FRAME_120 = 1000 / 120
 KEY_TO_GLYPH_MS = 50
-JUMP_MS = 100
 
 
 def load(name, path):
@@ -228,8 +218,6 @@ def main():
         return 0
     report_path = sys.argv[1]
     seconds, drive, sizes, cpu, keys, key_interval = 20, False, [1000, 100_000, 1_000_000], None, 60, 120
-    jumps, jump_interval, jump_away = 20, 1500, 4000
-    vdisplay_line = ""
     for arg in sys.argv[2:]:
         if arg.startswith("--seconds="):
             seconds = int(arg.split("=", 1)[1])
@@ -237,20 +225,12 @@ def main():
             drive = True
         elif arg.startswith("--sizes="):
             sizes = [int(x) for x in arg.split("=", 1)[1].split(",") if x]
-        elif arg.startswith("--vdisplay-line="):
-            vdisplay_line = arg.split("=", 1)[1]
         elif arg.startswith("--cpu-json="):
             cpu = json.loads(arg.split("=", 1)[1] or "null")  # the shell's spinners, already running
         elif arg.startswith("--keys="):
             keys = int(arg.split("=", 1)[1])
         elif arg.startswith("--key-interval-ms="):
             key_interval = int(arg.split("=", 1)[1])
-        elif arg.startswith("--jumps="):
-            jumps = int(arg.split("=", 1)[1])
-        elif arg.startswith("--jump-interval-ms="):
-            jump_interval = int(arg.split("=", 1)[1])
-        elif arg.startswith("--jump-away-px="):
-            jump_away = int(arg.split("=", 1)[1])
         elif arg == "--fleet":
             pass
         else:
@@ -266,8 +246,7 @@ def main():
     app = next((a for a in ("/Applications/cmux NIGHTLY.app", os.path.expanduser("~/Applications/cmux NIGHTLY.app"))
                 if os.path.exists(os.path.join(a, "Contents", "Info.plist"))), None)
     report = {"schema": "chats-felt-nightly/fleet-v1", "mode": "fleet", "sizes": sizes, "seconds": seconds, "drive_scroll": drive,
-              "cpu_load": cpu, "keys": keys, "key_interval_ms": key_interval, "request_120hz": request_120hz(),
-              "facts": display_facts(vdisplay_line)}
+              "cpu_load": cpu, "keys": keys, "key_interval_ms": key_interval, "request_120hz": request_120hz(), "facts": display_facts()}
     if not app:
         report["error"] = "no cmux NIGHTLY.app installed"
         json.dump(report, open(report_path, "w"), indent=1)
@@ -361,12 +340,9 @@ def main():
                 row["refresh_ms"] = next((x["refresh_ms"] for x in all_iv if x["refresh_ms"]), None)
                 if keys > 0:
                     row["key_to_glyph"] = key_drive(process, app_copy, sock, opened, chat, keys, key_interval, rpc)
-                if jumps > 0:
-                    row["jump_to_bottom"] = jump_drive(process, app_copy, sock, opened, chat, jumps, jump_interval, jump_away, rpc)
                 rows.append(row)
                 log(f"{chat['size']} rows: p99 {row['p99_ms']} ms missed {row['missed']} over8.33 {row['over_8_33_ms']}"
-                    f" key-to-glyph p99 {(row.get('key_to_glyph') or {}).get('p99_ms')}"
-                    f" jump p95 {(row.get('jump_to_bottom') or {}).get('p95_ms')}")
+                    f" key-to-glyph p99 {(row.get('key_to_glyph') or {}).get('p99_ms')}")
             rpc(sock, "perf.probes.enable", {"on": False})
             report["rows"] = rows
             report["smoke_snapshot_ok"] = smoke_report.get("rendered_at") is not None
@@ -389,7 +365,6 @@ def main():
         if daemon:
             daemon.stop()
         shutil.rmtree(work, ignore_errors=True)
-    report["jump_to_bottom"] = jump_report(report)
     report["bounds"] = bounds(report)
     with open(report_path, "w") as f:
         json.dump(report, f, indent=1)
@@ -502,75 +477,6 @@ def key_reading(tab, start, read, captured, keyed=None):
     return out
 
 
-def jump_drive(process, app_copy, sock, opened, chat, jumps, interval_ms, away_px, rpc):
-    """Jump the open chat to its latest message `jumps` times (perf.drive.jump: scroll away, rest, End) while
-    agent.chat.perf captures the page over the drive, and read jump-to-bottom from the page's jump.to_visible."""
-    tab = find_tab(opened.get("result")) or chat.get("session")
-    capture_s = max(1, min(60, int(jumps * interval_ms / 1000 + 7)))  # the last jump's timer gives up at 5 s
-    captured = {}
-    page = threading.Thread(target=lambda: captured.update(rpc(sock, "agent.chat.perf", {"tab": tab, "seconds": capture_s},
-                                                               timeout=capture_s + 30)))
-    keyed = make_key(process, app_copy)
-    page.start()
-    time.sleep(0.5)  # bench: the page capture is listening before the first jump
-    start = rpc(sock, "perf.drive.jump", {"action": "start", "count": jumps, "interval_ms": interval_ms,
-                                          "away_px": away_px, "focus": True, "blur": True})
-    page.join(capture_s + 40)
-    read = rpc(sock, "perf.drive.jump", {"action": "read"})
-    if (read.get("result") or {}).get("running"):
-        read = rpc(sock, "perf.drive.jump", {"action": "stop"})
-    return jump_reading(tab, start, read, captured, keyed)
-
-
-def jump_reading(tab, start, read, captured, keyed=None):
-    """The jump-to-bottom reading of one drive: the page's jump.to_visible p50/p95 and its samples (End's keydown to
-    after the first painted frame that shows the latest message). No End posted, a driver error, or no jump the page
-    saw show the latest message is `unreadable` with why, its p95 null. A jump the page timed out is counted, never
-    dropped: any timed-out jump fails the bound."""
-    drive = read.get("result") if read.get("ok") else None
-    page = captured.get("result") if captured.get("ok") else None
-    jump = (page or {}).get("jump") or {}
-    shown = jump.get("to_visible") or {}
-    samples = [s.get("to_visible") for s in jump.get("samples") or [] if isinstance(s, dict)]
-    out = {"tab": tab, "driver": drive or {"error": read.get("error")},
-           "jumps": jump.get("jumps"), "shown": jump.get("shown"), "timed_out": jump.get("timed_out"),
-           "p50_ms": shown.get("p50_ms"), "p95_ms": shown.get("p95_ms"), "p99_ms": shown.get("p99_ms"),
-           "max_ms": shown.get("max_ms"), "samples": samples,
-           "to_settled": jump.get("to_settled"),
-           **({"make_key": keyed} if keyed else {})}
-    err = None
-    if not start.get("ok"):
-        err = f"perf.drive.jump start failed: {start.get('error')}"
-    elif (start.get("result") or {}).get("error") or (drive or {}).get("error"):
-        err = f"jump drive error: {(start.get('result') or {}).get('error') or drive.get('error')}"
-    elif not (drive or {}).get("ends"):
-        err = "no End reached the chat page"
-    elif not captured.get("ok"):
-        err = f"agent.chat.perf failed: {captured.get('error')}"
-    elif not jump.get("shown") or shown.get("p95_ms") is None:
-        err = "the page saw no jump show the latest message (jump.shown 0)"
-    if err:
-        out.update({"p50_ms": None, "p95_ms": None, "p99_ms": None, "max_ms": None, "unreadable": err})
-    return out
-
-
-def jump_report(report):
-    """report.json's `jump_to_bottom`: per size (by row count) p50, p95, samples and ratio_to_1k (p95 over the smallest
-    chat's p95); null ratios where either side has no reading."""
-    rows = {r["size"]: r.get("jump_to_bottom") for r in report.get("rows") or [] if r.get("jump_to_bottom")}
-    if not rows:
-        return None
-    base = (rows.get(min(rows)) or {}).get("p95_ms")
-    out = {}
-    for size, j in sorted(rows.items()):
-        p95 = j.get("p95_ms")
-        out[str(size)] = {"p50_ms": j.get("p50_ms"), "p95_ms": p95, "samples": j.get("samples") or [],
-                          "jumps": j.get("jumps"), "shown": j.get("shown"), "timed_out": j.get("timed_out"),
-                          "ratio_to_1k": round(p95 / base, 3) if (p95 is not None and base) else None,
-                          **({"unreadable": j["unreadable"]} if j.get("unreadable") else {})}
-    return out
-
-
 def drive_unreadable(speed, d, dr):
     """Why a driven run is not a scroll reading, or None. A drive error or no scroll event landing in the measured
     window means the frames are idle vsync, not a scroll."""
@@ -603,7 +509,7 @@ def request_120hz():
     return {"tried": True, "ok": r.returncode == 0, "mode": modes[0], "stderr": r.stderr[-300:]}
 
 
-def display_facts(vdisplay_line=""):
+def display_facts():
     """The displays and whether any runs at 120 Hz. A fleet Mac's virtual screen is fixed at 60 Hz: no API here makes
     it 120, so a 60 Hz panel is reported, and the frame bounds stay unmet, never passed."""
     try:
@@ -617,14 +523,7 @@ def display_facts(vdisplay_line=""):
             res = str(d.get("_spdisplays_resolution") or d.get("spdisplays_resolution") or "")
             m = re.search(r"@\s*([\d.]+)\s*Hz", res)
             shown.append({"name": d.get("_name"), "resolution": res, "hz": float(m.group(1)) if m else None})
-    facts = {"displays": shown, "any_120hz": any((d["hz"] or 0) >= 119 for d in shown)}
-    if vdisplay_line:
-        m = re.match(r"ready (\d+) ([\d.]+)", vdisplay_line)
-        facts["vdisplay"] = {"ok": bool(m), "display": int(m.group(1)) if m else None,
-                             "refresh_ms": float(m.group(2)) if m else None, "line": vdisplay_line}
-        if m and float(m.group(2)) <= 8.4:
-            facts["any_120hz"] = True  # the virtual display the NIGHTLY's windows sit on runs at 120 Hz
-    return facts
+    return {"displays": shown, "any_120hz": any((d["hz"] or 0) >= 119 for d in shown)}
 
 
 def bounds(report):
@@ -643,16 +542,7 @@ def bounds(report):
             "met": bool(panel_120 and absolute),
             **({"unreadable": r["unreadable"]} if r.get("unreadable") else {}),
             **({} if panel_120 else {"why": f"unmet: {hz} Hz panel" if hz else "unmet: no frame read"})}
-    jumped = report.get("jump_to_bottom") or jump_report(report)
-    if not jumped:
-        out["jump_to_bottom<100ms"] = {"reading": None, "unreadable": "no jump drive ran (--jumps=0 or no chat opened)"}
-    for size, j in sorted((jumped or {}).items(), key=lambda kv: int(kv[0])):
-        p95, ratio = j.get("p95_ms"), j.get("ratio_to_1k")
-        out[f"jump_to_bottom_p95<100ms @{size} rows"] = {
-            "reading": p95, "p50_ms": j.get("p50_ms"), "jumps": j.get("jumps"), "shown": j.get("shown"),
-            "timed_out": j.get("timed_out"), "ratio_to_1k": ratio, "ratio_met": None if ratio is None else ratio <= 1.2,
-            "met": p95 is not None and p95 <= JUMP_MS and ratio is not None and ratio <= 1.2 and not j.get("timed_out"),
-            **({"unreadable": j["unreadable"]} if j.get("unreadable") else {})}
+    out["jump_to_bottom<100ms"] = {"reading": None, "unreadable": "no Release timing or driver for jump-to-bottom"}
     keyed = {size: r.get("key_to_glyph") for size, r in rows.items() if r.get("key_to_glyph")}
     if not keyed:
         out["key_to_glyph_p99<50ms"] = {"reading": None, "unreadable": "no key drive ran (--keys=0 or no chat opened)"}

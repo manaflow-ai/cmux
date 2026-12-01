@@ -34,7 +34,6 @@ concurrency:
 
 env:
   SEED_WINDOW_HOURS: "12"
-  CI_CACHE_R2_BUCKET: cmux-ci-cache-next
 
 jobs:
   due:
@@ -82,9 +81,7 @@ jobs:
     timeout-minutes: 80
     permissions:
       contents: read
-    # The writer form the R2 read-only guard accepts (tests/test_ci_pull_request_caches_are_read_only.py): the
-    # credentials exist on feat-cmux-next only, and the job writes only cmux-ci-cache-next (cargo-build-r2's bucket).
-    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    environment: next-cache-writer
     # The lab's run job's stamps, so the seeded units are fresh there.
     env:
       ACPMUX_BUILD_OVERRIDE: degenerate-lab
