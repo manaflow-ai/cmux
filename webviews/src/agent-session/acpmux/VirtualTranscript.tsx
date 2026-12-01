@@ -120,7 +120,7 @@ import { useEndedReplyCheck } from "./conversation/replyJudge";
 import { authoritativeScrollIntent, createScrollPacer, type ScrollFrame } from "./scrollPacer";
 import { transcriptScrollPacer } from "./transcriptScrollPacer.experiment";
 import { FrameGuard } from "./conversation/frameGuard";
-import { STAND_IN_VIEWPORTS, skimFrame, standInRanges } from "./conversation/standIns";
+import { STAND_IN_VIEWPORTS, skimFrame, skimRange, standInRanges } from "./conversation/standIns";
 import { skimRows } from "./conversation/skimRows.experiment";
 import { clipEnteringAbove } from "./conversation/enteringAbove";
 import { useT } from "./i18n";
@@ -4514,11 +4514,16 @@ function TranscriptView({
   // full lead and warm rows mount once a frame moves a viewport or less, or the lead resets
   // (SCROLL_LEAD_IDLE_MS); a stand-in reports no drawn height, so placement holds.
   const skimming = skimOn && !renderFollowing && !sessionSwitched && !flowing && skimFrame(renderScroll.delta, height);
+  // A skimmed frame mounts the rows from the drawn offset to the latest scroll event's (a commit can trail the
+  // reader by a frame), plus one viewport ahead in the scroll's direction, so paint never lands past them.
+  const skimRun = skimming
+    ? skimRange(layout, shownTop, scrollRef.current.top - lift - origin, renderScroll.delta, height)
+    : onScreen;
   // A hidden page's released transcript mounts no row (HIDDEN RELEASE above); its layout stays.
   const mountedRanges = rowsReleased
     ? []
     : skimming
-      ? mergeRowRanges([onScreen, ...heldIndices.map((index) => ({ first: index, last: index + 1 }))])
+      ? mergeRowRanges([skimRun, ...heldIndices.map((index) => ({ first: index, last: index + 1 }))])
       : heldIndices.length === 0
         ? scrolledRanges
         : mergeRowRanges([...scrolledRanges, ...heldIndices.map((index) => ({ first: index, last: index + 1 }))]);
@@ -7671,7 +7676,11 @@ function TranscriptView({
       `${standInRun.first}:${standInRun.last}`,
       anchor,
       outrun,
-      skimOn && !followed && skimFrame(delta, height),
+      skimOn && !followed && skimFrame(delta, height)
+        ? (({ first, last }) => `${first}:${last}`)(
+            skimRange(layout, shown, scrollRef.current.top - lift - at, delta, height),
+          )
+        : false,
       followed,
       jump,
       top - at > 0.5,

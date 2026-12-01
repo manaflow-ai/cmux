@@ -5,7 +5,7 @@
 // are still the ones it mounted before (the view, its lead and its trail); the warm rows (a deferred
 // render once the scroll's lead decays) mount the rest in full, as before.
 
-import type { RowRange } from "../model";
+import { type RowRange, visibleLayoutRange } from "../model";
 
 /// Viewports either side of the view that are covered: by full rows where they are mounted, by
 /// stand-ins where they are not.
@@ -27,10 +27,26 @@ export function standInRanges(overscan: RowRange, mounted: readonly RowRange[]):
 }
 
 /// A scroll frame moving more than this many viewports skims (skimRows.experiment.ts): its view is
-/// stand-ins, not full rows, since at that speed nearly every row would be built for one frame.
+/// stand-ins, not full rows, since at that speed nearly every row would be built for one frame; only the
+/// rows a frame can paint mount in full (`skimRange`).
 export const SKIM_VIEWPORTS = 1;
 
 /// Whether a scroll frame that moved `delta` px in a `height` px scroller skims.
 export function skimFrame(delta: number, height: number): boolean {
   return height > 0 && Math.abs(delta) > height * SKIM_VIEWPORTS;
+}
+
+/// The rows a skimmed frame mounts in full: those on screen from the drawn offset `shown` through the
+/// latest scroll event's `live` one (a commit can trail the reader by a frame), plus one viewport ahead in
+/// the direction of `delta`. Offsets are content tops, as visibleLayoutRange takes them.
+export function skimRange(
+  layout: Parameters<typeof visibleLayoutRange>[0],
+  shown: number,
+  live: number,
+  delta: number,
+  height: number,
+): RowRange {
+  const from = Math.min(shown, live) - (delta < 0 ? height * SKIM_VIEWPORTS : 0);
+  const to = Math.max(shown, live) + height + (delta > 0 ? height * SKIM_VIEWPORTS : 0);
+  return visibleLayoutRange(layout, from, to - from, 0);
 }
