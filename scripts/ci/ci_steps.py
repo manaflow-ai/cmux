@@ -109,6 +109,7 @@ import hashlib
 import json
 import os
 import platform
+import functools
 import re
 import signal
 import subprocess
@@ -218,8 +219,10 @@ class Table:
     tools: dict[str, str] = field(default_factory=dict)
 
 
+@functools.lru_cache(maxsize=None)
 def glob_pattern(glob: str) -> re.Pattern[str]:
-    """A path glob: ** crosses '/', * and ? do not."""
+    """A path glob: ** crosses '/', * and ? do not. Cached: routed() calls it for every input on every call, and
+    guard-steps-reached has thousands (ci/guard-reads.txt): 0.55 s a call uncached."""
     out: list[str] = []
     i = 0
     while i < len(glob):

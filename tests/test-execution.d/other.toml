@@ -987,9 +987,12 @@ path = "tests/test_published_in_comments.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_guard_filter_coverage.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_guard_read_paths.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_guard_read_paths.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_python_guard_logs_survive_closed_pipe.py"
