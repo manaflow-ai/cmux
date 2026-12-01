@@ -159,7 +159,7 @@ export function CloudOptionsMenu({
             popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
             label={<SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />}
           >
-            <EnvVarsSection {...section} cwd={cwd} bare />
+            <EnvVarsSection {...section} cwd={cwd} bare onOpenEditor={() => setOpen(false)} />
           </Submenu>
           <Submenu
             className="acpmux-cloud-options-sub"
