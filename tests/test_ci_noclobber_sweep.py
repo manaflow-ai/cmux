@@ -81,7 +81,6 @@ APP_NAMES = {
     "/tmp/cmux-tui-": "cmux-tui's per-user socket folder (its own naming)",
     "/tmp/cmux-hd-": "the holder daemon's per-user socket folder (holder_runtime/service.rs)",
     "/tmp/acpmux-": "acpmux's per-user socket folder: acpmux makes it 700 and refuses one it does not own",
-    "/tmp/cmux-reload-": "reload.sh's xcodebuild log, which other tools read by this name after a build",
     "/tmp/cmux-next-irx-journal-": "the app's irx journal (MobileIrxHost.swift); scripts read or remove it",
 }
 
@@ -133,6 +132,9 @@ ALLOWED = {
         "removal of the tag's compatibility link: bytes_in_path and rm read the entry, never write through it",
     ("scripts/cleanup-dev-builds.sh", '"/tmp/cmux-${tag}.tar" \\'):
         "removal of a tag's old build archive by name; nothing is written there",
+    ("scripts/cleanup-dev-builds.sh", '"/tmp/cmux-reload-${tag}.log" \\'):
+        "removal by name of a log reload.sh wrote there before it logged to a folder of each account's own "
+        "(scripts/lib/reload-log-path.sh); nothing is written there",
     ("scripts/ci/cmux-next-ios-sim.sh", 'if [[ -L "/tmp/cmux-$mac_tag" ]]; then rm -f "/tmp/cmux-$mac_tag"', 1):
         "the -L test of the run's own tag link: it reads the entry, never writes through it",
     ("scripts/ci/cmux-next-ios-sim.sh", 'if [[ -L "/tmp/cmux-$mac_tag" ]]; then rm -f "/tmp/cmux-$mac_tag"', 2):

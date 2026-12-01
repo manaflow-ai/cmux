@@ -6,8 +6,10 @@
 # 410a986e on cmuxs-Mac-mini-3): "./scripts/reload.sh: line 1630: /tmp/cmux-reload-split-spring.log: Permission
 # denied", then exit 1, before any build or measurement.
 #
-# Each case blocks a log path with a folder, which no account (root included) can truncate as a file, the way
-# another account's leftover log blocks this one. reload.sh must still reach its build step and name a log it wrote.
+# A folder at a log's path stands for that log: no account (root included) can truncate it as a file, as this account
+# can't truncate another account's leftover log. In every case reload.sh must still reach its build step and name a
+# log it wrote. The log lives in a folder of this account's own (scripts/lib/reload-log-path.sh), and when that folder
+# is not this account's own, reload.sh never writes through it.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,7 +30,8 @@ cleanup() {
   rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT
-block() { mkdir -p -- "$1"; BLOCKS+=("$1"); }
+# mkdir, not mkdir -p: the block is made by this run, never an entry someone else left at the name.
+block() { mkdir -- "$1" || fail "could not make the block $1"; BLOCKS+=("$1"); }
 
 # A scratch checkout whose build steps are stubs (as tests/test_reload_release_configuration.sh). The xcodebuild stub
 # records that it ran, then fails, so no run goes past the build step.
@@ -79,18 +82,32 @@ reached_build "a blocked /tmp/cmux-reload-<tag>.log"
 [[ "$LOG" != "/tmp/cmux-reload-$TAG.log" ]] || fail "reload.sh still logs to the shared name another account can own"
 echo "PASS: another account's log at the old shared name no longer ends the reload"
 
-# 2. Readers and reload.sh agree on the path: the measure scripts and cleanup follow the log the helper names.
+# 2. Readers and reload.sh agree on the path: the measure scripts and cleanup follow the log the helper names, in a
+# folder only this account can write (here under the test's TMPDIR).
 [[ -x "$LOG_PATH" ]] || fail "no scripts/lib/reload-log-path.sh for readers to ask the log's path"
 OWN="$("$LOG_PATH" "$TAG")"
 [[ "$LOG" == "$OWN" ]] || fail "reload.sh logged to '$LOG' but scripts/lib/reload-log-path.sh names '$OWN'"
-[[ "$OWN" == *".u$(id -u).log" ]] || fail "the log path '$OWN' is not this account's own"
-echo "PASS: reload.sh logs to the per-account path scripts/lib/reload-log-path.sh names"
+OWN_DIR="$TMP_DIR/cmux-reload-logs-$(id -u)"
+[[ "$OWN" == "$OWN_DIR/$TAG.log" ]] || fail "the log '$OWN' is not in this account's folder $OWN_DIR"
+[[ "$(ls -ld "$OWN_DIR" | cut -c1-10)" == drwx------ ]] || fail "the log folder is not mode 700: $(ls -ld "$OWN_DIR")"
+echo "PASS: reload.sh logs in this account's own folder, at the path scripts/lib/reload-log-path.sh names"
 
-# 3. This account's own path blocked too (a name squatted by another account): the reload still runs, logging to a
-# fresh file in this account's temporary folder, and says so.
+# 3. This account's own log blocked: the reload still runs, logging to a fresh file in TMPDIR, and says so.
 block "$OWN"
 run_reload
 reached_build "a blocked per-account log"
-[[ "$LOG" == "$TMP_DIR"/* ]] || fail "with its own log blocked, reload.sh logged to '$LOG', not a fresh file in TMPDIR"
+[[ "$LOG" == "$TMP_DIR"/cmux-reload-"$TAG".* ]] || fail "with its log blocked, reload.sh logged to '$LOG', not a fresh file in TMPDIR"
 grep -qF "$OWN is not writable by this account" <<<"$OUTPUT" || fail "reload.sh did not say its own log was blocked"
+rmdir -- "$OWN"
 echo "PASS: a blocked per-account log moves to a fresh temporary file and the reload goes on"
+
+# 4. The folder's name is a link (what another account could plant in a shared /tmp): reload.sh writes nothing
+# through it, and logs to a fresh file instead.
+rm -rf -- "$OWN_DIR"
+mkdir "$TMP_DIR/elsewhere"
+ln -s "$TMP_DIR/elsewhere" "$OWN_DIR"
+run_reload
+reached_build "a log folder that is a link"
+[[ -z "$(ls -A "$TMP_DIR/elsewhere")" ]] || fail "reload.sh wrote through a linked log folder: $(ls -A "$TMP_DIR/elsewhere")"
+[[ "$LOG" == "$TMP_DIR"/cmux-reload-"$TAG".* ]] || fail "with its folder a link, reload.sh logged to '$LOG', not a fresh file in TMPDIR"
+echo "PASS: a log folder that is a link is never written through"

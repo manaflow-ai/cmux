@@ -416,6 +416,7 @@ scripts/lib/reload-log-path.sh
 scripts/lib/rust-targets.sh
 scripts/lib/stop-app-instances.sh
 scripts/lib/swiftpm-seed.sh
+scripts/lib/tagged-reload-lock.py
 scripts/live-code/build.sh
 scripts/live-code/ios-device.sh
 scripts/live-code/ios-sim.sh
