@@ -7,6 +7,7 @@
 //! fields of `create-terminal`, where the phone lane already refuses them.
 
 use super::super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const KEY: &str = "018f6e21-7b70-7e70-8000-0000000000c1";
 const TERMINAL: &str = "018f6e217b704e7080000000000000c2";
