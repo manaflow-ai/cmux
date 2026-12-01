@@ -1,4 +1,4 @@
-import CmuxNextActions
+import CmuxNextActions; import CmuxNextAgentIntegrations
 import CmuxNextAgentPane
 import CmuxNextDaemonService
 
@@ -8,7 +8,7 @@ extension AgentPaneCloudMachines {
     func wire(_ services: AppServices) {
         let inventory: @MainActor (Duration, Bool) async -> Inventory = { [weak self, weak services] age, fresh in
             guard let services, services.cloud.isSignedIn else { return Inventory(signedIn: false, loaded: false, machines: []) }
-            self?.readTeamsIfOld { [weak services] in await services?.cloud.auth.activeTeam.refresh() }
+            services.cloud.auth.activeTeam.refreshIfOld(age: AgentPaneCloudMachines.teamsAge)
             // A cold start shows the list last answered, marked last seen, with the read behind it (a fresh read waits for it; never the recovery list).
             if age != .zero, !services.cloud.hasLoadedCurrentMachines, let kept = await services.cloud.lastSeen.inventory(for: services.cloud.account, team: TeamRowText.paneTeam(services.cloud.auth), teams: TeamRowText.paneTeams(services.cloud.auth), fresh: fresh, refresh: { [weak services] in await services?.cloud.refresh() ?? false }) { return self?.planReads.carrying(kept, account: services.cloud.account) ?? kept }
             // Complete only when this read's own refresh landed (the recovery list), or the store holds a server answer
@@ -26,6 +26,7 @@ extension AgentPaneCloudMachines {
         list = { await inventory(Self.listAge, false) }
         freshList = { await inventory(Self.listAge, true) }
         recoveryList = { await inventory(.zero, false) }
+        mcpServers = AgentPaneCloudMcpServers.reader(signedIn: { [weak services] in services?.cloud.isSignedIn == true }, cli: { [weak services] in await services?.bundledCLI.resolve() }, run: SettingsAgentIntegrations.run) // the composer's Cloud options: MCP servers
         // The facts the typing prewarm and wake on intent (hidden `cloud.wakeOnIntent`) give their Rust rules.
         let facts: @MainActor (String) -> [String: Any] = { [weak services] id in guard let services else { return [:] }
             let cloud = services.cloud, status = services.machines.cloud.first(where: { $0.machineID == id })?.effectiveStatus, allowed = !services.registry.disabledFeatures.contains(.cloud) && cloud.mayCallCloud && cloud.unavailableReason == nil

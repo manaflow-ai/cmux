@@ -55,6 +55,8 @@ use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
 use crate::mux::Mux;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::gate::COMMAND_PARAMS;
 use crate::server::responses::send_response_with_details;
 use crate::server::{MessageWriter, Response};

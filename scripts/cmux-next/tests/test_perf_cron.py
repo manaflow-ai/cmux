@@ -16,6 +16,15 @@ T0 = datetime.datetime(2026, 10, 23, 12, 0, tzinfo=datetime.timezone.utc)
 ALL = [p["name"] for p in cron.PARTS]
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "..", "..", "..", "tests", "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def at(hours):
     return T0 + datetime.timedelta(hours=hours)
 
@@ -1707,13 +1716,7 @@ class WebUiTests(unittest.TestCase):
         self.assertIsNone(code)
         self.assertLess(time.monotonic() - started, 10)
         child = int(out.split("child ", 1)[1].split()[0])
-        for _ in range(50):
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
-        else:
+        if not process_gone.died(child, within=5):
             self.fail(f"the run's child {child} outlived its cap")
         out, _, code = cron.run_capped(["bash", "-c", "echo '{\"rows\": []}'; exit 3"], ".", dict(os.environ), 10)
         self.assertEqual((code, cron.last_json_object(out)), (3, {"rows": []}))
@@ -2578,6 +2581,16 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(cron.part_state(1, "j" * 24), "yielded", "cancelled by the cron for another job")
         cur = cron.new_measurement("a" * 40, "tip", ["motion"], T0)
         self.assertTrue(cron.record_part(cur, "motion", {"state": "failed", "timed_out": True}, "r")["timed_out"])
+
+    def test_a_mac_part_past_its_cap_runs_once_more(self):
+        cur = cron.new_measurement("a" * 40, "tip", ["build", "chat-snappy"], T0)
+        cron.record_part(cur, "chat-snappy", {"state": "failed", "timed_out": True, "tail": ["** BUILD SUCCEEDED **"]}, "r")
+        self.assertIn("chat-snappy", cur["parts_todo"], "the cold build is cached now: one more try")
+        self.assertEqual(cur["parts"]["chat-snappy"]["cap_retried"], "ran past its cap")
+        cron.record_part(cur, "chat-snappy", {"state": "failed", "timed_out": True}, "r")
+        self.assertNotIn("chat-snappy", cur["parts_todo"], "a second timeout ends it")
+        cron.record_part(cur, "build", {"state": "failed", "timed_out": True}, "r")
+        self.assertNotIn("build", cur["parts_todo"], "the build part is not retried for its cap")
 
 
 class LaunchTests(unittest.TestCase):
@@ -5715,6 +5728,41 @@ class UnreadPartFirstTests(unittest.TestCase):
         d = cron.decide(state, at(t + cron.PART_STALE_HOURS + 1), None, None, self.supported, None)
         self.assertEqual(d["linux_parts"], ["coord-sim"])
 
+    def test_a_goal_linux_part_is_left_to_the_side_ask_at_a_newer_tip(self):
+        # 2026-11-30: tip 1b98b229 (from 11-29) put its Linux parts back at 22:29Z; web-ui-god stored 20 idle wakeups at
+        # that old commit again, web-ui-ladder-500 waited on an unanswered request, and no side ask ran after 18:53Z,
+        # so the merged fix cmux#69724 (goal idle-cpu-wakeups) went unread at the newer tip.
+        self.assertTrue(cron.side_servable("coord-sim"))
+        state = self.mid_tip(stored=[])
+        cur = state["current"]
+        cur["yield_hours"] = 3 * cron.PART_STALE_HOURS
+        cron.record_part(cur, "coord-sim", {"state": "done", "worker": cron.LEGACY_LINUX_CLASS}, "u", T0)
+        t = cron.PART_STALE_HOURS + 1
+        for name, e in state["part_stored"].items():
+            if name != "coord-sim":
+                e["at"] = cron.iso(at(t - 1))
+        cur.pop("host_asked_since", None)
+        d = cron.decide(state, at(t), None, None, self.supported, None, side_tip=self.NEW)
+        self.assertNotIn("coord-sim", d["linux_parts"], "the side ask measures it at the newer tip, not the old one")
+        self.assertNotIn("coord-sim", cur["parts_todo"])
+        # One put back before the side tip was known leaves the to-do list, so side_linux_pick may ask again.
+        cur["parts_todo"].append("coord-sim")
+        cur["linux_reruns"] = {"coord-sim": cron.iso(at(t))}
+        cur.pop("host_asked_since", None)
+        cron.decide(state, at(t + 0.1), None, None, self.supported, None, side_tip=self.NEW)
+        self.assertNotIn("coord-sim", cur["parts_todo"])
+        self.assertIn("wake", cur["parts_todo"], "the Mac pass keeps its parts")
+        self.assertNotEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "",
+                            "with no Linux part to do, a goal Linux part is asked at the newer tip")
+        # Another Linux part's rerun at the old commit holds no ask back; a Linux part never run there does.
+        self.assertFalse(cron.side_servable("diff-viewer"))
+        cur["parts"]["diff-viewer"] = {"state": "done"}
+        cur["parts_todo"].append("diff-viewer")
+        cur["linux_reruns"]["diff-viewer"] = cron.iso(at(t))
+        self.assertNotEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "")
+        cur["parts"]["diff-viewer"] = {"state": "yielded"}
+        self.assertEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "")
+
     def test_no_linux_part_runs_again_once_the_mac_parts_are_done(self):
         state = self.mid_tip(stored=[])
         cur = state["current"]
@@ -6644,7 +6692,7 @@ class BatchTests(unittest.TestCase):
                 mock.patch.object(cron, "harness_parity_runs", lambda repo: []), \
                 mock.patch.object(cron, "is_ancestor", lambda a, b: False), \
                 mock.patch.object(cron, "supported_parts_at", lambda sha: parts), \
-                mock.patch.object(cron, "controller_idle_hosts", lambda *a, **k: None):
+                mock.patch.object(cron, "controller_hosts_feed", lambda *a, **k: None):
             cron.cmd_plan(argparse.Namespace(repo="o/r", dir=d, tip="HEAD", yield_mode="queued", no_mac=False, output=out,
                                              controller=True))
         with open(out) as f:
@@ -6690,6 +6738,49 @@ class BatchTests(unittest.TestCase):
         self.assertIsNone(cron.give_up_host(state, at(cron.HOST_WAIT_HOURS + 0.5)), "the batch runs: no result yet")
         self.assertIn("took no part", cron.give_up_host(state, at(wait + 0.1)))
         self.assertNotIn("batch", cur, "the next request lists again")
+
+    def test_a_host_that_refuses_the_step_is_not_waited_for_its_batch(self):
+        # 2026-11-30 21:11Z: tip 1b98b2293bfd asked cmux20-bench for 14 parts (an 11.4 h bound) while the hosts feed
+        # read it "no room" (not isolated); no measurement ended for 33 h.
+        state = cron.empty_state(T0)
+        state["current"] = cur = cron.new_measurement(self.SHA, "tip", ["build", "motion", "switch"], T0)
+        cur["host"] = BENCH
+        cur["host_asked_since"] = cron.iso(T0)
+        cur["batch"] = {"parts": ["build", "motion", "switch"], "asked_at": cron.iso(T0)}
+        batch_wait = cron.host_wait_hours(cur)
+        self.assertGreater(batch_wait, cron.HOST_WAIT_HOURS)
+        self.assertEqual(cron.host_whys_from({"hosts": {BENCH: {"idle": False, "why": "no room"},
+                                                        "cmux21": {"idle": True, "why": ""}, "bad": "x"}}),
+                         {BENCH: "no room", "cmux21": "idle"})
+        self.assertIsNone(cron.host_whys_from({"error": "not found"}))
+        refusing = {BENCH: "no room"}
+        cron.note_host_refusal(cur, None, at(0.1))
+        self.assertNotIn("host_refused_since", cur, "feed not read: nothing changes")
+        cron.note_host_refusal(cur, refusing, at(0.2))
+        cron.note_host_refusal(cur, refusing, at(1))
+        self.assertEqual(cur["host_refused_since"], cron.iso(at(0.2)), "the first refusal starts the clock")
+        self.assertIsNone(cron.give_up_host(state, at(cron.HOST_WAIT_HOURS + 0.1)), "refused for under HOST_WAIT_HOURS")
+        cron.note_host_refusal(cur, {BENCH: "running a step"}, at(1.5))
+        self.assertNotIn("host_refused_since", cur, "it may be running the batch: the clock restarts")
+        cron.note_host_refusal(cur, refusing, at(1.6))
+        self.assertIsNone(cron.give_up_host(state, at(3)), "refused 1.4 h: the batch's deadline holds")
+        self.assertEqual(cron.host_wait_hours(cur, at(3)), batch_wait)
+        cron.note_host_refusal(cur, refusing, at(3.7))
+        why = cron.give_up_host(state, at(3.7))
+        self.assertIn("took no part for 2 h", why)
+        self.assertIn('read "no room"', why)
+        self.assertLess(3.7, batch_wait, "given up before the batch's deadline")
+        self.assertNotIn("host_refused_since", cur)
+        # Unpinned, the bench host is asked again (bench_only); a second refusal ends the Mac parts as no_host.
+        cur["host_asked_since"] = cron.iso(at(4))
+        cur["batch"] = {"parts": ["build", "motion", "switch"], "asked_at": cron.iso(at(4))}
+        cron.note_host_refusal(cur, {BENCH: "offline"}, at(4))
+        self.assertIsNone(cron.no_host_for_tip(state, at(5)))
+        cron.note_host_refusal(cur, {BENCH: "offline"}, at(6.1))
+        why = cron.no_host_for_tip(state, at(6.1))
+        self.assertIn("no measure host took a Mac part for 2 h", why)
+        self.assertIn(f'{BENCH} read "offline"', why)
+        self.assertEqual(cur["parts"]["motion"]["state"], "no_host")
 
     def test_a_batchs_results_are_stored_from_one_result_run(self):
         state = cron.empty_state(T0)
