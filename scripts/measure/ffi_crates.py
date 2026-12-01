@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Code bytes per Rust crate in a linked, unstripped .so (app-ffi-size-linux.sh --crates).
+
+Reads `nm -S --defined-only` lines on stdin and sums text symbols by the crate that
+names them: legacy (_ZN) and v0 (_R) mangling, an impl's self type for `<T as X>`
+paths. A generic is charged to the crate that defines it (core, alloc, serde), not
+the one that instantiates it. Prints `ffi-crate MB NAME`, largest first.
+"""
+import collections
+import re
+import sys
+
+
+def crate(name: str) -> str:
+    if name.startswith("_ZN"):
+        rest = name[3:]
+        m = re.match(r"(\d+)", rest)
+        if not m:
+            return "?"
+        seg = rest[m.end():m.end() + int(m.group(1))]
+        if seg.startswith("_$LT$"):
+            inner = re.match(r"_\$LT\$(?:\$RF\$|mut\$u20\$|\$u5b\$)*([A-Za-z_][A-Za-z0-9_]*)", seg)
+            if inner:
+                return inner.group(1)
+        return seg
+    if name.startswith("_R"):
+        m = re.search(r"C(?:s[0-9A-Za-z]*_)?(\d+)", name)
+        if m:
+            s = m.end()
+            s += name[s:s + 1] == "_"
+            return name[s:s + int(m.group(1))]
+    if name.startswith("cmux_"):
+        return "(cmux_ C ABI)"
+    if name.startswith("sqlite3"):
+        return "(sqlite C)"
+    return "(C and other)"
+
+
+def main() -> int:
+    top = int(sys.argv[1]) if len(sys.argv) > 1 else 60
+    out: collections.Counter = collections.Counter()
+    total = 0
+    for line in sys.stdin:
+        p = line.split()
+        if len(p) < 4 or p[2] not in ("t", "T", "w", "W"):
+            continue
+        n = int(p[1], 16)
+        total += n
+        out[crate(p[3])] += n
+    print(f"ffi-crate-total {total / 1e6:.3f} MB in sized text symbols")
+    for k, v in out.most_common(top):
+        print(f"ffi-crate {v / 1e6:8.3f} {k}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
