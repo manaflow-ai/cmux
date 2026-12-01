@@ -1601,6 +1601,8 @@ pub struct Hub {
     /// Whether surge admission holds messages, set by tests; `None` reads Settings >
     /// Experimental > Labs > Show Preview Features (`inbox_surge.rs` `surge_inbox_on`).
     pub(super) surge_inbox: StdMutex<Option<bool>>,
+    /// One sender's identical messages to this daemon's chats, by chat (`inbox_fanout.rs`).
+    pub(super) inbox_fanouts: StdMutex<inbox::fanout::Fanouts>,
     /// The fleet hold as its file last read (`session_hold.rs`).
     pub(crate) fleet_hold: StdMutex<session_hold::FleetHoldCache>,
     /// Wakes the fleet hold's thaw task after a change (`session_hold.rs` `start_fleet_thaw`).
@@ -2124,6 +2126,7 @@ impl Hub {
             surge_triage_due: StdMutex::new(HashMap::new()),
             surge_triager: StdMutex::new(None),
             surge_inbox: StdMutex::new(None),
+            inbox_fanouts: StdMutex::new(Default::default()),
             fleet_hold: StdMutex::new(session_hold::FleetHoldCache::default()),
             fleet_thaw: Notify::new(),
             surge_triage_journals: StdMutex::new(HashMap::new()),
