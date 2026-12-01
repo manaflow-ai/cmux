@@ -1598,6 +1598,7 @@ jobs:
       # restores an already-built product and runs shell regressions.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -1976,6 +1977,7 @@ jobs:
         if: env.PACKAGE_TESTS_VIA_STEP != '1'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           submodules: recursive
           # Depth 2 reaches the parent this commit was built on, which is what
@@ -1991,6 +1993,7 @@ jobs:
       - name: Retry checkout without the git object seed
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           submodules: recursive
           fetch-depth: 2
@@ -2424,6 +2427,7 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           submodules: recursive
 

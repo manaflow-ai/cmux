@@ -47,6 +47,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/lane/') && github.ref || 'refs/heads/feat-cmux-next' }}
@@ -54,6 +55,7 @@ jobs:
           fetch-depth: 60
       - name: Checkout the GitHub API wait
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}

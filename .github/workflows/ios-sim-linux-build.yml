@@ -226,6 +226,7 @@ jobs:
     timeout-minutes: 135  # a queue wait of at most 3600 s (FLEET_QUEUE_S), then a 3600 s run, then the artifact
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 1

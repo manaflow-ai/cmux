@@ -181,6 +181,7 @@ jobs:
       # The pull request's head: the app under test.
       - name: Checkout the pull request head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
@@ -189,6 +190,7 @@ jobs:
       # The driver and the AX helper from this workflow's own commit, beside the build.
       - name: Checkout the timing scripts
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           path: .rct-scripts
           persist-credentials: false
