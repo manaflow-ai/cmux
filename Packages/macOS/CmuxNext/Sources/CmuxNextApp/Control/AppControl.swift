@@ -39,7 +39,10 @@ final class AppControl {
         layoutCounters: { DebugLayoutCounters.handle($0) },
         tabSwitch: { DebugTabSwitch.timer.handle($0, key: "switches") },
         workspaceSwitch: { DebugWorkspaceSwitch.timer.handle($0, key: "switches") },
-        inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) })
+        inputLatency: PerfProbes.foundation { [probe = PerfInputLatencyProbe()] in probe.handle($0) }, driveScroll: PerfProbes.foundation { [driver = PerfScrollDriver()] in driver.handle($0) },
+        driveKeys: PerfProbes.foundation { [driver = keyDriver] in driver.handle($0) })
+    /// `perf.drive.keys`' driver; `start` gives it the focused chat's composer.
+    private let keyDriver = PerfKeyDriver()
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.key` sequences' player (one sequence at a time), owned here, not by a static.
     private let keySequencePlayer = DebugKeySequencePlayer()
@@ -73,12 +76,7 @@ final class AppControl {
         watchdog.attach(board: mainWork.budget.board, recordTaskBudgets: recordsTaskBudgets)
         watchdog.busy.setHelperSource { AppProcesses.chromiumHelpers() }
         // Input explains CPU use to the busy watchdog (one atomic add per event).
-        inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown,
-                                                                   .leftMouseDragged, .rightMouseDragged, .scrollWheel,
-                                                                   .mouseMoved, .magnify, .swipe]) { event in
-            ExpectedActivity.shared.note(.input)
-            return event
-        }
+        inputMonitor = ExpectedActivity.shared.monitorInput()
     }
 
     func start(registry: ActionRegistry, settings: SettingsController, launch: LaunchIdentity, services: AppServices, afterFirstFrame: @escaping @MainActor () async -> Void) async throws {
@@ -143,8 +141,8 @@ final class AppControl {
             // `browser.import_offer`: where the Chrome import card stands, read-only (a NIGHTLY read-back; BrowserImportOfferReadout).
             .mainActor("browser.import_offer") { [weak services] _ in .value(services?.onboarding.browserImportOffer.readout() ?? .null) },
             .mainActor("themes.reloads") { [weak services] _ in .value(.object(["reload": services?.settings?.reloadTimeline.report ?? .array([])])) }, // ThemeReloadTimeline, read-only, NIGHTLY too (debug.themes is DEV only)
-            // `apps.views`: each open extension view and the words it shows now (read-only).
-            .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) },
+            .mainActor("docks.state") { [weak services] _ in .value(services.map { DebugDockColumns.handle([:], services: $0) } ?? .null) }, // debug.dock's report, read-only, NIGHTLY too (debug.dock is DEV only; feature-flows dock-in-app)
+            .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) }, // each open extension view and the words it shows now (read-only)
             // Ghostty config keys and keybind actions cmux does not apply (R92).
             GhosttyDiagnosticsControl().method,
             // `cmux app chat perf`: a chat page's frames and record-to-paint times, read-only; finds the page, never shows it.
@@ -158,6 +156,7 @@ final class AppControl {
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
         service.router.register(perfProbes.methods())
+        keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
         // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
         service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")
         // Diagnostics for tagged DEV builds; a release build registers none (ControlRouter drops them: Configuration.allowsDebugMethods).
