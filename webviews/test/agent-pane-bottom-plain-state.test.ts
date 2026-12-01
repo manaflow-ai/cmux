@@ -19,9 +19,9 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { JUMP_LATEST } from "../src/agent-session/acpmux/transcriptSelectors";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { JUMP_LATEST } from "../src/agent-session/acpmux/transcriptSelectors";
 
 type Sample = {
   seconds: number;

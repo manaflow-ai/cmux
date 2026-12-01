@@ -2,10 +2,10 @@
 // +, Stop and the mic measured in Chromium: the chat's running composer (also over art) and New Tab draw + at the mic's glyph size, line weight and ink, and Stop's size and line (cmux#68791). The stylesheet guard is composer-action-glyph-parity.test.ts.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
+import { PLUS_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
-import { PLUS_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("composer-action-glyph-parity.browser.test.ts", async () => {
   setDefaultTimeout(300_000);
