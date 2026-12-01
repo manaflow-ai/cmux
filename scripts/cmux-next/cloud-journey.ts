@@ -4622,7 +4622,7 @@ export const JOURNEY_STUB_SCRIPT = {
   steps: [{ shell: "printf '%s-%s\\n' {{nonce}} tool" }, { text: "Stub reply {{nonce}}. The tool printed {{result.0}}." }],
   // The chaos leg's counting turn of file reads (cloud-chaos.ts), played only for a prompt that carries its marker,
   // and the reserved home chat's read (journeyReadTurnScript).
-  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript()],
+  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript(), memoryCodewordTurnScript()],
 };
 
 /**
@@ -4710,6 +4710,21 @@ export function githubAgentTurnScript(): { match: string; steps: Array<Record<st
   return {
     match: "In the GitHub repository \\S+, using git and gh on this machine",
     steps: [{ shell }, { text: "{{result.0~(https://github\\.com/\\S+/pull/\\d+)}}" }],
+  };
+}
+
+/**
+ * The stub's turn for the agent-memory codeword row's prompt (cloud-memory-codeword.ts PROMPT): the reply is the codeword
+ * the agent's own instructions carry ({{context}}: the request's system prompt and user messages, where Claude Code puts
+ * the user CLAUDE.md), so the row proves the file reached the agent without a real model. With no CLAUDE.md on the
+ * machine the reply names none, and the row fails as it would with a real model. Leo, 11-30: "id rather we just remove
+ * all the true calls to models cuz we've basically got a handle on what kinds of tools and folders they expect at this
+ * point".
+ */
+export function memoryCodewordTurnScript(): { match: string; steps: Array<Record<string, unknown>> } {
+  return {
+    match: "What is the run codeword in your user instructions\\?",
+    steps: [{ text: "{{context~codeword is ([a-z]+-[a-z]+-[0-9a-f]+)}}" }],
   };
 }
 
