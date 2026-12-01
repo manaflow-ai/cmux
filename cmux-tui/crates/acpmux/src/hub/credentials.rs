@@ -56,6 +56,8 @@ impl Hub {
     /// Whether the kernel took it.
     pub(crate) fn keep_held_credential(&self, session: &Session) -> bool {
         if session.read_meta(|meta| meta.credential_withdrawn || uses_claude_machine_login(meta)) {
+            // One kept before the withdrawal or the switch goes too: a later daemon holds none.
+            crate::kept_credential::forget(&session.id);
             return false;
         }
         let held = session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -404,7 +406,10 @@ impl Hub {
         // next start reads it back (`restore_kept_credential`), so it is delivered without
         // waking the agent. Waking it here made every resend of the same credential start a
         // hibernated agent that went back to sleep two minutes later.
-        if kept && !self.waking(&session) && session.child.lock().await.is_none() {
+        if kept
+            && session.status() != SessionStatus::Closed
+            && session.child.lock().await.is_none()
+        {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }
         // An identical resend is still pending if the old child has not taken it yet. Returning

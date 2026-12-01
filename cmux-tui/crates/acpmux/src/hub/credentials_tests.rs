@@ -843,6 +843,8 @@ async fn a_chat_asleep_through_a_daemon_crash_wakes_on_its_sent_login() {
         return;
     }
     assert_eq!(*woken.credential.lock().unwrap(), Some(credential(FIRST)));
+    // Registered, as a loaded chat is: `kill` closes only the hub's own session.
+    restarted.sessions.lock().unwrap().insert(woken.id.clone(), woken.clone());
     restarted.child_for(&woken).await.unwrap();
     restarted.clear_hibernation(&woken);
     assert_eq!(
@@ -926,6 +928,8 @@ async fn a_chat_whose_daemon_ends_before_it_ever_slept_starts_on_its_sent_login(
         return;
     }
     assert_eq!(*loaded.credential.lock().unwrap(), Some(credential(FIRST)));
+    // Registered, as a loaded chat is: `kill` closes only the hub's own session.
+    restarted.sessions.lock().unwrap().insert(loaded.id.clone(), loaded.clone());
     restarted.child_for(&loaded).await.unwrap();
     assert_eq!(
         launched(&loaded).get(CLAUDE_OAUTH).map(String::as_str),
