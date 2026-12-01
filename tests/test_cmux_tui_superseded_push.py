@@ -496,7 +496,9 @@ def check_preflight_consumers():
             output = os.path.join(tmp, "out")
             open(output, "w").close()
             env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": output,
-                   "EVENT_NAME": "push", "REF": ref, "STALE": stale})
+                   "EVENT_NAME": "push", "REF": ref, "STALE": stale,
+                   # The step reads the head message from the event (HEAD_MESSAGE), not `git log`.
+                   "HEAD_MESSAGE": "x\n\nCmux-Daemon-Tests: run"})
             subprocess.run(["bash", "-e", "-c", policy["run"]], cwd=tmp, env=env, check=True, capture_output=True)
             got = dict(l.split("=", 1) for l in open(output).read().splitlines()).get("daemon_tests")
             _check(got == want, f"daemon-policy with stale={stale} on {ref} -> daemon_tests {got!r}, want {want!r}")
