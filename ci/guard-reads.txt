@@ -2475,6 +2475,7 @@ scripts/ci/nightly-steps/live-code-variant.sh
 scripts/ci/nightly-steps/mobile-host-fallback.sh
 scripts/ci/nightly-steps/net-retry.sh
 scripts/ci/nightly-steps/next-pkg.sh
+scripts/ci/nightly-steps/nightly-suspects.cjs
 scripts/ci/nightly-steps/notary-test-receipt.sh
 scripts/ci/nightly-steps/one-job-compile-deps.sh
 scripts/ci/nightly-steps/prebuild-gate.sh
@@ -2661,6 +2662,8 @@ scripts/ci/pr_media_ocr_tesseract.py
 scripts/ci/pr_media_privacy.py
 scripts/ci/pr_owned_findings.py
 scripts/ci/pr_perf_section_check.py
+scripts/ci/pr_plan_outside.json
+scripts/ci/pr_plan_shadow.py
 scripts/ci/pr_proof_section.py
 scripts/ci/pr_ran_line.py
 scripts/ci/pr_receipt.py
@@ -3972,6 +3975,7 @@ tests/test_ci_actionlint_covers_every_workflow.py
 tests/test_ci_actionlint_download.sh
 tests/test_ci_admission_placement.py
 tests/test_ci_advisory_idle_step.py
+tests/test_ci_advisory_off_head.py
 tests/test_ci_affected_jobs.py
 tests/test_ci_affected_set_replay.py
 tests/test_ci_api_call_log_blind_spots.py
@@ -4204,6 +4208,7 @@ tests/test_ci_pr_guards_list_files_from_git.py
 tests/test_ci_pr_media_lint.py
 tests/test_ci_pr_media_privacy.py
 tests/test_ci_pr_pipeline_linux_batch.py
+tests/test_ci_pr_plan_shadow.py
 tests/test_ci_pr_ran_line.py
 tests/test_ci_pr_reads_pool.py
 tests/test_ci_pr_receipt.py
@@ -5240,6 +5245,7 @@ webviews/scripts/pane-protocol-codegen.ts
 webviews/scripts/verify-tanstack-router-security.mjs
 webviews/src/App.tsx
 webviews/src/agent-session/acpmux/Composer.tsx
+webviews/src/agent-session/acpmux/Localizable.xcstrings.d/turn.timeline.total.xcstrings
 webviews/src/agent-session/acpmux/ManagedBannerDesigns.gallery.tsx
 webviews/src/agent-session/acpmux/ManagedBannerDesigns.tsx
 webviews/src/agent-session/acpmux/ModelPicker.tsx
