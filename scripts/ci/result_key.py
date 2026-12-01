@@ -7,15 +7,21 @@ on a pull request, on the base, in a lane. Every step's static inputs are declar
 (`ci/steps.toml` and `ci/steps.d/NAME.toml`, scripts/ci/ci_steps.py); a step whose inputs also depend on the change
 (the crates a compile selects) adds those paths at key time.
 
-Two callers share it today:
+Its callers:
 
 - scripts/ci/ci_steps.py `step_key`, the key of every `ci/run` step in the controller's step-result store;
 - scripts/ci/compile_rust_inputs_key.py, the key of cmux-next-fast-gates.yml's `compile (changed cmux-tui crates)`,
-  declared in ci/steps.d/compile-rust-changed.toml (`workflow`: the step still runs in that workflow's job).
+  declared in ci/steps.d/compile-rust-changed.toml (`workflow`: the step still runs in that workflow's job);
+- scripts/ci/crate_results.py `crate_key`, the key of each crate `cmux-next-daemon-tests` tests (`digest`, unchanged
+  values: it was this encoding already);
+- scripts/ci/app_input_digest.py, the app bundle's input digest (step `app-build`, RFD 0217 part 5).
 
 `digest` is the encoding ci_steps.step_key has always used (sorted, compact JSON, sha256), so moving a caller here keeps
-its stored keys. Not yet here: affected_jobs.py `result_key` (per routed job), app_input_digest.py (the app bundle),
-crate_results.py (per crate); each moves here as its own change.
+its stored keys. Not yet here: affected_jobs.py `result_key` (per routed job).
+
+A new reuse (a lander reusing a head's verdict on a clean base merge, a release reusing a signed build) calls
+`result_key(step, tree_files(tree, paths), version=..., extra=..., machine=...)` or `digest(doc)`: never a second
+encoding.
 
 Tests: tests/test_ci_result_key.py.
 """

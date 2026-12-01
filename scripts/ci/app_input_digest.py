@@ -23,12 +23,18 @@ from __future__ import annotations
 
 import argparse
 import functools
-import hashlib
 import re
 import subprocess
 import sys
+from pathlib import Path
 
-SCHEMA = "cmux-app-input-digest/v1"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import result_key  # noqa: E402  (the one result key, cmuxterm-hq RFD 0217 part 2)
+
+# v2: the digest is the one result key (scripts/ci/result_key.py) of step STEP over the input files; v1 hashed its own
+# line format. A new version only misses: a build the old digest would have reused is built once more.
+SCHEMA = "cmux-app-input-digest/v2"
+STEP = "app-build"
 WORKFLOW = ".github/workflows/nightly.yml"
 ALWAYS_PREFIXES = ("scripts/ci/nightly-steps/", ".github/actions/")
 
@@ -163,8 +169,7 @@ def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
         ci = ci_closure(entries)
     else:
         ci = {p for p in entries if p in fixed_ci or p.startswith(ALWAYS_PREFIXES)}
-    h = hashlib.sha256(SCHEMA.encode() + b"\n")
-    lines = []
+    files = []
     for path, (mode, kind, oid) in entries.items():
         if kind not in ("blob", "commit"):
             continue
@@ -173,10 +178,8 @@ def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
                 continue
         elif denied(path):
             continue
-        lines.append(f"{mode} {kind} {oid}\t{path}")
-    for line in sorted(lines):
-        h.update(line.encode("utf-8") + b"\n")
-    return h.hexdigest()
+        files.append([path, mode, oid])  # a gitlink's mode (160000) says it is a commit
+    return result_key.result_key(STEP, sorted(files), version=SCHEMA)
 
 
 def replay(ref: str, n: int) -> int:

@@ -116,6 +116,41 @@ class DeclaredStepTest(unittest.TestCase):
                 compile_key.job_files(bad)
 
 
+class MovedCallersTest(unittest.TestCase):
+    """Per-crate keys and the app input digest key through result_key too (RFD 0217 part 2)."""
+
+    def test_a_crate_key_keeps_its_stored_value(self):
+        crate_results = load("crate_results")
+
+        class Ws:
+            files = {"cmux-tui/crates/a/src/lib.rs": ("100644", "1" * 40), "cmux-tui/Cargo.lock": ("100644", "2" * 40)}
+
+            def inputs(self, _folder):
+                return sorted(self.files)
+
+        context = {"step": {"name": "x"}, "machine": {}}
+        doc = {"v": crate_results.CRATE_KEY_VERSION, "crate": "a", "targets": {"flags": ["--lib"], "tests": ["t"]},
+               "context": context, "files": [[p, *Ws.files[p]] for p in sorted(Ws.files)]}
+        before = hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":"), default=list)
+                                .encode("utf-8", "surrogateescape")).hexdigest()
+        self.assertEqual(crate_results.crate_key(Ws(), "cmux-tui/crates/a", "a", ["--lib"], ["t"], context), before)
+        self.assertIn("scripts/ci/result_key.py", crate_results.SHARED)
+
+    def test_the_app_input_digest_is_the_app_build_steps_result_key(self):
+        app = load("app_input_digest")
+        entries = {"Sources/a.swift": ("100644", "blob", "3" * 40), "docs/x.md": ("100644", "blob", "4" * 40),
+                   "ghostty": ("160000", "commit", "5" * 40)}
+        original = app.tree_entries
+        try:
+            app.tree_entries = lambda _rev: entries
+            got = app.digest_for("HEAD", fixed_ci=set())
+        finally:
+            app.tree_entries = original
+        want = result_key.result_key("app-build", [["Sources/a.swift", "100644", "3" * 40],
+                                                   ["ghostty", "160000", "5" * 40]], version=app.SCHEMA)
+        self.assertEqual(got, want)  # docs/ is denied: not an input
+
+
 class SizeColumnTest(unittest.TestCase):
     """The `size` column (RFD 0217 part 4) is filled in from the autocloud step-sizing path: filling it in must reuse
     every stored green, so it is not in the key; a malformed size is refused when the table loads."""
