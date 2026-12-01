@@ -7,6 +7,7 @@
 
 use super::super::*;
 use crate::mux::tests::floating_panes::{open_restart_mux, seed as seeded_store};
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,
@@ -62,7 +63,7 @@ impl Wire {
         handle_command(
             &self.mux,
             self.mux.local_test_client(0),
-            Command::ListWorkspaces { known: None, limit: None, after: None },
+            Command::ListWorkspaces { known: None, limit: None, after: None, since: None },
             &self.writer,
         )
         .unwrap()["workspaces"][0]["screens"][0]

@@ -23,7 +23,7 @@ extension TabStripView {
         var items = TabGroupOrdering.layoutItems(tabs, groups: groups.byID, selectedID: model.selectedID, chipWidths: groups.chipWidths())
         if let index = dropPlaceholderIndex {
             let pinnedCount = tabs.count(where: \.isPinned)
-            let placeholder = TabLayoutItem(id: Self.placeholderID, groupID: dropPlaceholderGroup, fixedWidth: groups.phantomWidth)
+            let placeholder = TabLayoutItem(id: Self.placeholderID, groupID: dropPlaceholderGroup, fixedWidth: groups.phantomWidth ?? groups.phantomTabWidth)
             items.insertPlaceholder(placeholder, atTabIndex: max(index, pinnedCount))
         }
         return items
@@ -103,6 +103,7 @@ extension TabStripView {
         // An opening tab first shows where it opens from; the move takes it to its slot.
         if !starts.isEmpty { place(starts, mapping: mappingBefore) }
         applyFrames(move: move, scrollFrom: mappingBefore)
+        noteNaturalWidth()
     }
 
     /// ``isCrowded`` from the layout just made. Closing mode's pretend width keeps the tabs as they

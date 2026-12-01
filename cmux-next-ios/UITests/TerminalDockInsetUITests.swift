@@ -1,22 +1,17 @@
 import XCTest
 
-/// The terminal's bottom dock (key row and composer) on load, on reattach,
-/// with the keyboard up and down, through a rotation and back from the
-/// background. Leo, 2026-11-17: "The reconnect takes an extra line and the
-/// freaking built in keyboard accounting is there when I'm loading back in
-/// even when there's no keyboard!"
+/// The terminal's bottom dock (key row and composer) on load, with the
+/// keyboard up and down, through a rotation and back from the background.
+/// Leo, 2026-11-17: "the freaking built in keyboard accounting is there when
+/// I'm loading back in even when there's no keyboard!"
 ///
-/// Two geometry rules, read from the app's own keyboard pin probe
-/// (`-cmux-mobile-kbd-pin-trace`, verify/keyboard-pin.md):
-/// - no keyboard drawn means no keyboard inset: the dock's guide (`dg`) is
-///   at the window's bottom edge, so the key row and composer rest on the
-///   toolbar line;
-/// - a reattach adds no row: the key row to composer distance is the same
-///   while the link is down as while it is up (the state is in the title
-///   pill's subtitle; Reconnect is in the page menu).
+/// The geometry rule, read from the app's own keyboard pin probe
+/// (`-cmux-mobile-kbd-pin-trace`, verify/keyboard-pin.md): no keyboard drawn
+/// means no keyboard inset: the dock's guide (`dg`) is at the window's bottom
+/// edge, so the key row and composer rest on the toolbar line.
 ///
 /// Each step attaches a screenshot (load, keyboard up and down, return from
-/// the background, rotation, reattach) for the pull request.
+/// the background, rotation) for the pull request.
 final class TerminalDockInsetUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false

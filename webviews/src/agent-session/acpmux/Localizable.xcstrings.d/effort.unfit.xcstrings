@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "effort.unfit" : {
+      "comment" : "Agent pane: model chip tooltip when the person's saved effort level isn't offered by the model a new chat starts on; {model} is a model name, {level} and {start} are level names such as Max and Medium",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{model} doesn't offer {level}; this chat starts on {start}. Your pick is kept."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "لا يوفّر {model} المستوى {level}؛ تبدأ هذه المحادثة على {start}. يُحتفظ باختيارك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} ne nudi {level}; ovaj chat počinje na {start}. Vaš izbor je sačuvan."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} tilbyder ikke {level}; denne chat starter på {start}. Dit valg bevares."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} bietet {level} nicht an; dieser Chat startet mit {start}. Deine Auswahl bleibt erhalten."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} no ofrece {level}; este chat empieza en {start}. Se conserva tu elección."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} ne propose pas {level} ; ce chat démarre sur {start}. Votre choix est conservé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} non offre {level}; questa chat parte da {start}. La tua scelta viene mantenuta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} は {level} に対応していません。このチャットは {start} で開始します。選択はそのまま保持されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} មិនផ្តល់ {level} ទេ; ការជជែកនេះចាប់ផ្តើមនៅ {start}។ ជម្រើសរបស់អ្នកត្រូវបានរក្សាទុក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model}은(는) {level}을(를) 지원하지 않습니다. 이 채팅은 {start}(으)로 시작합니다. 선택은 유지됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} tilbyr ikke {level}; denne chatten starter på {start}. Valget ditt beholdes."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} nie oferuje poziomu {level}; ten czat zaczyna się od {start}. Twój wybór zostaje zachowany."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} não oferece {level}; este chat começa em {start}. Sua escolha é mantida."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} не поддерживает {level}; этот чат начнётся с {start}. Ваш выбор сохранён."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} ไม่มี {level}; แชทนี้จะเริ่มที่ {start} ตัวเลือกของคุณยังคงอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} {level} sunmuyor; bu sohbet {start} ile başlar. Seçiminiz korunur."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} не підтримує {level}; цей чат почнеться з {start}. Ваш вибір збережено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} không hỗ trợ {level}; cuộc trò chuyện này bắt đầu ở {start}. Lựa chọn của bạn được giữ nguyên."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} 不提供 {level}；此对话将以 {start} 开始。你的选择会保留。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{model} 不提供 {level}；此對話將以 {start} 開始。你的選擇會保留。"
+          }
+        }
+      }
+    }
+  }
+}

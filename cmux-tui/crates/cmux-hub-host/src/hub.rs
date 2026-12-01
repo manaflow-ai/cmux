@@ -3,16 +3,22 @@
 //! renewal of a host-scoped session; or a joined machine's sign-in with its machine
 //! credential), and the hub's two WebSockets.
 
+use crate::Res;
 use crate::b64;
 use crate::identity::{Device, Signer};
 use crate::net::{self, Url, WebSocket};
-use crate::Res;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Renew the account session when less than this is left (ms).
 const RENEW_BEFORE_MS: u64 = 5 * 60 * 1000;
+
+/// This process's hub build space (`CMUX_BUILD_SPACE`, `dev:<slug>`), the one [`Hub::new`]
+/// sends; an error when a tagged dev build's launcher gave none or a malformed one.
+pub fn process_build_space() -> Res<Option<&'static str>> {
+    Ok(cmux_build_space::process()?.map(cmux_build_space::BuildSpace::as_str))
+}
 
 /// A refusal from the hub: `{error:{code, message}}`.
 #[derive(Debug, Clone, PartialEq)]
@@ -93,6 +99,10 @@ pub struct Hub {
     user_id: Mutex<Option<String>>,
     /// The account session and when it ends (ms).
     session: Mutex<Option<(String, u64)>>,
+    /// The hub data space every request names (`X-Cmux-Build-Space`): a tagged dev build's
+    /// `dev:<slug>`, else none (the default space). The hub keeps one account per space, so a
+    /// host in another space than its viewers is a device they cannot find (404 not_found).
+    space: Option<cmux_build_space::BuildSpace>,
 }
 
 impl Hub {
@@ -108,8 +118,21 @@ impl Hub {
         user_id: Option<String>,
         renewal: Renewal,
     ) -> Res<Self> {
+        Self::in_space(origin, device, user_id, renewal, cmux_build_space::process()?.cloned())
+    }
+
+    /// [`Self::with_renewal`] in an explicit build space instead of this process's
+    /// (`CMUX_BUILD_SPACE`).
+    pub fn in_space(
+        origin: &str,
+        device: Device,
+        user_id: Option<String>,
+        renewal: Renewal,
+        space: Option<cmux_build_space::BuildSpace>,
+    ) -> Res<Self> {
         Url::parse(origin)?;
         Ok(Self {
+            space,
             origin: origin.trim_end_matches('/').to_owned(),
             signer: device.signer()?,
             device,
@@ -117,6 +140,11 @@ impl Hub {
             user_id: Mutex::new(user_id),
             session: Mutex::new(None),
         })
+    }
+
+    /// The build space this client's requests name (`dev:<slug>`), if any.
+    pub fn build_space(&self) -> Option<&str> {
+        self.space.as_ref().map(cmux_build_space::BuildSpace::as_str)
     }
 
     pub fn user_id(&self) -> Option<String> {
@@ -132,7 +160,8 @@ impl Hub {
         self.signer.sign(message)
     }
 
-    /// `X-Device-Id`, `X-Device-Ts`, `X-Device-Sig` for one request.
+    /// `X-Device-Id`, `X-Device-Ts`, `X-Device-Sig` for one request, and the build space's
+    /// `X-Cmux-Build-Space` when the client has one (every request and socket goes through here).
     pub fn device_headers(
         &self,
         method: &str,
@@ -141,11 +170,17 @@ impl Hub {
     ) -> Res<Vec<(String, String)>> {
         let ts = now_ms() / 1000;
         let sig = self.signer.sign(signing_string(method, target, ts, body).as_bytes())?;
-        Ok(vec![
+        let mut headers = vec![
             ("X-Device-Id".into(), self.device.id.clone()),
             ("X-Device-Ts".into(), ts.to_string()),
             ("X-Device-Sig".into(), b64::encode(&sig)),
-        ])
+        ];
+        headers.extend(self.space_header());
+        Ok(headers)
+    }
+
+    fn space_header(&self) -> Option<(String, String)> {
+        self.space.as_ref().map(|s| (cmux_build_space::HEADER.into(), s.as_str().to_owned()))
     }
 
     fn send(
@@ -161,7 +196,7 @@ impl Hub {
         let mut headers = if signed {
             self.device_headers(method, &url.target, bytes.as_deref())?
         } else {
-            Vec::new()
+            self.space_header().into_iter().collect()
         };
         if let Some(token) = bearer {
             headers.push(("Authorization".into(), format!("Bearer {token}")));
@@ -231,10 +266,10 @@ impl Hub {
     /// The account session, renewed when it is about to end.
     pub fn session(&self) -> Res<String> {
         let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((token, expires)) = slot.as_ref() {
-            if *expires > now_ms() + RENEW_BEFORE_MS {
-                return Ok(token.clone());
-            }
+        if let Some((token, expires)) = slot.as_ref()
+            && *expires > now_ms() + RENEW_BEFORE_MS
+        {
+            return Ok(token.clone());
         }
         let fresh = self.renew()?;
         let token = fresh.0.clone();
@@ -248,7 +283,8 @@ impl Hub {
         self.send(method, path, body, Some(&session), true)
     }
 
-    /// `POST /v1/devices`: registers this device as `platform` (`linux`, `macos`).
+    /// `POST /v1/devices`: registers this device as `platform` (`linux`, `macos`), with
+    /// its locally detected hardware kind for the device glyph.
     pub fn register(&self, platform: &str) -> Res<Value> {
         self.register_with(platform, serde_json::Map::new())
     }
@@ -264,6 +300,7 @@ impl Hub {
         body.insert("id".into(), json!(self.device.id));
         body.insert("name".into(), json!(self.device.name));
         body.insert("platform".into(), json!(platform));
+        body.insert("kind".into(), json!(cmux_device_kind::this_device().kind.as_str()));
         body.insert("signingKey".into(), json!(self.signer.public_key()));
         body.insert("agreementKey".into(), json!(self.device.agreement_key()?));
         self.call("POST", "/v1/devices", Some(&Value::Object(body)))
