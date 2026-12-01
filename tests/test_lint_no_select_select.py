@@ -23,7 +23,6 @@ TTY = ("a terminal (a pty or stdin) in a short-lived tool or test: macOS poll() 
        "and the fd is a fresh, low one")
 # path: (uses it keeps, why). A new use in one of these files fails too.
 ALLOWED = {
-    "cmux-next-ios/verify/scripts/sizing_probe.py": (1, NONE),
     "cmux-tui/crates/acpmux-tui/tests/tui_terminal.py": (1, TTY),
     "cmux-tui/crates/cmux-terminal-prediction/examples/echo_traces/capture_echo.py": (2, TTY),
     "cmux-tui/scripts/smoke-attach.py": (2, TTY),
@@ -41,8 +40,6 @@ ALLOWED = {
     "scripts/journeys/tui-kit/tuikit.py": (2, TTY),
     "scripts/measure/claude-vs-acpmux.py": (1, TTY),
     "scripts/pty-run.py": (1, TTY),
-    "tests/process_gone.py": (1, "vendored from leo-workspace tools/process_gone.py, whose source polls; #41409 "
-                                 "re-vendors it"),
     "tests/test_bash_integration_no_done_notifications.py": (2, TTY),
     "tests/test_ghostty_zsh_job_table_saturation_guard.py": (1, TTY),
     "tests/test_ghostty_zsh_prompt_redraw_uses_prompt_start.py": (1, TTY),
