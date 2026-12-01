@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Env } from "../src/env.ts"
 import { execRoot } from "../src/chief-brain-cc/vm.ts"
-import { BackgroundLost, backgroundPoll, settleBackground } from "../src/providers/freestyle/background.ts"
-import { freestyleHands } from "../src/providers/freestyle/hand.ts"
-import { FreestyleDriver } from "../src/providers/freestyle/team-vm.ts"
+import { BackgroundLost, backgroundPoll, settleBackground } from "../src/chief-brain-cc/background.ts"
 
 /**
  * Freestyle's edge cuts a request it holds open at about 125 s (524; production 2026-11-21 cut a 290 s exec-await),
@@ -56,21 +54,6 @@ afterEach(() => {
 const calls = () => seen.map((s) => `${s.method} ${s.path}`)
 
 describe("an exec-await longer than the provider edge holds a request runs as a background request", () => {
-  it("a hand sandbox's install (150 s)", async () => {
-    stubFreestyle()
-    expect(await freestyleHands.exec(env, "fsvm-1", "sleep past the edge", 150_000)).toBe(0)
-    expect(calls()).toEqual(["POST /v5/vms/fsvm-1/exec-await", "GET /v5/background-requests/bg-1", "GET /v5/background-requests/bg-1"])
-    for (const s of seen) expect(s.auth).toBe("Bearer test-only-hand-key")
-  })
-
-  it("a team VM exec", async () => {
-    stubFreestyle()
-    const driver = new FreestyleDriver("test-only-team-key", "https://freestyle.test", "sh-team")
-    expect(await driver.exec("fsvm-2", "sleep past the edge", 290_000)).toEqual({ code: 0, stdout: "done\n" })
-    expect(calls()).toEqual(["POST /v5/vms/fsvm-2/exec-await", "GET /v5/background-requests/bg-1", "GET /v5/background-requests/bg-1"])
-    for (const s of seen) expect(s.auth).toBe("Bearer test-only-team-key")
-  })
-
   it("a Cloud Chief turn machine's root exec without stdin; one with a key in stdin never goes to the background", async () => {
     stubFreestyle()
     expect(await execRoot(env, "fsvm-3", "sleep past the edge", null, 290_000)).toEqual({ exit: 0, stdout: "done\n" })
