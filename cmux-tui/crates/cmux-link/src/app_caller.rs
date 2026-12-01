@@ -184,6 +184,47 @@ pub fn same_team_as_this_build(path: &std::path::Path) -> Result<TeamMatch, Stri
     }
 }
 
+/// This process's own Apple Team ID when Team-signed, `Ok(None)` when unsigned,
+/// ad hoc, or off macOS.
+pub fn own_team_id() -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::caller::macos::own_team_id()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(None)
+    }
+}
+
+/// The Apple Team ID signing the executable or app bundle at `path`, `Ok(None)`
+/// when unsigned, ad hoc, or off macOS.
+pub fn path_team_id(path: &std::path::Path) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::caller::macos::path_team_id(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(None)
+    }
+}
+
+/// Checks that the executable at `path` has a valid Apple code signature from `team`.
+/// Ad-hoc binaries, unsigned binaries, other teams, and invalid signatures all return `Err`.
+pub fn path_signed_by_team(path: &std::path::Path, team: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::caller::macos::path_has_team(path, team)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Err(format!("cannot verify Apple Team ID {team} signature on this platform"))
+    }
+}
+
 /// Resolve a signed macOS update clone to its matching installed executable.
 /// Both bundles and executable signatures must validate; a path alone grants
 /// no trust. Unsigned builds and other platforms return `None`.

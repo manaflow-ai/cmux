@@ -614,7 +614,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
     }
 
     /// Logs `cause` to the daemon's log and makes the error the pane shows.
-    private static func failure(_ environment: AcpmuxEnvironment, _ cause: AcpmuxFailureCause, detail: String) -> AgentPaneHostError {
+    static func failure(_ environment: AcpmuxEnvironment, _ cause: AcpmuxFailureCause, detail: String) -> AgentPaneHostError {
         AcpmuxFailureLog(logPath: environment.logPath).record(cause, detail: detail)
         return .daemonFailed(logPath: environment.logPath, cause: cause)
     }
@@ -751,7 +751,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             guard startsDaemon else {
                 // An attached daemon keeps its owner's person key.
                 if !environment.isAttached {
-                    _ = await AcpmuxPersonKey.enroll(status, environment: environment, mayHandOff: false)
+                    try await Self.enrollForReconnect(status, environment: environment)
                     approver?.register(environment)
                 }
                 // A daemon that only runs an old version an update replaced: its owner
@@ -784,7 +784,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             let stale = stray ? true : await AcpmuxVersionHandoff.handOffIfStale(status, environment: environment, daemons: daemons)
             handedOff = stale
             if stale { Self.markLookup("handed_off", owned: owned) }
-            let stopped = stale ? true : await AcpmuxPersonKey.enroll(status, environment: environment)
+            let stopped = try await Self.enrollForExisting(status, stale: stale, environment: environment)
             guard stopped else {
                 approver?.register(environment)
                 return try await Self.verifiedEndpoint(environment, until: deadline)
@@ -841,8 +841,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             Self.markLookup("spawn_ready", owned: owned)
             // A signed daemon ignores the spawn key: it takes the key by this app's signature.
             if let status = await Self.startedStatus(environment, until: deadline), status.serves(home: environment.home) {
-                _ = await AcpmuxPersonKey.enroll(status, environment: environment,
-                                                 mayHandOff: Self.mayHandOff(after: launched))
+                try await Self.enrollAfterLaunch(status, launched: launched, environment: environment)
                 approver?.register(environment)
             }
             return launched.endpoint
@@ -859,7 +858,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
                     throw failure(environment, .exited, detail: "no daemon answers after the launch exited")
                 }
                 guard status.serves(home: environment.home) else { throw Self.foreignHome(status, environment) }
-                _ = await AcpmuxPersonKey.enroll(status, environment: environment, mayHandOff: false)
+                _ = await AcpmuxPersonKey.enrollOutcome(status, environment: environment, mayHandOff: false)
                 approver?.register(environment)
                 return try await Self.verifiedEndpoint(environment, until: deadline)
             } catch let error as AgentPaneHostError {
@@ -869,6 +868,7 @@ public actor AcpmuxHost: AgentPaneHostProviding {
             } catch {
                 throw failure(environment, .exited, detail: String(describing: error))
             }
+        } catch AcpmuxDaemonLauncher.Failure.untrustedExecutable(let path) { throw Self.untrustedExecutableFailure(path, environment: environment)
         } catch AcpmuxDaemonLauncher.Failure.refused(let why) {
             logger.error("acpmux daemon refused to start: \(why, privacy: .public)")
             throw failure(environment, .refused(why), detail: why)
