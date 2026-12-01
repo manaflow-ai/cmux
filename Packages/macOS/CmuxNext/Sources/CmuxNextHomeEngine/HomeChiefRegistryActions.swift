@@ -44,12 +44,11 @@ public struct HomeChiefRegistryActions {
             return openEditor(chief).map { .refused($0) } ?? .done
         })
         registry.bindEffect("home.setChiefModel", effect: { invocation in
-            let model = invocation["model"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !model.isEmpty else { return .refused(HomeChiefRegistryStrings.needsModel) }
+            guard let model = Self.model(invocation["model"]?.stringValue) else { return .refused(HomeChiefRegistryStrings.needsModel) }
             return setEngine(["model": model], invocation)
         })
         registry.bindEffect("home.setChiefEffort", effect: { invocation in
-            guard let effort = invocation["effort"]?.stringValue, !effort.isEmpty else { return .refused(HomeChiefRegistryStrings.needsEffort) }
+            guard let effort = Self.effort(invocation["effort"]?.stringValue) else { return .refused(HomeChiefRegistryStrings.needsEffort) }
             return setEngine(["effort": effort], invocation)
         })
         registry.bindEffect("home.adoptChief", effect: { [connection] invocation in
@@ -93,13 +92,22 @@ public struct HomeChiefRegistryActions {
     }
 
     /// A Chief or agent id as the owner and Home's routes take it (`[A-Za-z0-9_-]+`); nil otherwise.
+    /// Rust's `chief_engine.registryId`.
     nonisolated static func id(_ text: String?) -> String? {
-        guard let id = text?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty, id.count <= 128,
-              id.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }) else {
-            return nil
-        }
-        return id
+        chiefEngineRule("registryId", TextInput(text: text), fallback: nil as String?)
     }
+
+    /// The model typed, trimmed; nil when empty (Rust's `chief_engine.registryModel`).
+    nonisolated static func model(_ text: String?) -> String? {
+        chiefEngineRule("registryModel", TextInput(text: text), fallback: nil as String?)
+    }
+
+    /// The effort picked; nil when empty (Rust's `chief_engine.registryEffort`).
+    nonisolated static func effort(_ text: String?) -> String? {
+        chiefEngineRule("registryEffort", TextInput(text: text), fallback: nil as String?)
+    }
+
+    private nonisolated struct TextInput: Encodable { var text: String? }
 
     /// Edit Chief… where the docked Home has no Channels view to open the editor in.
     public nonisolated static var editNeedsChannels: String { HomeChiefRegistryStrings.editNeedsChannels }

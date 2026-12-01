@@ -90,7 +90,9 @@ public struct HomeChiefTurnControl {
         guard let connection else { return .unreachable }
         do throws(ChiefControlError) {
             let answer = try await ChiefControlClient(connection).startAgent(name, chief: named)
-            return answer.started ? nil : .other(answer.note ?? name)
+            let why: String? = chiefEngineRule("turnStartNow", StartInput(started: answer.started, note: answer.note, name: name),
+                                               fallback: answer.started ? nil : (answer.note ?? name))
+            return why.map { .other($0) }
         } catch {
             return HomeChiefEngineError(error)
         }
@@ -102,13 +104,22 @@ public struct HomeChiefTurnControl {
         guard let connection else { return .unreachable }
         do throws(ChiefControlError) {
             let answer = try await ChiefControlClient(connection).restartAgents(names, chief: named)
-            guard answer.errors.isEmpty else {
-                Self.logger.error("home: restart: \(answer.errors.joined(separator: "; "), privacy: .public)")
-                return .other(answer.errors.joined(separator: "; "))
-            }
-            return nil
+            let why: String? = chiefEngineRule("turnRestart", RestartInput(errors: answer.errors),
+                                               fallback: answer.errors.isEmpty ? nil : answer.errors.joined(separator: "; "))
+            if let why { Self.logger.error("home: restart: \(why, privacy: .public)") }
+            return why.map { .other($0) }
         } catch {
             return HomeChiefEngineError(error)
         }
     }
+}
+
+private nonisolated struct StartInput: Encodable {
+    var started: Bool
+    var note: String?
+    var name: String
+}
+
+private nonisolated struct RestartInput: Encodable {
+    var errors: [String]
 }

@@ -27,6 +27,7 @@
 //! - [`mapping`]: owner, cloud and live wire rows mapped to Home rows (the projection the Mac and iOS share).
 
 pub mod chief_brain;
+pub mod chief_engine;
 pub mod chief_home;
 pub mod chief_settings;
 pub mod cloud;

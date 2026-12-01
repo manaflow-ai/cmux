@@ -42,12 +42,16 @@ public final class HomeChiefTurnActions {
     }
 
     public func update(control: HomeChiefTurnControl, isChief: Bool, working: Bool, sequence: Seq) {
+        // Rust's `chief_engine.turnUpdate`: a change of snapshot ends the stopped turn's generation.
         let available = isChief && !control.isHosted
-        if sequence != self.sequence || control.named != self.control?.named
-            || available != (self.control != nil) || (working && !self.working) {
-            generation += 1
-            stopped = false
-        }
+        let step: UpdateStep = chiefEngineRule(
+            "turnUpdate",
+            UpdateInput(sequence: Int64(clamping: self.sequence), working: self.working, stopped: stopped, generation: generation,
+                        hadControl: self.control != nil, named: self.control?.named, isChief: isChief, isHosted: control.isHosted,
+                        nextSequence: Int64(clamping: sequence), nextWorking: working, nextNamed: control.named, inFlight: inFlight),
+            fallback: UpdateStep(generation: generation + 1, stopped: false))
+        generation = step.generation
+        stopped = step.stopped
         self.sequence = sequence
         self.working = working
         self.control = available ? control : nil
@@ -78,13 +82,17 @@ public final class HomeChiefTurnActions {
             guard let self else { return }
             defer { inFlight = false; refresh() }
             let answer = await control.stopResult()
-            guard self.generation == generation else { return }
+            var failure: HomeChiefEngineError?
+            var flag: Bool?
             switch answer {
-            case .success(true): stopped = true
-            case .failure(let error):
-                onFailure?(error)
-                self.onStopFailure?(error)
-            default: break
+            case .success(let value): flag = value
+            case .failure(let error): failure = error
+            }
+            let outcome = self.outcome("turnStopOutcome", began: generation, failed: failure != nil, flag: flag, reason: nil)
+            stopped = outcome.stopped
+            if outcome.reportFailure, let failure {
+                onFailure?(failure)
+                self.onStopFailure?(failure)
             }
         }
     }
@@ -109,12 +117,20 @@ public final class HomeChiefTurnActions {
             guard let self else { return }
             defer { inFlight = false; refresh() }
             let answer = await control.continueTurn()
-            guard self.generation == generation else { return }
             switch answer {
-            case .success(let result): stopped = result.continued != true && result.reason == "busy"
-            case .failure: stopped = true
+            case .success(let result):
+                stopped = outcome("turnContinueOutcome", began: generation, failed: false, flag: result.continued, reason: result.reason).stopped
+            case .failure:
+                stopped = outcome("turnContinueOutcome", began: generation, failed: true, flag: nil, reason: nil).stopped
             }
         }
+    }
+
+    /// Rust's `chief_engine.turnStopOutcome` / `turnContinueOutcome`: what an answer changes (nothing, from an earlier generation).
+    private func outcome(_ op: String, began: Int, failed: Bool, flag: Bool?, reason: String?) -> OutcomeStep {
+        chiefEngineRule(op, OutcomeInput(began: began, generation: generation, stopped: stopped, failed: failed, flag: flag, reason: reason,
+                                         hasControl: control != nil, working: working, inFlight: inFlight),
+                        fallback: OutcomeStep(stopped: stopped, reportFailure: false))
     }
 
     private func retry(_ message: MessageID) {
@@ -122,4 +138,41 @@ public final class HomeChiefTurnActions {
         // task-owner: one retry request; ends with the daemon response
         Task { @MainActor in _ = await control.retryChief(message: message.rawValue) }
     }
+}
+
+private nonisolated struct UpdateInput: Encodable {
+    var sequence: Int64
+    var working: Bool
+    var stopped: Bool
+    var generation: Int
+    var hadControl: Bool
+    var named: String?
+    var isChief: Bool
+    var isHosted: Bool
+    var nextSequence: Int64
+    var nextWorking: Bool
+    var nextNamed: String?
+    var inFlight: Bool
+}
+
+private nonisolated struct UpdateStep: Decodable {
+    var generation: Int
+    var stopped: Bool
+}
+
+private nonisolated struct OutcomeInput: Encodable {
+    var began: Int
+    var generation: Int
+    var stopped: Bool
+    var failed: Bool
+    var flag: Bool?
+    var reason: String?
+    var hasControl: Bool
+    var working: Bool
+    var inFlight: Bool
+}
+
+private nonisolated struct OutcomeStep: Decodable {
+    var stopped: Bool
+    var reportFailure: Bool
 }
