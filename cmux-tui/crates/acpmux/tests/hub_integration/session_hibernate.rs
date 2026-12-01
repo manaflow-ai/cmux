@@ -322,6 +322,10 @@ async fn a_turn_a_queued_prompt_or_a_pending_permission_keeps_a_session_awake() 
     let turn = format!("work-gate: {}", gate.display());
     let first = r.c.send(method::SESSION_PROMPT, prompt_with_id(&id, &turn, "p-turn", false)).await;
     r.c.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "p-turn").await;
+    // Its tool call is the model's first sign: before it the turn is one whose model never
+    // began, which the stalled end cuts after 10 minutes (`stalled_turn.rs` FIRST_SIGN_PERIOD,
+    // #69126), well inside the idle periods the clock skips below.
+    r.c.wait_for(method::SESSION_UPDATE, |p| p["update"]["sessionUpdate"] == "tool_call").await;
     let second =
         r.c.send(method::SESSION_PROMPT, prompt_with_id(&id, "queued", "p-queued", false)).await;
     let queued = r.c.wait_for(method::MUX_PROMPT_ACCEPTED, |p| p["promptId"] == "p-queued").await;

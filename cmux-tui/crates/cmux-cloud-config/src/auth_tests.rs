@@ -79,6 +79,98 @@ fn an_explicit_file_is_taken_as_given_unless_another_account_is_declared() {
     );
 }
 
+fn session(access: Option<&str>, refresh: &str) -> Option<Session> {
+    Some(Session::new(access, refresh))
+}
+
+#[test]
+fn an_explicit_file_may_carry_a_session_instead_of_a_password() {
+    let explicit = [("CMUX_AUTH_CREDENTIALS_FILE", "/c.env"), ("CMUX_DEV_AUTH_PROFILE", "agent")];
+    let tokens = "CMUX_UITEST_STACK_REFRESH_TOKEN=r1\nexport CMUX_UITEST_STACK_ACCESS_TOKEN='a1'\n";
+    let found = decide(&reads(&explicit, &[("/c.env", tokens)], true));
+    assert_eq!(found, Decision { session: session(Some("a1"), "r1"), ..Decision::default() });
+    // The access token is optional; an empty one is none.
+    let refresh_only = "CMUX_UITEST_STACK_REFRESH_TOKEN=r1\nCMUX_UITEST_STACK_ACCESS_TOKEN=\n";
+    assert_eq!(
+        decide(&reads(&explicit, &[("/c.env", refresh_only)], true)).session,
+        session(None, "r1")
+    );
+    // No refresh token, an empty one, or an access token alone: no session.
+    for text in ["CMUX_UITEST_STACK_ACCESS_TOKEN=a1\n", "CMUX_UITEST_STACK_REFRESH_TOKEN=\n"] {
+        assert_eq!(decide(&reads(&explicit, &[("/c.env", text)], true)), Decision::default());
+    }
+}
+
+#[test]
+fn a_session_wins_over_a_password_pair_in_the_same_file() {
+    let explicit = [("CMUX_AUTH_CREDENTIALS_FILE", "/c.env")];
+    let both = "CMUX_UITEST_STACK_EMAIL=agent@x\nCMUX_UITEST_STACK_PASSWORD=pw\nCMUX_UITEST_STACK_REFRESH_TOKEN=r1\nCMUX_UITEST_STACK_ACCESS_TOKEN=a1\n";
+    let found = decide(&reads(&explicit, &[("/c.env", both)], true));
+    assert_eq!(found, Decision { session: session(Some("a1"), "r1"), ..Decision::default() });
+    // A declared account is checked against the pair, which names one; the session cannot be.
+    let declared = [("CMUX_AUTH_CREDENTIALS_FILE", "/c.env"), ("CMUX_DEV_AUTH_ACCOUNT", "Agent@x")];
+    let checked = decide(&reads(&declared, &[("/c.env", both)], true));
+    assert_eq!(
+        checked,
+        Decision { credentials: credentials("agent@x", "pw"), ..Decision::default() }
+    );
+    // Even a decision that held both hands over the session alone, with no password auto-login.
+    let mixed = Decision {
+        credentials: credentials("agent@x", "pw"),
+        session: session(None, "r1"),
+        refusal: None,
+    };
+    let login = launch_login(&sign_in(false, true, true, false), Some(&mixed));
+    assert_eq!(login.credentials, None);
+    assert_eq!(login.session, Some(LaunchSession::from(Session::new(None, "r1"))));
+    assert!(!login.replace_session && !login.allows_environment_auto_login);
+}
+
+#[test]
+fn a_session_is_refused_where_a_password_would_be() {
+    let tokens = "CMUX_UITEST_STACK_REFRESH_TOKEN=r1\n";
+    let explicit = [("CMUX_AUTH_CREDENTIALS_FILE", "/c.env")];
+    // Not this user's 0600 regular file, or unreadable: nothing, and no refusal.
+    assert_eq!(decide(&reads(&explicit, &[("/c.env", tokens)], false)), Decision::default());
+    assert_eq!(decide(&reads(&explicit, &[], true)), Decision::default());
+    // Only the explicit file carries one: never the ambient files or the environment.
+    let home = format!("{HOME}/.secrets/cmux.env");
+    let ambient = [("CMUX_DEV_AUTH_ACCOUNT", "me@x"), ("CMUX_UITEST_STACK_REFRESH_TOKEN", "r1")];
+    assert_eq!(decide(&reads(&ambient, &[(home.as_str(), tokens)], false)).session, None);
+    // A declared account cannot be checked against a session: refused, masked in the log.
+    let declared = [("CMUX_AUTH_CREDENTIALS_FILE", "/c.env"), ("CMUX_DEV_AUTH_ACCOUNT", "Owner@x")];
+    let refused = decide(&reads(&declared, &[("/c.env", tokens)], true));
+    assert_eq!(refused.session, None);
+    assert_eq!(
+        refused.refusal,
+        Some(Refusal::UnverifiedSession { declared: "Owner@x".to_owned() })
+    );
+    let off = launch_login(&sign_in(false, true, true, false), Some(&refused));
+    assert_eq!(off.session, None);
+    let log = off.refusal_log.unwrap_or_default();
+    assert!(log.ends_with("the declared O***@x") && !log.contains("r1"), "{log}");
+    // A launch that does not sign in from the launch never seeds one.
+    let found = Decision { session: session(Some("a1"), "r1"), ..Decision::default() };
+    assert_eq!(launch_login(&LaunchSignIn::default(), Some(&found)).session, None);
+}
+
+#[test]
+fn the_launch_login_hands_over_a_session_whatever_the_replace_rule() {
+    let found = Decision { session: session(Some("a1"), "r1"), ..Decision::default() };
+    let seed = LaunchSession::from(Session::new(Some("a1"), "r1"));
+    // Signed NEXT DEV with or without CMUX_DEV_AUTH_REPLACE_SESSION=1, and NIGHTLY's memory-only store.
+    for flags in [(true, false), (false, false), (false, true)] {
+        let login = launch_login(&sign_in(false, true, flags.0, flags.1), Some(&found));
+        assert_eq!(login.session, Some(seed.clone()));
+        assert_eq!(login.credentials, None);
+        // The store adopts it itself: no coordinator clear, and no auto-login from raw launch keys.
+        assert!(!login.replace_session && !login.allows_environment_auto_login);
+    }
+    let wire = serde_json::to_value(launch_login(&sign_in(false, true, true, false), Some(&found)))
+        .expect("json");
+    assert_eq!(wire["session"], serde_json::json!({"accessToken": "a1", "refreshToken": "r1"}));
+}
+
 #[test]
 fn ambient_files_sign_in_only_the_declared_owner() {
     assert_eq!(decide(&reads(&[], &[], false)).refusal, Some(Refusal::NoDeclaredAccount));
@@ -208,16 +300,16 @@ fn debug_builds_keep_their_dev_auth() {
 
 #[test]
 fn the_launch_login_hands_over_only_a_resolved_account() {
-    let found = Decision { credentials: credentials("a@x.com", "pw"), refusal: None };
+    let found = Decision { credentials: credentials("a@x.com", "pw"), ..Decision::default() };
     let signed = launch_login(&sign_in(false, true, true, false), Some(&found));
     assert_eq!(signed.credentials, credentials("a@x.com", "pw"));
     assert!(signed.replace_session && signed.allows_environment_auto_login);
     let refused = Decision {
-        credentials: None,
         refusal: Some(Refusal::AccountMismatch {
             found: "bob@x.com".to_owned(),
             declared: "leo@y.com".to_owned(),
         }),
+        ..Decision::default()
     };
     let off = launch_login(&sign_in(false, true, true, false), Some(&refused));
     assert!(!off.replace_session && !off.allows_environment_auto_login);
