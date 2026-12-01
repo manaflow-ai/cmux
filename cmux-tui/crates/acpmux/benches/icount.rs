@@ -75,7 +75,7 @@ fn run_case(name: &str) -> Result<usize, String> {
             }))
         }
         "session_list" => {
-            let list = acpmux::icount::SessionList::new(LIST_SESSIONS);
+            let list = acpmux::icount::SessionList::new(LIST_SESSIONS)?;
             list.list(); // the first read fills the row cache; a daemon's steady state reads warm
             Ok(icount_measured(&mut || (0..LIST_READS).map(|_| list.list()).sum()))
         }

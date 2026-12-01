@@ -6,7 +6,7 @@ fn every_server_answers_its_connect() {
 
 #[test]
 fn a_session_list_has_every_row() {
-    let list = super::SessionList::new(3);
+    let list = super::SessionList::new(3).unwrap();
     let first = list.list();
     assert!(first > 3 * 100, "{first} bytes");
     assert_eq!(list.list(), first, "a second read of an unchanged hub reads the same");
