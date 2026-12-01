@@ -213,11 +213,6 @@ export interface AppsChanged {
   app?: string;
 }
 
-/** A mutation that needs a person: the Mac host confirms natively and answers with the outcome. */
-export interface ConfirmedResult {
-  status: "done" | "cancelled";
-}
-
 /** The App Store's own app id: the store never lists itself (FIRST-PARTY-APPS). */
 export const APP_STORE_ID = "cmux/app-store";
 
@@ -249,7 +244,7 @@ export const AppsOps = {
 /** Open is a host verb: the page runs the host action `app.open` (cx-hnmbt.13). */
 export const OPEN_ACTION = { op: "cmux.app.action.run", action: "app.open" } as const;
 /** Settings > Customize (the Customize cmux… card): `openSettings` on its checklist card, a
- * page-only category the host routes by card (WindowHandlers `pageOnlyCardRoute`). */
+ * page-only category the host routes by card (WindowHandlers, `SettingsPageLayout.cardRoute`). */
 export const CUSTOMIZE_ACTION = {
   op: "cmux.app.action.run",
   action: "openSettings",
