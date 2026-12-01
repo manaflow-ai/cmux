@@ -80,7 +80,7 @@ struct CloudMachineCreateFlow {
     var validateOptions: @MainActor (_ params: JSONValue) async throws -> Void = { _ in }
     var beside: @MainActor () async -> Void = {} // runs beside the first call (a create's `user.ensure`), awaited before an approval is answered and before an answer returns, so nothing the approved op runs goes ahead of it
     var newKey: () -> String = { UUID().uuidString }
-    var patience: Duration = CloudAppOpRunner.timeout, now: @MainActor () -> ContinuousClock.Instant = { .now }, defaultSize: (cpu: Int, memoryMb: Int, diskMb: Int)?
+    var patience: Duration = CloudStartSession.connectWait, now: @MainActor () -> ContinuousClock.Instant = { .now }, defaultSize: (cpu: Int, memoryMb: Int, diskMb: Int)?
 
     /// The default machine named `name` (trimmed; empty is none): 2 vCPU, 4 GB, 20 GB disk, the platform's spare size (cmux-platform#1756),
     /// so a start claims a warm spare; a larger folder raises the disk (`atLeast`); `sizeShown` false when the plan picks the size.
