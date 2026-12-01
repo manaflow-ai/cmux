@@ -2,13 +2,14 @@ import AppKit
 import CmuxHomeRender
 
 /// A failed Chief turn's card in the Home transcript (``HomeTurnFailure``): the plain-words
-/// sentence, then Retry (the Chief answers the person's message again), Copy error and Details,
+/// sentence, then Sign in (a signed-out agent: its own login in a terminal tab, run for the person),
+/// Retry (the Chief answers the person's message again), Copy error and Details,
 /// which opens the raw failure line under them. Drawn into the row bitmap like the approval card.
 final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
     static let kind = "cmux.turnFailure"
 
     /// The card's buttons.
-    enum Action: String, Codable, Sendable { case retry, copy, details }
+    enum Action: String, Codable, Sendable { case signIn, retry, copy, details }
 
     /// The view's own state of one card (``HomeProjection`` keeps it per message).
     struct Local: Codable, Equatable, Sendable {
@@ -16,12 +17,30 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
         var copied = false
         /// The Chief can answer again: a person's message comes before the card and retry is wired.
         var retry = false
+        /// The agent is signed out and the host can run its sign-in: Sign in shows first, so a person
+        /// never has to open a terminal and type `claude auth login` (P0 walk 2026-11-26, defect 2).
+        var signIn = false
     }
 
     struct Payload: Codable, Equatable {
         var title: String
         var detail: String
         var local: Local
+        /// The failure is a sign-in one (``HomeTurnFailure/signedOut``): what decides Sign in, never
+        /// the localized `title`. Cards stored before it decode as false.
+        var signedOut: Bool = false
+
+        init(title: String, detail: String, local: Local, signedOut: Bool = false) {
+            self.title = title; self.detail = detail; self.local = local; self.signedOut = signedOut
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            title = try c.decode(String.self, forKey: .title)
+            detail = try c.decode(String.self, forKey: .detail)
+            local = try c.decode(Local.self, forKey: .local)
+            signedOut = try c.decodeIfPresent(Bool.self, forKey: .signedOut) ?? false
+        }
     }
 
     @MainActor static func install() {
@@ -29,7 +48,7 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
     }
 
     static func part(_ failure: HomeTurnFailure, local: Local = .init()) -> Part? {
-        custom(Payload(title: failure.title, detail: failure.detail, local: local)).map { .custom($0) }
+        custom(Payload(title: failure.title, detail: failure.detail, local: local, signedOut: failure.signedOut)).map { .custom($0) }
     }
 
     static func custom(_ payload: Payload) -> CustomPart? {
@@ -57,6 +76,8 @@ final class HomeTurnFailureRowProvider: TranscriptCustomRowProvider {
 
     static func titles(_ p: Payload) -> [(Action, String)] {
         var titles: [(Action, String)] = []
+        if p.local.signIn { titles.append((.signIn, CmuxStrings.turnFailureSignIn)) }
+        // retry-prompt-ok: re-runs a failed model turn (a paid request)
         if p.local.retry { titles.append((.retry, CmuxStrings.turnFailureRetry)) }
         titles.append((.copy, p.local.copied ? CmuxStrings.turnFailureCopied : CmuxStrings.turnFailureCopy))
         titles.append((.details, p.local.open ? CmuxStrings.turnFailureHideDetails : CmuxStrings.turnFailureDetails))
