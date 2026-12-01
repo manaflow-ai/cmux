@@ -173,7 +173,6 @@
 .github/workflows/cmux-vm-clients.yml
 .github/workflows/cmux-vm-secrets-seal.yml
 .github/workflows/cmux-vm.yml
-.github/workflows/cmux-vmd-host-artifacts.yml
 .github/workflows/docs-deploy-reusable.yml
 .github/workflows/docs-only-fallback.yml
 .github/workflows/fast-checks.yml
@@ -637,6 +636,7 @@ cmux-tui/crates/cmux-autocloud/src/login.rs
 cmux-tui/crates/cmux-braid-path/src/race.rs
 cmux-tui/crates/cmux-browser-host/Cargo.toml
 cmux-tui/crates/cmux-browser-host/js/guide.md
+cmux-tui/crates/cmux-cas/src/lib.rs
 cmux-tui/crates/cmux-classic-import/src/lib.rs
 cmux-tui/crates/cmux-cloud-client/src/lib.rs
 cmux-tui/crates/cmux-cloud-handlers/src/wake_hint.rs
@@ -655,8 +655,6 @@ cmux-tui/crates/cmux-egress/src/tests.rs
 cmux-tui/crates/cmux-git-cache/src/auth.rs
 cmux-tui/crates/cmux-git/src/lib.rs
 cmux-tui/crates/cmux-history/src/lib.rs
-cmux-tui/crates/cmux-host/src/cloud/wire.rs
-cmux-tui/crates/cmux-host/src/config.rs
 cmux-tui/crates/cmux-host/src/linux/mod.rs
 cmux-tui/crates/cmux-host/src/updater/channel.rs
 cmux-tui/crates/cmux-json/src/lib.rs
@@ -724,8 +722,6 @@ cmux-tui/crates/cmux-tui/src/main.rs
 cmux-tui/crates/cmux-tui/tests/idle_wakeups.rs
 cmux-tui/crates/cmux-tui/tests/terminal_host_recovery/lazy_start.rs
 cmux-tui/crates/cmux-tui/tests/terminal_throughput_stages.rs
-cmux-tui/crates/cmux-vmd/Cargo.toml
-cmux-tui/crates/cmux-vmd/src/proto.rs
 cmux-tui/crates/cmux-wg/**
 cmux-tui/crates/cmux-wg/Cargo.toml
 cmux-tui/crates/cmux-wg/src/lib.rs
@@ -965,7 +961,6 @@ web/public/logo.png
 web/scripts/build-devbox-freestyle.ts
 web/scripts/check-complexity.mjs
 web/scripts/cloud-vm/smoke-vm-api.mjs
-web/scripts/cmux-vm-image/bake.ts
 web/scripts/cmux-vm-image/lock.ts
 web/scripts/devbox-image-common.ts
 web/scripts/export-next-docs.ts

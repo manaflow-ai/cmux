@@ -29,14 +29,17 @@ public struct TerminalConnectingView: View {
     /// rests, keyboard up or down): the cover ends there (``coverBottom(height:rowsLift:)``). Nil:
     /// the view does not know (a grid card), and draws to its bottom.
     let rowsLift: CGFloat?
+    /// The tab's Mac's terminal theme: ``screenText`` draws in its colors and font.
+    let theme: CmuxMobileTerminalTheme?
 
     public init(topInset: CGFloat = 0, lastFrame: UIImage? = nil, showsPlaceholder: Bool = true,
-                screenText: String? = nil, rowsLift: CGFloat? = nil) {
+                screenText: String? = nil, rowsLift: CGFloat? = nil, theme: CmuxMobileTerminalTheme? = nil) {
         self.topInset = topInset
         self.lastFrame = lastFrame
         self.showsPlaceholder = showsPlaceholder
         self.screenText = screenText
         self.rowsLift = rowsLift
+        self.theme = theme
     }
 
     /// What the view draws: the cached frame wins; the skeleton only with no
@@ -110,7 +113,7 @@ public struct TerminalConnectingView: View {
                     // terminal placeholder shouldnt leak under the composer bar").
                     let bottom = Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift)
                     TerminalCardScreenText(text: screenText ?? "", topInset: topInset, width: proxy.size.width,
-                                           visibleHeight: rowsLift == nil ? nil : bottom)
+                                           visibleHeight: rowsLift == nil ? nil : bottom, theme: theme)
                         .opacity(0.55)
                         .frame(width: proxy.size.width, height: bottom, alignment: .top)
                         .clipped()

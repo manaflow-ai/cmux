@@ -220,7 +220,7 @@ describe("Claude Code sign-in precedence", () => {
   });
 
   test("a shell with the image's OpenAI pair but no origin never writes an origin-less model-plane file", async () => {
-    // The 2026-11-25 cloud-claude-matrix sr2 rows: the per-home file kept only the OpenAI pair,
+    // The 2026-11-25 cloud-claude-matrix the pool gateway rows: the per-home file kept only the OpenAI pair,
     // hid the image's origin, and every Claude with no sign-in had no model route.
     const m = machine();
     const probe = `printf '%s' "\${CMUX_CODEROUTER_URL-unset}"`;

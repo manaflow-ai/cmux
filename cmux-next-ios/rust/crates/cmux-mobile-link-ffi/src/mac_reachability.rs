@@ -16,6 +16,10 @@ pub enum MacLinkFailureKind {
     AuthRequired,
     /// The Mac refused this iPhone.
     NotAllowed,
+    /// Tailscale only: the tailnet could not carry the dial, and why.
+    Tailscale {
+        problem: crate::TailnetFailure,
+    },
 }
 
 /// This phone's link to the Mac.
@@ -62,6 +66,10 @@ pub enum MacReachabilityKind {
     ServiceDown,
     AuthRequired,
     NotAllowed,
+    /// Tailscale only: the tailnet could not carry the dial.
+    Tailscale {
+        problem: crate::TailnetFailure,
+    },
     PhoneOffline,
 }
 
@@ -98,6 +106,11 @@ pub fn mac_reachability_resolve(input: MacReachabilityInput) -> MacReachabilityK
         Some(MacLinkFailureKind::AuthRequired) => return K::AuthRequired,
         Some(MacLinkFailureKind::NotAllowed) => return K::NotAllowed,
         Some(MacLinkFailureKind::ServiceDown) => return K::ServiceDown,
+        Some(MacLinkFailureKind::Tailscale { problem })
+            if !matches!(connection, Some(MacLinkState::Connected | MacLinkState::Connecting)) =>
+        {
+            return K::Tailscale { problem };
+        }
         Some(MacLinkFailureKind::HostUnreachable)
             if !matches!(connection, Some(MacLinkState::Connected | MacLinkState::Connecting)) =>
         {
@@ -134,6 +147,7 @@ pub fn mac_reachability_action(state: MacReachabilityKind) -> Option<MacRecovery
         | K::NoAnswer { .. }
         | K::ServiceDown
         | K::NotAllowed
+        | K::Tailscale { .. }
         | K::PhoneOffline => Some(MacRecoveryActionKind::Retry),
     }
 }
@@ -216,7 +230,9 @@ pub fn mac_recovery_advanced(
             next.step = MacRecoveryStep::Session;
             next.result = Some(MacRecoveryResult::Connected);
         }
-        O::Offline | O::Failed { failure: MacLinkFailureKind::HostUnreachable } => {
+        // A Tailscale-only dial that the tailnet could not carry never reached the Mac.
+        O::Offline
+        | O::Failed { failure: MacLinkFailureKind::HostUnreachable | MacLinkFailureKind::Tailscale { .. } } => {
             next.result = failed(MacRecoveryStep::Mac);
         }
         O::Failed { failure: MacLinkFailureKind::ServiceDown } => {

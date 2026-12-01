@@ -89,7 +89,8 @@ public enum CmuxMobilePreferences {
     public static let defaultKeyClicks = true
     public static let defaultPredictiveEcho = true
     public static let defaultPredictiveEchoFullScreen = false
-    public static let defaultTerminalFitToPhone = true
+    /// `TerminalFitDefault` holds the value Settings reads too.
+    public static let defaultTerminalFitToPhone = TerminalFitDefault.fitToPhone
     public static let defaultTerminalJumpToBottom = true
     public static let defaultTerminalChatToggle = true
     /// Off again (iOS regression row 18, Aziz 2026-11-26, Leo "Ok"); `TerminalScrollDefault` holds the value Settings reads too.
