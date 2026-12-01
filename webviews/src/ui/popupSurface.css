@@ -193,16 +193,27 @@
 /* Concentric with its buttons (Lawrence 2026-11-15: "all dialogs needs concentric padding with buttons
    inside"): a dialog's corner is the button corner plus the padding between its edge and its buttons, the
    same padding on every side. A dialog whose padding is not the default sets --ui-dialog-padding on its
-   popup and pads with it (scripts/cmux-next/check-concentric-containers.py). */
+   popup and pads with it (scripts/cmux-next/check-concentric-containers.py). A look re-skins every dialog
+   with the component tokens --cmux-dialog-padding and --cmux-dialog-radius (ui/README.md "Component
+   tokens"); unset, these values. */
 .ui-dialog.ui-glass {
-  --ui-dialog-padding: var(--role-dialog-inset);
+  --ui-dialog-padding: var(--cmux-dialog-padding, var(--role-dialog-inset));
   --glass-tint: var(--transient-surface-veil);
   --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation));
   --glass-elevation: var(--elevation-2);
   /* glass-opaque-allow: the Reduce Transparency fill only (glass.css applies it under that setting) */
   --glass-opaque: var(--surface-popup);
-  border-radius: calc(var(--role-control-radius) + var(--ui-dialog-padding));
+  border-radius: var(--cmux-dialog-radius, calc(var(--role-control-radius) + var(--ui-dialog-padding)));
   background: var(--glass-tint);
+}
+/* ONE DIALOG CORNER (experiment dialog-corner, ui/dialogCorner.experiment.ts; off by default, the default
+   needs Leo's word; RFD 0207 "Dialog corner"). The native dialog card pads 16 (Metrics.dialogPadding at
+   Default) round its buttons, so it rounds 8 + 16 = 24 (CmuxDialogMetrics.card). Under `native` every glass
+   web dialog pads the same 16, a dialog's own padding included (the Share dialog's 24), so its corner, the
+   button corner plus that padding (above), is the native 24, still concentric. A look's
+   --cmux-dialog-padding still wins. */
+.ui-dialog.ui-glass[data-dialog-corner="native"] {
+  --ui-dialog-padding: var(--cmux-dialog-padding, var(--ds-space-4));
 }
 /* A quick-open palette (the ledger's) is a dialog but floats like a popup: it takes the popup tint, not
    the sheet veil, so the page's text never ghosts through its search row. */
@@ -233,6 +244,10 @@
   line-height: var(--text-caption--line-height);
   letter-spacing: var(--text-caption--letter-spacing);
 }
+/* The column's ink is already the secondary one: its key hint (ui/KeyHint) takes it as is. */
+.ui-menu-shortcut > .ui-key-hint {
+  color: inherit;
+}
 :where(.ui-field) {
   font-family: inherit;
   font-size: var(--text-body);
@@ -241,7 +256,7 @@
 }
 :where(.ui-separator) {
   height: 1px;
-  margin: 4px var(--ui-row-padding-inline);
+  margin: var(--ds-space-fixed-1) var(--ui-row-padding-inline);
   border: 0;
   background: var(--menu-separator, color-mix(in srgb, currentColor 12%, transparent));
 }
@@ -502,8 +517,8 @@
 .ui-combobox-pinned-list { display: flex; flex-direction: column; min-height: 0; }
 /* Combobox `listEnd`: keeps its height as the scrolling list gives up room. */
 .ui-combobox-list-end { flex: none; }
-.ui-combobox-pinned { flex: none; margin-bottom: 4px; padding-bottom: 4px; }
-.ui-combobox-pinned[data-placement="bottom"] { margin: 4px 0 0; padding: 4px 0 0; }
+.ui-combobox-pinned { flex: none; margin-bottom: var(--ds-space-fixed-1); padding-bottom: var(--ds-space-fixed-1); }
+.ui-combobox-pinned[data-placement="bottom"] { margin: var(--ds-space-fixed-1) 0 0; padding: var(--ds-space-fixed-1) 0 0; }
 .ui-combobox-scroll { min-height: 0; }
 .ui-combobox-pinned > button { display: flex; align-items: center; width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .ui-combobox-pinned > button:hover, .ui-combobox-pinned > button:focus-visible { background: var(--ui-row); }
@@ -538,23 +553,36 @@
 
 /* Shared scroll-edge fade: rows soften only at edges with more content. The tracker
    disconnects its observers and passive scroll listener when the surface unmounts. */
+/* Each band eases (smoothstep sampled at 9 stops), not a straight ramp: a linear band meets full ink
+   at a slope break the eye reads as a hard line under the fade (Leo, 2026-11-22: "there's
+   simultaneously a fade AND a hard break ideally lessen the hard break"). A band of 0px is all
+   ink. */
 .ui-scroll-edge-fade:is([data-fade-top], [data-fade-bottom]) {
   --ui-scroll-fade-top: 0px;
   --ui-scroll-fade-bottom: 0px;
-  -webkit-mask-image: linear-gradient(
+  --ui-scroll-fade-mask: linear-gradient(
     to bottom,
-    transparent,
-    #000 var(--ui-scroll-fade-top),
-    #000 calc(100% - var(--ui-scroll-fade-bottom)),
-    transparent
+    rgb(0 0 0 / 0) calc(var(--ui-scroll-fade-top) * 0),
+    rgb(0 0 0 / 0.043) calc(var(--ui-scroll-fade-top) * 0.125),
+    rgb(0 0 0 / 0.156) calc(var(--ui-scroll-fade-top) * 0.25),
+    rgb(0 0 0 / 0.316) calc(var(--ui-scroll-fade-top) * 0.375),
+    rgb(0 0 0 / 0.5) calc(var(--ui-scroll-fade-top) * 0.5),
+    rgb(0 0 0 / 0.684) calc(var(--ui-scroll-fade-top) * 0.625),
+    rgb(0 0 0 / 0.844) calc(var(--ui-scroll-fade-top) * 0.75),
+    rgb(0 0 0 / 0.957) calc(var(--ui-scroll-fade-top) * 0.875),
+    rgb(0 0 0 / 1) calc(var(--ui-scroll-fade-top) * 1),
+    rgb(0 0 0 / 1) calc(100% - var(--ui-scroll-fade-bottom) * 1),
+    rgb(0 0 0 / 0.957) calc(100% - var(--ui-scroll-fade-bottom) * 0.875),
+    rgb(0 0 0 / 0.844) calc(100% - var(--ui-scroll-fade-bottom) * 0.75),
+    rgb(0 0 0 / 0.684) calc(100% - var(--ui-scroll-fade-bottom) * 0.625),
+    rgb(0 0 0 / 0.5) calc(100% - var(--ui-scroll-fade-bottom) * 0.5),
+    rgb(0 0 0 / 0.316) calc(100% - var(--ui-scroll-fade-bottom) * 0.375),
+    rgb(0 0 0 / 0.156) calc(100% - var(--ui-scroll-fade-bottom) * 0.25),
+    rgb(0 0 0 / 0.043) calc(100% - var(--ui-scroll-fade-bottom) * 0.125),
+    rgb(0 0 0 / 0) calc(100% - var(--ui-scroll-fade-bottom) * 0)
   );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent,
-    #000 var(--ui-scroll-fade-top),
-    #000 calc(100% - var(--ui-scroll-fade-bottom)),
-    transparent
-  );
+  -webkit-mask-image: var(--ui-scroll-fade-mask);
+  mask-image: var(--ui-scroll-fade-mask);
 }
 .ui-scroll-edge-fade[data-fade-top] {
   --ui-scroll-fade-top: 14px;
@@ -580,6 +608,20 @@
   max-height: min(420px, var(--available-height, 420px));
   overflow-y: auto;
 }
+/* A popup keeps the box it opened with while its data changes (ui/popupSettle.ts writes the three
+   lengths once the box drew the same for two frames, and takes them away while the person types or
+   presses in it). The width holds and never narrows while open; the height is a floor, and the
+   whole height where the popup scrolls its rows ("box"). `!important`: a popup's own class or an
+   inline width must not win over the rule every popup shares; the sheet's `max-*` caps still bound
+   it, so a popup still gives way to a short window. */
+.ui-popup[data-popup-settled] {
+  width: var(--popup-settled-width) !important;
+  min-height: min(var(--popup-settled-height), var(--available-height, 100vh)) !important;
+}
+.ui-popup[data-popup-settled="box"] { height: var(--popup-settled-height) !important; }
+/* From its first settled frame until it closes, freed for the person's input or not: never narrower
+   than it has been (the floor is at least the sheet's own min-width, which it replaces). */
+.ui-popup[data-popup-floor] { min-width: min(var(--popup-settled-floor), calc(100vw - 16px)) !important; }
 
 /* A page-drawn context menu's submenu (ContextMenu `submenu`): its panel opens at the row's inline
    end, its edge on the parent panel's edge and its first row level with the row (the row sits the
@@ -628,7 +670,7 @@
   --ui-popup-radius: 12px;
   --cmux-menu-highlight-radius: 8px;
   --glass-tint: color-mix(in srgb, var(--glass-surface, Canvas) 62%, transparent);
-  --glass-backdrop: blur(24px) saturate(1.6);
+  --glass-backdrop: var(--ds-glass-chip-blur); /* the chip level: 24 px, 1.6 */
   --glass-elevation: 0 10px 30px color-mix(in srgb, black 18%, transparent), var(--elevation-1, 0 1px 3px color-mix(in srgb, black 10%, transparent));
 }
 .ui-popup[data-menu-style] .ui-menu-item .ui-menu-shortcut {
@@ -662,9 +704,15 @@
 .ui-popup[data-menu-states] .ui-menu-item:is([data-disabled], :disabled):has(.ui-menu-reason) {
   padding-block: var(--grid-half-step);
   opacity: 1;
+  --ui-menu-reason-row: 1;
 }
-.ui-popup[data-menu-states] .ui-menu-item:is([data-disabled], :disabled):has(.ui-menu-reason) > :not(.ui-menu-text) {
-  opacity: 0.45;
+/* The row's children ask for the row's custom property, not for its `:has()`: a `:has()` before a
+   subject that names nothing (`> :not(.ui-menu-text)`) made Chromium restyle every element of the
+   page on any `:has()` change (test/css-invalidation-scope.test.ts). */
+@container style(--ui-menu-reason-row: 1) {
+  .ui-popup[data-menu-states] .ui-menu-item:is([data-disabled], :disabled) > :not(.ui-menu-text) {
+    opacity: 0.45;
+  }
 }
 .ui-popup[data-menu-states] .ui-menu-async {
   display: inline-flex;
@@ -679,17 +727,8 @@
   margin-inline-start: var(--cmux-menu-icon-gap);
 }
 .ui-popup[data-menu-states] .ui-menu-spinner {
-  box-sizing: border-box;
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid color-mix(in srgb, currentColor 22%, transparent);
-  border-block-start-color: currentColor;
-  border-radius: 50%;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ui-popup[data-menu-states] .ui-menu-spinner {
-    animation: cmux-spin var(--cmux-spinner-period) linear infinite;
-  }
+  /* The one shared Spinner (conversation/Spinner.tsx), turned by spinner.css (one-spinner.test.ts). */
+  color: currentColor;
 }
 /* The open trigger takes the panel's fill, so the button and its menu read as one (arm "on"). */
 .ui-button.ui-button[data-menu-join][data-popup-open] {

@@ -35,12 +35,14 @@ pub mod egress;
 pub mod kept;
 pub mod plan;
 pub mod pull;
+#[cfg(unix)]
+pub mod reach;
 pub mod store;
 pub mod wire;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod kept_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 use std::sync::atomic::{AtomicBool, Ordering};

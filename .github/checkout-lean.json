@@ -45,9 +45,6 @@
     "cmux-tui-testbox-warmup.yml": {
       "cmux-tui-rust": "builds cmux-tui; the source-mtimes helper walks only files that exist"
     },
-    "cmux-tui.yml": {
-      "go-pane": "reads cmux-tui/bindings and cmux-tui/crates/cmux-pane-protocol/spec only"
-    },
     "nightly.yml": {
       "build-sign-notarize-nightly": "signs the prepared app from the artifact; from the build ref it runs scripts/ and reads the entitlements, ghostty-next (its own submodule init) and the notices inputs, never cmux-next-ios/verify/",
       "publish-nightly": "runs .publish-tooling's scripts in the build checkout, which reads scripts/ (verify_remote_daemon_release.py, cmux-next/release-notes.py, release_thanks.py) and release-notes/, never cmux-next-ios/verify/"
@@ -55,22 +52,20 @@
     "nightly-next-train.yml": {
       "drive": "object-level git only (merge-tree --write-tree, commit-tree, cat-file, diff-tree, push)"
     },
-    "r2-binaries-prune.yml": {
-      "prune": "git rev-list/log on three pin files and R2 listings"
-    },
     "whats-new-gallery.yml": {
       "render": "reads release-notes/next/highlights, scripts/ and webviews/ only, here and in a worktree at an earlier commit with the same patterns"
     },
-    "cloud-vm-image-roll.yml": {
-      "plan": "auto-roll.ts plan reads git history and images/cmux-vm (the lock, pin-cmux-tui.ts), never cmux-next-ios/verify/"
+    "storage-maintenance.yml": {
+      "r2-binaries": "git rev-list/log on three pin files and R2 listings"
     }
   },
   "full": {
     "cmux-next-car-guards.yml": {
       "linux": "runs tests/test_ci_fleet_rule_lints.py, whose allowlist names cmux-next-ios/verify/ scripts; with them absent its git grep skips them and it reports 20 stale entries"
     },
-    "cloud-vm-image-roll.yml": {
-      "promote": "images/cmux-vm/image-roll-push.sh commits the roll and rebases it onto feat-cmux-next before the push; the production push keeps the full tree it was proven with rather than a sparse index"
+    "fixit-handoff.yml": {
+      "find": "bisects the red across git history and runs its check on each candidate tree, so the check may read any path",
+      "land": "reverts the culprit at the tip and pushes the revert; the push keeps the full tree it verified rather than a sparse index"
     }
   },
   "own_patterns": {
@@ -97,6 +92,7 @@
         "!/webviews/bench/",
         "Package.swift",
         "/web/data/model-catalog/",
+        "/web/services/upstreamError.ts",
         "/examples/gallery/gallery.json"
       ]
     }

@@ -27,19 +27,18 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import run_ci_guards  # noqa: E402
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def pid_gone(pid: int, seconds: float = 10) -> bool:
     """Until PID is gone (killed, and reaped by whoever adopted it), SECONDS at most: whether it went."""
-    import time  # noqa: PLC0415
-
-    deadline = time.monotonic() + seconds
-    while True:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(0.05)
+    return process_gone.died(pid, within=seconds)
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -52,8 +51,6 @@ _guard_child_spec = _git_fixture_importlib.spec_from_file_location(
     "guard_child_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "guard_child_env.py"))
 guard_child_env = _git_fixture_importlib.module_from_spec(_guard_child_spec)
 _guard_child_spec.loader.exec_module(guard_child_env)
-
-FAST_WORKFLOW = ROOT / ".github/workflows/ci-fast-guards.yml"
 
 
 class AffectedSelectionFailsOpen(unittest.TestCase):
@@ -261,7 +258,7 @@ class PlanRefusesWhatItCannotRun(unittest.TestCase):
         planned = run_ci_guards.plan(run_ci_guards.load_yaml(run_ci_guards.WORKFLOW), "base", "head")
         by_group = {u.group or u.job: u for u in planned}
         self.assertEqual(run_ci_guards.ordered_split(by_group["release-notary"]), 1)
-        self.assertEqual(run_ci_guards.ordered_split(by_group["preflight-agent-chat"]), 2)
+        self.assertEqual(run_ci_guards.ordered_split(by_group["preflight-agent-chat"]), 3)
 
     def test_a_stateful_groups_tail_waits_for_its_head_then_runs_together(self) -> None:
         import contextlib  # noqa: PLC0415
@@ -559,19 +556,6 @@ class PortableSubstitutes(unittest.TestCase):
         result = self.run_payload("./a.sh\nswift test\n")
         self.assertEqual(result.returncode, 2)
         self.assertIn("unrecognized line", result.stderr)
-
-
-class FastWorkflowReportsOnMainPush(unittest.TestCase):
-    def test_main_push_keeps_the_standalone_last_green_guard(self) -> None:
-        workflow = run_ci_guards.load_yaml(FAST_WORKFLOW)
-        triggers = workflow.get("on") or workflow.get(True)
-        self.assertNotIn("pull_request", triggers)
-        self.assertNotIn("merge_group", triggers)
-        self.assertEqual(triggers["push"]["branches"], ["main"])
-        job = workflow["jobs"]["fast-guards"]
-        self.assertEqual(job["name"], "CI fast guards")
-        runs = [s.get("run", "") for s in job["steps"]]
-        self.assertTrue(any(r.startswith("scripts/ci/guards-local.sh") for r in runs))
 
 
 class FeatRoutesSelectTheGroups(unittest.TestCase):
