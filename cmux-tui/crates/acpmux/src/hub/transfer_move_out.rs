@@ -153,3 +153,22 @@ pub async fn answer_granted(
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_move_out_tests.rs"]
 mod tests;
+
+/// The holder asked first over the pair's circuit, from `transfer_hub_move_out`: `None` sends
+/// the ask to the hub as before (an older or refusing holder, or no circuit in time).
+pub async fn first(
+    hub: &Hub,
+    source: &str,
+    body: &Value,
+    wait: std::time::Duration,
+) -> Option<Result<Value, RpcError>> {
+    let dial = hub.transfer_dial()?;
+    match ask(dial.as_ref(), source, body, wait).await {
+        Asked::Answered(row) => Some(Ok(row)),
+        Asked::Unknown(e) => Some(Err(e)),
+        Asked::ToHub(why) => {
+            tracing::debug!(holder = source, "move_out: asked through the hub: {why}");
+            None
+        }
+    }
+}

@@ -469,19 +469,16 @@ pub(super) async fn run(mut args: MoveArgs, json_out: bool) -> Result<()> {
     super::move_end::reclaim_dead_moves(&super::move_end::journal_dir()).await;
     let peers = local.request("_acpmux/peers", json!({})).await?;
     let here = crate::pairing::machine_name();
-    // `--from MACHINE` of a machine this one reaches only through the team hub: its chats move
-    // as `MACHINE/ID` does, asked of the machine that holds them (`hub::ask_holder`).
-    // Its machine as the hub resolved it here, so each `MACHINE/ID` it names is not resolved
-    // again (`hub::holder`).
-    let mut resolved: Option<(String, Value)> = None;
+    // `--from MACHINE` of a machine reached only through the team hub: its chats move as
+    // `MACHINE/ID` does, asked of its holder (`hub::ask_holder`), resolved once (`hub::holder`).
+    let mut resolved = None;
     if let Some(from) = args.from.clone()
         && !args.all_idle
         && !names_here(&from, &here)
         && peer_ssh(&peers, &from).is_none()
         && let Ok(machine) = hub::resolve(&local, &from).await
     {
-        from_hub_machine(&mut args, &from);
-        resolved = Some((from, machine));
+        resolved = Some(from_hub_machine(&mut args, from, machine));
     }
     // `--from`: the chats' daemon is the peer's, reached through a forward of its local socket.
     let (mut src, source, home, _src_forward) = match &args.from {
@@ -1852,13 +1849,12 @@ fn outdated_lines(hosts: &[Value], order: &[String]) -> Vec<String> {
 }
 
 /// `--from FROM` as `FROM/ID` keys, for a source machine reached through the team hub.
-fn from_hub_machine(args: &mut MoveArgs, from: &str) {
-    for key in &mut args.sessions {
-        if !key.contains('/') {
-            *key = format!("{from}/{key}");
-        }
+fn from_hub_machine(args: &mut MoveArgs, from: String, machine: Value) -> (String, Value) {
+    for key in args.sessions.iter_mut().filter(|key| !key.contains('/')) {
+        *key = format!("{from}/{key}");
     }
     args.from = None;
+    (from, machine)
 }
 
 /// What [`walk`] found: the target (with its answer), the hosts it passed over and why, the

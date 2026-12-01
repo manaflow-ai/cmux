@@ -3545,9 +3545,8 @@ impl Hub {
                 list_seq: 0,
                 peer_batch: false,
             };
-            // A live chat's streamed text changes only its own uncached row, so closed rows keep
-            // their bytes while agents stream. Read after the metadata update: a later close
-            // appends its own `status` record, which marks them stale.
+            // Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
+            // Read after the metadata update: a later close's `status` record marks them stale.
             let _ = if list_guard::streamed_chunk(&record.dir, &record.kind)
                 && session.status() != SessionStatus::Closed
             {
