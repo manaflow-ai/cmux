@@ -107,6 +107,22 @@ import Testing
         Self.line("insert-top", count, "configured_per_update=\(configured / Self.updates) released_per_update=\(released / Self.updates)", micros)
     }
 
+    /// The before line for the same insert, in this harness: the Team section's old `apply` kept one row per session
+    /// and configured every row by position on each change, so an insert at the top configured every row.
+    @Test(arguments: [100, 10_000])
+    func theWholeListPassConfiguresEveryRow(count: Int) {
+        var rows = Self.rows(count)
+        var pool = rows
+        var configured = 0
+        let micros = Self.microsPerUpdate { step in
+            rows.insert(Row(key: "new\(step)", title: "new"), at: 0)
+            pool.append(rows[rows.count - 1])
+            for index in rows.indices { pool[index] = rows[index]; configured += 1 }
+        }
+        #expect(pool == rows)
+        Self.line("base-whole-list-insert-top", count, "configured_per_update=\(configured / Self.updates)", micros)
+    }
+
     @Test func aRepeatedKeyGetsOneRow() {
         let rows = [Row(key: "a", title: "1"), Row(key: "b", title: "2"), Row(key: "a", title: "3")]
         let plan = FixedRowWindow.remount(window: Self.window(rows, 0..<3), mounted: ["a": rows[0], "gone": rows[1]])
