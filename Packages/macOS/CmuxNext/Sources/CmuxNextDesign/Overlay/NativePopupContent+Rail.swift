@@ -20,7 +20,7 @@ extension NativePopupContent {
         railDivider = divider
         addSubview(divider)
         if placement == .symbols || placement == .top {
-            let strip = NSScrollView()
+            let strip = OverlayScrollView()
             strip.drawsBackground = false
             strip.borderType = .noBorder
             strip.hasVerticalScroller = false
@@ -112,10 +112,7 @@ extension NativePopupContent {
         return bottom + inset
     }
 
-    private func rowHeight(_ row: NativePopupRow, view: NSView) -> CGFloat {
-        (view as? NativePopupSliderView)?.preferredHeight
-            ?? (row.kind == .separator ? 9 : row.kind == .textField ? 32 : row.description?.isEmpty == false ? 44 : PopupStyle.standard.rowHeight)
-    }
+    private func rowHeight(_ row: NativePopupRow, view: NSView) -> CGFloat { Self.height(of: row, view: view) }
 }
 
 /// The wrapping strip's flipped document: its rows run top down.

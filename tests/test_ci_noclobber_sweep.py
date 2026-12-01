@@ -23,6 +23,15 @@ here only names it to them or reads it. A hit that is safe for a reason the grep
 reason, keyed by path, a piece of its line holding what the hit found, and which occurrence (1 when left out): it
 approves that one hit, never another on its line or another line with the same piece; an entry nothing matches fails,
 so the list only shrinks.
+
+On a pull request (CMUX_GUARDS_BASE_SHA set) the sweep reads only what the change can move (tests/guard_delta.py):
+the files under scripts/ and .github/ it touched, and every shell file that may source one of them, near or far (a
+git grep for a `source` or `.` line naming a touched file, repeated until it finds no more: a source shell_tree
+follows names its file by a literal path on that line). A sourcing file is looked for under scripts/ and .github/,
+and elsewhere among the files a shell suffix or no suffix marks (sourcers()): a #! shell script elsewhere named
+like x.py, or a source split over lines, is not followed there; the branch's own run, which reads everything,
+still finds what they do. ALLOWED entries and APP_NAMES are checked against those files' hits,
+plus a git grep for an app name none of them hit. A change to RULES scans everything, as does a branch's own run.
 """
 from __future__ import annotations
 
@@ -50,10 +59,15 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRS = ("scripts", ".github")
+# A change to one of these scans everything: the sweep, its parser, and the ALLOWED list in this file
+# (guard_delta.py adds itself).
+RULES = ["tests/test_ci_noclobber_sweep.py", "tests/shell_tree.py", "tests/git_fixture_env.py"]
+# Past this many files to read, the changed-files run is no cheaper: scan everything.
+DELTA_CAP = 1500
 NOCLOBBER = re.compile(r"(?<![\w-])(?:set\s+-[a-zA-Z]*C\b|set\s+-o\s+noclobber)")
 SHARED_TMP = re.compile(r"(?:(?<![\w.])(?:/private)?/tmp|\$\{?TMPDIR(?::-/tmp)?\}?)/[A-Za-z0-9._-]*"
                         r"(?:\$\$|\$\{?[A-Za-z_]\w*\}?|\$\(|\{[A-Za-z_][^}]*\})")
-SKIP_SUFFIXES = (".md", ".json", ".jsonl", ".csv", ".txt", ".html", ".toml", "_test.py", "_test.go", "_test.sh",
+SKIP_SUFFIXES = (".md", ".json", ".jsonl", ".csv", ".tsv", ".txt", ".html", ".toml", "_test.py", "_test.go", "_test.sh",
                  ".test.ts", ".test.mjs", ".test.js", ".spec.ts")
 
 # Name prefixes the app, its daemons or acpmux choose. The app makes these sockets, logs and records; a script here
@@ -74,6 +88,12 @@ APP_NAMES = {
 # (path, a piece of the line[, which occurrence]): why the grep's hit is safe. The occurrence counts, in file order,
 # the hits of PATH this piece holds (approves()); left out, it is 1. An entry approves that one hit only.
 ALLOWED = {
+    ("scripts/measure/screen-stream-eval/stage-table.sh", 'rig_root="/tmp/cmux-stage-table-$('):
+        "named by a hash of the run's secret token file, so no other account can guess it first; it must be the "
+        "same absolute path on both Macs (the two halves run in different homes), so a home folder cannot hold it",
+    ("scripts/measure/screen-stream-eval/targets/iphone-sim.sh", 'set="/tmp/iphsim.$('):
+        "made with mkdir -m 700, and an existing one is used only if this account owns it and it is not a symlink "
+        "(the next line); CoreSimulator's sockets need a short path, so it stays in /tmp",
     ("scripts/cmux-next/austins-day/austins-day.sh", '"${TMPDIR:-/tmp}/austins-day-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX"'):
         "a mktemp -d template; shell_tree exempts nothing in this file because it sources $repo/scripts/cmux-next/"
         "capture-host-env.sh through a variable it cannot follow (it may redefine mktemp); that file defines no "
@@ -99,8 +119,6 @@ ALLOWED = {
     ("scripts/ci/owned_catch_up.sh", 'root="/private/tmp/cmux-ci-$root_number"'):
         "the canonical build root: the compile cache keys on this exact path (canonical-build-root.sh), and on an "
         "owned Mac glaeda-canonical-root holds it for the job",
-    (".github/workflows/seed-derived-data.yml", 'root="/private/tmp/cmux-ci-$CMUX_SEED_ROOT"'):
-        "the canonical build root (canonical-build-root.sh), taken through glaeda-canonical-root for the job",
     ("scripts/reload.sh", 'local own="" link="/tmp/cmux-${tag}"'):
         "the tag's DerivedData compatibility link, a name other tools follow (#41021 kept it); read with readlink",
     ("scripts/reload.sh", 'local own="" link="/tmp/cmux-${tag}" root=""'):
@@ -129,10 +147,17 @@ ALLOWED = {
         "made by os.makedirs after the rmtree: mkdir fails on any entry another account left there",
     ("scripts/cmux-next/rust-live.py", 'path = f"/tmp/rust-live-{os.getuid()}"'):
         "control_dir refuses it unless it is a real 700 folder this user owns",
-    ("scripts/journeys/ext_marker.py", 'path = f"/tmp/jr-m-{j.nonce}-{os.urandom(4).hex()}"'):
-        "made with O_CREAT|O_EXCL, which fails on any entry already there",
     ("scripts/irx-soak.py", "/tmp/cmux-irx-journal-mac-{args.tag}.jsonl"):
         "read only: the journal of the tagged app the runner launched; nothing is written there",
+    ("scripts/cmux-next/own-machine-parity.ts", 'mktemp -d "\\${TMPDIR:-/tmp}/owp-${run}-XXXXXX"'):
+        "a mktemp -d template in the command string bsh runs on machine B: mktemp makes it there, and the line after "
+        "checks it printed a path",
+    ("scripts/cmux-next/vm-hassle.ts", "const stage = `/tmp/vm-hassle-${ctx.tag}-${id}`;"):
+        "a path in the Cloud machine the run made, a single-account VM of its own, written through its fs/write API; "
+        "the name also carries a randomUUID request id",
+    ("scripts/measure/cu-driver-eval/cueval-guest.sh", 'sock="${TMPDIR:-/tmp}/cmux-tui-$(id -u)/cmux-app-nightly.sock"'):
+        "the Nightly daemon's own per-user socket (cmux-tui names and makes that folder), only waited on with -S, "
+        "never made, inside the guest VM the run boots",
     ("scripts/cmux-next/cloud-chaos.ts", "`/tmp/cmux-chaos-seq-${tag}.txt`"):
         "a path in the Cloud machine's terminal the run made, a single-account VM of its own",
     ("scripts/gallery-matrix/runner.ts", "const remoteRoot = `/tmp/${runId}`;"):
@@ -147,6 +172,32 @@ ALLOWED = {
         "a path in the fuzz guest VM the run boots, where its account is the only one",
     ("scripts/fuzz/macos-matrix/fuzz.py", 'g.sh(f"cat /tmp/fuzz-unresp-{i}.txt")'):
         "a path in the fuzz guest VM the run boots, where its account is the only one",
+    ('scripts/ci/cmux-next-ios-sim.sh', '"${TMPDIR:-/tmp}/cmux-sim-display.$$."*'):
+        "removal of this run's own sim_display answer files at exit; nothing is written there",
+    ('scripts/ci/cmux-next-ios-sim.sh', 'cache="${TMPDIR:-/tmp}/cmux-sim-display.$$.$1"'):
+        "sim_display's answer, kept once known after its mktemp probe; under macOS's per-user TMPDIR (/var/folders, 0700), so no other account can claim the name",
+    ('scripts/cmux-next/bench_memory.py', 'f"/tmp/cmux-next-bm-{os.getpid()}-{uuid.uuid4().hex[:8]}.sock"'):
+        "a Unix socket path, kept short (104 bytes); its uuid4 part makes it unguessable, and the app binds it fresh",
+    ('scripts/cmux-next/cloud-journey.ts', '`/tmp/cmux-exec-conformance-${process.pid}`'):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 1):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 2):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 3):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 4):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 5):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/cloud-scenarios.ts', '/tmp/${name}', 6):
+        "a path on the throwaway cloud machine this run created (exec runs it there as its one account), never on the runner",
+    ('scripts/cmux-next/restart-to-update-migration.py', 'f"/tmp/cmux-{channel}.sock"'):
+        "the channel app's own socket name (the app's naming), which this check compares against; it is never written here",
+    ('scripts/cmux-next/restart-to-update-migration.py', 'f"/tmp/cmux-{channel}-{sanitize(bundle_id[len(channel_id) + 1:])}.sock"'):
+        "a tagged channel app's own socket name (the app's naming), which this check compares against; it is never written here",
+    ('scripts/measure/screen-share-vs-pair.sh', '"/tmp/ssvp-rd-$(printf \'%s\' "$peer_token" | shasum -a 256 | cut -c1-12)"'):
+        "the rig root both Macs must agree on, named from this run's secret peer token, so no other account can guess it first",
 }
 
 
@@ -164,6 +215,7 @@ def code(line: str) -> str:
 # word is still scanned, and so is every redirection. A line the parser cannot read exempts nothing and keeps its #s.
 # shell_tree.corpus() is the detector's own check: every unsafe write in it is flagged and no safe template is.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guard_delta  # noqa: E402
 import shell_tree  # noqa: E402
 # tests/process_gone.py by path, as each other test file loads it: `import process_gone` here made a second module
 # object of that file beside theirs (tests/test_script_module_loads.py names it).
@@ -171,7 +223,7 @@ _process_gone_spec = _git_fixture_importlib.spec_from_file_location("process_gon
 process_gone = _git_fixture_importlib.module_from_spec(_process_gone_spec)
 _process_gone_spec.loader.exec_module(process_gone)
 
-SHELL_TREE_SHA256 = "aa41e3640d1b4995c343676c9ad1bc493202afc5c05ea4252aa92b49ce7cf61d"
+SHELL_TREE_SHA256 = "561a2d03c354ef6a4fd4b77766b9adab81355326860174a8527ae5e301ed7b0c"
 
 
 def without_templates(line: str) -> str:
@@ -199,11 +251,94 @@ def skipped(path: str) -> bool:
             or path.endswith(SKIP_SUFFIXES))
 
 
-def hits(root: Path = ROOT) -> list[tuple[str, int, str, str, int]]:
+def grep_names(root: Path, needles: set[str], where: tuple[str, ...] = (), sourced: bool = False) -> set[str]:
+    """The tracked files (under WHERE, or anywhere) whose text holds one of NEEDLES; SOURCED: on a line that runs
+    `source` or `.`."""
+    if not needles:
+        return set()
+    argv = ["git", "-C", str(root), "grep", "-l", "-z", "-I"]
+    if sourced:
+        argv.append("-E")
+        for n in sorted(needles):
+            name = re.sub(r"([][.*+?(){}|^$\\])", r"\\\1", n)  # ERE-quoted
+            argv += ["-e", r"(^|[;&|({[:space:]])(source|\.)[[:space:]].*" + name]
+    else:
+        argv.append("-F")
+        for n in sorted(needles):
+            argv += ["-e", n]
+    p = subprocess.run([*argv, "--", *where], capture_output=True)
+    if p.returncode not in (0, 1):
+        raise RuntimeError(p.stderr.decode(errors="replace"))
+    return {r for r in p.stdout.decode(errors="surrogateescape").split("\0") if r}
+
+
+SHELL_SUFFIXES_WHOLE = shell_tree.SHELL_SUFFIXES
+
+
+def in_dirs(path: str) -> bool:
+    return any(path == d or path.startswith(d + "/") for d in DIRS)
+
+
+def sources_files(root: Path, path: str) -> bool:
+    """Whether scan_file follows PATH's sources: a whole shell file (by suffix or #!), never a YAML run: block."""
+    if path.endswith(SHELL_SUFFIXES_WHOLE):
+        return True
+    try:
+        with open(root / path, "rb") as f:
+            head = f.read(512).decode(errors="replace")
+    except OSError:
+        return False
+    return head.startswith("#!") and shell_tree.shebang(head) in ("shell", "unresolved")
+
+
+def sourcers(root: Path) -> tuple[str, ...]:
+    """Pathspecs for the files that may source another: under DIRS, by a shell suffix, or with no suffix."""
+    p = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True)
+    bare = [rel for rel in p.stdout.decode(errors="surrogateescape").split("\0")
+            if rel and not in_dirs(rel) and "." not in rel.rsplit("/", 1)[-1].lstrip(".")]
+    return (*DIRS, *(f"*{s}" for s in SHELL_SUFFIXES_WHOLE), *(f":(literal){r}" for r in bare))
+
+
+def reach(root: Path, paths: list[str]) -> set[str] | None:
+    """The files under DIRS whose hits a change to PATHS can move: the paths, and every shell file that may source
+    one of them, at any depth. None past DELTA_CAP."""
+    seen, todo, where = set(paths), set(paths), None
+    while todo:
+        where = where or sourcers(root)
+        names = {p.rsplit("/", 1)[-1] for p in todo}
+        todo = {p for p in grep_names(root, names, where, sourced=True) - seen if sources_files(root, p)}
+        seen |= todo
+        if len(seen) > DELTA_CAP:
+            return None
+    return {p for p in seen if in_dirs(p)}
+
+
+def scope(root: Path = ROOT) -> tuple[set[str] | None, str | None]:
+    """(the files a pull request's sweep reads, its base), or (None, None) to read them all."""
+    base = guard_delta.base_commit(root)
+    paths = guard_delta.changed(RULES, root, base) if base else None
+    if paths is None:
+        return None, None
+    only = reach(root, paths)
+    return (only, base) if only is not None else (None, None)
+
+
+def with_app_names(root: Path, only: set[str], found: list) -> list:
+    """FOUND, plus the hits of the files a git grep names for each app name FOUND does not hit (so a stale one
+    fails only when no file hits it). Only their app-name hits: their other hits are the base's."""
+    missing = {p for p in APP_NAMES if not any(h[3].startswith(p) for h in found)}
+    more = grep_names(root, missing, DIRS) - only
+    return found + ([h for h in hits(root, more) if app_name(h)] if more else [])
+
+
+def hits(root: Path = ROOT, only: set[str] | None = None) -> list[tuple[str, int, str, str, int]]:
     """(path, line number, the line, what was found, its offset in the line): one hit per set -C or guessable name,
-    each with its own text and place, so an allowance approves that hit and no other on its line."""
+    each with its own text and place, so an allowance approves that hit and no other on its line. ONLY: just these
+    files (a pull request's, scope())."""
     files = subprocess.run(["git", "-C", str(root), "ls-files", "--", *DIRS], capture_output=True, text=True,
                            check=True).stdout.splitlines()
+    if only is not None:
+        files = [f for f in files if f in only]
     out = []
     for path in files:
         if skipped(path):
@@ -259,8 +394,8 @@ def unapproved(found, allowlist=ALLOWED) -> list[str]:
     return [f"{h[0]}:{h[1]}: {h[3]} in {h[2].strip()[:160]}" for h in found if id(h) not in ok and not app_name(h)]
 
 
-def scratch_hits(files) -> set[str]:
-    """The paths hits() flags in a scratch repository holding FILES ((path, text, is unsafe))."""
+def scratch_found(files) -> list[tuple[str, int, str, str, int]]:
+    """hits() in a scratch repository holding FILES ((path, text, is unsafe))."""
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["git", "init", "-q", tmp], check=True, env=env)
@@ -268,7 +403,44 @@ def scratch_hits(files) -> set[str]:
             (Path(tmp) / path).parent.mkdir(parents=True, exist_ok=True)
             (Path(tmp) / path).write_text(text)
         subprocess.run(["git", "-C", tmp, "add", "-A"], check=True, env=env)
-        return {h[0] for h in hits(Path(tmp))}
+        return hits(Path(tmp))
+
+
+# The FILES rows hits() reports as unresolved on purpose, each with the lines of those hits: a #! line shell_tree
+# cannot resolve (line 1), or a shell block it cannot parse (its first line). Any other unresolved hit is a
+# regression, never a flag (a Codex review of manaflow-ai/cmux#41371 at 3a40c2ee, P2: counted file-wide, an
+# unresolved hit at line 1 passed a file whose body was never read).
+UNRESOLVED_ROWS = {"scripts/shebang-unresolved": [1], "scripts/env-split-open-quote": [1],
+                   "scripts/env-split-expands": [1], "scripts/extglob-heredoc.sh": [1],
+                   "scripts/extglob-only.sh": [1], "scripts/extglob.yml": [5]}
+
+
+def unresolved(files, hit) -> bool:
+    """Whether HIT is an unresolved hit of hits() (the #! line or an unparsed block's first line, the whole line as
+    what was found), never a write the scan found."""
+    path, n, line, what, _ = hit
+    text = next(t for p, t, _ in files if p == path)
+    marks = ([1] if shell_tree.shebang(text) == "unresolved" else []) + shell_tree.unparsed(path, text)
+    return n in marks and what == line.strip()
+
+
+def unresolved_lines(files, found) -> dict[str, list[int]]:
+    """Per path of FILES, the lines of FOUND's unresolved hits."""
+    out: dict[str, list[int]] = {}
+    for h in found:
+        if unresolved(files, h):
+            out.setdefault(h[0], []).append(h[1])
+    return out
+
+
+def scratch_hits(files) -> set[str]:
+    """The paths of FILES flagged in a scratch repository: by a write the scan found, or by unresolved hits only
+    where UNRESOLVED_ROWS names that path with exactly those lines. An unresolved hit anywhere else flags nothing, so
+    a file read as unresolved by mistake is a miss (its row fails), never a pass."""
+    found = scratch_found(files)
+    marks = unresolved_lines(files, found)
+    return ({h[0] for h in found if not unresolved(files, h)}
+            | {p for p, lines in marks.items() if lines == UNRESOLVED_ROWS.get(p)})
 
 
 # Where the bash oracle's mktemp makes its names, told by the oracle's own fake mktemp, never by watching the shared
@@ -318,7 +490,13 @@ def oracle_names():
 class NoclobberSweep(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.found = hits()
+        only, base = scope()
+        cls.only = only
+        if only is None:
+            cls.found = hits()
+        else:
+            guard_delta.note("noclobber sweep", base, sorted(only))
+            cls.found = with_app_names(ROOT, only, hits(ROOT, only))
 
     def test_no_noclobber_and_no_guessable_shared_temp_name(self):
         bad = unapproved(self.found)
@@ -328,6 +506,8 @@ class NoclobberSweep(unittest.TestCase):
     def test_every_allowance_is_still_used(self):
         approved = {}
         for entry, why in ALLOWED.items():
+            if self.only is not None and entry[0] not in self.only:
+                continue  # a file the change did not reach: its hits are the base's
             with self.subTest(entry=entry):
                 self.assertGreater(len(why.strip()), 10)
                 hit = approves(entry, self.found)
@@ -405,6 +585,8 @@ class NoclobberSweep(unittest.TestCase):
         `# $(...)` was a comment, though bash runs the substitution. hits() runs on each of shell_tree.FILES (here-
         documents, continued lines, quotes across lines, case, arrays, a workflow's run block) in a scratch repo."""
         files = shell_tree.FILES
+        # Which rows are unresolved, and at which line, is pinned: a row read as unresolved by mistake fails here.
+        self.assertEqual(unresolved_lines(files, scratch_found(files)), UNRESOLVED_ROWS)
         found = scratch_hits(files)
         self.assertEqual([p for p, _, unsafe in files if (p in found) != unsafe], [], "files the sweep got wrong")
 
@@ -540,6 +722,11 @@ class NoclobberSweep(unittest.TestCase):
         # manaflow-ai/cmux#41336 review at 911fed64, F2: line 2's copy of the piece is another occurrence, which the
         # one entry (occurrence 1) does not approve.
         self.assertEqual([h.split(":")[1] for h in left], ["1", "2", "2"], found)
+        # Each hit by its line, text and offset, and the one the entry approves by name, never only a count.
+        self.assertEqual([(h[1], h[3], h[4]) for h in found],
+                         [(1, "/tmp/$NAME", 20), (1, "/tmp/out.$$", 53), (2, "/tmp/$NAME", 20), (2, "/tmp/$NAME", 58)])
+        [entry] = allowlist
+        self.assertIs(approves(entry, found), found[0])
         self.assertEqual(len(unapproved(found, {})), 4, found)
 
     def test_a_quoted_env_split_shebang_is_shell(self):
@@ -548,7 +735,12 @@ class NoclobberSweep(unittest.TestCase):
         body = "\ncat <<EOF\n# $(printf s > /tmp/out.$$)\nEOF\n"
         files = [("scripts/q", "#!/usr/bin/env -S 'bash' -e" + body, True),
                  ("scripts/qq", '#!/usr/bin/env -S "bash" -e' + body, True)]
-        self.assertEqual(scratch_hits(files), {"scripts/q", "scripts/qq"})
+        # A Codex review of manaflow-ai/cmux#41371 at 3a40c2ee, P2: a path set passed on the unresolved hit at line 1
+        # alone. The #! line is shell, and the one hit is the here-document's write, on its own line (3).
+        self.assertEqual([shell_tree.shebang(text) for _, text, _ in files], ["shell", "shell"])
+        found = scratch_found(files)
+        self.assertEqual(sorted((h[0], h[1], h[3]) for h in found),
+                         [("scripts/q", 3, "/tmp/out.$$"), ("scripts/qq", 3, "/tmp/out.$$")], found)
 
     def test_an_allowance_approves_one_occurrence(self):
         """manaflow-ai/cmux#41336 review at 911fed64, F2: an allowance matched by text approved every hit with the same
@@ -563,11 +755,15 @@ class NoclobberSweep(unittest.TestCase):
             (Path(tmp) / "scripts/a.sh").write_text(text)
             subprocess.run(["git", "-C", tmp, "add", "-A"], check=True, env=env)
             found = hits(Path(tmp))
-        self.assertEqual([h[1] for h in found], [1, 1, 2], found)
+        self.assertEqual([(h[1], h[3], h[4]) for h in found],
+                         [(1, "/tmp/x-$tag", 7), (1, "/tmp/x-$tag", 33), (2, "/tmp/x-$tag", 17)], found)
         one = {("scripts/a.sh", '"/tmp/x-$tag"'): "the -L test reads the link"}
         self.assertEqual(len(unapproved(found, one)), 2, found)
+        [entry] = one
+        self.assertIs(approves(entry, found), found[0], "the first occurrence, never another hit with its text")
         both = {("scripts/a.sh", '[[ -L "/tmp/x-$tag" ]] && rm -f "/tmp/x-$tag"', 1): "the -L test reads the link",
                 ("scripts/a.sh", '[[ -L "/tmp/x-$tag" ]] && rm -f "/tmp/x-$tag"', 2): "rm removes the link"}
+        self.assertEqual([approves(e, found) for e in both], found[:2])
         self.assertEqual([u.split(":")[1] for u in unapproved(found, both)], ["2"], found)
         self.assertIsNone(approves(("scripts/a.sh", '"/tmp/x-$tag"', 4), found))
 
@@ -606,7 +802,7 @@ class NoclobberSweep(unittest.TestCase):
         read the scratch folder as bash's answer, False, while bash ran on. A reaper that fails, whatever the reason,
         is OracleUnavailable, never True or False, and what it left running is stopped."""
         roots = self.own_runs()
-        crash = shell_tree.REAPER.replace("\nwhile reap(False):", "\nraise RuntimeError('injected')\nwhile reap(False):")
+        crash = shell_tree.REAPER.replace("\n\n\ndef reap(block):", "\nraise RuntimeError('injected')\n\n\ndef reap(block):")
         self.assertNotEqual(crash, shell_tree.REAPER)
         with mock.patch.object(shell_tree, "REAPER", crash):
             for text in ("SECONDS=0; while ((SECONDS < 20)); do :; done", ": > /tmp/out.$$; SECONDS=0; "
@@ -623,7 +819,7 @@ class NoclobberSweep(unittest.TestCase):
         """A review of this copy, F2: macOS has no signal.sigtimedwait, so the reaper crashed on every row there. With
         it taken away, the reaper still waits for every process the run leaves and answers as it does with it."""
         self.own_runs()
-        portable = "import signal\ndel signal.sigtimedwait\n" + shell_tree.REAPER
+        portable = NO_SIGTIMEDWAIT + shell_tree.REAPER
         rows = [(": > /tmp/out.$$", True), ("d=$(mktemp -d /tmp/x.XXXXXX)", False)]
         if os.path.isdir("/proc/self"):  # the child subreaper waits for an orphan (Linux)
             rows.append(("{ x=0; while ((x < 20000)); do ((x++)); done; : > /tmp/late.$$; } & exit 0", True))
@@ -631,6 +827,172 @@ class NoclobberSweep(unittest.TestCase):
             for text, wrote in rows:
                 with self.subTest(text=text):
                     self.assertIs(shell_tree.bash_writes(text, timeout=10), wrote)
+
+    # The reaper as it runs on a host with no child subreaper, no /proc and no sigtimedwait (macOS), on this one.
+    @staticmethod
+    def no_subreaper_reaper() -> str:
+        reaper = shell_tree.REAPER
+        for real, fake in (("prctl(36, 1, 0, 0, 0)", "prctl(0, 0, 0, 0, 0)"), ('os.path.isdir("/proc/self")', "False")):
+            assert reaper.count(real) == 1, real
+            reaper = reaper.replace(real, fake)
+        return NO_SIGTIMEDWAIT + reaper
+
+    def test_with_no_subreaper_the_reaper_waits_for_the_group(self):
+        """A review of this copy's upstream (#4647), F2: with no child subreaper, no /proc and no sigtimedwait, a process bash leaves in
+        the background is init's child, so the reaper saw no child once bash exited and exited 0: bash_writes() read
+        the scratch folder while the process ran on, and its write came after the verdict. The reaper waits until
+        bash's process group is empty, and nothing of the run is left."""
+        roots = self.own_runs()
+        # A builtin delay with no compound command: the vendored leaves_group() reads a loop's closing `done` as a
+        # command it cannot resolve and fails closed, so a while loop here would be skipped, never waited for.
+        text = "{ printf '%s' {1..600000} > /dev/null; : > /tmp/late.$$; } & exit 0"
+        with mock.patch.object(shell_tree, "REAPER", self.no_subreaper_reaper()):
+            self.assertIs(shell_tree.bash_writes(text, timeout=30), True)
+        self.assertEqual(left(roots), [], "processes of the run outlived it")
+
+    def test_with_no_subreaper_a_run_that_may_leave_the_group_is_no_answer(self):
+        """The other half of that F2: a process that leaves bash's group (setsid) is seen by no one where the reaper
+        is no subreaper. Such a run is never started there: a skipped OracleUnavailable, never a verdict."""
+        if not shutil.which("setsid"):
+            self.skipTest("no setsid on this host")
+        roots = self.own_runs()
+        text = "setsid sh -c 'x=0; while [ $x -lt 100000 ]; do x=$((x+1)); done; : > /tmp/late.$$' & exit 0"
+        with mock.patch.object(shell_tree, "REAPER", self.no_subreaper_reaper()):
+            with self.assertRaises(shell_tree.OracleUnavailable) as raised:
+                shell_tree.bash_writes(text, timeout=30)
+        self.assertTrue(raised.exception.skipped, raised.exception.reason)
+        self.assertIn("subreaper", raised.exception.reason)
+        self.assertEqual(left(roots), [], "processes of the run outlived it")
+
+    def test_a_reaper_that_writes_no_pid_is_no_answer(self):
+        """A review of #41862, F2: past the reaper's time the pid file was opened as it is, and a reaper that never
+        wrote it crashed bash_writes() with FileNotFoundError; a reaper that exited 0 with no pid gave a verdict on a
+        run nothing knows ran. Missing pid data is OracleUnavailable, after what can be stopped is."""
+        self.own_runs()
+        for name, reaper, timeout in (("stuck", "import time\ntime.sleep(60)\n", 0.3),
+                                      ("exits 0", "import sys\nsys.exit(0)\n", 10)):
+            with self.subTest(reaper=name), mock.patch.object(shell_tree, "REAPER", reaper), \
+                    mock.patch.object(shell_tree, "REAPER_GRACE", 0.5):
+                with self.assertRaises(shell_tree.OracleUnavailable) as raised:
+                    shell_tree.bash_writes(": > /tmp/out.$$", timeout=timeout)
+                self.assertIn("wrote no pid", raised.exception.reason)
+                self.assertFalse(raised.exception.skipped)
+
+    def test_one_rows_error_is_that_rows_no_answer(self):
+        """A review of #41862, F1: bash_writes() raises ValueError for a shadowed mktemp with env -i, and bash_verdicts
+        caught only OracleUnavailable, so one row stopped the whole sweep. Any error of one row is that row's named
+        OracleUnavailable, and the other rows are answered."""
+        self.own_runs()
+        rows = ["mktemp() { :; }; env -i mktemp /tmp/x.XXXXXX", ": > /tmp/out.$$"]
+        shadowed, plain = shell_tree.bash_verdicts(rows)
+        self.assertIsInstance(shadowed, shell_tree.OracleUnavailable)
+        self.assertIn("ValueError", shadowed.reason)
+        self.assertIs(plain, True)
+        with mock.patch.object(shell_tree, "bash_writes", side_effect=OSError("injected")):
+            [injected] = shell_tree.bash_verdicts([": > /tmp/out.$$"])
+        self.assertIsInstance(injected, shell_tree.OracleUnavailable)
+        self.assertIn("OSError: injected", injected.reason)
+        with mock.patch.object(shell_tree, "bash_processes", side_effect=RecursionError("injected")):
+            self.assertIsInstance(shell_tree.bash_verdicts([": > /tmp/out.$$"])[0],
+                                  shell_tree.OracleUnavailable)
+
+    def test_a_row_the_tree_cannot_parse_never_runs_without_what_it_may_need(self):
+        """The sweep of the same class: needs() names no capability for text the tree cannot parse, so a row that
+        holds setsid ran on a host without it ("command not found") and gave a verdict on another script. The
+        oracle reads such a row's words, and a host without one skips it."""
+        with mock.patch.object(shell_tree, "programs", side_effect=shell_tree.Unparsed("injected")), \
+                mock.patch.object(shell_tree, "bash_writes", side_effect=AssertionError("ran")):
+            with self.assertRaises(shell_tree.OracleUnavailable) as raised:
+                shell_tree.oracle("setsid true", missing=lambda c: "absent here" if c == "setsid" else None)
+        self.assertTrue(raised.exception.skipped, raised.exception.reason)
+        self.assertIn("setsid", raised.exception.reason)
+
+    def test_a_reaper_that_crashes_leaves_no_process_it_adopted(self):
+        """A review of #41862, F1: `setsid sh -c ... & exit 0` leaves a process in a session of its own, and the
+        child subreaper adopts it once bash exits. When the reaper then crashed, that process was init's: stop_run()
+        kills only what is below bash and bash's group, so it ran on. A reaper that fails kills every process it
+        holds, adopted ones included, before it exits."""
+        if not shutil.which("setsid") or not os.path.isdir("/proc/self"):
+            self.skipTest("needs setsid, and the reaper adopts an orphan as a Linux child subreaper")
+        roots = self.own_runs()
+        crash = shell_tree.REAPER.replace("kids = reap(False)\n", "kids = reap(False) if group() else crash()\n")
+        self.assertEqual(shell_tree.REAPER.count("kids = reap(False)\n"), 1)
+        crash = "def crash():\n    raise RuntimeError('injected')\n" + crash
+        text = "setsid sh -c 'x=0; while [ $x -lt 3000000 ]; do x=$((x+1)); done' & exit 0"
+        with mock.patch.object(shell_tree, "REAPER", crash):
+            with self.assertRaises(shell_tree.OracleUnavailable) as raised:
+                shell_tree.bash_writes(text, timeout=30)
+        self.assertIn("reaper exited 1", raised.exception.reason)
+        self.assertEqual(left(roots), [], "a process the reaper adopted outlived its crash")
+
+    def test_a_reaper_that_fails_before_it_writes_the_pid_stops_bash(self):
+        """A review of upstream #4657, F2: the reaper starts bash, then writes its pid. A failure between the two
+        (here the write raises) left bash running in a session of its own, and bash_writes() had no pid to stop it
+        by. The reaper owns bash from its start: it stops bash and what it left before it exits."""
+        roots = self.own_runs()
+        self.assertEqual(shell_tree.REAPER.count('open(sys.argv[2], "w")'), 1)
+        broken = shell_tree.REAPER.replace('open(sys.argv[2], "w")', 'open(sys.argv[2] + "/injected", "w")')
+        with mock.patch.object(shell_tree, "REAPER", broken):
+            with self.assertRaises(shell_tree.OracleUnavailable) as raised:
+                shell_tree.bash_writes("x=0; while ((x < 3000000)); do ((x++)); done", timeout=30)
+        self.assertIn("reaper exited 1", raised.exception.reason)
+        self.assertEqual(left(roots), [], "bash outlived a reaper that wrote no pid")
+
+    def test_job_control_in_any_quoting_needs_the_subreaper(self):
+        """A review of upstream #4657, F1: `set '-m'` turns job control on as `set -m` does, and LEAVES_GROUP read
+        only the bare word, so the reaper was not told a process may leave bash's group. Quotes, backslashes, a
+        continued line, an ANSI-C string and a shell's own -m or -o monitor are read as bash reads them; a set or eval
+        whose words only a run can tell, or a shell whose options it cannot, is no answer where the reaper is no
+        subreaper."""
+        tell = "import os\nos._exit(126 if os.environ.get('SHELL_TREE_NEEDS_SUBREAPER') else 0)\n"
+        rows = {"set '-m'; : > /tmp/out.$$": True, 'set "-m"': True, "set -\\m": True, "s'e't -m": True,
+                "set -o 'mon'itor": True, "set \\\n  -m": True, "set $'-m'": True, "set $'\\x2dm'": True,
+                "o=-m; set $o": True, "eval \"$o\"": True, "bash -m -c :": True, "bash -o monitor -c :": True,
+                "bash -e '-m' -c :": True, "bash --norc -i -c :": True, "set -e; : > /tmp/out.$$": False,
+                ": > /tmp/out.$$": False, "bash -c ': > /tmp/out.$$'": False}
+        with mock.patch.object(shell_tree, "REAPER", tell):
+            for text, leaves in rows.items():
+                with self.subTest(text=text), self.assertRaises(shell_tree.OracleUnavailable) as raised:
+                    shell_tree.bash_writes(text, timeout=10)
+                self.assertEqual(raised.exception.skipped, leaves, raised.exception.reason)
+
+    def test_a_pid_file_not_as_the_reaper_writes_it_is_no_pid(self):
+        """A review of #41925, F1: read_pid() took the first word as bash's pid and any second word as the subreaper
+        flag, so `123 nope` and `123 0 extra` named pid 123, and stop_run() would kill what is below it. The reaper
+        writes "PID SUBREAPER" and nothing else; any other text is no pid."""
+        folder = tempfile.mkdtemp(prefix="read-pid-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        pidfile = os.path.join(folder, "pid")
+        rows = {"123 1\n": (123, True), "123 0": (123, False), "123 nope": (None, None), "123 0 extra": (None, None),
+                "123": (None, None), "123 2": (None, None), "+123 1": (None, None), "123 1\n456 0\n": (None, None),
+                "0 1": (None, None), "-5 1": (None, None), "": (None, None), "\u0661\u0662\u0663 1": (None, None)}
+        for text, want in rows.items():
+            with open(pidfile, "w") as f:
+                f.write(text)
+            with self.subTest(text=text):
+                self.assertEqual(shell_tree.read_pid(pidfile), want)
+
+    def test_an_env_split_across_a_continued_line_is_read(self):
+        """A review of #41925, F2: CAPABILITY_WORDS read a row the tree cannot parse line by line, so `env \\`
+        with -S on the next line named no env-split, and a host without it ran the row. The words are read on the
+        joined logical line, as bash joins it."""
+        for text in ("env \\\n  -S 'bash -c c1'", "env -u X \\\n--split-string='bash -c c1'"):
+            with self.subTest(text=text), \
+                    mock.patch.object(shell_tree, "programs", side_effect=shell_tree.Unparsed("injected")), \
+                    mock.patch.object(shell_tree, "bash_writes", side_effect=AssertionError("ran")):
+                with self.assertRaises(shell_tree.OracleUnavailable) as raised:
+                    shell_tree.oracle(text, missing=lambda c: "absent here" if c == "env-split" else None)
+                self.assertTrue(raised.exception.skipped, raised.exception.reason)
+                self.assertIn("env-split", raised.exception.reason)
+
+    def test_the_macos_reaper_runs_where_signal_has_no_sigtimedwait(self):
+        """A review of #41862, F2 (and upstream #4657, F3): the macOS reaper this test builds deleted
+        signal.sigtimedwait as it is, and on macOS, which has none, that raised AttributeError before the reaper
+        ran. On a host that already lacks it the reaper still answers."""
+        self.own_runs()
+        reaper = "import signal\ndel signal.sigtimedwait\n" + self.no_subreaper_reaper()
+        with mock.patch.object(shell_tree, "REAPER", reaper):
+            self.assertIs(shell_tree.bash_writes(": > /tmp/out.$$", timeout=10), True)
 
     def test_bash_source_in_a_sourced_file_is_that_file(self):
         """A review of this copy, F1: a test for "0" in the argument took ${BASH_SOURCE[0]} for $0, so a source inside
@@ -655,8 +1017,9 @@ class NoclobberSweep(unittest.TestCase):
                     (root / path).parent.mkdir(parents=True, exist_ok=True)
                     (root / path).write_text(text)
                 with self.subTest(row=n, lib=lib):
-                    scan = "\n".join(shell_tree.scan_file("s.sh", files["s.sh"], root=str(root)))
-                    self.assertEqual(bool(SHARED_TMP.search(scan)), hit, scan)
+                    # The hit is the template's own line (3), never anywhere in the file.
+                    scan = shell_tree.scan_file("s.sh", files["s.sh"], root=str(root))
+                    self.assertEqual([bool(SHARED_TMP.search(s)) for s in scan], [False, False, hit, False], scan)
 
     def test_shell_tree_is_the_shared_copy(self):
         """shell_tree.py is vendored byte for byte from a pinned upstream blob (its docstring); this pin is its
@@ -669,6 +1032,11 @@ class NoclobberSweep(unittest.TestCase):
         self.assertTrue(app_named('sock="/tmp/cmux-debug-$tag.sock"'))
         self.assertFalse(app_named('cp "/tmp/cmux-debug-$tag.log" "/tmp/mine-$$.log"'))
         self.assertFalse(app_named('f=/tmp/out.$$'))
+
+
+# Takes signal.sigtimedwait away, as macOS has none: a no-op on a host that already lacks it, where deleting it as it
+# is raised AttributeError before the reaper ran (#41862 review, F2).
+NO_SIGTIMEDWAIT = "import signal\nif hasattr(signal, 'sigtimedwait'):\n    del signal.sigtimedwait\n"
 
 
 def left(roots: list[str]) -> list[int]:
