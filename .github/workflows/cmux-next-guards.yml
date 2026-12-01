@@ -1856,20 +1856,26 @@ jobs:
         timeout-minutes: 2
         run: python3 -I scripts/cmux-next/notices/check_ghostty_vt_notices.py --check-link-graph scripts/cmux-next/notices/vt-link-graph.json
 
-      - name: Every runtime-added app capability is skipped by the nightly's static check (a change to a capability list)
+      - name: Check out what the runtime-only capability check reads (a change to a capability list)
         if: steps.touched.outputs.runtime_only_caps == 'true'
         timeout-minutes: 3
-        run: |
-          # The checkout holds only the workflows and the lints (and `git sparse-checkout add` refuses it: "no
-          # sparse-checkout to add to"): copy what the test reads out of HEAD (every cmux-tui crate's Rust sources for
-          # the capability constants, the app's list, RUNTIME_ONLY) and run it there; the test finds its root from its
-          # own path.
-          tree="$RUNNER_TEMP/runtime-only-caps"
-          rm -rf "$tree" && mkdir -p "$tree"
-          git archive HEAD cmux-tui/crates plans/cmux-next/daemon-capabilities.json \
-            scripts/cmux-next/daemon_capability_needs.py tests/test_cmux_next_static_capability_runtime_only.py \
-            | tar -x -C "$tree"
-          python3 "$tree/tests/test_cmux_next_static_capability_runtime_only.py"
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          # The job's own checkout holds only the workflows and the lints; the test reads every cmux-tui crate's Rust
+          # sources for the capability constants, the app's list and RUNTIME_ONLY, and finds its root from its own path.
+          path: runtime-only-caps
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /cmux-tui/crates/
+            /plans/cmux-next/daemon-capabilities.json
+            /scripts/cmux-next/daemon_capability_needs.py
+            /tests/test_cmux_next_static_capability_runtime_only.py
+
+      - name: Every runtime-added app capability is skipped by the nightly's static check (a change to a capability list)
+        if: steps.touched.outputs.runtime_only_caps == 'true'
+        timeout-minutes: 2
+        run: python3 runtime-only-caps/tests/test_cmux_next_static_capability_runtime_only.py
 
       - name: Each Cargo.lock names its workspace crates at their Cargo.toml versions (a change to a manifest or lock)
         if: steps.touched.outputs.cargo_lock == 'changed' || steps.touched.outputs.cargo_lock == 'all'
