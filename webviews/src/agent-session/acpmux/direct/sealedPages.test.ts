@@ -80,4 +80,18 @@ describe("SealedPages", () => {
     pages.note({ sessionId: "a", beforeSeq: 400 }, page(200, 399, 1000));
     expect(pages.get({ sessionId: "a", beforeSeq: 400 })).toBeUndefined();
   });
+  test("a cursor inside a kept page answers with its records below the cursor", () => {
+    const pages = new SealedPages();
+    const kinds = ["transcript"];
+    pages.note({ sessionId: "a", beforeSeq: 100, limit: 400, kinds }, page(60, 99, 500));
+    const slice = pages.get({ sessionId: "a", beforeSeq: 80, limit: 400, kinds }) as ReturnType<typeof page>;
+    expect(slice.events.map((event) => event.seq)).toEqual(Array.from({ length: 20 }, (_, i) => 60 + i));
+    expect(slice.hasMore).toBe(true);
+    const capped = pages.get({ sessionId: "a", beforeSeq: 80, limit: 5, kinds }) as ReturnType<typeof page>;
+    expect(capped.events.map((event) => event.seq)).toEqual([75, 76, 77, 78, 79]);
+    expect(capped.hasMore).toBe(true);
+    expect(pages.get({ sessionId: "a", beforeSeq: 60, limit: 400, kinds })).toBeUndefined();
+    expect(pages.get({ sessionId: "a", beforeSeq: 80, limit: 400, kinds: ["other"] })).toBeUndefined();
+    expect(pages.get({ sessionId: "a", afterSeq: 10, beforeSeq: 80, limit: 400, kinds })).toBeUndefined();
+  });
 });

@@ -13,6 +13,12 @@
 /// `lastSeq` is behind the newest seen (a rewind or journal restore can reuse seqs), a `createdAt`
 /// that differs (a new journal under the same id), or `dropChat` (the pane saw a rewind).
 /// Bounded by bytes, least recently used first.
+///
+/// A read whose `beforeSeq` falls inside a kept page (the chat came back on another page edge, so
+/// its older reads ask other cursors) answers with that page's records below the cursor: the same
+/// records a read would bring, maybe fewer of them, with `hasMore` true when the page went on
+/// older. A record the daemon left out of the kept page because a newer one replaced it
+/// (superseded output) stays out: the newer one is above the cursor, so the pane holds it already.
 
 /// Total bytes kept, all chats.
 export const SEALED_PAGES_MAX_BYTES = 48 * 1024 * 1024;
@@ -28,8 +34,13 @@ export type SealedPageAsk = {
   kinds?: readonly string[];
 };
 
-type Kept = { chat: string; result: unknown; bytes: number };
+type Kept = { chat: string; result: unknown; bytes: number; shape: string; lo: number; hi: number };
 type ChatJournal = { lastSeq: number; createdAt?: number };
+
+/// What an ask reads besides its cursors: a kept page answers a slice only to an ask of the same kinds.
+function askShape(ask: SealedPageAsk): string {
+  return [ask.sessionId, ask.afterSeq === undefined ? "" : "after", (ask.kinds ?? []).join(",")].join("\u0000");
+}
 
 export function sealedPageKey(ask: SealedPageAsk): string {
   return [
@@ -73,11 +84,38 @@ export class SealedPages {
   get(ask: SealedPageAsk): unknown {
     const key = sealedPageKey(ask);
     const hit = this.kept.get(key);
-    if (!hit) return undefined;
+    if (hit) {
+      this.touch(key, hit);
+      return structuredClone(hit.result);
+    }
+    return this.slice(ask);
+  }
+
+  /// A kept page that holds `beforeSeq`, answered from its records below it (see the header).
+  private slice(ask: SealedPageAsk): unknown {
+    const before = ask.beforeSeq;
+    if (ask.afterSeq !== undefined || typeof before !== "number" || !Number.isFinite(before)) return undefined;
+    const shape = askShape(ask);
+    for (const [key, kept] of this.kept) {
+      if (kept.shape !== shape || before <= kept.lo || before > kept.hi) continue;
+      const reply = kept.result as { events: { seq: number }[]; hasMore?: unknown };
+      let events = reply.events.filter((event) => event.seq < before);
+      if (events.length === 0) continue;
+      let hasMore = reply.hasMore === true;
+      if (typeof ask.limit === "number" && events.length > ask.limit) {
+        events = events.slice(events.length - ask.limit);
+        hasMore = true;
+      }
+      this.touch(key, kept);
+      return structuredClone({ ...(reply as object), events, hasMore });
+    }
+    return undefined;
+  }
+
+  private touch(key: string, kept: Kept): void {
     // Most recently used last.
     this.kept.delete(key);
-    this.kept.set(key, hit);
-    return structuredClone(hit.result);
+    this.kept.set(key, kept);
   }
 
   /// Notes a reply of `sessionId` (any `_acpmux/events` or attach reply naming `lastSeq`), and keeps
@@ -94,7 +132,18 @@ export class SealedPages {
       return;
     }
     if (bytes > this.maxPageBytes) return;
-    this.kept.set(key, { chat: ask.sessionId, result: structuredClone(result), bytes });
+    const seqs = (result as { events: { seq?: unknown }[] }).events
+      .map((event) => event?.seq)
+      .filter((seq): seq is number => typeof seq === "number" && Number.isFinite(seq));
+    if (seqs.length === 0) return;
+    this.kept.set(key, {
+      chat: ask.sessionId,
+      result: structuredClone(result),
+      bytes,
+      shape: askShape(ask),
+      lo: Math.min(...seqs),
+      hi: Math.max(...seqs),
+    });
     this.total += bytes;
     // ends: each pass deletes the least recently used entry
     while (this.total > this.maxBytes) {
