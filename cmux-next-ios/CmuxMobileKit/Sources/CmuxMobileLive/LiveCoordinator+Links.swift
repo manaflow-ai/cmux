@@ -564,7 +564,7 @@ extension LiveCoordinator {
         // that ends after a new link is served and before its bind binds (review L4 of #66704) would
         // cancel that bind's deadline and start a rebind beside it.
         guard sessions[macID] === session, let link = session.servedLink, session.currentLink === link,
-              owner === link, session.workspaces.daemon == nil else { return }
+              session.workspaces.daemon == nil else { return }
         session.workspacesLost = true
         // The bind's deadline no longer applies: each of the rebind's tries arms its own, and its last says so.
         session.workspacesTimeout?.cancel()
