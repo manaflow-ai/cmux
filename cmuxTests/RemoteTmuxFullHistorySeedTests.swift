@@ -174,6 +174,9 @@ import Testing
         // 64 bytes holds the clears and the screen but not this history chunk.
         let fixture = attachedConnection(pendingPaneSeedByteLimit: 64)
         defer { fixture.close() }
+        // Painting every seed, so a load that kept the chunk anyway would end loaded.
+        let token = paintingEverySeed(fixture)
+        defer { fixture.connection.removeObserver(token) }
 
         let reseed = Task { await fixture.connection.reseedPaneWithFullHistory(paneId: 7) }
         _ = try await answerQueriesUntilTheSeedQueue(fixture, shape: "20 80 0", sampleRow: "sample")
