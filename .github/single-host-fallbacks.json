@@ -171,7 +171,7 @@
       "after_minutes": 5
     },
     "CI_EVAL_STEP_GATEWAY": {
-      "fallback": "the Linux branches of the fast tier and Release compile take cmux-linux when this runner variable is unset. The iOS verify fleet client takes mac-gateway when enabled and skips when the variable is unset, as do other opt-in gateway jobs such as the iPhone What's New clips. The gateway pool has two runners on every dedicated untrusted ci-runner mini (build-fleet/mini-fleet.json, runner.gatewayRunners). A gateway runner hands its job to the controller, which picks the worker. after_minutes is the gateway-label window, as for CI_COMPILE_CHECK_GATEWAY",
+      "fallback": "the fast tier's Linux waiter branch (CI_FAST_TIER_FLEET_MAC_ON_LINUX) takes cmux-linux when this runner variable is unset; cmux-next Release compile (build fleet) names mac-gateway directly (linux-pickers-gone). The iOS verify fleet client takes mac-gateway when enabled and skips when the variable is unset, as do other opt-in gateway jobs such as the iPhone What's New clips. The gateway pool has two runners on every dedicated untrusted ci-runner mini (build-fleet/mini-fleet.json, runner.gatewayRunners). A gateway runner hands its job to the controller, which picks the worker. after_minutes is the gateway-label window, as for CI_COMPILE_CHECK_GATEWAY",
       "after_minutes": 5
     },
     "CI_FAST_LANE_RUNNER": {
