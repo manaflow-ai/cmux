@@ -133,6 +133,18 @@ export function rekey(event: EventRecord, sessionId: string): EventRecord {
   return { ...event, sessionId, msg: params ? { ...msg, params } : msg } as EventRecord;
 }
 
+/// The records a read's `kinds` asks for, as acpmux matches them (hub/paging.rs `matches`): none, `all` or
+/// `transcript` read every record this fake holds (its records are all transcript), `mux` acpmux's own, and any
+/// other name that kind only. A read for one kind (the newest `available_commands_update`, the prompt index's
+/// `user_message`s) that got every record back took chunks for commands and prompts.
+function ofKinds(kinds: unknown): (event: EventRecord) => boolean {
+  if (!Array.isArray(kinds)) return () => true;
+  return (event) =>
+    kinds.some(
+      (kind) => kind === "all" || kind === "transcript" || (kind === "mux" ? event.dir === "mux" : event.kind === kind),
+    );
+}
+
 /// acpmux over a fake socket, holding any number of sessions. The list pages as acpmux pages it (`limit`,
 /// `nextCursor`), attach answers a session's newest records, `_acpmux/events` reads its stored ones, and the test
 /// pushes live records and session changes or drops the socket. Replies come on microtasks, as a socket's would.
@@ -178,18 +190,19 @@ export class FakeDaemon {
         if (!session) return null;
         const after = typeof params?.afterSeq === "number" ? params.afterSeq : undefined;
         const limit = typeof params?.limit === "number" ? params.limit : 400;
+        const history = session.history.filter(ofKinds(params?.kinds));
         const events =
           after === undefined
-            ? byteCap(session.history.slice(-limit), params?.maxBytes, true)
-            : session.history.filter((e) => e.seq > after);
+            ? byteCap(history.slice(-limit), params?.maxBytes, true)
+            : history.filter((e) => e.seq > after);
         const lastSeq = session.history.at(-1)?.seq ?? 0;
         // Whether older records are left, for an attach that read the newest (one after a seq says nothing).
         if (after !== undefined) return { session: session.summary, lastSeq, events };
-        return { session: session.summary, lastSeq, events, hasMore: events.length < session.history.length };
+        return { session: session.summary, lastSeq, events, hasMore: events.length < history.length };
       }
       case "_acpmux/events": {
         const session = this.sessions.get(params?.sessionId);
-        const history = session?.history ?? [];
+        const history = (session?.history ?? []).filter(ofKinds(params?.kinds));
         const before = params?.beforeSeq ?? Infinity;
         const after = params?.afterSeq ?? 0;
         const limit = typeof params?.limit === "number" ? params.limit : 5000;
