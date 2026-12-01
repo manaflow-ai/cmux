@@ -3524,8 +3524,7 @@ impl Hub {
         }
         // Its last replies: O(1), once a read seeded them (`reply_slot.rs`).
         reply_slot::observe(session, &record);
-        // The cost ledger's index: O(1). A turn result (or a changed session) writes its one line
-        // to the ledger file here, no sync, so a kill right after keeps it (`hub/ledger`).
+        // The cost ledger: writes its one line here, no sync; a kill keeps it.
         self.ledger.observe(session, &record);
         // Its row's sequence numbers and date moved, sent or not: its cached closed row is stale.
         session.summary_gen.fetch_add(1, Ordering::SeqCst);
