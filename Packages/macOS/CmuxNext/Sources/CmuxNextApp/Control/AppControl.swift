@@ -43,8 +43,6 @@ final class AppControl {
         driveKeys: PerfProbes.foundation { [driver = keyDriver] in driver.handle($0) })
     /// `perf.drive.keys`' driver; `start` gives it the focused chat's composer.
     private let keyDriver = PerfKeyDriver()
-    /// Record Performance Detail (`diagnostics.performanceDetail`) holding `perfProbes` open while on.
-    private var performanceDetail: PerformanceDetailFollower?
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.key` sequences' player (one sequence at a time), owned here, not by a static.
     private let keySequencePlayer = DebugKeySequencePlayer()
@@ -157,8 +155,7 @@ final class AppControl {
         ])
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
-        service.router.register(perfProbes.methods())
-        performanceDetail = PerformanceDetailFollower(settings: settings, probes: perfProbes) // the person's standing opt-in
+        service.router.register(perfProbes.methods(following: settings)) // + Record Performance Detail, the person's standing opt-in
         keyDriver.focusComposer = { [weak services] in services?.windows.active?.focusedPane?.shownChat.map { $0.focusComposer(); return true } ?? false }
         // A browser tab's and its popups' pending prompts in Release too (BrowserPromptsControl), for login-flow checks on a NIGHTLY.
         service.router.register(BrowserPromptsControl.methods(services)); DebugTimings.markLaunch("control.release_methods")

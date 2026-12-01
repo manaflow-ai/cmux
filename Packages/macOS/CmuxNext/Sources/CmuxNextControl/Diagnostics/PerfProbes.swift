@@ -54,6 +54,8 @@ public final class PerfProbes {
     private let expiry = DemandTimer(owner: "perf.probes.expiry")
     /// Settings > Privacy and Security > Record Performance Detail (`diagnostics.performanceDetail`, ``setStanding(_:)``).
     public private(set) var isStanding = false
+    /// Follows that setting into ``setStanding(_:)`` once ``methods(following:)`` is given the Settings.
+    private var detailFollower: PerformanceDetailFollower?
     private var expiresAt: ContinuousClock.Instant?
 
     public init(watchdog: MainThreadWatchdog, frames: @escaping Probe, layoutCounters: @escaping Probe,
@@ -79,7 +81,9 @@ public final class PerfProbes {
     /// A probe this host does not build: answers `null`.
     public static func unbuilt(_: [String: JSONValue]) -> JSONValue { .null }
 
-    public func methods() -> [ControlMethod] {
+    /// `following`: the app's Settings, whose Record Performance Detail then holds the probes open (``setStanding(_:)``).
+    public func methods(following settings: SettingsController? = nil) -> [ControlMethod] {
+        if let settings, detailFollower == nil { detailFollower = PerformanceDetailFollower(settings: settings, probes: self) }
         var methods: [ControlMethod] = [.mainActor(Self.enableMethod) { [self] call in .value(try enable(call.params)) }]
         for name in Self.gatedMethods {
             if name == "perf.hangs" {
