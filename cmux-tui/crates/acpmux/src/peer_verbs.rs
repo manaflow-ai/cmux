@@ -169,6 +169,6 @@ pub(crate) fn check_argv_by(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_verbs_tests.rs"]
 mod tests;

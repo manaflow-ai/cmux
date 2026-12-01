@@ -493,6 +493,7 @@ impl Peer {
                     silence_due = Some(now + (cap - silent));
                 } else {
                     self.with_silence(|b| b.dropped(now, crate::peer_link::frames_heard()));
+                    self.silence_ended.store(true, Ordering::SeqCst);
                     break Err(self.deadline_passed(format!(
                         "peer stopped answering ({}s without a frame)",
                         silent.as_secs()
