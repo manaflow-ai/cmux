@@ -8,7 +8,8 @@
 //! written, and it buried the lines around it.
 //!
 //! Now [`Repeats`] lets each call site (and, for a line with a `peer` field, each peer) log at
-//! most [`Policy::burst`] lines a [`Policy::window`]. It holds back the rest and counts them.
+//! most [`Policy::burst`] lines a [`Policy::window`] (5 lines a 5 minutes: past the first five,
+//! about a line a minute). It holds back the rest and counts them.
 //! When that call site logs again after the window, or when any line comes after the window,
 //! one line at the held-back lines' level says how many were held back and quotes the first
 //! one. A held-back line is never formatted. `ACPMUX_LOG_REPEATS=off` turns it off;
@@ -16,6 +17,8 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::hash::{Hash as _, Hasher as _};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -33,7 +36,7 @@ pub struct Policy {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { burst: 10, window: Duration::from_secs(60) }
+        Self { burst: 5, window: Duration::from_secs(300) }
     }
 }
 
@@ -70,13 +73,22 @@ struct Entry {
     held: Held,
     /// Where the line is logged, for the summary.
     site: &'static str,
+    /// The `peer` field's value, for the summary.
+    peer: Option<String>,
 }
 
 /// What one call site and peer logs under.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Key {
     site: Identifier,
-    peer: Option<String>,
+    /// A hash of the `peer` field's value: no allocation for a line already seen.
+    peer: Option<u64>,
+}
+
+fn peer_hash(peer: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    peer.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// What [`Repeats::admit`] decided for one line.
@@ -111,13 +123,22 @@ pub type Out = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
 pub struct Repeats {
     policy: Policy,
     state: Mutex<State>,
-    counts: Mutex<Counts>,
+    let_through: AtomicU64,
+    held: AtomicU64,
+    summaries: AtomicU64,
     out: Out,
 }
 
 impl Repeats {
     pub fn new(policy: Policy, out: Out) -> Arc<Self> {
-        Arc::new(Self { policy, state: Mutex::default(), counts: Mutex::default(), out })
+        Arc::new(Self {
+            policy,
+            state: Mutex::default(),
+            let_through: AtomicU64::new(0),
+            held: AtomicU64::new(0),
+            summaries: AtomicU64::new(0),
+            out,
+        })
     }
 
     /// This limiter's held-back lines are the ones [`say_pending`] says and [`counts`] reports.
@@ -126,7 +147,11 @@ impl Repeats {
     }
 
     pub fn counts(&self) -> Counts {
-        *self.counts.lock().unwrap_or_else(PoisonError::into_inner)
+        Counts {
+            let_through: self.let_through.load(Ordering::Relaxed),
+            held: self.held.load(Ordering::Relaxed),
+            summaries: self.summaries.load(Ordering::Relaxed),
+        }
     }
 
     /// Decides one line of `site` (for `peer`) at `now`. The summaries of windows that ended
@@ -145,15 +170,16 @@ impl Repeats {
                 self.sweep(&mut state, now, &mut said);
                 state.next_sweep = Some(now + self.policy.window);
             }
-            let key = Key { site: site.clone(), peer: peer.map(str::to_owned) };
+            let key = Key { site: site.clone(), peer: peer.map(peer_hash) };
             let entry = state.entries.entry(key).or_insert_with(|| Entry {
                 started: now,
                 seen: 0,
                 held: Held::default(),
                 site: name,
+                peer: peer.map(str::to_owned),
             });
             if now.saturating_duration_since(entry.started) >= self.policy.window {
-                if let Some(line) = summary(entry, peer, self.policy.window) {
+                if let Some(line) = summary(entry, self.policy.window) {
                     said.push(line);
                 }
                 entry.started = now;
@@ -169,18 +195,17 @@ impl Repeats {
             }
         };
         self.say(said);
-        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
         match verdict {
-            Verdict::Let => counts.let_through += 1,
-            Verdict::Hold { .. } => counts.held += 1,
-        }
+            Verdict::Let => self.let_through.fetch_add(1, Ordering::Relaxed),
+            Verdict::Hold { .. } => self.held.fetch_add(1, Ordering::Relaxed),
+        };
         verdict
     }
 
     /// Keeps the first held-back line's message for its window's summary.
     pub fn note_first(&self, site: &Identifier, peer: Option<&str>, level: Level, message: String) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = Key { site: site.clone(), peer: peer.map(str::to_owned) };
+        let key = Key { site: site.clone(), peer: peer.map(peer_hash) };
         if let Some(entry) = state.entries.get_mut(&key) {
             entry.held.first.get_or_insert((message, level));
         }
@@ -189,11 +214,11 @@ impl Repeats {
     /// Says the summary of every window that ended by `now` and forgets idle call sites.
     fn sweep(&self, state: &mut State, now: Instant, said: &mut Vec<Vec<u8>>) {
         let window = self.policy.window;
-        state.entries.retain(|key, entry| {
+        state.entries.retain(|_, entry| {
             if now.saturating_duration_since(entry.started) < window {
                 return true;
             }
-            if let Some(line) = summary(entry, key.peer.as_deref(), window) {
+            if let Some(line) = summary(entry, window) {
                 said.push(line);
             }
             false
@@ -205,8 +230,8 @@ impl Repeats {
         let mut said = Vec::new();
         {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            for (key, entry) in state.entries.iter_mut() {
-                if let Some(line) = summary(entry, key.peer.as_deref(), self.policy.window) {
+            for entry in state.entries.values_mut() {
+                if let Some(line) = summary(entry, self.policy.window) {
                     said.push(line);
                 }
                 entry.held = Held::default();
@@ -219,7 +244,7 @@ impl Repeats {
         if said.is_empty() {
             return;
         }
-        self.counts.lock().unwrap_or_else(PoisonError::into_inner).summaries += said.len() as u64;
+        self.summaries.fetch_add(said.len() as u64, Ordering::Relaxed);
         for line in said {
             (self.out)(line);
         }
@@ -227,7 +252,7 @@ impl Repeats {
 }
 
 /// The line that says how many of `entry`'s lines its window held back, in the log's own format.
-fn summary(entry: &Entry, peer: Option<&str>, window: Duration) -> Option<Vec<u8>> {
+fn summary(entry: &Entry, window: Duration) -> Option<Vec<u8>> {
     if entry.held.count == 0 {
         return None;
     }
@@ -236,7 +261,7 @@ fn summary(entry: &Entry, peer: Option<&str>, window: Duration) -> Option<Vec<u8
     use tracing_subscriber::fmt::time::{FormatTime, SystemTime};
     let mut line = String::new();
     let _ = SystemTime.format_time(&mut tracing_subscriber::fmt::format::Writer::new(&mut line));
-    let peer = peer.map(|p| format!(" peer={p}")).unwrap_or_default();
+    let peer = entry.peer.as_deref().map(|p| format!(" peer={p}")).unwrap_or_default();
     let _ = writeln!(
         line,
         " {level:>5}{peer} held back {} more lines like this in {}s ({}; it logged more than {} a window): {}",
@@ -260,30 +285,45 @@ fn clip(message: &str) -> String {
     }
 }
 
-/// A line's `peer` field, or its message.
-#[derive(Default)]
-struct Fields {
-    want_message: bool,
-    peer: Option<String>,
-    message: Option<String>,
-}
+/// A line's `peer` field, written into a buffer the thread reuses.
+struct PeerInto<'a>(&'a mut String, bool);
 
-impl Visit for Fields {
+impl Visit for PeerInto<'_> {
     fn record_str(&mut self, field: &Field, value: &str) {
-        match field.name() {
-            "peer" => self.peer = Some(value.to_owned()),
-            "message" if self.want_message => self.message = Some(value.to_owned()),
-            _ => {}
+        if field.name() == "peer" {
+            self.0.push_str(value);
+            self.1 = true;
         }
     }
 
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        match field.name() {
-            "peer" => self.peer = Some(format!("{value:?}")),
-            "message" if self.want_message => self.message = Some(format!("{value:?}")),
-            _ => {}
+        if field.name() == "peer" {
+            let _ = write!(self.0, "{value:?}");
+            self.1 = true;
         }
     }
+}
+
+/// A line's message, for the first held-back line of a window.
+#[derive(Default)]
+struct MessageOf(Option<String>);
+
+impl Visit for MessageOf {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.0 = Some(value.to_owned());
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = Some(format!("{value:?}"));
+        }
+    }
+}
+
+thread_local! {
+    static PEER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 fn site_name(event: &Event<'_>) -> &'static str {
@@ -297,21 +337,34 @@ pub struct RepeatLayer(pub Arc<Repeats>);
 
 impl<S: Subscriber> Layer<S> for RepeatLayer {
     fn event_enabled(&self, event: &Event<'_>, _ctx: Context<'_, S>) -> bool {
+        if event.metadata().fields().field("peer").is_none() {
+            return self.decide(event, None);
+        }
+        PEER.with(|buf| match buf.try_borrow_mut() {
+            Ok(mut buf) => {
+                buf.clear();
+                let mut into = PeerInto(&mut buf, false);
+                event.record(&mut into);
+                let found = into.1;
+                self.decide(event, found.then_some(buf.as_str()))
+            }
+            // A line logged while this thread decides another (a `Debug` impl that logs).
+            Err(_) => true,
+        })
+    }
+}
+
+impl RepeatLayer {
+    fn decide(&self, event: &Event<'_>, peer: Option<&str>) -> bool {
         let meta = event.metadata();
         let site = meta.callsite();
-        let mut fields = Fields::default();
-        if meta.fields().field("peer").is_some() {
-            event.record(&mut fields);
-        }
-        let peer = fields.peer.take();
-        match self.0.admit(&site, site_name(event), peer.as_deref(), Instant::now()) {
+        match self.0.admit(&site, site_name(event), peer, Instant::now()) {
             Verdict::Let => true,
             Verdict::Hold { first } => {
                 if first {
-                    let mut fields = Fields { want_message: true, ..Fields::default() };
-                    event.record(&mut fields);
-                    let message = fields.message.unwrap_or_default();
-                    self.0.note_first(&site, peer.as_deref(), *meta.level(), message);
+                    let mut message = MessageOf::default();
+                    event.record(&mut message);
+                    self.0.note_first(&site, peer, *meta.level(), message.0.unwrap_or_default());
                 }
                 false
             }

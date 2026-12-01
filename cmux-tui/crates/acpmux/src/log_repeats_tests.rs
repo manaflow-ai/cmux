@@ -189,3 +189,27 @@ fn status_names_the_log_and_whether_the_limiter_is_on() {
     assert!(status.get("linesWritten").is_some(), "{status}");
     assert!(status["repeats"].get("on").is_some(), "{status}");
 }
+
+#[test]
+fn a_peer_field_logged_through_the_layer_keys_its_own_budget_and_names_the_peer() {
+    let (subscriber, lines, repeats) =
+        logged(Policy { burst: 2, window: Duration::from_secs(3600) });
+    tracing::subscriber::with_default(subscriber, || {
+        for n in 0..50 {
+            let peer = if n % 2 == 0 { "fs-agent-lane-a" } else { "fs-agent-lane-b" };
+            tracing::info!(peer = %peer, "peer disconnected: peer stopped answering");
+        }
+    });
+    assert_eq!(lines.lock().unwrap().len(), 4, "two lines a peer");
+    repeats.say_all();
+    let kept = lines.lock().unwrap().clone();
+    let summaries: Vec<_> = kept.iter().filter(|l| l.contains("held back 23 more")).collect();
+    assert_eq!(summaries.len(), 2, "{kept:#?}");
+    assert!(summaries.iter().any(|l| l.contains("peer=fs-agent-lane-a")), "{kept:#?}");
+    assert!(summaries.iter().any(|l| l.contains("peer=fs-agent-lane-b")), "{kept:#?}");
+}
+
+#[test]
+fn the_default_lets_five_lines_through_each_five_minutes() {
+    assert_eq!(Policy::default(), Policy { burst: 5, window: Duration::from_secs(300) });
+}
