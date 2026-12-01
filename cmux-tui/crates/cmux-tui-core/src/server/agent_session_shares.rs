@@ -52,6 +52,8 @@ use super::Teammate;
 use crate::apps::timer::{TimerId, Timers};
 use crate::mux::{Mux, MuxEvent};
 use crate::server::agent_transfer::state_file::{read_trusted, save};
+use crate::server::native_owner::MuxNativeOwnerExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// A new pending ask's chat: its session id and stored surface.
 type PendingChat = (String, u64);

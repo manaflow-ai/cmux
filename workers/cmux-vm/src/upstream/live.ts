@@ -80,6 +80,11 @@ export interface UpstreamConfig {
   readonly startPollMs?: number;
   /** The environment's provider create queue (limits/create-admission.ts); none sends every create at once. */
   readonly createAdmission?: CreateAdmissionClient;
+  /**
+   * RFD 0250: the provider network (a /20 made ahead, CMUX_VM_CUSTOMER_NETWORK) a customer's create joins. A mesh create
+   * keeps its mesh's network and an internal tenant's create joins none. Unset (the default): no create joins it.
+   */
+  readonly customerNetwork?: { readonly id: string; readonly internalTenants: ReadonlySet<string> };
 }
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
