@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
-BUILD_JIT = "cmux-gcp-build-jit-x64"
+BUILD_JIT = "cmux-owned-build-x64"
 ONE_SHOT_LABEL = "cmux-gcp-nightly-jit-x64"
 
 
