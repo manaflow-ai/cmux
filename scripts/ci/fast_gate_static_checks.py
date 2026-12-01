@@ -7,9 +7,12 @@ and the fast gates job skips a same-repository head for the land tier, so these 
 tables, concentric containers, reduce motion, connection notices, retry prompts, layout grid, instrument tokens, ...),
 each landed by a pull request no check had judged; the checks job was red on 5 of 5 base tier runs that day.
 
-What: each guard below whose inputs the merge changes runs on the merge (HEAD). A red there is the pull request's only
-when the same guard passes on the base (HEAD^1, exported to a scratch tree): a red the base already has is base debt,
-named as a warning and never this gate's result. The guards run together; the slowest (concurrency, crash safety)
+What: each guard below whose inputs the merge changes runs on the merge (HEAD). A red there is the pull request's when
+the same guard passes on the base (HEAD^1, exported to a scratch tree), or when it is red on both and the merge prints
+a finding line the base does not (added_findings): a red the base already has is base debt, named as a warning, only
+for the findings the base has too. Why: excusing a guard whole while the base was red let every pull request add to
+it unseen, so a red guard never turned green again (2026-12-01: the checks job 0/9 on base tier runs, 15 checks red;
+Leo, 2026-11-25, ask-b2be76fec0: find "the most genuinely compile/build break catching"). The guards run together; the slowest (concurrency, crash safety)
 take about 2 minutes on the base tier's runner. The checks job itself is unchanged and still judges every tier.
 Crash safety is not here: its step in the checks job is a batch cadence ratchet that skips ordinary PRs on purpose.
 
@@ -20,6 +23,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -54,6 +58,18 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
     ("Instrument tokens",
      ["python3", "-I", S + "gen-instrument-tokens.py", "--check"],
      (PKG, "webviews/", "schemas/", S + "gen-instrument-tokens")),
+    # 2026-12-01: red on base tier run 46553278668, each landed by a pull request no check judged (#68375 added a
+    # SwiftUI import). 7 to 27 s each on the tip; check-no-process-scan.py is not here (over 140 s on a checkout).
+    ("UI text says only what you can act on",
+     ["python3", "-I", S + "check-ui-text-budget.py", "{root}"],
+     (PKG, "webviews/", "cmux-next-ios/", S + "check-ui-text-budget")),
+    ("No new SwiftUI (macOS UI is AppKit)",
+     ["python3", "-I", S + "check-no-swiftui.py", "{root}"], ("Packages/", S + "check-no-swiftui")),
+    ("No literal state roots (per-build isolation S7, cx-is1kf.8)",
+     ["bash", S + "check-state-roots.sh", "{root}", "--strict-rows"],
+     ("Packages/", "cmux-tui/", "webviews/", "scripts/", S + "check-state-roots", S + "classic-ids-baseline")),
+    ("Main-thread concurrency (main-actor work)",
+     ["python3", "-I", S + "check-main-actor-work.py", "--root", "{root}"], (PKG, S + "check-main-actor-work")),
 ]
 
 TIMEOUT_S = 600
@@ -87,9 +103,63 @@ def export(repo: Path, rev: str, into: Path) -> None:
     subprocess.run(["tar", "-x", "-C", str(into)], input=archive, check=True)
 
 
-def judge(results: dict[str, tuple[int, str, float]], base_results: dict[str, tuple[int, str, float]]) -> list[str]:
-    """The guards the pull request turned red: red on the merge, green on the base."""
-    return [n for n, (rc, _, _) in results.items() if rc != 0 and base_results.get(n, (1,))[0] == 0]
+# What varies between two runs of one guard and is no finding: the tree's root (the merge is the checkout, the base a
+# scratch export), a scratch path, a line number (an edit above a finding moves it), a duration.
+_ROOTISH = re.compile(r"/tmp/[\w.-]+|/(?:home|Users|mnt|private)/\S*?/(?=(?:Packages|scripts|webviews|cmux-tui|web|"
+                      r"cmux-next-ios|schemas|tests|docs|plans|\.github)/)")
+_LINE_NO = re.compile(r"(:|\bline |#L)\d+")
+_DURATION = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
+_NUMBER = re.compile(r"\d+")
+
+
+def _finding(line: str, roots: tuple[str, ...]) -> str:
+    for root in roots:
+        if root:
+            line = line.replace(root.rstrip("/") + "/", "{root}/").replace(root.rstrip("/"), "{root}")
+    line = _ROOTISH.sub("{root}/", line)
+    return _DURATION.sub("{t}", _LINE_NO.sub(r"\1N", line)).strip()
+
+
+def added_findings(merge_out: str, base_out: str, roots: tuple[str, ...] = ()) -> list[str]:
+    """The finding lines MERGE_OUT prints that BASE_OUT does not, once each (a line the merge prints more often than the
+    base counts again): roots, scratch paths, line numbers and durations masked (_finding). A line that differs from a
+    base line only in its numbers, each no higher than the base's (a count the change lowered, "2 failure(s)" against
+    "3"), adds nothing; one that is higher ("13 process-scan line(s), baseline 10" against 12) is the change's."""
+    base: dict[str, int] = {}
+    base_numbers: dict[str, list[list[int]]] = {}
+    for raw in base_out.splitlines():
+        line = _finding(raw, roots)
+        if line:
+            base[line] = base.get(line, 0) + 1
+            base_numbers.setdefault(_NUMBER.sub("#", line), []).append([int(n) for n in _NUMBER.findall(line)])
+    added = []
+    for raw in merge_out.splitlines():
+        line = _finding(raw, roots)
+        if not line:
+            continue
+        if base.get(line, 0) > 0:
+            base[line] -= 1
+            continue
+        numbers = [int(n) for n in _NUMBER.findall(line)]
+        if any(len(b) == len(numbers) and all(m <= n for m, n in zip(numbers, b))
+               for b in base_numbers.get(_NUMBER.sub("#", line), ())):
+            continue
+        added.append(raw.rstrip())
+    return added
+
+
+def judge(results: dict[str, tuple[int, str, float]], base_results: dict[str, tuple[int, str, float]],
+          roots: tuple[str, ...] = ()) -> list[str]:
+    """The guards the pull request turned red: red on the merge, and green on the base or red there without a finding
+    line the merge prints (added_findings). A base that gave no result counts as green: the red is the merge's."""
+    new = []
+    for name, (rc, out, _) in results.items():
+        if rc == 0:
+            continue
+        base = base_results.get(name)
+        if base is None or base[0] == 0 or added_findings(out, base[1], roots):
+            new.append(name)
+    return new
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -116,14 +186,17 @@ def main(argv: list[str] | None = None) -> int:
         results = {n: f.result() for n, f in futs.items()}
     reds = [n for n, (rc, _, _) in results.items() if rc != 0]
     base_results: dict[str, tuple[int, str, float]] = {}
+    base_root = ""
     if reds:
         with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp:
+            base_root = tmp
             export(repo, args.base, Path(tmp))
             by_name = {n: c for n, c, _ in guards}
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(reds)) as pool:
                 futs = {n: pool.submit(run, by_name[n], Path(tmp)) for n in reds}
                 base_results = {n: f.result() for n, f in futs.items()}
-    new = judge(results, base_results)
+    roots = (str(repo), str(base_root))
+    new = judge(results, base_results, roots)
     lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]
     for name, (rc, out, secs) in results.items():
         base = base_results.get(name)
@@ -132,8 +205,14 @@ def main(argv: list[str] | None = None) -> int:
         lines.append(f"| {name} | {verdict} | {bv} | {secs:.0f} |")
         if rc != 0:
             kind = "error" if name in new else "warning"
-            what = "this pull request turns it red" if name in new else "the base is red too, so it is base debt"
+            base = base_results.get(name)
+            added = added_findings(out, base[1], roots) if base and base[0] != 0 else []
+            what = ("this pull request turns it red" if name in new and not added
+                    else f"this pull request adds {len(added)} finding(s) to a guard the base has red" if added
+                    else "the base is red too with every finding here, so it is base debt")
             print(f"::group::{name}: {what}")
+            for line in added[:50]:
+                print(f"::error title={name}: added by this pull request::{line}")
             print(out.rstrip()[-20000:])
             print("::endgroup::")
             print(f"::{kind} title={name}::{what} (the checks job's step of the same name)")

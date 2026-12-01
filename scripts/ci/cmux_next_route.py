@@ -209,6 +209,8 @@ SWIFT_JOB_INPUTS = (
     # CmuxNextWindowRules' FFI wire types are generated from its Rust source at build time
     # (WindowRulesWireTypesPlugin), so a Rust type edit changes the Swift build without a repin.
     "cmux-tui/crates/cmux-window-rules/src/",
+    # CmuxNextHomeEngine's rule wire types likewise (HomeRulesWireTypesPlugin, home_rules.json).
+    "cmux-tui/crates/cmux-home-rules/src/",
     "cmux-tui/bindings/codegen/swift_ffi/",
     "cmux-tui/rust-toolchain.toml",
     "scripts/cmux-next/build-app-ffi.sh",
@@ -465,6 +467,10 @@ NATIVE_SCRIPT_INPUTS = (
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     # build-screen-sharing-helper.sh reads the helper's release (and its machine channel) to bundle it.
     "scripts/ci/screen_sharing_helper_release.py", "scripts/ci/cmux-machine-channel.py",
+    # build-acpmux.sh initializes ghostty-next (init-submodule.sh, its R2 cache) and installs its Zig
+    # (install-zig-ci.sh, its pinned tarballs and R2 fetch) for libghostty-vt (#69122).
+    "scripts/ci/init-submodule.sh", "scripts/ci/r2-cache.sh",
+    "scripts/ci/zig-tarball-r2.sh", "scripts/ci/zig-tarballs.sha256",
 )
 # The CI files that route themselves (the router reads them; the replay checks them).
 CI_SELF = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/ci/select_package_tests.py")

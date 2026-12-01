@@ -979,8 +979,9 @@ impl Hub {
         if let Some(max) = max_bytes {
             let mut total: usize = page.events.iter().map(record_bytes).sum();
             let mut cut = 0;
-            while total > max && page.events.len() - cut > 1 {
-                total -= record_bytes(&page.events[cut]);
+            while total > max && page.events.len().saturating_sub(cut) > 1 {
+                let Some(event) = page.events.get(cut) else { break };
+                total = total.saturating_sub(record_bytes(event));
                 cut += 1;
             }
             if cut > 0 {
@@ -1093,14 +1094,14 @@ impl Hub {
 #[path = "subagent_starts.rs"]
 pub(crate) mod subagent_starts;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "paging_tests.rs"]
 mod paging_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "paging_transcript_kind_tests.rs"]
 mod transcript_kind_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "paging_forward_skip_tests.rs"]
 mod forward_skip_tests;

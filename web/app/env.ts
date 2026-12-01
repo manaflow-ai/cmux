@@ -367,7 +367,7 @@ export const env = createEnv({
     // client and hostname on the Freestyle forward-auth route. Unset (or off
     // Vercel) applies no limit.
     CMUX_VM_PUBLICATION_SIGN_IN_RATE_LIMIT_ID: z.string().min(1).optional(),
-    // Hosted coderouter and Subrouter have no plan, permission, or team
+    // Hosted coderouter and model pool gateway have no plan, permission, or team
     // allow-list gate: team membership is the only access requirement.
     CRON_SECRET: z.string().min(1).optional(),
     CMUX_ALERTS_SLACK_WEBHOOK_URL: z.string().url().optional(),
