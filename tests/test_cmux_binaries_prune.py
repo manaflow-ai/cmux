@@ -379,6 +379,41 @@ class Workflow(unittest.TestCase):
         self.assertIn("github.event_name == 'schedule' && vars.R2_BINARIES_PRUNE_DELETE == '1'", condition)
         self.assertIn("inputs.delete", condition)
 
+    def test_the_three_hourly_passes_never_write_or_publish_the_cold_queue(self):
+        # Lawrence's cold host deletes from cold-queue/: only the daily 07:53 pass (and a dispatch) may
+        # replace it. The extra 3-hourly passes delete what is past its floor and leave cold alone.
+        import subprocess
+        workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
+        triggers = workflow.get("on", workflow.get(True))
+        crons = [entry["cron"] for entry in triggers["schedule"]]
+        extra = "53 1,4,10,13,16,19,22 * * *"
+        self.assertIn("53 7 * * *", crons)
+        self.assertIn(extra, crons)
+        self.assertNotIn("7", extra.split()[1].split(","))  # never the cold pass's hour
+        job = workflow["jobs"]["r2-binaries"]
+        # One pass at a time, and one always ends before the next is due, so a queued daily pass
+        # is never replaced by a newer pending extra one.
+        self.assertEqual(job["concurrency"], {"group": "r2-binaries-prune", "cancel-in-progress": False})
+        self.assertLess(job["timeout-minutes"], 180)
+        publish = next(step for step in job["steps"] if step.get("name") == "Publish the cold queue")
+        self.assertIn(f"github.event.schedule != '{extra}'", publish["if"])
+        run_step = next(step for step in job["steps"] if "cmux_binaries_prune.py" in str(step.get("run", "")))
+        self.assertEqual(run_step["env"]["COLD_PASS"],
+                         "${{ github.event.schedule != '" + extra + "' && 'true' || 'false' }}")
+        script = run_step["run"].replace("python3 scripts/ci/cmux_binaries_prune.py", "printf '%s\\n'")
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp, "cold.crt")
+            cert.write_text("cert")
+            for cold_pass, expect in (("false", False), ("true", True)):
+                env = {"PATH": "/usr/bin:/bin", "R2_ENDPOINT": "https://r2.invalid", "RUNNER_TEMP": tmp,
+                       "GITHUB_STEP_SUMMARY": str(Path(tmp, "summary")), "PRUNE_DELETE": "true",
+                       "COLD_CERT": str(cert), "COLD_PASS": cold_pass}
+                out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
+                                     check=True).stdout.split()
+                with self.subTest(cold_pass=cold_pass):
+                    self.assertIn("--delete", out)
+                    self.assertEqual("--cold-out" in out, expect)
+
 
 if __name__ == "__main__":
     unittest.main()
