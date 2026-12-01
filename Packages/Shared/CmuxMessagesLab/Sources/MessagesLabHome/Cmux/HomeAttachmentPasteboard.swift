@@ -22,9 +22,7 @@ struct HomeAttachmentPasteboard {
         guard let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image),
               let data = given ?? Self.imageBytes(file) else { return item }
         item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier))
-        // The TIFF is made only when a reader asks for it (HomeAttachmentTIFF): decoding and
-        // re-encoding a large picture here held the main thread for every Copy and drag start.
-        if type != .tiff { item.setDataProvider(HomeAttachmentTIFF(source: data), forTypes: [.tiff]) }
+        if type != .tiff, let tiff = NSImage(data: data)?.tiffRepresentation { item.setData(tiff, forType: .tiff) }
         return item
     }
 
@@ -33,26 +31,5 @@ struct HomeAttachmentPasteboard {
     static func writeGeneral(_ item: NSPasteboardItem) -> Bool {
         NSPasteboard.general.clearContents()
         return NSPasteboard.general.writeObjects([item])
-    }
-}
-
-/// cmux: an image attachment's TIFF, made from its own bytes only when a pasteboard reader asks for
-/// `.tiff` (apps that read only TIFF: older Cocoa apps, Preview's New from Clipboard). Finder,
-/// Messages, Mail and Slack take the file URL or the image's own type and never pay for it.
-final class HomeAttachmentTIFF: NSObject, NSPasteboardItemDataProvider {
-    let source: Data
-
-    init(source: Data) {
-        self.source = source
-    }
-
-    /// The TIFF of ``source``; nil when it is not a picture NSImage can read.
-    func tiff() -> Data? {
-        NSImage(data: source)?.tiffRepresentation
-    }
-
-    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-        guard type == .tiff, let tiff = tiff() else { return }
-        item.setData(tiff, forType: .tiff)
     }
 }
