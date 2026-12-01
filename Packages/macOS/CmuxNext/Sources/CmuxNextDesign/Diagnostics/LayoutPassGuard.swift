@@ -179,6 +179,14 @@ public final class LayoutPassGuard {
     public func rearmFirstPassAttributionForTesting() { attributed = false }
     #endif
 
+    /// One view's `layout()` (`run`), counted, and timed while the first pass is attributed.
+    fileprivate func laying(_ view: NSView, _ run: () -> Void) {
+        let began = viewLayoutWillBegin()
+        run()
+        record(view)
+        if let began { viewLayoutDidEnd(view, began: began) }
+    }
+
     fileprivate func viewLayoutWillBegin() -> Double? {
         guard attributing else { return nil }
         childSeconds.append(0)
@@ -369,12 +377,7 @@ public final class LayoutPassGuard {
     private nonisolated static func override(calling original: Layout, _ selector: Selector) -> @convention(block) (NSView) -> Void {
         { view in
             guard Thread.isMainThread else { return original(view, selector) }
-            let began = MainActor.assumeIsolated { LayoutPassGuard.shared.viewLayoutWillBegin() } // main-proof: checked above
-            original(view, selector)
-            MainActor.assumeIsolated { // main-proof: checked above
-                LayoutPassGuard.shared.record(view)
-                if let began { LayoutPassGuard.shared.viewLayoutDidEnd(view, began: began) }
-            }
+            MainActor.assumeIsolated { LayoutPassGuard.shared.laying(view) { original(view, selector) } } // main-proof: checked above
         }
     }
 
