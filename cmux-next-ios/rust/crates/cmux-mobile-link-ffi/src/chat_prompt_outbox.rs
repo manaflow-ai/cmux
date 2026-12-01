@@ -134,6 +134,9 @@ fn chat_look(look: PromptLook) -> ChatPromptLook {
         PromptLook::Sent => ChatPromptLook::Sent,
         PromptLook::Retrying => ChatPromptLook::Retrying,
         PromptLook::Failed => ChatPromptLook::Failed,
+        // Nothing is held while the mailbox is off (the app does not turn it on yet); the app's
+        // own look for it comes with the app's mailbox path.
+        PromptLook::Held => ChatPromptLook::Retrying,
     }
 }
 
