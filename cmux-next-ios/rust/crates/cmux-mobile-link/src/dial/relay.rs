@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use cmux_braid_carrier::{Carrier, CarrierKind, Endpoint, OpenFuture};
 use cmux_transport::relay_frame::{FrameKind, PeerId, RELAY_FRAME_MAX_PAYLOAD, RelayFrame};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -122,6 +123,57 @@ impl RelayEndpoint {
         let rest = self.base_url.split_once("://").map_or(self.base_url.as_str(), |(_, rest)| rest);
         rest.split(['/', '?']).next().unwrap_or_default().to_owned()
     }
+
+    /// This endpoint as a braid carrier endpoint (RFD 0164 B7): the WebSocket relay, the last
+    /// rung of every ladder. The address carries the port the join dials (443, or 80 for a plain
+    /// `http://` service, unless the URL names one).
+    pub fn carrier_endpoint(&self) -> Endpoint {
+        let host = self.host();
+        let plain = self.base_url.starts_with("http://") || self.base_url.starts_with("ws://");
+        let named_port = host.rsplit_once(':').is_some_and(|(name, port)| {
+            !name.is_empty() && !port.ends_with(']') && port.parse::<u16>().is_ok()
+        });
+        let address =
+            if named_port { host.clone() } else { format!("{host}:{}", if plain { 80 } else { 443 }) };
+        Endpoint { kind: CarrierKind::WssRelay, address, host, login: None }
+    }
+}
+
+/// The relay as a braid carrier ([`cmux_braid_carrier::Carrier`]): opening its endpoint joins
+/// `session_id`'s relay as the endpoint's device, taking only `peer_device`'s frames.
+pub struct RelayRung<'a> {
+    pub endpoint: &'a RelayEndpoint,
+    pub session_id: &'a str,
+    pub peer_device: &'a str,
+    pub ticket: Option<&'a str>,
+}
+
+impl Carrier for RelayRung<'_> {
+    type Link = RelayCarrier;
+
+    fn kind(&self) -> CarrierKind {
+        CarrierKind::WssRelay
+    }
+
+    fn open<'b>(&'b self, endpoint: &'b Endpoint) -> OpenFuture<'b, RelayCarrier> {
+        Box::pin(async move {
+            if endpoint.kind != CarrierKind::WssRelay {
+                return Err(std::io::Error::other("the endpoint is another carrier's"));
+            }
+            RelayCarrier::join(self.endpoint, self.session_id, self.peer_device, self.ticket)
+                .await
+                .map_err(std::io::Error::other)
+        })
+    }
+}
+
+impl RelayRung<'_> {
+    /// [`Carrier::open`] on this rung's own endpoint, with the failure as the relay's own (the
+    /// session's retries read [`RelayFailure::is_final`]).
+    pub async fn join(&self) -> Result<RelayCarrier, RelayFailure> {
+        let endpoint = self.endpoint.carrier_endpoint();
+        self.open(&endpoint).await.map_err(RelayFailure::from_io)
+    }
 }
 
 /// `https://host` → `wss://host/v1/relay/<session>?deviceId=<id>`.
@@ -139,6 +191,14 @@ pub fn relay_url(base_url: &str, session_id: &str, device_id: &str) -> Option<St
     let id_ok = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
     (id_ok(session_id) && id_ok(device_id))
         .then(|| format!("{ws}/v1/relay/{session_id}?deviceId={device_id}"))
+}
+
+/// [`relay_url`] with `&netcheck=<value>` when there is one (PROTOCOL.md
+/// "Relay placement": a client may add its netcheck to a relay join).
+pub fn join_url(base_url: &str, session_id: &str, device_id: &str, netcheck: Option<&str>) -> Option<String> {
+    let mut url = relay_url(base_url, session_id, device_id)?;
+    crate::netcheck::with_value(&mut url, netcheck);
+    Some(url)
 }
 
 /// Why a join failed: what the network diagnosis tells the person.
@@ -164,7 +224,25 @@ pub enum RelayFailure {
     Timeout,
 }
 
+impl std::fmt::Display for RelayFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.describe())
+    }
+}
+
+impl std::error::Error for RelayFailure {}
+
 impl RelayFailure {
+    /// A carrier's open error back as the relay's failure: the one [`RelayRung`] wrapped, else
+    /// an unreachable relay with the error's text.
+    pub fn from_io(error: std::io::Error) -> Self {
+        let detail = error.to_string();
+        match error.into_inner().map(|inner| inner.downcast::<RelayFailure>()) {
+            Some(Ok(failure)) => *failure,
+            _ => Self::Unreachable { detail },
+        }
+    }
+
     /// A short line for logs and the diagnosis.
     pub fn describe(&self) -> String {
         match self {
@@ -305,14 +383,31 @@ impl RelayCarrier {
     /// Join session `session_id`'s relay as `endpoint`'s device, with its
     /// `ticket` for the session; only frames that name `peer_device` (the
     /// relay stamps the sender) are taken.
+    ///
+    /// With netcheck on (`netcheck.rs`, off by default), the join carries
+    /// this network's cached round trips (`&netcheck=wnam:31,...`), so the
+    /// Worker places a relay the hub did not prewarm by them; a join never
+    /// waits on a measurement.
     pub async fn join(
         endpoint: &RelayEndpoint,
         session_id: &str,
         peer_device: &str,
         ticket: Option<&str>,
     ) -> Result<Self, RelayFailure> {
+        let netcheck = crate::netcheck::cached_value(&endpoint.base_url, endpoint.build_space.as_ref());
+        Self::join_with(endpoint, session_id, peer_device, ticket, netcheck.as_deref()).await
+    }
+
+    /// [`Self::join`] reporting `netcheck` (a `netcheck=` value) as given.
+    pub(crate) async fn join_with(
+        endpoint: &RelayEndpoint,
+        session_id: &str,
+        peer_device: &str,
+        ticket: Option<&str>,
+        netcheck: Option<&str>,
+    ) -> Result<Self, RelayFailure> {
         crate::install_crypto_provider();
-        let url = relay_url(&endpoint.base_url, session_id, &endpoint.device_id)
+        let url = join_url(&endpoint.base_url, session_id, &endpoint.device_id, netcheck)
             .ok_or_else(|| RelayFailure::Unreachable { detail: "not a relay URL".into() })?;
         let token = (endpoint.token)().await.ok_or(RelayFailure::NoToken)?;
         let mut request = url
@@ -330,6 +425,7 @@ impl RelayCarrier {
         if let Some(space) = &endpoint.build_space {
             headers.insert(crate::build_space::HEADER, header(space.as_str())?);
         }
+        let request = cmux_egress::ws::checked(request, "cmux_mobile_link::dial::relay").map_err(classify)?;
         let host = request.uri().host().unwrap_or_default().trim_matches(['[', ']']).to_owned();
         let (socket, via) =
             tokio::time::timeout(JOIN_WAIT, crate::egress::connect_websocket(request, &endpoint.egress))
@@ -586,11 +682,125 @@ mod tests {
     }
 
     #[test]
+    fn a_join_url_carries_netcheck_only_when_there_is_one() {
+        let session = "6f1c2a8e-1b7d-4c2e-9a51-3b9f0d2e7c11";
+        let device = "0a6b7c8d-1111-4222-8333-944455566677";
+        let plain = relay_url("https://mobile-api.cmux.dev", session, device);
+        assert_eq!(join_url("https://mobile-api.cmux.dev", session, device, None), plain);
+        assert_eq!(
+            join_url("https://mobile-api.cmux.dev", session, device, Some("wnam:31,enam:72")),
+            plain.map(|url| url + "&netcheck=wnam:31,enam:72")
+        );
+        assert_eq!(join_url("ftp://x", session, device, Some("wnam:31")), None);
+    }
+
+    /// Wire lockstep, new client to old relay: a relay that reads only
+    /// `deviceId` (every relay before netcheck, and the test relay) takes a
+    /// join that reports `netcheck=` and carries frames as before.
+    #[tokio::test]
+    async fn a_join_with_netcheck_works_against_a_relay_that_ignores_it() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let session = "6f1c2a8e-1b7d-4c2e-9a51-3b9f0d2e7c11";
+        let device = "0a6b7c8d-1111-4222-8333-944455566677";
+        let peer_device = "1b7c8d9e-2222-4333-8444-a55566677788";
+        let peer = PeerId(*uuid::Uuid::parse_str(peer_device).unwrap().as_bytes());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut seen = String::new();
+            // tungstenite's handshake callback returns its own large `ErrorResponse`; this test never builds one.
+            #[allow(clippy::result_large_err)]
+            let callback = |request: &Request, mut response: Response| {
+                seen = request.uri().to_string();
+                response.headers_mut().insert("sec-websocket-protocol", SUBPROTOCOL.parse().unwrap());
+                Ok(response)
+            };
+            let mut socket = tokio_tungstenite::accept_hdr_async(stream, callback).await.unwrap();
+            // The old relay's read of the query: `deviceId` and nothing else.
+            let (_, query) = seen.split_once('?').unwrap();
+            let joined = query.split('&').find_map(|kv| kv.strip_prefix("deviceId=")).unwrap().to_owned();
+            let frame = RelayFrame::datagrams(peer, &[b"hello"]).unwrap().encode().unwrap();
+            socket.send(Message::Binary(frame.into())).await.unwrap();
+            let Some(Ok(Message::Binary(bytes))) = socket.next().await else { panic!("no frame") };
+            let echoed = RelayFrame::decode(&bytes).unwrap();
+            (
+                seen,
+                joined,
+                echoed.split_datagrams().unwrap().into_iter().map(<[u8]>::to_vec).collect::<Vec<_>>(),
+            )
+        });
+        let endpoint = RelayEndpoint::with_token(format!("http://{addr}"), None, device, "user:u");
+        let mut carrier =
+            RelayCarrier::join_with(&endpoint, session, peer_device, None, Some("wnam:31,enam:72"))
+                .await
+                .unwrap();
+        assert_eq!(&carrier.inbound.recv().await.unwrap()[..], b"hello");
+        carrier.send(b"back", SendClass::Control);
+        let (seen, joined, echoed) = server.await.unwrap();
+        assert_eq!(seen, format!("/v1/relay/{session}?deviceId={device}&netcheck=wnam:31,enam:72"));
+        assert_eq!(joined, device);
+        assert_eq!(echoed, vec![b"back".to_vec()]);
+    }
+
+    #[test]
     fn the_endpoint_names_its_host_and_hides_its_token() {
         let endpoint =
             RelayEndpoint::with_token("https://mobile-api.cmux.dev/x", None, "dev", "secret-token");
         assert_eq!(endpoint.host(), "mobile-api.cmux.dev");
         assert!(!format!("{endpoint:?}").contains("secret-token"));
+    }
+
+    #[test]
+    fn the_relay_is_a_braid_carrier_on_the_last_rung() {
+        let endpoint = |base: &str| RelayEndpoint::with_token(base, None, "dev", "t").carrier_endpoint();
+        let wss = endpoint("https://mobile-api.cmux.dev/");
+        assert_eq!(wss.kind, CarrierKind::WssRelay);
+        assert_eq!(wss.address, "mobile-api.cmux.dev:443");
+        assert_eq!(wss.host, "mobile-api.cmux.dev");
+        assert!(wss.on_443() && wss.login.is_none());
+        assert_eq!(endpoint("http://127.0.0.1:9000").address, "127.0.0.1:9000");
+        assert_eq!(endpoint("http://relay.test").address, "relay.test:80");
+        assert_eq!(endpoint("https://[::1]").address, "[::1]:443");
+        assert_eq!(endpoint("https://[::1]:8443").address, "[::1]:8443");
+        assert_eq!(cmux_braid_carrier::rank(&wss).0, cmux_braid_carrier::Rung::LastResort);
+        // A network whose only way out is a proxy keeps the relay on 443, and drops it elsewhere.
+        let proxy = cmux_braid_carrier::NetFacts { proxy_only: true, ..Default::default() };
+        assert!(cmux_braid_carrier::usable(&wss, proxy));
+        assert!(!cmux_braid_carrier::usable(&endpoint("https://relay.test:8443"), proxy));
+        let rung = RelayRung {
+            endpoint: &RelayEndpoint::with_token("https://x", None, "dev", "t"),
+            session_id: "s",
+            peer_device: "p",
+            ticket: None,
+        };
+        assert_eq!(rung.kind(), CarrierKind::WssRelay);
+        assert!(rung.reliable());
+    }
+
+    #[test]
+    fn a_relay_failure_survives_the_carrier_error() {
+        let refused = RelayFailure::Refused { status: 503, code: "relay_off".into() };
+        let back = RelayFailure::from_io(std::io::Error::other(refused.clone()));
+        assert_eq!(back, refused);
+        assert!(back.is_final(), "a refusal stays final through the carrier");
+        let other = RelayFailure::from_io(std::io::Error::other("no route"));
+        assert_eq!(other, RelayFailure::Unreachable { detail: "no route".into() });
+    }
+
+    /// Opening another carrier's endpoint is refused before any join.
+    #[tokio::test]
+    async fn the_relay_rung_opens_only_relay_endpoints() {
+        let relay = RelayEndpoint::with_token("https://x", None, "dev", "t");
+        let rung = RelayRung { endpoint: &relay, session_id: "s", peer_device: "p", ticket: None };
+        let turn = Endpoint {
+            kind: CarrierKind::TurnTls,
+            address: "t.example:443".into(),
+            host: "t.example".into(),
+            login: None,
+        };
+        let error = rung.open(&turn).await.expect_err("refused");
+        assert!(error.to_string().contains("another carrier"));
     }
 
     #[test]

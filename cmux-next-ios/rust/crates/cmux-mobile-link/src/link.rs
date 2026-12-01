@@ -69,7 +69,7 @@ pub const PARK_SERVICE: &str = "_link.park";
 /// The `close` code that accepts a park.
 pub const PARKED: &str = "parked";
 /// Park argument advertising lossless, independently deflated data frames.
-const PARK_ENCODING: &str = "deflate-v1";
+pub const PARK_ENCODING: &str = "deflate-v1";
 /// The longest hold a side grants; a longer ask is cut to this.
 pub const MAX_PARK_HOLD: Duration = Duration::from_secs(10 * 60);
 /// The tunnel holds its connections this much past the park, so the link's
@@ -224,6 +224,29 @@ pub const SUSPECT_PROBE: Duration = Duration::from_secs(1);
 /// data is outstanding: a one-way stream with a live peer costs one ping
 /// round trip per this long, an idle link none.
 pub const OUTSTANDING_PROBE: Duration = Duration::from_secs(2);
+/// While data is outstanding, both detection waits scale with the link's
+/// smoothed round trip: [`BUSY_RTT_FACTOR`] round trips, at least the
+/// floor below and at most the fixed wait ([`OUTSTANDING_PROBE`], the
+/// link's `suspect_after`). On a phone link (lte, wifi to cell, 5G
+/// falling back to LTE) a busy link is then suspect in about 1.5 s instead
+/// of 5 s; a slow one (satellite, 2G) keeps the fixed waits. Without a
+/// round trip yet, the fixed waits. Idle pings keep `suspect_after`.
+pub const BUSY_RTT_FACTOR: u32 = 4;
+/// The shortest wait before unanswered data gets its ping.
+pub const BUSY_OUTSTANDING_FLOOR: Duration = Duration::from_millis(500);
+/// The shortest wait for that ping, with data outstanding, before the link
+/// is suspect: two of a lossy link's 500 ms datagram ping resends
+/// ([`DATAGRAM_PING_RESEND`]) and a TCP retransmit of an in-stream ping.
+pub const BUSY_SUSPECT_FLOOR: Duration = Duration::from_millis(1000);
+
+/// The detection waits while data is outstanding ([`BUSY_RTT_FACTOR`]):
+/// before the ping, and from the ping to suspect.
+fn busy_waits(srtt: Option<Duration>, suspect_after: Duration) -> (Duration, Duration) {
+    let Some(srtt) = srtt else { return (OUTSTANDING_PROBE, suspect_after) };
+    let scaled = srtt.saturating_mul(BUSY_RTT_FACTOR);
+    let bound = |floor: Duration, cap: Duration| scaled.max(floor.min(cap)).min(cap);
+    (bound(BUSY_OUTSTANDING_FLOOR, OUTSTANDING_PROBE), bound(BUSY_SUSPECT_FLOOR, suspect_after))
+}
 
 /// The lane both sides list when their pings and pongs can travel as
 /// datagrams beside the link's stream ([`LivenessDatagrams`]). A peer that
@@ -244,24 +267,27 @@ const DATAGRAM_PING_RESEND: Duration = Duration::from_millis(500);
 /// keepalive later. Off (backgrounded, nothing on screen, no datagram
 /// lane) the link sends only its keepalive, as before.
 pub const FOREGROUND_PROBE: Duration = Duration::from_secs(3);
-/// Foreground probes in a row with nothing at all received after them
-/// before the link is suspect.
-pub const FOREGROUND_PROBE_MISSES: u32 = 2;
 /// A foreground probe nothing answered is sent once more after this many
 /// smoothed round trips (at least [`DATAGRAM_PING_RESEND`], at most
 /// [`FOREGROUND_RESEND_CAP`]), so one lost datagram on a lossy path is not
-/// a miss.
+/// a miss. The same wait again with nothing received is a miss: a confirm
+/// probe goes out, and nothing received [`FOREGROUND_CONFIRM`] after it
+/// makes the link suspect.
 const FOREGROUND_RESEND_RTTS: u32 = 2;
 const FOREGROUND_RESEND_CAP: Duration = Duration::from_millis(1500);
+/// After a missed foreground probe, how long the confirm probe has before
+/// the link is suspect (at least this, or the resend wait when the round
+/// trip is longer).
+pub const FOREGROUND_CONFIRM: Duration = Duration::from_millis(500);
 const DATAGRAM_PING_ATTEMPTS: u8 = 5;
 /// A liveness datagram: kind, the ping's nonce (8 bytes, big-endian), the
 /// attempt number. A pong echoes the ping's nonce and attempt.
-const DATAGRAM_PING: u8 = 1;
+pub const DATAGRAM_PING: u8 = 1;
 /// How long a link stays quiet (nothing heard, no datagram ping sent)
 /// before [`Link::prewake`] sends: a radio that heard or sent this recently
 /// is still awake.
 const PREWAKE_QUIET: Duration = Duration::from_secs(1);
-const DATAGRAM_PONG: u8 = 2;
+pub const DATAGRAM_PONG: u8 = 2;
 const DATAGRAM_LEN: usize = 10;
 
 /// Pings and pongs as unreliable datagrams beside the link's stream (on
@@ -372,6 +398,13 @@ pub struct OpenRequest {
     /// [`crate::classes::CLASSES_LANE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<Delivery>,
+    /// Braid class 3 (RFD 0164, RFD 0229 "Next 6"): scrollback, history
+    /// replay, files. Both sides queue the channel's frames behind every
+    /// bulk channel ([`Class::Background`]), so a history chunk never sits
+    /// ahead of a terminal's live output. Absent unless set; an older peer
+    /// ignores the field and sends the replies as bulk, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
 }
 
 /// `close` payload.
@@ -413,6 +446,11 @@ enum Class {
     Input,
     /// Everything else, round robin per channel.
     Bulk,
+    /// Braid class 3 (scrollback, history replay): round robin per channel
+    /// like bulk, but only while no bulk frame waits, except one
+    /// [`DATA_CHUNK`] turn once it has waited [`BACKGROUND_FLOOR`], so a
+    /// terminal that never stops printing does not starve it.
+    Background,
 }
 
 impl From<Lane> for Class {
@@ -424,6 +462,23 @@ impl From<Lane> for Class {
     }
 }
 
+impl Class {
+    /// A channel's class: `background` (class 3) only applies to a bulk
+    /// channel; an input channel stays input.
+    fn of(lane: Lane, background: bool) -> Self {
+        match lane {
+            Lane::Bulk if background => Self::Background,
+            lane => Self::from(lane),
+        }
+    }
+}
+
+/// The longest a background frame waits behind bulk before it gets one
+/// [`DATA_CHUNK`] turn anyway: at 16 KiB per 250 ms, a floor of about
+/// 64 KiB/s for history under a terminal that never goes quiet, and at most
+/// one chunk (about 1.3 ms at 100 Mbit/s) ahead of live output per floor.
+const BACKGROUND_FLOOR: Duration = Duration::from_millis(250);
+
 /// Main stream and input lane.
 const MAIN: usize = 0;
 const INPUT: usize = 1;
@@ -432,11 +487,25 @@ const INPUT: usize = 1;
 struct Queues {
     control: VecDeque<Frame>,
     input: VecDeque<Frame>,
-    bulk: HashMap<u32, VecDeque<Frame>>,
-    /// Bulk channels with queued frames, in round-robin order. The channel
+    bulk: Tier,
+    /// Class 3 channels ([`Class::Background`]), sent after `bulk`.
+    background: Tier,
+    /// When the background tier last sent (or began waiting with nothing
+    /// sent): past [`BACKGROUND_FLOOR`] it takes one turn ahead of bulk.
+    background_since: Option<Instant>,
+    /// Queued payload bytes per channel (input and bulk).
+    bytes: HashMap<u32, usize>,
+    shutdown: bool,
+}
+
+/// Round-robin channels of one class (bulk, background).
+#[derive(Default)]
+struct Tier {
+    queues: HashMap<u32, VecDeque<Frame>>,
+    /// Channels with queued frames, in round-robin order. The channel
     /// whose turn it is now is not in it but in `turn`.
     turns: VecDeque<u32>,
-    /// The bulk channel whose turn it is, with the bytes it may still send
+    /// The channel whose turn it is, with the bytes it may still send
     /// in this turn. A turn is [`DATA_CHUNK`] bytes, not one frame: frames
     /// smaller than a chunk (a terminal's echo, one key at a time) go
     /// together in one turn, so a channel of small frames gets the same
@@ -444,9 +513,51 @@ struct Queues {
     /// an echo got one key per 16 KiB of another channel's output, and on a
     /// link slower than 16 KiB per key its backlog grew without end.
     turn: Option<(u32, usize)>,
-    /// Queued payload bytes per channel (input and bulk).
-    bytes: HashMap<u32, usize>,
-    shutdown: bool,
+}
+
+impl Tier {
+    fn is_empty(&self) -> bool {
+        self.queues.is_empty()
+    }
+
+    fn push(&mut self, frame: Frame) {
+        let channel = frame.channel;
+        let queue = self.queues.entry(channel).or_default();
+        if queue.is_empty() && self.turn.is_none_or(|(turn, _)| turn != channel) {
+            self.turns.push_back(channel);
+        }
+        queue.push_back(frame);
+    }
+
+    /// The next frame, round robin per channel by bytes: the channel
+    /// whose turn it is goes on while its next frame fits what is left of
+    /// its [`DATA_CHUNK`]; then the next channel's turn starts (its first
+    /// frame always goes).
+    fn pop(&mut self) -> Option<Frame> {
+        if let Some((channel, left)) = self.turn.take() {
+            let queue = self.queues.get_mut(&channel).expect("a turn has a queue");
+            let size = queue.front().expect("a turn has a frame").queue_bytes();
+            if size <= left {
+                let frame = queue.pop_front().expect("a turn has a frame");
+                if queue.is_empty() {
+                    self.queues.remove(&channel);
+                } else {
+                    self.turn = Some((channel, left - size));
+                }
+                return Some(frame);
+            }
+            self.turns.push_back(channel);
+        }
+        let channel = self.turns.pop_front()?;
+        let queue = self.queues.get_mut(&channel).expect("a turn has a queue");
+        let frame = queue.pop_front().expect("a turn has a frame");
+        if queue.is_empty() {
+            self.queues.remove(&channel);
+        } else {
+            self.turn = Some((channel, DATA_CHUNK.saturating_sub(frame.queue_bytes())));
+        }
+        Some(frame)
+    }
 }
 
 enum Next {
@@ -478,7 +589,8 @@ impl Outbox {
         self.queues.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn enqueue(queues: &mut Queues, class: Class, frame: Frame) {
+    fn enqueue(queues: &mut Queues, class: Class, mut frame: Frame) {
+        frame.queued_at.get_or_insert_with(Instant::now);
         match class {
             Class::Control => queues.control.push_back(frame),
             Class::Input => {
@@ -486,13 +598,15 @@ impl Outbox {
                 queues.input.push_back(frame);
             }
             Class::Bulk => {
-                let channel = frame.channel;
-                *queues.bytes.entry(channel).or_default() += frame.queue_bytes();
-                let queue = queues.bulk.entry(channel).or_default();
-                if queue.is_empty() {
-                    queues.turns.push_back(channel);
+                *queues.bytes.entry(frame.channel).or_default() += frame.queue_bytes();
+                queues.bulk.push(frame);
+            }
+            Class::Background => {
+                *queues.bytes.entry(frame.channel).or_default() += frame.queue_bytes();
+                if queues.background.is_empty() {
+                    queues.background_since = Some(Instant::now());
                 }
-                queue.push_back(frame);
+                queues.background.push(frame);
             }
         }
     }
@@ -592,33 +706,19 @@ impl Outbox {
         Some(Next::Frame(frame))
     }
 
-    /// The next bulk frame, round robin per channel by bytes: the channel
-    /// whose turn it is goes on while its next frame fits what is left of
-    /// its [`DATA_CHUNK`]; then the next channel's turn starts (its first
-    /// frame always goes).
+    /// The next bulk or background frame: bulk first, unless background
+    /// has waited [`BACKGROUND_FLOOR`] (then one background frame, and the
+    /// floor's clock starts again).
     fn pop_bulk(queues: &mut Queues) -> Option<Frame> {
-        if let Some((channel, left)) = queues.turn.take() {
-            let queue = queues.bulk.get_mut(&channel).expect("a turn has a queue");
-            let size = queue.front().expect("a turn has a frame").queue_bytes();
-            if size <= left {
-                let frame = queue.pop_front().expect("a turn has a frame");
-                if queue.is_empty() {
-                    queues.bulk.remove(&channel);
-                } else {
-                    queues.turn = Some((channel, left - size));
-                }
-                return Some(frame);
-            }
-            queues.turns.push_back(channel);
-        }
-        let channel = queues.turns.pop_front()?;
-        let queue = queues.bulk.get_mut(&channel).expect("a turn has a queue");
-        let frame = queue.pop_front().expect("a turn has a frame");
-        if queue.is_empty() {
-            queues.bulk.remove(&channel);
+        let starved = !queues.background.is_empty()
+            && queues.background_since.is_some_and(|since| since.elapsed() >= BACKGROUND_FLOOR);
+        let frame = if starved || queues.bulk.is_empty() {
+            let frame = queues.background.pop()?;
+            queues.background_since = (!queues.background.is_empty()).then(Instant::now);
+            frame
         } else {
-            queues.turn = Some((channel, DATA_CHUNK.saturating_sub(frame.queue_bytes())));
-        }
+            queues.bulk.pop()?
+        };
         Some(frame)
     }
 
@@ -931,6 +1031,8 @@ pub(crate) struct Inner {
     ping_sent: Mutex<Option<Instant>>,
     /// Ping counts and round trips for the link's path report ([`Link::take_ping_stats`]).
     ping_stats: Mutex<PingStats>,
+    /// How long the writers sat on frames since the last [`Link::take_outbox_wait`].
+    outbox_wait: Mutex<crate::outbox_wait::OutboxWait>,
     closed: watch::Sender<Option<String>>,
     incoming: tokio::sync::Mutex<mpsc::Receiver<IncomingChannel>>,
     /// A sender for the input lane's reader; dropped when the link closes so
@@ -1029,6 +1131,7 @@ impl Inner {
         let mut sealed =
             Frame::new(channel, FrameType::Seq, rel::seq_payload(sequence, frame.kind, &frame.payload));
         sealed.flushed = frame.flushed;
+        sealed.queued_at = frame.queued_at;
         Sealed::Send(sealed)
     }
 
@@ -1425,7 +1528,8 @@ impl Inner {
         }
         self.park.send_replace(Park::Parked { until: Instant::now() + hold, deflate });
         self.transport_hold.send_replace(Some(hold + PARK_TRANSPORT_MARGIN));
-        tracing::debug!(role = ?self.role, ?hold, "link parked");
+        // Info: a drop on the Mac reads as parked or not only with this line.
+        tracing::info!(role = ?self.role, ?hold, "link parked");
     }
 
     /// End a park: the keepalive, the transport's own timeouts and every
@@ -1441,7 +1545,7 @@ impl Inner {
             outbox.ready.notify_one();
         }
         self.transport_hold.send_replace(None);
-        tracing::debug!(role = ?self.role, "link unparked");
+        tracing::info!(role = ?self.role, "link unparked");
     }
 
     /// The park's deadline, while parked.
@@ -1627,6 +1731,7 @@ impl Link {
             last_datagram_ping: Mutex::new(None),
             ping_sent: Mutex::new(None),
             ping_stats: Mutex::new(PingStats::default()),
+            outbox_wait: Mutex::new(crate::outbox_wait::OutboxWait::default()),
             closed: watch::channel(None).0,
             incoming: tokio::sync::Mutex::new(incoming_rx),
             incoming_tx: Mutex::new(Some(incoming_tx)),
@@ -1988,7 +2093,8 @@ impl Link {
     /// The phone app is in the foreground with a terminal or chat on
     /// screen (`true`), or not. While it is and the pings travel as
     /// datagrams, the link probes every [`FOREGROUND_PROBE`] and is suspect
-    /// after [`FOREGROUND_PROBE_MISSES`] unanswered probes. The keepalive
+    /// after one missed probe and an unanswered confirm
+    /// ([`FOREGROUND_CONFIRM`]). The keepalive
     /// keeps its own interval either way. Needs the suspect signal
     /// (`LinkConfig::suspect_after`); without it this does nothing.
     pub fn set_foreground_probe(&self, on: bool) {
@@ -2203,6 +2309,31 @@ impl Link {
         lane: Lane,
         delivery: Option<Delivery>,
     ) -> Result<Channel, LinkError> {
+        self.open_classed(service, args, lane, delivery, false).await
+    }
+
+    /// A main-stream channel in braid class 3 (RFD 0229 "Next 6"):
+    /// scrollback, history replay, file reads. Both sides send its frames
+    /// only when no bulk (class 2) frame waits, except one [`DATA_CHUNK`]
+    /// per [`BACKGROUND_FLOOR`], so a history replay never sits ahead of a
+    /// terminal's live output. An older peer ignores the request and replies
+    /// at bulk priority, as a plain [`Link::open`] channel.
+    pub async fn open_background(
+        &self,
+        service: &str,
+        args: serde_json::Value,
+    ) -> Result<Channel, LinkError> {
+        self.open_classed(service, args, Lane::Bulk, None, true).await
+    }
+
+    async fn open_classed(
+        &self,
+        service: &str,
+        args: serde_json::Value,
+        lane: Lane,
+        delivery: Option<Delivery>,
+        background: bool,
+    ) -> Result<Channel, LinkError> {
         let delivery = delivery.filter(|delivery| match delivery {
             Delivery::Screen => self.inner.screen(),
             _ => self.inner.classes(),
@@ -2220,7 +2351,7 @@ impl Link {
                 }
             }
         };
-        let class = Class::from(lane);
+        let class = Class::of(lane, background);
         let id = self.inner.next_channel.fetch_add(2, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
         let closed = Arc::new(AtomicBool::new(false));
@@ -2231,8 +2362,14 @@ impl Link {
         let route = Route::new(inbox, &closed, delivery);
         let screen = route.screen.clone();
         self.inner.lock_channels().insert(id, route);
-        let payload = serde_json::to_vec(&OpenRequest { service: service.to_owned(), args, lane, delivery })
-            .expect("open request serializes");
+        let payload = serde_json::to_vec(&OpenRequest {
+            service: service.to_owned(),
+            args,
+            lane,
+            delivery,
+            background,
+        })
+        .expect("open request serializes");
         if let Err(error) = self.inner.push(stream, class, Frame::new(id, FrameType::Open, payload)) {
             self.inner.lock_channels().remove(&id);
             return Err(error);
@@ -2249,6 +2386,15 @@ impl Link {
     pub async fn ping(&self) -> Result<Duration, LinkError> {
         // Not a keepalive: always sent, so always a round trip.
         self.round_trip(false).await.map(Option::unwrap_or_default)
+    }
+
+    /// Round-trip one ping unless the link is parked, as the keepalive does:
+    /// `Ok(None)` when parked, before the send or before a resend. For a
+    /// measurement nobody waits on (the RTT shown at connect): it may run
+    /// after the app parked the link, and its ping would end the Mac's park
+    /// while the phone sleeps.
+    pub async fn ping_unless_parked(&self) -> Result<Option<Duration>, LinkError> {
+        self.round_trip(true).await
     }
 
     /// Round-trip one ping; a `keepalive` ping is not sent while parked
@@ -2425,6 +2571,13 @@ impl Link {
             waiting,
             samples: std::mem::take(&mut stats.samples),
         }
+    }
+
+    /// Outbox waits since the last call, which it takes: how long this link's writers sat on a
+    /// frame, from the outbox taking it to the flush that handed it to the transport finishing
+    /// ([`crate::outbox_wait`]). One reader: the path report ([`crate::link_stat`]).
+    pub fn take_outbox_wait(&self) -> crate::outbox_wait::OutboxWait {
+        self.inner.outbox_wait.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
     /// The latest measured round-trip time.
@@ -2623,12 +2776,15 @@ async fn write_loop<W>(
         // and whether the batch carries anything the peer answers.
         let mut marks: Vec<crate::frame::FlushMark> = Vec::new();
         let mut traffic = false;
+        // When each frame of the batch entered the outbox ([`crate::outbox_wait`]).
+        let mut queued: Vec<Instant> = Vec::new();
         // A frame this carrier may no longer send goes back to the front of
         // the outbox for the next carrier's writer, and this one stops.
         let carrier = tag.as_ref().map(|(_, generation)| *generation);
         let mut take = |frame: Frame| match inner.seal(frame, carrier) {
             Sealed::Send(mut frame) => {
                 marks.extend(frame.flushed.take());
+                queued.extend(frame.queued_at.take());
                 traffic |= expects_answer(frame.kind);
                 Ok(Some(frame))
             }
@@ -2688,6 +2844,15 @@ async fn write_loop<W>(
                 return;
             }
         }
+        if !queued.is_empty() {
+            let flushed = Instant::now();
+            let mut wait = inner.outbox_wait.lock().unwrap_or_else(PoisonError::into_inner);
+            for at in queued.drain(..) {
+                wait.record(
+                    u64::try_from(flushed.saturating_duration_since(at).as_micros()).unwrap_or(u64::MAX),
+                );
+            }
+        }
         if !marks.is_empty() {
             let now = crate::frame::epoch_us();
             for mark in marks.drain(..) {
@@ -2717,7 +2882,8 @@ struct Unanswered {
 
 /// Detection, apart from teardown (the keepalive's [`KEEPALIVE_TIMEOUT`]):
 /// data with nothing received for [`OUTSTANDING_PROBE`] gets a ping; a ping
-/// with nothing received for `after` makes the link suspect; a suspect link
+/// with nothing received for `after` makes the link suspect (both waits
+/// shorter on a fast link while data is outstanding: [`BUSY_RTT_FACTOR`]); a suspect link
 /// pings every [`SUSPECT_PROBE`] until anything arrives. Every ping counts
 /// (the keepalive's, the app's probes, these), so an idle link is suspect
 /// `after` past whichever ping comes first, and an idle healthy link sends
@@ -2744,6 +2910,10 @@ async fn watch_liveness(link: Link, after: Duration) {
         }
         let now = Instant::now();
         let unanswered = inner.unanswered();
+        let srtt = *inner.srtt.lock().unwrap_or_else(PoisonError::into_inner);
+        let (outstanding_wait, busy_after) = busy_waits(srtt, after);
+        // A ping with data outstanding waits `busy_after`; an idle one, `after`.
+        let ping_after = if unanswered.traffic.is_some() { busy_after } else { after };
         let next = if inner.suspect_flag.load(Ordering::Relaxed) {
             let due = last_probe.map_or(now, |at| at + SUSPECT_PROBE);
             if now >= due {
@@ -2754,7 +2924,7 @@ async fn watch_liveness(link: Link, after: Duration) {
                 Some(due)
             }
         } else if let Some(ping) = unanswered.ping {
-            if now >= ping + after {
+            if now >= ping + ping_after {
                 inner.raise_suspect(ping);
                 if inner.suspect_flag.load(Ordering::Relaxed) {
                     probe(&link);
@@ -2762,14 +2932,14 @@ async fn watch_liveness(link: Link, after: Duration) {
                 }
                 continue;
             }
-            Some(ping + after)
+            Some(ping + ping_after)
         } else if let Some(traffic) = unanswered.traffic {
-            if now >= traffic + OUTSTANDING_PROBE {
+            if now >= traffic + outstanding_wait {
                 // Its ping wakes this loop (`unanswered_changed`) once out.
                 probe(&link);
-                Some(now + after)
+                Some(now + busy_after)
             } else {
-                Some(traffic + OUTSTANDING_PROBE)
+                Some(traffic + outstanding_wait)
             }
         } else {
             None
@@ -2785,12 +2955,14 @@ async fn watch_liveness(link: Link, after: Duration) {
 /// The foreground probe ([`Link::set_foreground_probe`]): while it is on
 /// and the pings travel as datagrams, a datagram ping every
 /// [`FOREGROUND_PROBE`], sent once more when nothing came back in a couple
-/// of round trips. A probe with nothing at all received after it by the
-/// next one is a miss; [`FOREGROUND_PROBE_MISSES`] in a row make the link
-/// suspect, and the watchdog's [`SUSPECT_PROBE`] probes take over until
-/// anything arrives. The probes take no waiter and do not count as the
-/// watchdog's unanswered pings, so `SUSPECT_AFTER` does not shorten the
-/// misses rule.
+/// of round trips. Nothing at all received the same wait after the resend
+/// is a miss: one confirm probe goes out, and nothing received
+/// [`FOREGROUND_CONFIRM`] (or the resend wait, if longer) after it makes
+/// the link suspect, and the watchdog's [`SUSPECT_PROBE`] probes take over
+/// until anything arrives. Three datagrams (probe, resend, confirm) or
+/// their answers must all be lost for a false suspect. The probes take no
+/// waiter and do not count as the watchdog's unanswered pings, so
+/// `SUSPECT_AFTER` does not shorten the rule.
 async fn foreground_probe(link: Link) {
     let inner = &link.inner;
     let mut closed = inner.closed.subscribe();
@@ -2808,19 +2980,18 @@ async fn foreground_probe(link: Link) {
             }
             continue;
         }
-        // The last probe (when, its nonce) and whether it was resent.
-        let mut last: Option<(Instant, u64)> = None;
-        let mut resent = false;
-        let mut misses = 0u32;
-        let mut first_miss: Option<Instant> = None;
+        let mut probe = ForegroundProbe::default();
+        // When the last probe (ours or one taken from another round trip) went out.
+        let mut last_at: Option<Instant> = None;
         let mut tick = Instant::now();
         loop {
-            let resend_at = last.filter(|_| !resent).map(|(at, _)| {
+            let wait = {
                 let srtt = *inner.srtt.lock().unwrap_or_else(PoisonError::into_inner);
-                let wait = srtt.map_or(DATAGRAM_PING_RESEND, |srtt| srtt * FOREGROUND_RESEND_RTTS);
-                at + wait.clamp(DATAGRAM_PING_RESEND, FOREGROUND_RESEND_CAP)
-            });
-            let retry = tokio::select! {
+                srtt.map_or(DATAGRAM_PING_RESEND, |srtt| srtt * FOREGROUND_RESEND_RTTS)
+                    .clamp(DATAGRAM_PING_RESEND, FOREGROUND_RESEND_CAP)
+            };
+            let due = probe.due(wait);
+            let step = tokio::select! {
                 _ = closed.wait_for(Option::is_some) => return,
                 changed = on.changed() => {
                     if changed.is_err() {
@@ -2831,21 +3002,37 @@ async fn foreground_probe(link: Link) {
                     }
                     continue;
                 }
-                () = tokio::time::sleep_until(resend_at.unwrap_or(tick)), if resend_at.is_some() => true,
+                () = tokio::time::sleep_until(due.unwrap_or(tick)), if due.is_some() => true,
                 () = tokio::time::sleep_until(tick) => false,
             };
-            // Serialize each send with set_parked, including a retry already due.
+            // Serialize each send with set_parked, including a step already due.
             let park = inner.park.borrow();
             if matches!(*park, Park::Parked { .. }) {
                 break;
             }
-            if retry {
-                resent = true;
-                if let Some((at, nonce)) = last
-                    && inner.last_received() < at
-                    && !inner.suspect_flag.load(Ordering::Relaxed)
-                {
-                    inner.send_datagram(DATAGRAM_PING, nonce, 1);
+            if step {
+                let now = Instant::now();
+                if inner.suspect_flag.load(Ordering::Relaxed) {
+                    probe = ForegroundProbe::default();
+                    continue;
+                }
+                match probe.step(inner.last_received(), now, wait) {
+                    ProbeStep::Quiet => {}
+                    ProbeStep::Resend(nonce) => {
+                        inner.send_datagram(DATAGRAM_PING, nonce, 1);
+                    }
+                    ProbeStep::Confirm => {
+                        let nonce = inner.next_nonce.fetch_add(1, Ordering::Relaxed);
+                        if inner.send_datagram(DATAGRAM_PING, nonce, 0) {
+                            inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner).sent += 1;
+                        }
+                    }
+                    ProbeStep::Suspect(since) => {
+                        inner.raise_suspect(since);
+                        // The watchdog sleeps on an idle link: wake it to probe.
+                        inner.unanswered_changed.notify_one();
+                        probe = ForegroundProbe::default();
+                    }
                 }
                 continue;
             }
@@ -2853,47 +3040,107 @@ async fn foreground_probe(link: Link) {
             tick = (tick + FOREGROUND_PROBE).max(now);
             if !inner.datagram_pings() || inner.suspect_flag.load(Ordering::Relaxed) {
                 // No lane (pings in the stream: the keepalive's), or suspect
-                // (the watchdog probes): start counting afresh.
-                (last, misses, first_miss) = (None, 0, None);
+                // (the watchdog probes): start afresh.
+                probe = ForegroundProbe::default();
                 continue;
             }
-            if let Some((at, _)) = last {
-                if inner.last_received() < at {
-                    misses += 1;
-                    first_miss.get_or_insert(at);
-                } else {
-                    (misses, first_miss) = (0, None);
-                }
-            }
-            if misses >= FOREGROUND_PROBE_MISSES
-                && let Some(since) = first_miss
-            {
-                inner.raise_suspect(since);
-                // The watchdog sleeps on an idle link: wake it to probe.
-                inner.unanswered_changed.notify_one();
-                (last, misses, first_miss) = (None, 0, None);
+            if probe != ForegroundProbe::Idle {
+                // The last probe's resend or confirm is still out (a long
+                // round trip stretches them past the beat): its verdict
+                // comes first, or a slow path would never reach a miss.
                 continue;
             }
             // A datagram ping another round trip (the app's heartbeat, the
-            // keepalive) sent within the last beat, after the ping judged
-            // above, proves the link as one of ours would: judge it a beat
-            // after it left, which is no later than ours would be, instead
-            // of sending another. Its resends are its own round trip's.
+            // keepalive) sent within the last beat proves the link as one of
+            // ours would: take it as this beat's probe, already resent (its
+            // resends are its own round trip's), and judge it a beat after it
+            // left instead of sending another.
             let other = *inner.last_datagram_ping.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(other) = other
                 && now.checked_sub(FOREGROUND_PROBE).is_none_or(|beat_ago| other > beat_ago)
-                && last.is_none_or(|(at, _)| other > at)
+                && last_at.is_none_or(|at| other > at)
             {
-                (last, resent) = (Some((other, 0)), true);
-                tick = (other + FOREGROUND_PROBE).max(now);
+                let due = (other + FOREGROUND_PROBE).max(now);
+                probe = ForegroundProbe::Resent { at: other, due, wait };
+                last_at = Some(other);
+                tick = due;
                 continue;
             }
             let nonce = inner.next_nonce.fetch_add(1, Ordering::Relaxed);
             if inner.send_datagram(DATAGRAM_PING, nonce, 0) {
                 inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner).sent += 1;
             }
-            (last, resent) = (Some((now, nonce)), false);
+            probe = ForegroundProbe::sent(now, nonce);
+            last_at = Some(now);
         }
+    }
+}
+
+/// Where one foreground probe stands, with the time it went out (what a
+/// received frame must be newer than to answer it) and when its next step
+/// is due.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ForegroundProbe {
+    #[default]
+    Idle,
+    /// Sent; its resend is due one resend wait later (set by `due`).
+    Sent { at: Instant, nonce: u64 },
+    /// Resent at `due - wait`; nothing by `due` is a miss.
+    Resent { at: Instant, due: Instant, wait: Duration },
+    /// A miss: the confirm probe went out; nothing by `due` is suspect.
+    Confirming { at: Instant, due: Instant },
+}
+
+/// What the foreground probe does at its deadline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProbeStep {
+    /// Something came back: nothing to do until the next beat.
+    Quiet,
+    /// Send the probe once more (its nonce).
+    Resend(u64),
+    /// A miss: send a confirm probe.
+    Confirm,
+    /// The confirm went unanswered: suspect since the probe went out.
+    Suspect(Instant),
+}
+
+impl ForegroundProbe {
+    fn sent(at: Instant, nonce: u64) -> Self {
+        ForegroundProbe::Sent { at, nonce }
+    }
+
+    /// When the next step is due; `wait` is the resend wait now.
+    fn due(&self, wait: Duration) -> Option<Instant> {
+        match *self {
+            ForegroundProbe::Idle => None,
+            ForegroundProbe::Sent { at, .. } => Some(at + wait),
+            ForegroundProbe::Resent { due, .. } | ForegroundProbe::Confirming { due, .. } => Some(due),
+        }
+    }
+
+    /// The deadline passed at `now`; `received` is the newest frame's
+    /// time and `wait` the resend wait.
+    fn step(&mut self, received: Instant, now: Instant, wait: Duration) -> ProbeStep {
+        let (next, step) = match *self {
+            ForegroundProbe::Idle => (ForegroundProbe::Idle, ProbeStep::Quiet),
+            ForegroundProbe::Sent { at, .. }
+            | ForegroundProbe::Resent { at, .. }
+            | ForegroundProbe::Confirming { at, .. }
+                if received >= at =>
+            {
+                (ForegroundProbe::Idle, ProbeStep::Quiet)
+            }
+            ForegroundProbe::Sent { at, nonce } => {
+                (ForegroundProbe::Resent { at, due: now + wait, wait }, ProbeStep::Resend(nonce))
+            }
+            ForegroundProbe::Resent { at, wait, .. } => (
+                ForegroundProbe::Confirming { at, due: now + wait.max(FOREGROUND_CONFIRM) },
+                ProbeStep::Confirm,
+            ),
+            ForegroundProbe::Confirming { at, .. } => (ForegroundProbe::Idle, ProbeStep::Suspect(at)),
+        };
+        *self = next;
+        step
     }
 }
 
@@ -3234,7 +3481,13 @@ async fn handle_frame(
     match frame.kind {
         FrameType::Ping => {
             let _ = inner.push(stream, Class::Control, Frame::new(0, FrameType::Pong, frame.payload));
-            if mac_parked {
+            // Only a ping on the main stream ends a park: it is ordered
+            // after the park's open, so it proves the phone is back. The
+            // only ping on the input lane is its attach hello, which the
+            // phone may have sent before the park and which can arrive
+            // after it on its own stream (2026-11-30: a lane that attached
+            // during the park ended the Mac's hold, park_resume false red).
+            if mac_parked && stream == MAIN {
                 // Queue the answer before waking either backlog writer.
                 inner.unpark();
             }
@@ -3273,22 +3526,24 @@ async fn handle_frame(
             }
             // Replies go back on the stream the open came on, at the
             // priority of the lane the peer asked for.
-            let class = Class::from(request.lane);
+            let class = Class::of(request.lane, request.background);
             let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
             let closed = Arc::new(AtomicBool::new(false));
             let inbox = Inbox::new(tx, inner, stream, frame.channel);
-            // Replies are sent as datagrams too only when this side
-            // also has the peer's word that it takes them.
+            // The peer asks for a delivery only when both sides listed its
+            // lane, so the request is the agreement: the channel is numbered
+            // (and a screen channel's messages carry their base) from its
+            // first message, as the peer reads it. Whether a message also
+            // goes as datagrams is decided per send (`send_numbered`): the
+            // Mac attaches its datagram lane after the link is accepted, and
+            // the phone's first opens can arrive before that. Deciding here
+            // left those channels on the stream path for their life.
             let delivery = request.delivery;
-            // A screen delivery from a peer this side did not agree it with
-            // gets the stream path only.
-            let delivery = delivery.filter(|delivery| *delivery != Delivery::Screen || inner.screen());
             let route = Route::new(inbox, &closed, delivery);
             let screen = route.screen.clone();
             inner.lock_channels().insert(frame.channel, route);
-            let mirror = delivery.filter(|_| inner.classes());
             let channel =
-                Channel::new(frame.channel, stream, class, Arc::clone(inner), rx, closed, mirror, screen);
+                Channel::new(frame.channel, stream, class, Arc::clone(inner), rx, closed, delivery, screen);
             let accepted =
                 IncomingChannel { service: request.service, args: request.args, lane: request.lane, channel };
             if incoming.send(accepted).await.is_err() {
@@ -3440,8 +3695,8 @@ pub struct ChannelSender {
     closed: Arc<AtomicBool>,
     /// Where queued payload bytes are counted, if anywhere.
     meter: Option<Arc<ByteMeter>>,
-    /// Each send is a numbered message, sent as datagrams too
-    /// (`crate::classes`).
+    /// Each send is a numbered message, also sent as datagrams while this
+    /// link has the class lane (`crate::classes`).
     mirror: Option<Delivery>,
     next_seq: AtomicU64,
     /// Present on a [`Delivery::Screen`] channel.
@@ -3493,11 +3748,18 @@ impl ChannelSender {
         data: Bytes,
         mark: Option<crate::frame::FlushMark>,
     ) -> Result<(), LinkError> {
-        self.send_numbered(data, mark).await.map(|_| ())
+        self.send_numbered(data, mark, None).await.map(|_| ())
     }
 
-    /// Whether this channel sends screen datagrams ([`Delivery::Screen`] and
-    /// the peer agreed [`crate::classes::SCREEN_LANE`]).
+    /// Report a chunk only after this particular write acquired room in the transport queue.
+    /// Other writers on the same channel never contribute to this count.
+    pub async fn send_observed(&self, data: Bytes, accepted: &AtomicU64) -> Result<(), LinkError> {
+        self.send_numbered(data, None, Some(accepted)).await.map(|_| ())
+    }
+
+    /// Whether this is a screen channel ([`Delivery::Screen`], agreed with
+    /// the peer through [`crate::classes::SCREEN_LANE`]): its messages carry
+    /// their base and go as screen datagrams too once the lane is attached.
     pub fn screen_class(&self) -> bool {
         self.screen.is_some() && self.mirror.is_some()
     }
@@ -3528,19 +3790,27 @@ impl ChannelSender {
             return Ok(0);
         }
         let message = crate::classes::screen_wire(base.unwrap_or(crate::classes::NO_BASE), payload);
-        Ok(self.send_numbered(message, None).await?.unwrap_or(0))
+        Ok(self.send_numbered(message, None, None).await?.unwrap_or(0))
     }
 
     async fn send_numbered(
         &self,
         data: Bytes,
         mark: Option<crate::frame::FlushMark>,
+        accepted: Option<&AtomicU64>,
     ) -> Result<Option<u64>, LinkError> {
         if self.closed.load(Ordering::Acquire) {
             return Err(LinkError::ChannelClosed);
         }
         let seq = self.mirror.map(|_| self.next_seq.fetch_add(1, Ordering::Relaxed));
+        // The lane is checked at send time: a channel accepted before this
+        // side attached its datagrams starts sending them once it has.
+        let lane = match self.screen {
+            Some(_) => self.inner.screen(),
+            None => self.inner.classes(),
+        };
         if let (Some(delivery), Some(seq)) = (self.mirror, seq)
+            && lane
             && data.len() <= crate::classes::MIRROR_MAX
             && !self.inner.writes_held.load(Ordering::Acquire)
         {
@@ -3589,6 +3859,9 @@ impl ChannelSender {
                 .await
             {
                 Pushed::Queued => {
+                    if let Some(accepted) = accepted {
+                        accepted.fetch_add(size as u64, Ordering::Relaxed);
+                    }
                     self.sent.fetch_add(size as u64, Ordering::Relaxed);
                     if let Some(meter) = &self.meter {
                         meter.add_sent(size);
@@ -3755,6 +4028,20 @@ mod tests {
         assert_eq!(resume_hedge_after(Some(ms(70))), ms(310));
         assert_eq!(resume_hedge_after(Some(ms(300))), ms(1000));
         assert_eq!(resume_hedge_after(Some(Duration::from_secs(2))), RESUME_HEDGE_CAP);
+    }
+
+    #[test]
+    fn busy_waits_scale_with_the_round_trip_within_the_fixed_waits() {
+        let ms = Duration::from_millis;
+        let after = SUSPECT_AFTER;
+        assert_eq!(busy_waits(None, after), (OUTSTANDING_PROBE, after), "no pong yet: fixed waits");
+        assert_eq!(busy_waits(Some(ms(20)), after), (ms(500), ms(1000)), "wifi: the floors");
+        assert_eq!(busy_waits(Some(ms(70)), after), (ms(500), ms(1000)), "lte: the floors");
+        assert_eq!(busy_waits(Some(ms(400)), after), (ms(1600), ms(1600)), "a slow cell link");
+        assert_eq!(busy_waits(Some(ms(650)), after), (OUTSTANDING_PROBE, ms(2600)), "satellite");
+        assert_eq!(busy_waits(Some(Duration::from_secs(2)), after), (OUTSTANDING_PROBE, after), "2g: caps");
+        // A suspect_after below the floor caps it, without panicking.
+        assert_eq!(busy_waits(Some(ms(10)), ms(300)), (ms(500), ms(300)));
     }
 
     fn pair() -> (Link, Link) {
@@ -4200,15 +4487,20 @@ mod tests {
         let channel = phone.open("daemon", serde_json::json!({})).await.unwrap();
         let sender = Arc::new(channel.sender);
         let total = CHANNEL_QUEUE_BYTES * 8;
+        let accepted = Arc::new(AtomicU64::new(0));
+        sender.send(Bytes::from_static(b"other")).await.unwrap();
+        assert_eq!(accepted.load(Ordering::Relaxed), 0);
         let sending = tokio::spawn({
             let sender = Arc::clone(&sender);
-            async move { sender.send(Bytes::from(vec![0u8; total])).await }
+            let accepted = Arc::clone(&accepted);
+            async move { sender.send_observed(Bytes::from(vec![0u8; total]), &accepted).await }
         });
         tokio::time::sleep(Duration::from_millis(200)).await;
         let stuck = sender.sent_bytes();
         assert!(stuck > 0 && stuck < total as u64, "part of the write got in: {stuck}");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(sender.sent_bytes(), stuck, "a stalled link makes no progress");
+        assert_eq!(accepted.load(Ordering::Relaxed), stuck - 5, "only the observed write");
         sender.close("cancelled", "").await;
         let _ = sending.await;
 
@@ -4490,6 +4782,164 @@ mod tests {
         assert_eq!(order, [1, 2, 1, 2]);
     }
 
+    fn drain_order(outbox: &Outbox) -> Vec<u32> {
+        std::iter::from_fn(|| match outbox.pop(false) {
+            Some(Next::Frame(frame)) => Some(frame.channel),
+            _ => None,
+        })
+        .collect()
+    }
+
+    /// Class 3 (RFD 0229 "Next 6"): a background frame goes only once no
+    /// bulk frame waits, in its own round robin.
+    #[tokio::test(start_paused = true)]
+    async fn background_frames_wait_behind_every_bulk_frame() {
+        let outbox = Outbox::default();
+        for channel in [3, 5, 3, 5] {
+            outbox.push(Class::Background, Frame::new(channel, FrameType::Data, vec![b'h'; DATA_CHUNK]));
+        }
+        for channel in [1, 2, 1, 2] {
+            outbox.push(Class::Bulk, Frame::new(channel, FrameType::Data, vec![b'x'; DATA_CHUNK]));
+        }
+        outbox.push(Class::Input, Frame::new(7, FrameType::Data, vec![b'k'; 1]));
+        assert_eq!(drain_order(&outbox), [7, 1, 2, 1, 2, 3, 5, 3, 5]);
+    }
+
+    /// A terminal that never stops printing still lets history through:
+    /// once background has waited [`BACKGROUND_FLOOR`], it gets one frame,
+    /// and the floor's clock starts again.
+    #[tokio::test(start_paused = true)]
+    async fn background_gets_a_turn_per_floor_under_endless_bulk() {
+        let outbox = Outbox::default();
+        outbox.push(Class::Background, Frame::new(3, FrameType::Data, vec![b'h'; DATA_CHUNK]));
+        outbox.push(Class::Background, Frame::new(3, FrameType::Data, vec![b'h'; DATA_CHUNK]));
+        for _ in 0..4 {
+            outbox.push(Class::Bulk, Frame::new(1, FrameType::Data, vec![b'x'; DATA_CHUNK]));
+        }
+        let pop = || match outbox.pop(false) {
+            Some(Next::Frame(frame)) => frame.channel,
+            _ => panic!("a frame"),
+        };
+        assert_eq!(pop(), 1);
+        tokio::time::advance(BACKGROUND_FLOOR).await;
+        assert_eq!(pop(), 3, "starved past the floor");
+        assert_eq!(pop(), 1, "the floor's clock restarted");
+        assert_eq!(pop(), 1);
+        tokio::time::advance(BACKGROUND_FLOOR).await;
+        assert_eq!(pop(), 3);
+        assert_eq!(pop(), 1);
+        assert!(outbox.pop(false).is_none());
+    }
+
+    /// The `background` field rides only when set; an old peer's open
+    /// parses as not background, and an old peer reading ours ignores it.
+    #[test]
+    fn open_request_background_on_the_wire() {
+        let request = OpenRequest {
+            service: "daemon".into(),
+            args: serde_json::json!({}),
+            lane: Lane::Bulk,
+            delivery: None,
+            background: true,
+        };
+        let wire = serde_json::to_value(&request).unwrap();
+        assert_eq!(wire["background"], true);
+        let back: OpenRequest = serde_json::from_value(wire).unwrap();
+        assert!(back.background);
+        assert_eq!(Class::of(back.lane, back.background), Class::Background);
+        let old: OpenRequest = serde_json::from_str(r#"{"service":"daemon"}"#).unwrap();
+        assert!(!old.background);
+        assert_eq!(Class::of(old.lane, old.background), Class::Bulk);
+        // Input stays input even if a peer also says background.
+        assert_eq!(Class::of(Lane::Input, true), Class::Input);
+    }
+
+    /// The Mac sends 8 MiB of history on one channel while a terminal's
+    /// live output (1 MiB) goes on another, through about 1.6 MB/s. Returns
+    /// how long the live burst took and the history bytes the phone read
+    /// meanwhile.
+    async fn history_then_live(background: bool) -> (Duration, usize) {
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        let b = Throttled { inner: b, chunk: 16 * 1024, pause: Duration::from_millis(10), sleep: None };
+        let config = LinkConfig { keepalive: None, ..LinkConfig::default() };
+        let phone = Link::new(a, Role::Phone, config.clone(), None);
+        let mac = Link::new(b, Role::Mac, config, None);
+        let mut history = if background {
+            phone.open_background("history", serde_json::json!({})).await.unwrap()
+        } else {
+            phone.open("history", serde_json::json!({})).await.unwrap()
+        };
+        let mut live = phone.open("live", serde_json::json!({})).await.unwrap();
+        let server = tokio::spawn(async move {
+            let mut channels = HashMap::new();
+            for _ in 0..2 {
+                let incoming = mac.accept().await.expect("incoming");
+                channels.insert(incoming.service.clone(), incoming);
+            }
+            let history = channels.remove("history").unwrap();
+            let mut live = channels.remove("live").unwrap();
+            let flooder = tokio::spawn(async move {
+                for _ in 0..128 {
+                    if history.channel.send(Bytes::from(vec![b'h'; 64 * 1024])).await.is_err() {
+                        return;
+                    }
+                }
+            });
+            if let Some(ChannelEvent::Data(_)) = live.channel.recv().await {
+                for _ in 0..16 {
+                    let _ = live.channel.send(Bytes::from(vec![b'o'; 64 * 1024])).await;
+                }
+            }
+            let _ = live.channel.recv().await;
+            flooder.abort();
+            mac
+        });
+        let mut received = 0;
+        while received < 512 * 1024 {
+            if let Some(ChannelEvent::Data(bytes)) = history.recv().await {
+                received += bytes.len();
+            }
+        }
+        let history_bytes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&history_bytes);
+        let drain = tokio::spawn(async move {
+            while let Some(event) = history.recv().await {
+                if let ChannelEvent::Data(bytes) = event {
+                    counted.fetch_add(bytes.len(), Ordering::Relaxed);
+                }
+            }
+        });
+        let started = Instant::now();
+        live.send(Bytes::from_static(b"go")).await.unwrap();
+        let mut got = 0;
+        while got < 16 * 64 * 1024 {
+            if let Some(ChannelEvent::Data(bytes)) = live.recv().await {
+                got += bytes.len();
+            }
+        }
+        let took = started.elapsed();
+        let meanwhile = history_bytes.load(Ordering::Relaxed);
+        phone.close("done");
+        drain.abort();
+        server.abort();
+        (took, meanwhile)
+    }
+
+    /// RFD 0229 "Next 6" before/after: as bulk, history splits the link
+    /// with live output (round robin); as class 3 it yields, and live
+    /// output takes the whole link, while history still moves (the floor).
+    #[tokio::test]
+    async fn live_output_is_not_slowed_by_a_background_history_replay() {
+        let (bulk, bulk_history) = history_then_live(false).await;
+        let (background, background_history) = history_then_live(true).await;
+        eprintln!(
+            "1 MiB live under 8 MiB history: as bulk {bulk:?} ({bulk_history} history bytes meanwhile), \
+             as background {background:?} ({background_history} history bytes meanwhile)"
+        );
+        assert!(background * 3 < bulk * 2, "background {background:?} vs bulk {bulk:?}");
+        assert!(background_history > 0, "the floor lets history through");
+    }
+
     /// With the input lane attached, input does not share the flooded
     /// stream at all.
     #[tokio::test]
@@ -4549,15 +4999,18 @@ mod tests {
             args: serde_json::json!({}),
             lane: Lane::Bulk,
             delivery: None,
+            background: false,
         })
         .unwrap();
         assert!(bulk.get("lane").is_none());
+        assert!(bulk.get("background").is_none());
         assert!(bulk.get("delivery").is_none());
         let input = serde_json::to_value(OpenRequest {
             service: "daemon".into(),
             args: serde_json::json!({}),
             lane: Lane::Input,
             delivery: Some(Delivery::Ordered),
+            background: false,
         })
         .unwrap();
         assert_eq!(input["lane"], "input");
@@ -4960,6 +5413,92 @@ mod tests {
             assert!(got.len() <= 4, "unexpected frames from the Mac: {got:?}");
         }
         assert!(!mac.is_closed());
+    }
+
+    /// The connect-time RTT measurement can run after the app parked the
+    /// link (a late task): it sends nothing then, so no ping reaches the Mac
+    /// behind the park's open to end its park. Unparked, it is a round trip.
+    #[tokio::test(start_paused = true)]
+    async fn a_measurement_after_a_park_sends_the_mac_nothing() {
+        let (a, b) = tokio::io::duplex(1024 * 1024);
+        let phone = Link::new(a, Role::Phone, LinkConfig { keepalive: None, ..LinkConfig::default() }, None);
+        let (read, write) = tokio::io::split(b);
+        let mut from_phone = FramedRead::new(read, FrameCodec);
+        let mut to_phone = FramedWrite::new(write, FrameCodec);
+
+        phone.inner.set_parked(Duration::from_secs(600), false);
+        assert!(matches!(phone.ping_unless_parked().await, Ok(None)));
+        let quiet = tokio::time::timeout(Duration::from_secs(2), from_phone.next()).await;
+        assert!(quiet.is_err(), "a parked phone's measurement reached the Mac: {quiet:?}");
+
+        phone.inner.unpark();
+        let measured = tokio::spawn({
+            let phone = phone.clone();
+            async move { phone.ping_unless_parked().await }
+        });
+        let ping = tokio::time::timeout(Duration::from_secs(5), from_phone.next())
+            .await
+            .expect("an unparked measurement pings")
+            .expect("frame")
+            .unwrap();
+        assert_eq!(ping.kind, FrameType::Ping);
+        to_phone.send(Frame::new(0, FrameType::Pong, ping.payload)).await.unwrap();
+        assert!(matches!(measured.await.unwrap(), Ok(Some(_))), "an unparked measurement is a round trip");
+    }
+
+    /// The input lane's hello ping, sent before the park and arriving after
+    /// it on its own stream, does not end the Mac's park: the Mac answers
+    /// it and takes the lane, still holding; the phone's next ping on the
+    /// main stream ends the park.
+    #[tokio::test(start_paused = true)]
+    async fn a_late_input_lane_hello_does_not_end_a_mac_park() {
+        let (a, b) = tokio::io::duplex(1024 * 1024);
+        let mac = Link::new(a, Role::Mac, quick_keepalive(), None);
+        let (read, write) = tokio::io::split(b);
+        let mut from_mac = FramedRead::new(read, FrameCodec);
+        let mut to_mac = FramedWrite::new(write, FrameCodec);
+        to_mac
+            .send(Frame::new(
+                1,
+                FrameType::Open,
+                br#"{"service":"_link.park","args":{"hold_ms":5000}}"#.to_vec(),
+            ))
+            .await
+            .unwrap();
+        let answer = next_from_mac(&mut from_mac).await.expect("the Mac answers the park");
+        assert_eq!((answer.channel, answer.kind), (1, FrameType::Close));
+        assert!(mac.is_parked());
+
+        // The lane opens late: the Mac attaches it, and the phone's hello
+        // (queued before the park) arrives on it now.
+        let (la, lb) = tokio::io::duplex(64 * 1024);
+        mac.expect_input_lane();
+        mac.attach_input_lane(la);
+        let (lane_read, lane_write) = tokio::io::split(lb);
+        let mut lane_from_mac = FramedRead::new(lane_read, FrameCodec);
+        let mut lane_to_mac = FramedWrite::new(lane_write, FrameCodec);
+        lane_to_mac.send(Frame::new(0, FrameType::Ping, 0u64.to_be_bytes().to_vec())).await.unwrap();
+        // The Mac's own hello, then its answer to the phone's.
+        let mut lane_frames = Vec::new();
+        while !lane_frames.contains(&FrameType::Pong) {
+            let frame = tokio::time::timeout(Duration::from_secs(5), lane_from_mac.next())
+                .await
+                .expect("the Mac answers the lane's hello")
+                .expect("lane frame")
+                .unwrap();
+            lane_frames.push(frame.kind);
+            assert!(lane_frames.len() <= 2, "unexpected lane frames: {lane_frames:?}");
+        }
+        assert_eq!(mac.input_lane(), LaneState::Ready, "the hello confirms the lane");
+        assert!(mac.is_parked(), "the lane's hello ended the Mac's park");
+        let quiet = tokio::time::timeout(Duration::from_secs(2), from_mac.next()).await;
+        assert!(quiet.is_err(), "a parked Mac sent its silent phone {quiet:?}");
+
+        // The phone is back: its ping on the main stream ends the park.
+        to_mac.send(Frame::new(0, FrameType::Ping, 7u64.to_be_bytes().to_vec())).await.unwrap();
+        let pong = next_from_mac(&mut from_mac).await.expect("the Mac answers the returning phone");
+        assert_eq!((pong.kind, &pong.payload[..]), (FrameType::Pong, &7u64.to_be_bytes()[..]));
+        assert!(!mac.is_parked());
     }
 
     /// A parked phone that runs a request in the background (a notification
@@ -5453,6 +5992,71 @@ mod tests {
         assert!(mac.datagram_wins() >= 5 && phone.datagram_wins() >= 1);
     }
 
+    /// The Mac attaches its datagram lane after it accepts the link, so the
+    /// phone's first opens can be accepted before it. Those channels still
+    /// send class and screen datagrams once the lane is attached: before,
+    /// the accept fixed them to the stream path for their life (echo-flood
+    /// runs with `datagram_wins: 0`).
+    #[tokio::test(start_paused = true)]
+    async fn channels_accepted_before_the_lane_attaches_send_datagrams_after() {
+        let (phone, mac, dark) = gated_pair(LinkConfig::default(), LinkConfig::default());
+        let (phone_lane, mac_lane) = datagram_pair(true, true, 0);
+        phone.attach_liveness_datagrams(LivenessDatagrams { classes: true, screen: true, ..phone_lane });
+        let server = tokio::spawn({
+            let mac = mac.clone();
+            async move {
+                let echo = mac.accept().await.expect("echo");
+                let screen = mac.accept().await.expect("screen");
+                (echo.channel, screen.channel)
+            }
+        });
+        let mut echo = phone.open_latest("echo", serde_json::json!({})).await.unwrap();
+        let mut screen = phone.open_screen("screen", serde_json::json!({})).await.unwrap();
+        let (mac_echo, mac_screen) = server.await.unwrap();
+        assert!(!mac.class_datagrams(), "the Mac's lane is not attached yet");
+        let (echo_tx, _echo_rx) = mac_echo.split();
+        let (screen_tx, _screen_rx) = mac_screen.split();
+        assert!(screen_tx.screen_class(), "the phone's request is the agreement");
+        // A message before the lane goes on the stream only, and arrives.
+        echo_tx.send(Bytes::from_static(b"early")).await.unwrap();
+        match tokio::time::timeout(Duration::from_millis(500), echo.recv()).await {
+            Ok(Some(ChannelEvent::Data(bytes))) => assert_eq!(&bytes[..], b"early"),
+            other => panic!("early: {other:?}"),
+        }
+        screen_tx.send_screen(None, b"first").await.unwrap();
+        match tokio::time::timeout(Duration::from_millis(500), screen.recv()).await {
+            Ok(Some(ChannelEvent::Data(bytes))) => {
+                let message = crate::classes::screen_message(&bytes).expect("a screen message");
+                assert_eq!(&message.payload[..], b"first");
+            }
+            other => panic!("first screen: {other:?}"),
+        }
+
+        mac.attach_liveness_datagrams(LivenessDatagrams { classes: true, screen: true, ..mac_lane });
+        dark.send_replace(true);
+        echo_tx.send(Bytes::from_static(b"late")).await.unwrap();
+        match tokio::time::timeout(Duration::from_millis(100), echo.recv()).await {
+            Ok(Some(ChannelEvent::Data(bytes))) => assert_eq!(&bytes[..], b"late"),
+            other => panic!("late echo over a dark stream: {other:?}"),
+        }
+        screen_tx.send_screen(None, b"second").await.unwrap();
+        match tokio::time::timeout(Duration::from_millis(100), screen.recv()).await {
+            Ok(Some(ChannelEvent::Data(bytes))) => {
+                let message = crate::classes::screen_message(&bytes).expect("a screen message");
+                assert_eq!(&message.payload[..], b"second");
+            }
+            other => panic!("second screen over a dark stream: {other:?}"),
+        }
+        assert!(phone.datagram_wins() >= 2);
+        dark.send_replace(false);
+        assert!(phone.ping().await.is_ok());
+        assert!(tokio::time::timeout(Duration::from_millis(200), echo.recv()).await.is_err(), "echo twice");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), screen.recv()).await.is_err(),
+            "screen twice"
+        );
+    }
+
     /// Screen messages cross a dark stream as screen datagrams, newest wins,
     /// the receiver's acknowledgements give the sender its base, and the
     /// stream copies that follow are dropped as duplicates.
@@ -5514,6 +6118,109 @@ mod tests {
             tokio::time::timeout(Duration::from_millis(500), screen.recv()).await,
             Ok(Some(ChannelEvent::Data(_)))
         ));
+    }
+
+    /// Mixed builds (RFD 0164 row 1): a phone and a Mac of any two
+    /// generations (no class lanes; `classes` only; `classes` with
+    /// `classes-screen-v1`) agree the same lanes through
+    /// [`crate::classes::ClassLanes`], the dial's own negotiation, and
+    /// keystrokes and screen updates still arrive once each: keystrokes as
+    /// datagrams across a dark stream where both listed `classes`, on the
+    /// stream once it is back otherwise.
+    #[tokio::test(start_paused = true)]
+    async fn mixed_builds_negotiate_down_and_still_deliver() {
+        use crate::classes::ClassLanes;
+        let generations =
+            [ClassLanes::offer(false, false), ClassLanes::offer(true, false), ClassLanes::offer(true, true)];
+        for phone_offer in generations {
+            for mac_offer in generations {
+                let case = format!("phone {phone_offer:?}, mac {mac_offer:?}");
+                // The phone dials with its lanes; the Mac lists back what it agreed.
+                let mac_agreed = mac_offer.agreed(&phone_offer.lanes());
+                let phone_agreed = phone_offer.agreed(&mac_agreed.lanes());
+                let both = ClassLanes::offer(
+                    phone_offer.classes && mac_offer.classes,
+                    phone_offer.screen && mac_offer.screen,
+                );
+                assert_eq!((phone_agreed, mac_agreed), (both, both), "{case}");
+
+                let (phone, mac, dark) = gated_pair(LinkConfig::default(), LinkConfig::default());
+                let (phone_lane, mac_lane) = datagram_pair(true, true, 0);
+                phone.attach_liveness_datagrams(LivenessDatagrams {
+                    classes: phone_agreed.classes,
+                    screen: phone_agreed.screen,
+                    ..phone_lane
+                });
+                mac.attach_liveness_datagrams(LivenessDatagrams {
+                    classes: mac_agreed.classes,
+                    screen: mac_agreed.screen,
+                    ..mac_lane
+                });
+                for link in [&phone, &mac] {
+                    assert_eq!(
+                        (link.class_datagrams(), link.screen_datagrams()),
+                        (both.classes, both.screen),
+                        "{case}"
+                    );
+                }
+                let server = tokio::spawn({
+                    let mac = mac.clone();
+                    async move {
+                        let keys = mac.accept().await.expect("keys");
+                        let screen = mac.accept().await.expect("screen");
+                        (keys.channel, screen.channel)
+                    }
+                });
+                let keys = phone.open_on("keys", serde_json::json!({}), Lane::Input).await.unwrap();
+                let mut screen = phone.open_screen("screen", serde_json::json!({})).await.unwrap();
+                let (mut mac_keys, mac_screen) = server.await.unwrap();
+                assert_eq!(screen.screen_class(), both.screen, "{case}");
+
+                dark.send_replace(true);
+                for key in 0u8..3 {
+                    keys.send(Bytes::from(vec![key; 3])).await.unwrap();
+                }
+                if !both.classes {
+                    assert!(
+                        tokio::time::timeout(Duration::from_millis(100), mac_keys.recv()).await.is_err(),
+                        "{case}: a key crossed a dark stream with no class datagrams agreed"
+                    );
+                    dark.send_replace(false);
+                }
+                for key in 0u8..3 {
+                    match tokio::time::timeout(Duration::from_millis(500), mac_keys.recv()).await {
+                        Ok(Some(ChannelEvent::Data(bytes))) => assert_eq!(&bytes[..], &[key; 3], "{case}"),
+                        other => panic!("{case}: key {key}: {other:?}"),
+                    }
+                }
+                dark.send_replace(false);
+                assert!(phone.ping().await.is_ok(), "{case}");
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(200), mac_keys.recv()).await.is_err(),
+                    "{case}: a key arrived twice"
+                );
+
+                let (mac_tx, _mac_rx) = mac_screen.split();
+                assert_eq!(mac_tx.screen_class(), both.screen, "{case}");
+                mac_tx.send_screen(None, b"state").await.unwrap();
+                match tokio::time::timeout(Duration::from_millis(500), screen.recv()).await {
+                    Ok(Some(ChannelEvent::Data(bytes))) => {
+                        let payload = if both.screen {
+                            crate::classes::screen_message(&bytes).expect("a screen message").payload.to_vec()
+                        } else {
+                            bytes.to_vec()
+                        };
+                        assert_eq!(payload, b"state", "{case}");
+                    }
+                    other => panic!("{case}: screen: {other:?}"),
+                }
+                assert!(phone.ping().await.is_ok(), "{case}");
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(200), screen.recv()).await.is_err(),
+                    "{case}: a screen update arrived twice"
+                );
+            }
+        }
     }
 
     /// Each side's flags are what negotiation agreed (both listed the lane),
@@ -5767,13 +6474,49 @@ mod tests {
         )
     }
 
+    /// The foreground probe's steps: an answer at any step ends it quietly;
+    /// a lost probe whose resend is answered is no miss; probe, resend and
+    /// confirm all unanswered is suspect since the probe went out.
+    #[test]
+    fn a_foreground_probe_is_suspect_only_after_a_miss_and_a_confirm() {
+        let wait = Duration::from_millis(600);
+        let start = Instant::now();
+        let before = start - Duration::from_secs(1);
+        // Answered before the resend.
+        let mut probe = ForegroundProbe::sent(start, 7);
+        let due = probe.due(wait).unwrap();
+        assert_eq!(due, start + wait);
+        assert_eq!(probe.step(start + Duration::from_millis(30), due, wait), ProbeStep::Quiet);
+        assert_eq!(probe, ForegroundProbe::Idle);
+        // The resend answered: no miss.
+        let mut probe = ForegroundProbe::sent(start, 7);
+        assert_eq!(probe.step(before, due, wait), ProbeStep::Resend(7));
+        let resend_due = probe.due(wait).unwrap();
+        assert_eq!(resend_due, due + wait);
+        assert_eq!(probe.step(due + Duration::from_millis(40), resend_due, wait), ProbeStep::Quiet);
+        // Dark: resend, confirm, then suspect since the probe.
+        let mut probe = ForegroundProbe::sent(start, 7);
+        assert_eq!(probe.step(before, due, wait), ProbeStep::Resend(7));
+        assert_eq!(probe.step(before, resend_due, wait), ProbeStep::Confirm);
+        assert!(matches!(probe, ForegroundProbe::Confirming { .. }));
+        let confirm_due = probe.due(wait).unwrap();
+        assert_eq!(confirm_due, resend_due + wait.max(FOREGROUND_CONFIRM));
+        assert_eq!(probe.step(before, confirm_due, wait), ProbeStep::Suspect(start));
+        // The confirm answered: alive.
+        let mut probe = ForegroundProbe::sent(start, 7);
+        probe.step(before, due, wait);
+        probe.step(before, resend_due, wait);
+        assert_eq!(probe.step(resend_due + Duration::from_millis(50), confirm_due, wait), ProbeStep::Quiet);
+    }
+
     /// In the foreground the phone probes every `FOREGROUND_PROBE` over the
-    /// datagram lane and is suspect after `FOREGROUND_PROBE_MISSES` of them
-    /// go unanswered: within 3 x 3 s of the network going dark, not the
+    /// datagram lane and is suspect after one probe, its resend and a
+    /// confirm go unanswered: within one probe interval plus three resend
+    /// waits of the network going dark, not the
     /// 15 s keepalive plus `SUSPECT_AFTER`. Backgrounded it is the keepalive
     /// alone again.
     #[tokio::test(start_paused = true)]
-    async fn a_foreground_probe_finds_a_dark_link_in_two_misses() {
+    async fn a_foreground_probe_finds_a_dark_link_in_one_miss_and_a_confirm() {
         let (phone, mac, dark) = gated_pair(LinkConfig::default(), LinkConfig::default());
         let sent = Arc::new(AtomicU64::new(0));
         let (phone_lane, mac_lane) = gated_datagrams(&dark, Arc::clone(&sent));
@@ -5786,11 +6529,11 @@ mod tests {
         assert!(!phone.is_suspect() && !mac.is_suspect(), "a false suspect on a live link");
         let began = Instant::now();
         dark.send_replace(true);
-        let bound = FOREGROUND_PROBE * (FOREGROUND_PROBE_MISSES + 1) + Duration::from_millis(10);
+        let bound = FOREGROUND_PROBE + FOREGROUND_RESEND_CAP * 3 + Duration::from_millis(10);
         let at = tokio::time::timeout(bound, suspect_after(&phone, began))
             .await
-            .expect("suspect within three foreground probes");
-        assert!(at >= FOREGROUND_PROBE * FOREGROUND_PROBE_MISSES - FOREGROUND_PROBE, "suspect after {at:?}");
+            .expect("suspect within a probe interval and three resend waits");
+        assert!(at >= DATAGRAM_PING_RESEND * 2 + FOREGROUND_CONFIRM, "suspect after {at:?}");
         dark.send_replace(false);
         let mut state = phone.suspect_state();
         tokio::time::timeout(SUSPECT_PROBE + Duration::from_millis(100), state.wait_for(|suspect| !suspect))
