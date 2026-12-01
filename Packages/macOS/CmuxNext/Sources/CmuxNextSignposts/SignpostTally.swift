@@ -37,7 +37,7 @@ public final class SignpostTally: Sendable {
 
     /// The clock intervals are measured on (`CLOCK_UPTIME_RAW` nanoseconds).
     @inline(__always)
-    static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+    public static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
 
     /// Adds one ended interval of `name` that began at `beganNanos` (``now()``).
     public func record(_ name: SignpostName, beganNanos: UInt64, endedNanos: UInt64 = SignpostTally.now()) {
