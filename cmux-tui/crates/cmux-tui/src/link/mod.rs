@@ -19,6 +19,7 @@ mod key_lock;
 mod launchd;
 mod lines;
 pub(crate) mod machine_gate;
+pub(crate) mod machines;
 mod mesh;
 mod paired_streams;
 mod process_exit;

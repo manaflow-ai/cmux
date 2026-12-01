@@ -174,7 +174,7 @@ pub(super) async fn connect_because(
 
 /// The running link's socket: from its registration, else the default
 /// state directory's socket path.
-fn link_socket() -> PathBuf {
+pub(super) fn link_socket() -> PathBuf {
     cmux_tui_core::platform::workspace_state_dir()
         .and_then(|dir| cmux_link::registration::read_live(&dir))
         .map(|live| live.socket)
