@@ -81,9 +81,12 @@ jobs:
     timeout-minutes: 80
     permissions:
       contents: read
-    environment: next-cache-writer
-    # The lab's run job's stamps, so the seeded units are fresh there.
+    # Only next-cache-writer holds the R2 write credentials, and only on feat-cmux-next (its deployment branches);
+    # the gated form and the bucket are what tests/test_ci_pull_request_caches_are_read_only.py accepts.
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
+      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+      # The lab's run job's stamps, so the seeded units are fresh there.
       ACPMUX_BUILD_OVERRIDE: degenerate-lab
       CMUX_TUI_BUILD_COMMIT: degenerate-lab
       CMUX_TUI_BUILD_TIME: "0"
