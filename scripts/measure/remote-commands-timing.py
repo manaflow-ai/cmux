@@ -132,7 +132,9 @@ def as_table(text: str) -> dict:
 
 
 def call(method: str, params: dict, timeout: float = 30):
-    code, out, _ = cmux("app", "call", method, json.dumps(params), timeout=timeout)
+    # --json: without it `app call` prints a table, so every parsed answer here was None (run 46546421017's
+    # debug.device_hub read came back empty, and debug.dialog's list would have too).
+    code, out, _ = cmux("--json", "app", "call", method, json.dumps(params), timeout=timeout)
     return as_json(out) if code == 0 else None
 
 
@@ -381,6 +383,29 @@ step("target online", online, **({} if online else {"why": f"{ARGS.target} not l
                                                     "last_rows": [{k: r.get(k) for k in ("name", "state", "os")} for r in match]}))
 if not online:
     finish(3)
+
+# 2b. The app's own device hub connected and listing the target. Run 46546421017: the hub status was ready but its
+# connection stayed "connecting", its list held only this Mac (offline), and the open got the hub's 404 not_found
+# while `device list` (the daemon's peers) showed the target connected. A hub that never connects or never lists
+# the target fails here, named, instead of as a silent refused tab.
+hub_deadline = time.monotonic() + 300
+hub = {}
+while True:
+    hub = call("debug.device_hub", {"action": "state"}) or {}
+    ids = {d.get("id") for d in (hub.get("devices") or []) if isinstance(d, dict)}
+    hub_ok = hub.get("connection") == "connected" and (not RESULTS.get("hub_device") or RESULTS["hub_device"] in ids)
+    if hub_ok or time.monotonic() > hub_deadline:
+        break
+    time.sleep(5)
+hub_seen = {"connection": hub.get("connection"), "status": hub.get("status"), "signed_in": hub.get("signed_in"),
+            "last_error": hub.get("last_error"), "sharing_state": hub.get("sharing_state"),
+            "devices": [{k: d.get(k) for k in ("id", "name", "platform", "online", "shared", "this")}
+                        for d in (hub.get("devices") or []) if isinstance(d, dict)]}
+if not hub_ok:
+    why = ("hub.not_connected" if hub.get("connection") != "connected" else "hub.target_missing")
+    step("hub lists target", False, why=f"{why}: the app's device hub {'never connected' if why == 'hub.not_connected' else 'does not list ' + str(RESULTS.get('hub_device'))} in 300 s", hub=hub_seen)
+    finish(3)
+step("hub lists target", True, connection=hub_seen["connection"])
 
 # 3. Viewing in Full Control.
 t_view = time.monotonic()
