@@ -166,6 +166,21 @@ pub struct PromptDone {
     pub cancel_uploads: Vec<String>,
 }
 
+#[cfg(test)]
+impl PromptDone {
+    /// A finished prompt with no attachments, for tests: one place names every field, so a field
+    /// another pull request adds changes only this.
+    pub(crate) fn for_test(id: &str, outcome: PromptOutcome, text: &str) -> Self {
+        Self {
+            id: id.into(),
+            outcome,
+            text: text.into(),
+            attachments: vec![],
+            cancel_uploads: vec![],
+        }
+    }
+}
+
 /// One prompt still on its way, as the chat draws it with what the person can do to it
 /// ([`PromptOutbox::pending`]). Every pending send has an exit: Stop ([`PromptOutbox::cancel`],
 /// its text back in the composer to edit and send again) and Delete ([`PromptOutbox::delete`])

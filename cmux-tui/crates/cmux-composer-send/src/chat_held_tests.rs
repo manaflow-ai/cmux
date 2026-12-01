@@ -9,13 +9,7 @@ fn ms(n: u64) -> Duration {
 const TEN: Duration = Duration::from_secs(10);
 
 fn done(id: &str, outcome: PromptOutcome, text: &str) -> PromptDone {
-    PromptDone {
-        id: id.into(),
-        outcome,
-        text: text.into(),
-        attachments: vec![],
-        cancel_uploads: vec![],
-    }
+    PromptDone::for_test(id, outcome, text)
 }
 
 fn outbox() -> PromptOutbox {
