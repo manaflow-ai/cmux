@@ -17,12 +17,12 @@ use crate::chats::{ChatActivity, SeqChange, key_text};
 use crate::store::SessionStatus;
 use cmux_json::JsonSet as _;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "chat_activity_tests.rs"]
 mod tests;
 
 // Every scale test reads Linux process counters (cfg target_os = "linux").
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_hub, target_os = "linux"))]
 #[path = "chat_activity_scale_tests.rs"]
 mod scale_tests;
 
@@ -184,6 +184,13 @@ impl ActivityCache {
         }
     }
 
+    /// Lets go of the built index and the sessions it holds: an eviction needs the map's handle
+    /// to be the last (`hub/evict.rs`).
+    pub(crate) fn drop_built(&self) {
+        lock(&self.built).take();
+        self.invalidate();
+    }
+
     /// The session map lost or replaced a session.
     pub(crate) fn invalidate(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
@@ -304,7 +311,8 @@ impl Hub {
         }
         let built = Arc::new(Built {
             epoch,
-            sessions: sessions.len(),
+            // The count `session_count` compares, evicted chats included (`hub/evict.rs`).
+            sessions: self.session_count(),
             expires_at,
             closed: Arc::new(self.newest(&closed)),
             closed_ids,

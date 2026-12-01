@@ -36,6 +36,10 @@ final class MacScreenVideo {
         return { [weak self] frame in
             // The stats and the first picture, without a main-actor hop per frame.
             let report = active.deliver {
+                // Whether the picture has content (`luma_variance` in mac-screens), read before the presenter has it.
+                if counter.wantsLuma, let variance = MacScreenFrameLuma.variance(of: frame.pixelBuffer) {
+                    counter.sampledLuma(variance)
+                }
                 presenter.present(frame)
                 return counter.tick(frame: frame.frame, releasedAtNanos: frame.releasedAtNanos,
                                     decodedAtNanos: frame.decodedAtNanos)
@@ -48,13 +52,18 @@ final class MacScreenVideo {
         }
     }
 
-    /// Decodes an rd/1 transport's video into the presenter; returns the session's frame counter.
-    func decode(_ transport: RemoteRdStreamTransport) -> MacScreenFrameCounter {
+    /// Decodes `source`'s video (an rd/1 transport, or a recording's replay) into the presenter;
+    /// returns the session's frame counter. `ended` runs on the main actor once the source
+    /// finishes on its own (a replay's file played out).
+    func decode(_ source: any RemoteViewStreamSource, ended: (@MainActor () -> Void)? = nil) -> MacScreenFrameCounter {
         stop()
         let counter = MacScreenFrameCounter()
-        let pipeline = RemoteDecodePipeline(source: transport, deliver: delivery(counter), presented: { counter.shown($0) })
-        // task-owner: this transport's decoder; stops with the pane or its next carrier.
-        decodeTask = Task.detached(priority: .userInitiated) { await pipeline.run() }
+        let pipeline = RemoteDecodePipeline(source: source, deliver: delivery(counter), presented: { counter.shown($0) })
+        // task-owner: this source's decoder; stops with the pane or its next carrier.
+        decodeTask = Task.detached(priority: .userInitiated) {
+            await pipeline.run()
+            if let ended, !Task.isCancelled { await ended() }
+        }
         return counter
     }
 

@@ -154,7 +154,6 @@ fn request(
         permissions: None,
         // The daemon sets it when it sends the action on.
         deadline_ms: None,
-        permissions: None,
     })
 }
 
@@ -291,6 +290,6 @@ pub async fn run(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "gh_shim_tests.rs"]
 mod tests;

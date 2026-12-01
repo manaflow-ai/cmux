@@ -24,9 +24,7 @@ final class ScreenVideoPixels {
             CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
             size = CGSize(width: width, height: height)
         }
-        guard let pool else { return nil }
-        var out: CVPixelBuffer?
-        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return nil }
+        guard let pool, let out = pooledPixelBuffer(pool, limit: framePoolLimit) else { return nil }
         guard CVPixelBufferLockBaseAddress(out, []) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(out, []) }
         if let y = CVPixelBufferGetBaseAddressOfPlane(out, 0) {

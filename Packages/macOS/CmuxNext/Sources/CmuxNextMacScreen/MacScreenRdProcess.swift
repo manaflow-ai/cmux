@@ -107,8 +107,7 @@ nonisolated final class MacScreenRdProcess: MacScreenRdWorker {
         try follow(stdout: stdout, stderr: stderr)
         let pid: pid_t
         do { pid = try spawn(stdin, stdout, stderr) } catch {
-            stdout.fileHandleForReading.readabilityHandler = nil
-            stderr.fileHandleForReading.readabilityHandler = nil
+            ChildOutputEnds.closeNow(pipes: [stdin, stdout, stderr])
             throw error
         }
         SignedHelperLaunch.reap(pid)
@@ -132,10 +131,23 @@ nonisolated final class MacScreenRdProcess: MacScreenRdWorker {
         process.standardOutput = stdout
         process.standardError = stderr
         try follow(stdout: stdout, stderr: stderr)
+        let continuation = continuation
+        let (outReader, errReader) = (stdout.fileHandleForReading, stderr.fileHandleForReading)
         // Stdout EOF finishes the stream after its final typed terminal line.
         // Process termination can arrive first on another queue and must not
-        // discard the fallback decision still buffered in the pipe.
-        try process.run()
+        // discard the fallback decision still buffered in the pipe: the stream
+        // finishes only after the drain grace, when both read ends close.
+        process.terminationHandler = { _ in
+            ChildOutputEnds.closeAfterExit(reading: [outReader, errReader]) { continuation.finish() }
+        }
+        do {
+            OpenDescriptors.noteBudgetSoon(launching: process)  // every child launch: a leak shows in the log as it passes the bound
+            try process.run()
+        } catch {
+            process.terminationHandler = nil
+            ChildOutputEnds.closeNow(pipes: [stdin, stdout, stderr])
+            throw error
+        }
         state.withLock { state in
             state.process = process
             state.stdin = stdin.fileHandleForWriting

@@ -26,6 +26,11 @@ extension MacScreenSession {
         /// The profile the host says it encodes with (`standard`, `ultra`); nil from a host too old to say. The view
         /// labels Ultra only from this, never from the quality it asked for.
         public var encodeProfile: String?
+        /// The frames the host says it has sent (its `stats` `frames`) and when that line arrived. The host
+        /// sends a line every second while frames flow and every two seconds on a still screen, so a fresh
+        /// line whose count the viewer has already decoded means the screen did not change, not a stall.
+        public var hostFrames: Double?
+        var hostStatsAt: Date?
     }
 
     /// Why the last session failed, in the words of the side that knew. The failed card says
@@ -57,6 +62,8 @@ extension MacScreenSession {
         var peerKey: String
         var stun: [String]
         var turn: [MacScreenRdServers.Turn]
+        /// TCP and TLS relays, after the UDP ones, for a network that blocks UDP.
+        var turnStream: [MacScreenRdServers.Turn]
         var candidates: [String]
         var socket: String
         var relayOnly: Bool
@@ -66,6 +73,7 @@ extension MacScreenSession {
             case session, stun, turn, candidates, socket
             case peerCarrier = "peer_carrier"
             case peerKey = "peer_key"
+            case turnStream = "turn_stream"
             case relayOnly = "relay_only"
         }
     }

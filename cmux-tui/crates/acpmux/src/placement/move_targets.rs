@@ -22,7 +22,7 @@ pub(crate) fn targets(
     let mut seen = HashSet::new();
     let mut peers: Vec<&Value> = rows
         .iter()
-        .filter(|row| super::peer_down(row).is_none())
+        .filter(|row| super::link_down(row).is_none())
         .filter(|row| {
             let Some(name) = row.get("name").and_then(Value::as_str).filter(|n| !n.is_empty())
             else {
@@ -160,6 +160,6 @@ pub(crate) fn ranked(
     (usable_hosts.iter().map(|h| name(h)).collect(), skipped)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "move_targets_tests.rs"]
 mod tests;
