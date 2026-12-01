@@ -420,3 +420,100 @@ fn presence_sync_summary_large_history() {
         );
     }
 }
+
+fn written(s: &Synced) -> u64 {
+    s.saved_bytes.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[test]
+fn a_restart_gets_back_edits_kept_only_in_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let a = Synced::open(Some(path.clone()));
+    a.record(title_key("s1"), json!("one"));
+    a.record(draft_key("s1"), json!("typing"));
+    a.record(draft_key("s1"), json!("typing more"));
+    a.record(read_key("s1"), json!(true));
+    a.record(draft_key("s1"), Value::Null);
+    assert!(dir.path().join(JOURNAL_FILE).exists(), "edits after the base are journaled");
+    let b = Synced::open(Some(path.clone()));
+    assert_eq!(b.lock().snapshot(), a.lock().snapshot());
+    // A restarted replica keeps its actor and goes on from where it was.
+    b.record(title_key("s1"), json!("two"));
+    let c = Synced::open(Some(path));
+    assert_eq!(c.get(&title_key("s1")), Some(json!("two")));
+    assert_eq!(c.lock().snapshot(), b.lock().snapshot());
+}
+
+#[test]
+fn a_torn_journal_tail_is_dropped_and_the_next_save_folds_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let a = Synced::open(Some(path.clone()));
+    a.record(title_key("s1"), json!("one"));
+    a.record(title_key("s2"), json!("two"));
+    let journal = dir.path().join(JOURNAL_FILE);
+    let mut bytes = std::fs::read(&journal).unwrap();
+    bytes.extend_from_slice(b"{\"clock\":{\"act");
+    std::fs::write(&journal, bytes).unwrap();
+    let b = Synced::open(Some(path.clone()));
+    assert_eq!(b.get(&title_key("s2")), Some(json!("two")));
+    b.record(title_key("s3"), json!("three"));
+    let c = Synced::open(Some(path));
+    assert_eq!(c.get(&title_key("s3")), Some(json!("three")));
+    assert_eq!(c.get(&title_key("s1")), Some(json!("one")));
+}
+
+#[test]
+fn a_journal_the_base_already_holds_replays_as_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let a = Synced::open(Some(path.clone()));
+    a.record(title_key("s1"), json!("one"));
+    a.record(title_key("s2"), json!("two"));
+    let stale = std::fs::read(dir.path().join(JOURNAL_FILE)).unwrap();
+    // A compaction saved the base, then died before the journal was removed.
+    std::fs::write(&path, serde_json::to_vec(&a.lock().snapshot()).unwrap()).unwrap();
+    std::fs::write(dir.path().join(JOURNAL_FILE), stale).unwrap();
+    let b = Synced::open(Some(path));
+    assert_eq!(b.lock().snapshot(), a.lock().snapshot());
+}
+
+/// Bytes written and time per edit on a replica carrying about 6 MB of edit history (a busy
+/// daemon's draft keystrokes). Constant in the history size; run by
+/// `scripts/measure/synced-state-cost.sh`.
+#[test]
+#[ignore = "measurement: run by scripts/measure/synced-state-cost.sh"]
+fn measure_bytes_and_ms_per_edit_at_six_megabytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    let a = Synced::open(Some(path.clone()));
+    let mut text = String::new();
+    let mut i = 0;
+    while std::fs::metadata(&path).map_or(0, |m| m.len())
+        + std::fs::metadata(dir.path().join(JOURNAL_FILE)).map_or(0, |m| m.len())
+        < 6_000_000
+    {
+        text.push('x');
+        if text.len() > 400 {
+            text.clear();
+        }
+        a.record(draft_key(&format!("chat{}", i % 40)), json!(format!("{text}{i}")));
+        i += 1;
+    }
+    let size = std::fs::metadata(&path).map_or(0, |m| m.len())
+        + std::fs::metadata(dir.path().join(JOURNAL_FILE)).map_or(0, |m| m.len());
+    let before = written(&a);
+    let edits = 60;
+    let start = std::time::Instant::now();
+    for n in 0..edits {
+        a.record(draft_key("chat1"), json!(format!("one more keystroke {n}")));
+    }
+    let took = start.elapsed();
+    println!(
+        "MEASURE state_bytes={size} edits={edits} bytes_per_minute_at_1_edit_per_s={} bytes_per_edit={} ms_per_edit={:.2}",
+        (written(&a) - before) / edits * 60,
+        (written(&a) - before) / edits,
+        took.as_secs_f64() * 1000.0 / edits as f64
+    );
+}

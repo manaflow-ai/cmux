@@ -82,7 +82,8 @@ cd "$ROOT/webviews"
 
 # The strings tables are build output (#21946), made from the commit's catalogs; a missing
 # translation fails, unless CMUX_STRINGS_BEST_EFFORT=1 (the autofix export jobs only).
-bun scripts/pages/gen-strings.mjs
+# build-web-bundles.sh ran it already (CMUX_WEB_BUNDLES_PREPARED), before starting this builder beside the others.
+[ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs
 
 # No CSP meta: the scheme handler sends each page's policy as a header (PageCSP, strict unless a
 # first-party page widens it). A meta policy would also apply and could only narrow it.

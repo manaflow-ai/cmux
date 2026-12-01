@@ -455,8 +455,17 @@ archive_paths=(scripts/measure/cu-driver-eval.sh scripts/measure/cu-driver-eval 
 for p in scripts/build-cmux-cua.sh skills/cmux-cua ${cueval_paths[@]+"${cueval_paths[@]}"}; do
   git cat-file -e "$rev:$p" 2>/dev/null && archive_paths+=("$p")
 done
-git archive "$rev" "${archive_paths[@]}" |
-  guest 'rm -rf ~/cu-eval && mkdir -p ~/cu-eval && tar -x -C ~/cu-eval' || { finish "could not copy the A/B into the guest"; exit 4; }
+# A step's checkout is a partial clone whose promisor is the step's source bundle, and git archive reads every
+# blob through it: on 2026-11-29 (step 59151033ab92) the bundle no longer read as a repository by the time the
+# 31-minute image pull ended, so git archive died on a missing blob and the run went invalid. The files are on disk
+# in the checkout; when git archive fails, tar the same tracked paths from the working tree instead.
+ab_tar="$out/ab.tar"
+if ! git archive -o "$ab_tar" "$rev" "${archive_paths[@]}" 2>"$out/ab-archive.err"; then
+  note "git archive failed ($(tail -1 "$out/ab-archive.err")); copying the A/B from the checkout's working tree"
+  git ls-files -z -- "${archive_paths[@]}" | tar -c -f "$ab_tar" --null -T - ||
+    { finish "could not copy the A/B into the guest"; exit 4; }
+fi
+guest 'rm -rf ~/cu-eval && mkdir -p ~/cu-eval && tar -x -C ~/cu-eval' <"$ab_tar" || { finish "could not copy the A/B into the guest"; exit 4; }
 if [[ ( "$suite" == arena || "$suite" == latency ) && -d "$engines_out" ]]; then
   tar -c -C "$engines_out" . | guest 'mkdir -p ~/cu-eval/engines && tar -x -C ~/cu-eval/engines' || { finish "could not copy the engines into the guest"; exit 4; }
 fi
