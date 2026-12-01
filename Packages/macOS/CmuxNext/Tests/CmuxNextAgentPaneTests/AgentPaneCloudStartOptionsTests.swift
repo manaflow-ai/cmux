@@ -49,6 +49,17 @@ struct AgentPaneCloudStartOptionsTests {
         #expect(none.seed(cwd: "/w").hostedMcpServers == [])
     }
 
+    /// `cloud.spare.warm` decodes an optional ladder size (`sm`..`2xl`) and refuses unknown sizes or extra keys.
+    @Test func spareWarmRequestDecodesOptionalSize() {
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: nil)?.size == nil)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: [:])?.size == nil)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "lg"])?.size == .lg)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "2xl"])?.size == .xxl)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "huge"]) == nil)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "sm", "extra": 1]) == nil)
+        #expect(AgentPaneRequest(method: "cloud.spare.warm", params: ["size": "md"]) == .cloudSpareWarm(.init(size: .md)))
+    }
+
     @Test func malformedOptionsRefuseTheStart() {
         let bad: [[String: Any]] = [
             ["size": "huge"],

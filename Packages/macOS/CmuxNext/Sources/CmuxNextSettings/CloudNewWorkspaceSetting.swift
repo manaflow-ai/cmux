@@ -77,7 +77,12 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
 
     /// The concrete shape for `cloud.defaultMachineSize`, or nil for `auto` (the platform's standard start shape).
     public func defaultMachineShape(in root: JSONValue) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
-        switch defaultMachineSize(in: root) {
+        Self.machineShape(for: defaultMachineSize(in: root))
+    }
+
+    /// The concrete shape for a machine size (`sm`..`2xl`), or nil for `auto`.
+    public static func machineShape(for size: CloudDefaultMachineSize) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
+        switch size {
         case .auto: nil
         case .sm: (cpu: 2, memoryMb: 4096, diskMb: 20480)
         case .md: (cpu: 4, memoryMb: 8192, diskMb: 32768)
@@ -85,6 +90,11 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         case .xl: (cpu: 16, memoryMb: 32768, diskMb: 131072)
         case .twoXL: (cpu: 32, memoryMb: 65536, diskMb: 131072)
         }
+    }
+
+    /// The concrete shape for a raw size string (`sm`, `md`, `lg`, `xl`, `2xl`), or nil for `auto` or unknown.
+    public static func machineShape(rawSize: String) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
+        CloudDefaultMachineSize(rawValue: rawSize).flatMap(machineShape(for:))
     }
 
     /// What a new Cloud workspace starts with; a missing or unknown value inherits.
