@@ -1,0 +1,285 @@
+{
+ "revision": "279",
+ "sections": [
+  {
+   "id": "sec_0",
+   "kind": {
+    "machine": {
+     "session_id": "m0"
+    }
+   },
+   "title": "Machine 0",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a0",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_1",
+   "kind": {
+    "machine": {
+     "session_id": "m1"
+    }
+   },
+   "title": "Machine 1",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a1",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_2",
+   "kind": {
+    "machine": {
+     "session_id": "m2"
+    }
+   },
+   "title": "Machine 2",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a2",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_3",
+   "kind": {
+    "machine": {
+     "session_id": "m3"
+    }
+   },
+   "title": "Machine 3",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a3",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_4",
+   "kind": {
+    "machine": {
+     "session_id": "m4"
+    }
+   },
+   "title": "Machine 4",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a4",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_5",
+   "kind": {
+    "machine": {
+     "session_id": "m5"
+    }
+   },
+   "title": "Machine 5",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a5",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_6",
+   "kind": {
+    "machine": {
+     "session_id": "m6"
+    }
+   },
+   "title": "Machine 6",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a6",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_7",
+   "kind": {
+    "machine": {
+     "session_id": "m7"
+    }
+   },
+   "title": "Machine 7",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a7",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_8",
+   "kind": {
+    "machine": {
+     "session_id": "m8"
+    }
+   },
+   "title": "Machine 8",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a8",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_9",
+   "kind": {
+    "machine": {
+     "session_id": "m9"
+    }
+   },
+   "title": "Machine 9",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a9",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_10",
+   "kind": {
+    "machine": {
+     "session_id": "m10"
+    }
+   },
+   "title": "Machine 10",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a10",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_11",
+   "kind": {
+    "machine": {
+     "session_id": "m11"
+    }
+   },
+   "title": "Machine 11",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a11",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_12",
+   "kind": {
+    "machine": {
+     "session_id": "m12"
+    }
+   },
+   "title": "Machine 12",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a12",
+   "keeps_closed": false
+  },
+  {
+   "id": "sec_13",
+   "kind": {
+    "machine": {
+     "session_id": "m13"
+    }
+   },
+   "title": "Machine 13",
+   "shows_title": true,
+   "region": "middle",
+   "look": "list",
+   "arrangement": "list",
+   "align": "start",
+   "scroll": "auto",
+   "order": "a13",
+   "keeps_closed": false,
+   "host_group": true
+  }
+ ],
+ "items": [
+  {
+   "id": "item_0",
+   "section": "sec_0",
+   "order": "a0",
+   "body": {
+    "workspace": {
+     "session_id": "m0",
+     "workspace_id": "ws_0"
+    }
+   },
+   "shows_label": true,
+   "span": 2
+  },
+  {
+   "id": "item_1",
+   "section": "sec_0",
+   "order": "a1",
+   "body": {
+    "workspace": {
+     "session_id": "m0",
+     "workspace_id": "ws_1"
+    }
+   },
+   "shows_label": true,
+   "span": 2
+  },
+  {
+   "id": "item_2",
+   "section": "sec_0",
+   "order": "a2",
+   "body": {
+    "workspace": {
+     "session_id": "m0",
+     "workspace_id": "ws_2"
+    }
+   },
+   "shows_label": true,
+   "span": 2
+  }
+ ]
+}
