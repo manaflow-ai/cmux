@@ -133,6 +133,7 @@
     "cloud.usage.current",
     "cloud.vm.attention.emit",
     "cloud.vm.event.emit",
+    "cloud.vm.machine.keep_warm",
     "cloud.vm.machine.request",
     "cloud.vm.network_policy",
     "cloud.vm.receiver.lifecycle",

@@ -2239,7 +2239,8 @@ fn event_size(event: &RpcEvent) -> usize {
         }
         ProcessEvent::OutputTruncated { .. }
         | ProcessEvent::ReplayGap { .. }
-        | ProcessEvent::Exit { .. } => 0,
+        | ProcessEvent::Exit { .. }
+        | ProcessEvent::Unknown => 0,
     }
 }
 

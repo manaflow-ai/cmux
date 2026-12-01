@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! The lint for existence and metadata checks in the store (#41721 review F1: "Use the held-handle
 //! check on every platform, and add a lint that nothing in store/ calls the path-based form.").
 //!
@@ -1179,7 +1180,7 @@ fn the_lint_finds_each_shape_of_a_check_by_path() {
                 std::fs::symlink_metadata(self.cold_path(id)).is_ok()
             }
         }
-        #[cfg(all(test, unix))]
+        #[cfg(all(test, acpmux_tests_rest, unix))]
         mod tests {
             fn t(p: &std::path::Path) -> bool { p.exists() }
         }

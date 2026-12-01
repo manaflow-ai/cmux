@@ -2449,3 +2449,64 @@ fn the_access_request_refusals_a_guest_may_see_are_listed() {
 
 #[path = "agent_session_share_latency_tests.rs"]
 mod latency;
+
+/// A guest's fork (RFD 0115 step 4): a view guest, or one the share does not hold, is refused
+/// `share.forbidden`; a talk guest's bundle goes up with the host token, holding the records it is
+/// relayed through `through`, masked, and nothing the allowlist leaves out.
+#[test]
+fn a_talk_guests_fork_uploads_its_masked_bundle_and_a_view_guests_is_refused() {
+    let room = FakeRoom::start(&[]);
+    let secret = format!("gh{}_{}", "p", "aZ3kQ9mX7pL2vB8nR4tW6yC1dF5gH0jSaZ3k");
+    let page = vec![
+        json!({"sessionId": SESSION, "seq": 10, "dir": "in", "kind": "user_message",
+            "msg": {"text": format!("my token is {secret}")}}),
+        json!({"sessionId": SESSION, "seq": 11, "dir": "in", "kind": "agent_message",
+            "msg": {"text": "noted"}}),
+        json!({"sessionId": SESSION, "seq": 12, "dir": "in", "kind": "agent_message",
+            "msg": {"text": "later"}}),
+    ];
+    let fixture = Fixture { page, ..Fixture::default() };
+    let (_fake, mux, surface, mut owner) = bridged_with("fork-bundle", &room, fixture);
+    mux.set_share_fork_masker(acpmux::secret_scan::mask);
+    let (share, [ann, _], conn) = two_guests(&room, &mut owner, surface);
+    let id = share["share_id"].as_str().unwrap().to_owned();
+    room.send(redeem("r1", "attempt-view", &share["secret"]));
+    let viewer = room.frame(conn)["guest_id"].as_str().unwrap().to_owned();
+    for (fork, guest) in [("f1", viewer.as_str()), ("f2", "nobody")] {
+        room.send(json!({"v": 1, "t": "guest_fork", "fork_id": fork, "guest_id": guest}));
+        assert_eq!(
+            room.next(conn, "fork_refused"),
+            json!({"v": 1, "t": "fork_refused", "fork_id": fork, "reason": "share.forbidden"})
+        );
+    }
+    // A fork id unfit for the upload's path is not answered.
+    room.send(json!({"v": 1, "t": "guest_fork", "fork_id": "../x", "guest_id": ann}));
+    room.send(json!({"v": 1, "t": "guest_fork", "fork_id": "f3", "guest_id": ann, "through": 11}));
+    // The share's own PUTs (its create) come first; the fork's is the one at its path.
+    let fork_path = format!("/v1/chat-shares/{id}/forks/f3");
+    let (path, bearer, body) = loop {
+        let (path, bearer, body) = room.request("PUT");
+        if path.contains("/forks/") {
+            break (path, bearer, body);
+        }
+    };
+    assert_eq!(path, fork_path);
+    assert_eq!(bearer, "host-token-1");
+    let mut keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["env", "format", "records", "source"], "no folder: no repo");
+    assert_eq!(body["format"], "cmux.share-fork.v1");
+    assert_eq!(
+        (body["source"]["turn"].clone(), body["source"]["through_seq"].clone()),
+        (json!(1), json!(11)),
+        "{body}"
+    );
+    let seqs: Vec<u64> =
+        body["records"].as_array().unwrap().iter().map(|r| r["seq"].as_u64().unwrap()).collect();
+    assert_eq!(seqs, [10, 11]);
+    assert!(!body.to_string().contains(&secret), "{body}");
+    room.none(
+        "a refusal of the uploaded fork",
+        |s| matches!(s, Seen::Frame { frame, .. } if frame["t"] == "fork_refused"),
+    );
+}

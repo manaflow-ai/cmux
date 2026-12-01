@@ -18,6 +18,13 @@ use sha2::{Digest as _, Sha256};
 /// An open folder.
 pub(super) struct Dir(OwnedFd);
 
+/// A regular file's size and (device, inode), as [`Dir::entry_meta`] read them.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Meta {
+    pub size: u64,
+    pub id: (u64, u64),
+}
+
 /// What [`Dir::entry`] found at a name.
 pub(super) enum Entry {
     Missing,
@@ -176,6 +183,12 @@ impl Dir {
 
     /// What is at `name`, without following a symlink.
     pub(super) fn entry(&self, name: &str) -> io::Result<Entry> {
+        self.entry_meta(name).map(|(entry, _)| entry)
+    }
+
+    /// [`Dir::entry`] and, for a regular file, its size and identity from the same `fstatat`
+    /// through this handle: a copy's listing reads each file once ([`super::local`]).
+    pub(super) fn entry_meta(&self, name: &str) -> io::Result<(Entry, Option<Meta>)> {
         let c = c_name(name)?;
         // SAFETY: zeroed stat is a valid out value.
         let mut stat: libc::stat = unsafe { std::mem::zeroed() };
@@ -187,13 +200,17 @@ impl Dir {
             Ok(_) => Ok(match stat.st_mode & libc::S_IFMT {
                 libc::S_IFREG => {
                     // mode_t is u16 on macOS and u32 on Linux.
-                    Entry::File { mode: widen(stat.st_mode & 0o7777) }
+                    let meta = Meta {
+                        size: widen_u64(stat.st_size),
+                        id: (widen_u64(stat.st_dev), widen_u64(stat.st_ino)),
+                    };
+                    (Entry::File { mode: widen(stat.st_mode & 0o7777) }, Some(meta))
                 }
-                libc::S_IFDIR => Entry::Dir,
-                libc::S_IFLNK => Entry::Link,
-                _ => Entry::Other,
+                libc::S_IFDIR => (Entry::Dir, None),
+                libc::S_IFLNK => (Entry::Link, None),
+                _ => (Entry::Other, None),
             }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Entry::Missing),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((Entry::Missing, None)),
             Err(error) => Err(error),
         }
     }
