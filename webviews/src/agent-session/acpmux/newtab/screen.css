@@ -1761,10 +1761,10 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
    older column rule left it a -1 px end margin, so the mode's gap read 4 px against the folder's and This Mac's 5;
    cmux#68791). */
 html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > :first-child { margin-inline: 0; }
-/* The agent mark: its ray tips are thinner than a pixel, so it draws at 16.6 px to read 13.5. */
+/* The agent mark: the chips' one 16 px glyph (newtab-chip-scale.test.ts; it drew 16.6 px to read 13.5 of ink). */
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :is(.agent-mark, :has(> .agent-mark)):first-child,
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :first-child > .agent-mark {
-  --uc-glyph: 16.6px;
+  --uc-glyph: 16px;
   width: var(--uc-glyph);
   height: var(--uc-glyph);
   margin: 0;
