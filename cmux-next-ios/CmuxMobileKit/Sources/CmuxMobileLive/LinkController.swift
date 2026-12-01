@@ -1,4 +1,7 @@
 import CmuxConnectivityTelemetry
+#if canImport(CmuxMobileLinkFFI)
+import func CmuxMobileLinkFFI.setAppBackgrounded
+#endif
 import class CmuxMobileModel.ConnectTimeline
 import enum CmuxMobileModel.DeveloperOptions
 import enum CmuxMobileModel.UserFacingError
@@ -172,6 +175,9 @@ public final class LinkController {
         accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String
     ) {
         machine = LinkMachine(transport: transport, relayOnly: relayOnly, blockUDP: blockUDP)
+        if UserDefaults.standard.bool(forKey: LinkMachine.fastForegroundRetryKey) {
+            machine.useFastForegroundRetry(seed: UInt64.random(in: .min ... .max))
+        }
         self.dialer = dialer
         self.clock = clock
         self.beat = beat
@@ -669,6 +675,10 @@ public final class LinkController {
 
     private func applyForegroundProbe() {
         link?.setForegroundProbe(onScreen && !machine.isBackgrounded)
+        #if canImport(CmuxMobileLinkFFI)
+        // Rust stops the 750 ms direct re-probe while backgrounded (`set_app_backgrounded`).
+        setAppBackgrounded(backgrounded: machine.isBackgrounded)
+        #endif
     }
 
     /// The keyboard is coming up over this link's terminal or chat: the

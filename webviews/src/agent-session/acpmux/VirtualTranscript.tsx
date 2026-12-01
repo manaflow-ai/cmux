@@ -233,7 +233,14 @@ import { editableTarget, wheelScrollsDown } from "./conversation/wheelChain";
 import { heightLeftAbove, type NewerReserve, newerReserve, rowsReplaced } from "./conversation/newerReserve";
 import { OlderAhead } from "./conversation/olderAhead";
 import { type OlderReserve, olderReserve } from "./conversation/olderReserve";
-import { floorEnd, type HeldRoom, roomUnder, type TailBase } from "./conversation/roomUnder";
+import {
+  floorEnd,
+  HELD_ROOM_QUIET_MS,
+  type HeldRoom,
+  heldBlank,
+  roomUnder,
+  type TailBase,
+} from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
 import { pageDrawn } from "../../pages/shared/drawnAway";
@@ -5644,6 +5651,49 @@ function TranscriptView({
     rowsSeen.current = measured.layout.totalHeight - (measured.layout.origin ?? 0);
     if (under.next.trayTaken) trayToggled.current = false;
   });
+  // Blank room a hold keeps under the last row (`heldBlank`: rows the running turn drew shorter, a tray
+  // line or notice that left) goes once rows and stack are still for HELD_ROOM_QUIET_MS, in one glide on
+  // the fold's clock: rows ease down to rest over the stack, as a collapse at the end does. Growth inside
+  // the window fills it first, so a swap that comes back moves nothing (issue 66758). Kept for the turn,
+  // it grew in steps while the turn waited and other sessions' messages came and were taken (Leo,
+  // 2026-11-30: "there's a super awkward jumpy increase in bottom space in these situtaions it just keeps
+  // making extraneous space"). The reader's held input waits; scrolled up, nothing goes.
+  const blank = following && !sessionSwitched ? heldBlank(under) : 0;
+  const giveHeldRoomBack = useStableCallback(() => {
+    const node = ref.current;
+    const rows = thread.current;
+    if (!node || !rows || !followingRef.current || jumpTarget.current !== undefined) return;
+    if (userScrollIntent(node).isHeld()) {
+      heldRoomTimer.current = setTimeout(giveHeldRoomBack, HELD_ROOM_QUIET_MS);
+      return;
+    }
+    const before = rows.getBoundingClientRect().top;
+    if (tailBase.current) tailBase.current = { ...tailBase.current, hold: 0 };
+    if (foldBase.current > dockTrayRef.current) foldBase.current = dockTrayRef.current;
+    const noticeLeft = noticeBaseRef.current > dockNoticeRef.current;
+    if (noticeLeft) noticeBaseRef.current = dockNoticeRef.current;
+    flushSync(() => {
+      if (noticeLeft) setNoticeBase(dockNoticeRef.current);
+      roomTaken();
+    });
+    const delta = before - rows.getBoundingClientRect().top;
+    if (Math.abs(delta) < 0.5 || !(foldMs(rows) > 0)) return;
+    if (transactionOn(rows)) {
+      threadTransaction(rows).move(delta, "held-room");
+      return;
+    }
+    rows.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
+      duration: foldMs(rows),
+      easing: foldMotion.easing(rows),
+      composite: "add",
+    });
+  });
+  const heldRoomTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (blank <= 0.5) return;
+    heldRoomTimer.current = setTimeout(giveHeldRoomBack, HELD_ROOM_QUIET_MS);
+    return () => clearTimeout(heldRoomTimer.current);
+  }, [blank, measured, dockSpace, dockTray, dockNotice, giveHeldRoomBack]);
   // Reader's wheel down at the end over a tray list opened on it: the room under the last row takes the list now, below the view, and the wheel scrolls into it (the view follows again at the end), so rows under the list are a scroll away, not a fold.
   useEffect(() => {
     const node = ref.current;
@@ -6720,7 +6770,7 @@ function TranscriptView({
         rowFlip.current = undefined;
         const threadNode = thread.current;
         const anchor = threadNode?.querySelector<HTMLElement>(
-          `:scope > .acpmux-row[data-row-id="${CSS.escape(rowId)}"]`,
+          `:scope > .acpmux-row[data-row-id="${cssEscape(rowId)}"]`,
         );
         if (!threadNode || !anchor || bottomStackFold.current || !(foldMs(anchor) > 0)) return;
         const moving = new Set(ids);

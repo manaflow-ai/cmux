@@ -50,7 +50,7 @@ fi
 bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3
 '''
 # The iOS job's toolchain: the Xcode pr-pipeline.yml's "Select Xcode" step chose, its Swift, and
-# the iOS simulator runtimes the runner has (the steps pick an iOS 26 iPhone from them).
+# the iOS simulator runtimes the runner has (scripts/ci/ios_sim_udid.py picks an iPhone: the pinned runtime, else the newest).
 ios = '''
 echo "DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"
 xcrun swift --version
@@ -245,6 +245,20 @@ inputs = [
   "tests/test_cmux_next_static_capability_runtime_only.py",
 ]
 run = "python3 tests/test_cmux_next_static_capability_runtime_only.py"
+
+[step.fixture-daemon-capabilities]
+job = "linux"
+timeout = 120
+title = "Test stand-in daemons advertise what their commands need"
+about = "every stand-in daemon in the cmux-next Swift tests advertises the capability each generated request it answers requires, so the app does not refuse to send it (LayoutSizeCommandsTests, #69977)"
+inputs = [
+  "Packages/macOS/CmuxNext/Tests/**",
+  "cmux-tui/bindings/codegen/swift_app/bindings.json",
+  "cmux-tui/spec/sdk-schema.json",
+  "scripts/cmux-next/check-fixture-daemon-capabilities.py",
+  "tests/test_cmux_next_fixture_daemon_capabilities.py",
+]
+run = "python3 tests/test_cmux_next_fixture_daemon_capabilities.py"
 
 [step.update-replay-diagnostics]
 job = "linux"
@@ -5019,7 +5033,7 @@ alone = true
 # 60 min, plus up to 20 for the fleet pool's verdict before a Mac fallback (vars.CMUX_IOS_SIM_LINUX=on).
 timeout = 4800
 title = "CmuxMobileKit tests (iOS simulator)"
-about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iOS 26 iPhone simulator; the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
+about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iPhone simulator (scripts/ci/ios_sim_udid.py); the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
 # The kit and every local package it links (scripts/ci/ios_app_package_paths.py --check keeps the list exact), and
 # its toolchain. A change to only notes or cmux-next-ios/verify/ evidence builds nothing new (cmux#43251 took a
 # simulator Mac for SECURITY.md and verify/parity-mac.md). A note under a package's Resources/ ships in the bundle,
@@ -5240,7 +5254,7 @@ job = "ios"
 alone = true
 timeout = 2700
 title = "iOS matrix: phone cells (iOS simulator)"
-about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iOS 26 iPhone simulator, then the matrix report for the ios suite"
+about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iPhone simulator (scripts/ci/ios_sim_udid.py), then the matrix report for the ios suite"
 needs = ["rust"]
 inputs = [
   "cmux-next-ios/rust/**",

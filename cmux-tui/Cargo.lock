@@ -2801,6 +2801,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "smallvec",
  "unicode-general-category",
  "unicode-normalization",
 ]
@@ -3632,6 +3633,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tier-caps"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-transcript-view"
 version = "0.1.0"
 dependencies = [
@@ -4373,40 +4381,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
-]
-
-[[package]]
-name = "cmux-vmd"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "base64",
- "bytes",
- "chrono",
- "cmux-egress",
- "cmux-process",
- "cmux-scope",
- "cmux-tui-machine-protocol",
- "cmux-vault-egress",
- "futures-util",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "libc",
- "rcgen",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "uuid",
- "zeroize",
 ]
 
 [[package]]
