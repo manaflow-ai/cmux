@@ -155,19 +155,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-agent-pane-policy"
-version = "0.1.0"
-dependencies = [
- "cmux-unix-socket",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "unicode-normalization",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "cmux-app-host"
 version = "0.1.0"
 dependencies = [
@@ -176,14 +163,6 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "cmux-build-space"
-version = "0.1.0"
-dependencies = [
- "cmux-agent-pane-policy",
- "http",
 ]
 
 [[package]]
@@ -1100,7 +1079,6 @@ dependencies = [
  "chief-kernel",
  "chief-turn",
  "chrono",
- "cmux-build-space",
  "cmux-chief",
  "cmux-config",
  "cmux-conversation",
