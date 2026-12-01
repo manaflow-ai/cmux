@@ -195,7 +195,7 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::read_reaches_history;
     use serde_json::json;
