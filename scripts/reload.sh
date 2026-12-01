@@ -1518,20 +1518,7 @@ if [[ "$NATIVE_ARCH" -eq 1 ]]; then
   echo "==> native architecture build: ARCHS=$RELOAD_HELPER_ARCHS ONLY_ACTIVE_ARCH=YES (not universal)"
 fi
 if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
-  export CMUX_NEXT_ACPMUX_ARCHS="${CMUX_NEXT_ACPMUX_ARCHS:-$RELOAD_HELPER_ARCHS}"
   export CMUX_NEXT_OPTCHAT_CHIEF_ARCHS="${CMUX_NEXT_OPTCHAT_CHIEF_ARCHS:-$RELOAD_HELPER_ARCHS}"
-fi
-
-# cmux-next's agent pane starts the acpmux daemon from Resources/bin. A miss
-# builds it on a build host (CI, fleet, nx-remote: build-acpmux.sh
-# --check-build-allowed decides); anywhere else it fetches the acpmux published
-# for this checkout's cmux-tui tree, and never runs Cargo (resolve-acpmux.sh).
-if [[ -n "${CMUX_NEXT_ACPMUX_BIN:-}" ]]; then
-  echo "==> cmux-next: bundling acpmux from CMUX_NEXT_ACPMUX_BIN=$CMUX_NEXT_ACPMUX_BIN"
-elif [[ -x "$PWD/scripts/cmux-next/resolve-acpmux.sh" ]]; then
-  CMUX_NEXT_ACPMUX_BIN="$("$PWD/scripts/cmux-next/resolve-acpmux.sh" --repo "$PWD")" || exit 1
-  export CMUX_NEXT_ACPMUX_BIN
-  echo "==> cmux-next: bundling acpmux from $CMUX_NEXT_ACPMUX_BIN"
 fi
 
 # The Home Chief's brain host (Native/OptChat/optchat-chief, see

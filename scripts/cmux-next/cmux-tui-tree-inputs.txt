@@ -23,9 +23,7 @@ blob scripts/webviews_bun_version.py
 gitlink ghostty
 gitlink ghostty-next
 blob scripts/cmux-next/build-layout-reducer-ffi.sh
-blob scripts/ci/acpmux-build-features.sh
 blob scripts/ci/tailnet-go.sh
-blob scripts/cmux-next/build-acpmux.sh
 blob scripts/ci/cargo-groups.sh
 blob scripts/ci/cmux-tui-mac-cargo-builds.sh
 blob scripts/ci/cmux-tui-darwin-builder
@@ -55,12 +53,6 @@ blob scripts/cmux-next/cmux-tui-build-profiles.json
 blob scripts/ghostty-zig-version.sh
 blob .github/actions/setup-cmux-tui-rust/action.yml
 blob scripts/ci/stage-agent-detector.sh
-# cmux-cloud, a tree companion (cmux-tui-cloud-server-*), builds from its own
-# crate outside cmux-tui/ (macos-cross.sh, cmux-tui-build-package.yml). Its
-# cmux-tui path dependencies are covered by `tree cmux-tui`.
-tree first-party-apps/cloud/server
-# `cmux vm` links the cmux VM API CLI crates (workers/cmux-vm/cli) in process.
-tree workers/cmux-vm/cli
 # Files cmux-tui crates compile in with include_str!/include_bytes! (cx-t3e5,
 # 2026-10-08). scripts/ci/check_cmux_tui_tree_inputs.py fails when a crate
 # embeds a file this list does not cover and prints the line to add. A blob a

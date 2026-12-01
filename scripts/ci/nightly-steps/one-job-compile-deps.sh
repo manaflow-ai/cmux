@@ -7,7 +7,7 @@ set -euo pipefail
 if [ -x "${CMUX_VT_ZIG:-}" ]; then
   echo "ghostty-next's Zig is already installed: $CMUX_VT_ZIG ($("$CMUX_VT_ZIG" version))"
 else
-  # ghostty-next's Zig for an in-tree acpmux build (app-build-in-tree-acpmux.sh), as refresh-compilation-cache
+  # ghostty-next's Zig, as refresh-compilation-cache
   GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
 fi
 ./scripts/download-prebuilt-ghosttykit.sh

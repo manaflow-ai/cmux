@@ -826,8 +826,7 @@ python3 tests/test_ci_cache_restore_receipt.py
 python3 scripts/check-test-determinism.py --roots tests/test_ci_cache_restore_receipt.py --strict
 '''
 
-# Checks whose pull request runs each had a job of their own (labels-sync.yml's validate job, cmux-next-shim-cpp.yml, cmux-next-chromium-currency.yml,
-# swift-acpmux-protocol.yml). Those workflows keep their push, dispatch and post-merge runs; a pull
+# Checks whose pull request runs each had a job of their own (labels-sync.yml's validate job, cmux-next-shim-cpp.yml, cmux-next-chromium-currency.yml). Those workflows keep their push, dispatch and post-merge runs; a pull
 # request runs them here. `inputs` is each one's former pull_request path filter. A step whose
 # workflow ran its checks under `if: !cancelled()` runs every one and fails if any failed.
 # Every page's strings, non-blocking in the table, for a catalog or setting change. The bounded catch-value audit
@@ -972,30 +971,6 @@ fi
 exit "$rc"
 '''
 
-# acpmux's wire contract is cmux-tui/crates/acpmux/spec/acpmux-protocol.json; the app's Swift side
-# names acpmux methods and param keys by hand. swift-acpmux-protocol.yml keeps its post-merge batch run.
-[step.swift-acpmux-protocol]
-job = "linux"
-timeout = 300
-title = "Swift acpmux calls are in the protocol"
-about = "every acpmux method and param key the Swift app names is in the acpmux protocol, or in the allowlist with its reason"
-inputs = [
-  "Packages/macOS/CmuxNext/Sources/**",
-  "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
-  "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
-  "scripts/cmux-next/gen-agent-pane-policy-swift.py",
-  "scripts/ci/check-swift-acpmux-protocol.py",
-  "scripts/ci/swift-acpmux-protocol-allowlist.txt",
-  "tests/test_check_swift_acpmux_protocol.py",
-]
-run = '''
-rc=0
-# Red on a planted drifted method, pane method and param key, and on a stale allowlist entry.
-python3 -I tests/test_check_swift_acpmux_protocol.py || rc=1
-python3 -I scripts/ci/check-swift-acpmux-protocol.py || rc=1
-exit "$rc"
-'''
-
 # cmux-tui-spec.yml's api-compat job is Tier A of pull_request_skip, so a pull request into feat-cmux-next
 # never ran it and the snapshots went stale on the base instead: #65208 added record-notification-delivery to
 # spec/sdk-schema.json without spec/api-compat.surface.json, and api-compat was red on feat-cmux-next until
@@ -1006,17 +981,14 @@ exit "$rc"
 [step.api-compat-surface]
 job = "linux"
 timeout = 600
-title = "daemon and acpmux protocol compat snapshots are current"
-about = "api-compat-check and api-compat-check --acpmux: every protocol break has a compat rule and spec/api-compat.surface.json and acpmux-abi.surface.json match the committed schema"
+title = "daemon protocol compat snapshots are current"
+about = "api-compat-check: every protocol break has a compat rule and spec/api-compat.surface.json matches the committed schema"
 needs = ["rust"]
 inputs = [
   "cmux-tui/spec/sdk-schema.json",
   "cmux-tui/spec/api-compat.json",
   "cmux-tui/spec/api-compat-fixtures.json",
   "cmux-tui/spec/api-compat.surface.json",
-  "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
-  "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
-  "cmux-tui/crates/acpmux/spec/acpmux-abi.surface.json",
   "cmux-tui/crates/cmux-api-compat/**",
 ]
 ignore = [
@@ -1026,7 +998,6 @@ run = '''
 rc=0
 cd cmux-tui
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check || rc=1
-cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --acpmux || rc=1
 exit "$rc"
 '''
 
@@ -1040,7 +1011,6 @@ title = "acpmux, cmux-tui-core, cmux-tui, cmux-host and cmux-browser-host build 
 about = "no std::os::unix, std::os::fd, net::Unix*, Windows-missing libc item, unix-only crate, main-less target or use of a crate module or item declared only under cfg(unix) in acpmux (or its dev-dependency cmux-fault), cmux-tui-core, cmux-tui, cmux-host or cmux-browser-host outside a cfg(unix) item or module"
 inputs = [
   "cmux-tui/Cargo.toml",
-  "cmux-tui/crates/acpmux/**",
   "cmux-tui/crates/cmux-fault/**",
   "cmux-tui/crates/cmux-tui-core/**",
   "cmux-tui/crates/cmux-tui/**",
@@ -1290,7 +1260,6 @@ about = "the @cmux/vm SDK's generated schema (src/schema.d.ts) matches workers/c
 needs = ["bun"]
 inputs = [
   "workers/cmux-vm/openapi.json",
-  "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
   "workers/cmux-vm/sdk/**",
   "skills/cmux-cloud-vm/references/headless.md",
@@ -1308,7 +1277,7 @@ status=0
 bun run generate
 if [[ -n "$(git status --porcelain -- .)" ]]; then
   git --no-pager diff --stat -- .
-  echo "::error::src/schema.d.ts is stale: run \`bun run generate\` in workers/cmux-vm/sdk and workers/cmux-vm/cli/scripts/regenerate.sh (the Rust client), and commit the result"
+  echo "::error::src/schema.d.ts is stale: run \`bun run generate\` in workers/cmux-vm/sdk, and commit the result"
   status=1
 fi
 bun run typecheck || status=1
@@ -2316,7 +2285,6 @@ inputs = [
   "Packages/Shared/CmuxAgentBrands/**",
   "webviews/src/agent-session/shared/agentBrands.generated.ts",
   "agent-chat/src/agentBrands.generated.ts",
-  "cmux-tui/crates/acpmux/src/chats/brand/table.rs",
   "scripts/select-ci-xcode.sh",
   "scripts/ci/xcode-pins.txt",
   ".xcode-version",
@@ -2792,7 +2760,7 @@ python3 scripts/ci/pr_status.py set --repo "$REPOSITORY" --pr "$PR" --section re
 '''
 
 # The `web-browser` job: browser suites that each had a ci-web.yml job, a runner and a checkout of their own on a
-# feat-cmux-next pull request (web-instant-navigation, agent-pane-real-acpmux). ci-web.yml keeps them for a push,
+# feat-cmux-next pull request (web-instant-navigation). ci-web.yml keeps them for a push,
 # a dispatch, the post-merge batch and a pull request into another base. `inputs` cover web_subareas.py's subarea
 # (a superset: its react inputs are derived from the bundle key's imports), and the step's first line asks
 # web_subareas.py itself (`has`, over $CI_PATHS_FILE), so a path the globs over-route skips in a second.
@@ -2891,211 +2859,10 @@ python3 -I scripts/ci/web_subareas.py has react_apps || exit 0
 bash scripts/ci/react-apps-check-fleet.sh
 '''
 
-[step.agent-pane-real-acpmux]
-job = "web-browser"
-tier = "push"
-timeout = 1800
-# After the other web-browser steps: its engine installs take apt's lock, and its daemon build every core.
-alone = true
-title = "Agent pane on real acpmux"
-about = "the agent pane's new-chat and picks-hold browser tests against a freshly built acpmux daemon"
-needs = ["bun", "node", "rust"]
-inputs = [
-  # web_subareas.py counts the react-apps-check fleet scripts in agent_pane too (REACT_EXACT).
-  "scripts/ci/react-apps-check-fleet.sh",
-  "scripts/ci/react_apps_fleet.py",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods+Params.swift",
-  "webviews/**",
-  "Resources/markdown-viewer/**",
-  "config/vite-plus/**",
-  # Only what `cargo build -p acpmux --bin acpmux` reads: acpmux and its path dependencies (cmux-tui/crates, from Cargo.toml
-  # `path =` deps, normal and build kinds, transitively), their include_str! files, the workspace manifest and lock, the
-  # vendored patches, .cargo, the ghostty-next gitlink and the cloud client's codegen source. A change to any other cmux-tui crate cannot reach the daemon this step runs.
-  "cmux-tui/crates/acpmux/**",
-  "cmux-tui/crates/acpmux-book/**",
-  "cmux-tui/crates/acpmux-build-id/**",
-  "cmux-tui/crates/acpmux-client/**",
-  "cmux-tui/crates/acpmux-core/**",
-  "cmux-tui/crates/acpmux-hot/**",
-  "cmux-tui/crates/acpmux-list-types/**",
-  "cmux-tui/crates/cmux-action-catalog/**",
-  "cmux-tui/crates/cmux-agent-customize/**",
-  "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-app-host/**",
-  "cmux-tui/crates/cmux-apps/**",
-  "cmux-tui/crates/cmux-auto-session/**",
-  "cmux-tui/crates/cmux-bounded/**",
-  "cmux-tui/crates/cmux-braid-path/**",
-  "cmux-tui/crates/cmux-braid-session/**",
-  "cmux-tui/crates/cmux-build-space/**",
-  "cmux-tui/crates/cmux-chat-index/**",
-  "cmux-tui/crates/cmux-cloud-api/**",
-  "cmux-tui/crates/cmux-cloud-client/**",
-  "cmux-tui/crates/cmux-cloud-disk/**",
-  "cmux-tui/crates/cmux-cloud-environment/**",
-  "cmux-tui/crates/cmux-cloud-machine/**",
-  "cmux-tui/crates/cmux-cloud-start-core/**",
-  "cmux-tui/crates/cmux-cloud-wire/**",
-  "cmux-tui/crates/cmux-command-class/**",
-  "cmux-tui/crates/cmux-computer-use/**",
-  "cmux-tui/crates/cmux-config/**",
-  "cmux-tui/crates/cmux-deadline/**",
-  "cmux-tui/crates/cmux-device-kind/**",
-  "cmux-tui/crates/cmux-egress/**",
-  "cmux-tui/crates/cmux-embed/**",
-  "cmux-tui/crates/cmux-embed-macros/**",
-  "cmux-tui/crates/cmux-felt/**",
-  "cmux-tui/crates/cmux-file-lock/**",
-  "cmux-tui/crates/cmux-flow-trace/**",
-  "cmux-tui/crates/cmux-forum-hosted/**",
-  "cmux-tui/crates/cmux-git/**",
-  "cmux-tui/crates/cmux-git-cache/**",
-  "cmux-tui/crates/cmux-host/**",
-  "cmux-tui/crates/cmux-host-budget/**",
-  "cmux-tui/crates/cmux-hub-host/**",
-  "cmux-tui/crates/cmux-image-linear/**",
-  "cmux-tui/crates/cmux-journal/**",
-  "cmux-tui/crates/cmux-json/**",
-  "cmux-tui/crates/cmux-layout-reducer/**",
-  "cmux-tui/crates/cmux-lifeline/**",
-  "cmux-tui/crates/cmux-link/**",
-  "cmux-tui/crates/cmux-local-auth/**",
-  "cmux-tui/crates/cmux-local-url/**",
-  "cmux-tui/crates/cmux-mcp-connect/**",
-  "cmux-tui/crates/cmux-netwatch/**",
-  "cmux-tui/crates/cmux-palette-ranker/**",
-  "cmux-tui/crates/cmux-panic-log/**",
-  "cmux-tui/crates/cmux-process/**",
-  "cmux-tui/crates/cmux-pty/**",
-  "cmux-tui/crates/cmux-remote/**",
-  "cmux-tui/crates/cmux-remote-protocol/**",
-  "cmux-tui/crates/cmux-scope/**",
-  "cmux-tui/crates/cmux-server/**",
-  "cmux-tui/crates/cmux-server-core/**",
-  "cmux-tui/crates/cmux-session-cloud/**",
-  "cmux-tui/crates/cmux-session-pack/**",
-  "cmux-tui/crates/cmux-share-approval/**",
-  "cmux-tui/crates/cmux-signed-bundle/**",
-  "cmux-tui/crates/cmux-signed-envelope/**",
-  "cmux-tui/crates/cmux-stack-auth/**",
-  "cmux-tui/crates/cmux-supervise-core/**",
-  "cmux-tui/crates/cmux-sync/**",
-  "cmux-tui/crates/cmux-tag-cache/**",
-  "cmux-tui/crates/cmux-tailnet/**",
-  "cmux-tui/crates/cmux-tailnet-front/**",
-  "cmux-tui/crates/cmux-tailnet-join/**",
-  "cmux-tui/crates/cmux-tailnet-local/**",
-  "cmux-tui/crates/cmux-terminal-host-protocol/**",
-  "cmux-tui/crates/cmux-theme-tokens/**",
-  "cmux-tui/crates/cmux-transport/**",
-  "cmux-tui/crates/cmux-tui-hooks/**",
-  "cmux-tui/crates/cmux-tui-platform/**",
-  "cmux-tui/crates/cmux-tui-util/**",
-  "cmux-tui/crates/cmux-unix-socket/**",
-  "cmux-tui/crates/cmux-usage-patterns/**",
-  "cmux-tui/crates/cmux-usage-share/**",
-  "cmux-tui/crates/cmux-vault-egress/**",
-  "cmux-tui/crates/cmux-wg/**",
-  "cmux-tui/crates/cmux-worktree-care/**",
-  "cmux-tui/crates/ghostty-vt/**",
-  "cmux-tui/crates/ghostty-vt-sys/**",
-  "cmux-tui/bindings/rust/**",
-  "cmux-tui/crates/cmux-browser-host/js/**",
-  "cmux-tui/crates/cmux-rd-host/systemd/**",
-  "cmux-tui/Cargo.toml",
-  "cmux-tui/Cargo.lock",
-  "cmux-tui/rust-toolchain.toml",
-  "cmux-tui/vendor/**",
-  "cmux-tui/build-support/**",
-  "cmux-tui/spec/**",
-  ".cargo/**",
-  "ghostty-next",
-  "workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs",
-  "skills/**",
-  "persisted-formats/**",
-  "Resources/sidebar-looks/**",
-  "Resources/theme-files/**",
-  "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
-  "docs/remote-agents-and-cloud.md",
-  "schemas/**",
-  "release-notes/next/highlights/*.md",
-  "web/data/**",
-  "Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
-  # The relay's params rule (web_subareas.py REACT_EXACT, cmux#46563): the contract test checks the page against it.
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods+Params.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/**",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity/**",
-  "scripts/build-webviews-app.sh",
-  "scripts/check-webviews-bun-version.sh",
-  "scripts/check-webviews-react-compiler.mjs",
-  "scripts/webviews_bun_version.py",
-  "scripts/cmux-next/build-*-web.sh",
-  "scripts/cmux-next/build-web-bundles.sh",
-  "scripts/cmux-next/regenerate-web-bundles.sh",
-  "scripts/cmux-next/web-bundle-key.py",
-  "scripts/ci/run-webviews-tests.sh",
-  "scripts/ci/webviews_test_shards.py",
-  "scripts/ci/webviews-tests-new-reds.sh",
-  "scripts/ci/webviews_test_results.py",
-  "scripts/ci/guards_new_reds.py",
-  "scripts/ci/webviews_test_history.py",
-  "scripts/ci/ensure-system-chrome.sh",
-  "scripts/ci/playwright-apt-deps.sh*",
-  "scripts/ci/web_subareas.py",
-  "scripts/ci/cmux-tui-test-target.sh",
-  "scripts/ci/r2-cache.sh",
-  "scripts/blacksmith-testbox-source-mtimes.py",
-  "scripts/tests/test_pr_scoped_webviews_checks.py",
-  "scripts/install-git-hooks.sh",
-  "tests/test_install_git_hooks.py",
-  ".gitattributes",
-  ".github/actions/setup-cmux-tui-rust/**",
-  ".github/actions/playwright-apt-cache/**",
-  ".github/workflows/ci-web.yml",
-]
-run = '''
-python3 -I scripts/ci/web_subareas.py has agent_pane || exit 0
-root="$PWD"
-(cd webviews && flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile)
-cd cmux-tui
-# The last feat-cmux-next push's daemon-tests build (read only; a miss builds cold): its dependencies are acpmux's.
-set -o pipefail
-restore_log="$(mktemp)" cargo_log="$(mktemp)"
-../scripts/ci/cmux-tui-test-target.sh restore | tee "$restore_log"
-# No incremental state: it only fills the disk (No space left writing dep-graph.part.bin, #53426).
-CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux 2>&1 | tee "$cargo_log"
-# A hit should leave third-party crates fresh (a registry crate's Compiling line names no path). Many of them
-# rebuilding means the saved target was built with other features than this build's (cmux-tui-test-target.sh save).
-rebuilt="$(grep -cE '^ +Compiling [^ ]+ v[^ ]+$' "$cargo_log" || true)"
-if grep -q 'test target: hit' "$restore_log" && ((rebuilt > 20)); then
-  echo "::warning title=acpmux cache hit rebuilt third-party crates::$rebuilt registry crates compiled after a cmux-tui test target hit; the saved build's dependency features no longer match -p acpmux (scripts/ci/cmux-tui-test-target.sh save)"
-fi
-# CARGO_TARGET_DIR (a fleet runner's shared target) moves the binary out of cmux-tui/target.
-target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-export ACPMUX_BIN="$target_dir/debug/acpmux"
-cd "$root/webviews"
-"$root/scripts/ci/apt-no-service-restarts.sh"
-./node_modules/.bin/playwright install --with-deps webkit
-log="$(mktemp)"
-bash "$root/scripts/ci/ensure-system-chrome.sh" | tee "$log"
-chrome="$(tail -n 1 "$log")"
-case "$chrome" in CMUX_CHROME_HEADLESS_SHELL=*) export "$chrome" ;; esac
-export CMUX_REAL_ACPMUX=1 CMUX_BROWSER_TESTS=1 FAST_CHECKS_OUT="${RUNNER_TEMP:-$root/.ci-tmp}/agent-pane-real-acpmux"
-status=0
-for file in test/agent-pane-new-chat-settles.test.ts test/agent-pane-picks-hold.test.ts; do
-  echo "== $file"
-  bun test "$file" || status=1
-done
-exit "$status"
-'''
-
 # Leo, 2026-11-25: "layout shifts and awkward looking animations". The chat's send, thinking, compaction,
 # steer-during-compaction, background-task and reload flows, each held to a layout-shift budget in Chromium and WebKit (the gallery's box tracker judges every
 # frame), with a planted 24 px jump per flow that must break it. The pane runs on the papercut stand-in daemon, so
-# no acpmux build, and no cmux-tui/ input (web_subareas.py's chat_flow). Alone: its WebKit install takes apt's lock,
-# as agent-pane-real-acpmux's does.
+# no daemon build, and no cmux-tui/ input (web_subareas.py's chat_flow). Alone: its WebKit install takes apt's lock.
 [step.chat-flow-shift-budget]
 job = "web-browser"
 timeout = 900
@@ -3293,51 +3060,12 @@ needs = ["bun", "node"]
 inputs = [
   "webviews/**",
   "**/*.xcstrings",
-  "cmux-tui/crates/acpmux/spec/**",
   "scripts/ci/fast_gate_webviews_checks.py",
 ]
 run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
 python3 -I scripts/ci/fast_gate_webviews_checks.py --base "$base" --skip typecheck
-'''
-
-# acpmux's hot paths in instructions, not time (Leo: "are we also doing more work on perf while we're here? for the
-# app especially?"): Callgrind counts each case of cmux-tui/crates/acpmux/benches/icount.rs (an MCP connect to the
-# chat's tool servers, the chat pane's client core on v2 chat frames, a JSON-RPC parse and serialize) and the step
-# fails when one is more than the baseline file's tolerance (2%) over benches/icount_baseline.json. A count does not
-# move with the runner's load, so this is not a timing gate. A change that costs more on purpose rewrites the
-# baseline in the same pull request: `cargo bench --profile gate -p acpmux --bench icount -- check --update` on Linux.
-# The gate profile: release's code generation at opt-level 3 without its link-time cost (a release build of acpmux
-# runs past 40 minutes on a CI runner, Cargo.toml's [profile.gate] note).
-[step.acpmux-icount]
-job = "linux"
-# Push tier: a cold build plus Callgrind runs is no per-push fast check.
-tier = "push"
-# A cold gate-profile build of acpmux, then three Callgrind runs of a few seconds each.
-alone = true
-timeout = 2400
-title = "acpmux instruction counts (Callgrind)"
-about = "each acpmux hot-path case's Callgrind instruction count is within its tolerance of benches/icount_baseline.json"
-needs = ["rust", "valgrind"]
-inputs = [
-  "cmux-tui/crates/acpmux/**",
-  "cmux-tui/crates/acpmux-client/**",
-  "cmux-tui/crates/acpmux-list-types/**",
-  "cmux-tui/Cargo.toml",
-  "cmux-tui/Cargo.lock",
-  "cmux-tui/rust-toolchain.toml",
-]
-ignore = [
-  "cmux-tui/crates/acpmux/**/*.md",
-  "cmux-tui/crates/acpmux/spec/**",
-]
-run = '''
-cd cmux-tui
-channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
-rustup toolchain install "$channel" --profile minimal
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
-cargo bench --profile gate -p acpmux --bench icount --locked -- check
 '''
 
 # The panic ratchet on the feat-cmux-next tip, naming the merges that took a crate over its row. A pull request's
@@ -3401,8 +3129,6 @@ title = "memory per hibernated item (acpmux + cmux-tui A/B)"
 about = "what a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item) grows by no more than 10 % (and 0.05 MB) over the base, beyond the base's own spread"
 needs = ["rust"]
 inputs = [
-  "cmux-tui/crates/acpmux/**",
-  "cmux-tui/crates/acpmux-*/**",
   "cmux-tui/crates/cmux-tui/**",
   "cmux-tui/crates/cmux-tui-*/**",
   "cmux-tui/Cargo.toml",
@@ -3416,7 +3142,6 @@ inputs = [
 ]
 ignore = [
   "cmux-tui/crates/**/*.md",
-  "cmux-tui/crates/acpmux/spec/**",
 ]
 run = '''
 python3 tests/test_memory_gate.py
@@ -3439,7 +3164,7 @@ job = "linux"
 tier = "push"
 timeout = 360
 title = "cmux_next_ daemon tests of the small members"
-about = "the cmux_next_ tests of cmux-tui-machine-protocol, cmux-tui-hooks, cmux-server-core, cmux-sdk and cmux-auto-session (the gate's small members) pass on the pull request"
+about = "the cmux_next_ tests of cmux-tui-machine-protocol, cmux-tui-hooks, cmux-server-core and cmux-sdk (the gate's small members) pass on the pull request"
 needs = ["rust"]
 inputs = [
   "cmux-tui/Cargo.toml",
@@ -3461,17 +3186,6 @@ inputs = [
   "cmux-tui/bindings/rust/tests/*",
   "cmux-tui/bindings/rust/tests/cases/*",
   "cmux-tui/bindings/rust/tests/common/*",
-  "cmux-tui/crates/cmux-auto-session/*",
-  "cmux-tui/crates/cmux-auto-session/fixtures/*",
-  "cmux-tui/crates/cmux-auto-session/src/*",
-  "cmux-tui/crates/cmux-auto-session/src/chunks/*",
-  "cmux-tui/crates/cmux-auto-session/src/cloud/*",
-  "cmux-tui/crates/cmux-auto-session/src/fake/*",
-  "cmux-tui/crates/cmux-auto-session/src/fake/tests/*",
-  "cmux-tui/crates/cmux-auto-session/src/holder/*",
-  "cmux-tui/crates/cmux-auto-session/src/holder/tests/*",
-  "cmux-tui/crates/cmux-auto-session/src/wire/*",
-  "cmux-tui/crates/cmux-auto-session/tests/conformance/*",
   "cmux-tui/crates/cmux-json/*",
   "cmux-tui/crates/cmux-json/src/*",
   "cmux-tui/crates/cmux-link/*",
@@ -3525,7 +3239,6 @@ cargo test --locked -p cmux-tui-hooks --lib cmux_next_ 2>&1 | ran || status=1
 cargo test --locked -p cmux-server-core --lib cmux_next_ 2>&1 | ran || status=1
 cargo test --locked -p cmux-sdk --lib cmux_next_ 2>&1 | ran || status=1
 cargo test --locked -p cmux-sdk --test machine_catalog_reads cmux_next_ 2>&1 | ran || status=1
-cargo test --locked -p cmux-auto-session --lib cmux_next_ 2>&1 | ran || status=1
 rm -f "$log"
 exit "$status"
 '''
@@ -3542,7 +3255,6 @@ timeout = 300
 title = "Every big daemon member's file routes its PR step"
 about = "test_ci_daemon_pr_member_steps.py: every tracked file of acpmux, cmux-tui-core and cmux-tui (and the fixtures their cmux_next_ tests read) matches an input of that member's pull-request step, red only when this change adds it"
 inputs = [
-  "cmux-tui/crates/acpmux/**",
   "cmux-tui/crates/cmux-tui-core/**",
   "cmux-tui/crates/cmux-tui/**",
   "ci/steps.toml",
@@ -3555,213 +3267,13 @@ run = '''
 scripts/ci/new_red_only.sh "Daemon member routes" -- python3 -I tests/test_ci_daemon_pr_member_steps.py DaemonPrMemberSteps.test_every_file_of_the_member_and_its_fixtures_routes_it DaemonPrMemberSteps.test_the_fixture_scan_finds_the_known_reads
 '''
 
-# The cmux_next_ daemon tests of the gate's three big members, each on the pull request that touches it. Their path
+# The cmux_next_ daemon tests of the gate's big members, each on the pull request that touches it. Their path
 # dependencies are most of the workspace (114 to 168 members), so routing them by every file that can break them would
 # run them on nearly every cmux-tui pull request; these steps route by the member's own files and the fixtures its
 # cmux_next_ tests read (cmux-tui/persisted-formats, cmux-tui/spec/sdk-schema.json), and a break that comes from a
 # dependency stays the post-merge gate's. Each restores the gate's saved target (scripts/ci/cmux-next-member-tests.sh),
 # so only the member and what depends on it compile. tests/test_ci_daemon_pr_member_steps.py keeps the inputs whole
 # and the targets the gate's. Nothing on a pull request that touches none of them.
-[step.cmux-next-acpmux]
-job = "linux"
-tier = "push"
-alone = true
-timeout = 2700
-title = "cmux_next_ daemon tests of acpmux"
-about = "the cmux_next_ tests of acpmux (the post-merge gate's targets for that member) pass on the pull request"
-needs = ["rust", "zig"]
-inputs = [
-  "cmux-tui/Cargo.toml",
-  "cmux-tui/Cargo.lock",
-  "cmux-tui/rust-toolchain.toml",
-  "scripts/ci/cmux-next-member-tests.sh",
-  "scripts/ci/cargo-giant-lock.sh",
-  "scripts/ci/cmux-next-daemon-test-packages.sh",
-  "scripts/ci/cmux-tui-test-target.sh",
-  "tests/test_ci_daemon_pr_member_steps.py",
-  "cmux-tui/crates/acpmux/*",
-  "cmux-tui/crates/acpmux/benches/*",
-  "cmux-tui/crates/acpmux/benches/turn_overhead/*",
-  "cmux-tui/crates/acpmux/benches/v2/*",
-  "cmux-tui/crates/acpmux/benches/v2/rows/*",
-  "cmux-tui/crates/acpmux/catalog/*",
-  "cmux-tui/crates/acpmux/data/*",
-  "cmux-tui/crates/acpmux/docs/*",
-  "cmux-tui/crates/acpmux/examples/*",
-  "cmux-tui/crates/acpmux/harnesses/*",
-  "cmux-tui/crates/acpmux/rules/secrets/*",
-  "cmux-tui/crates/acpmux/sandbox/*",
-  "cmux-tui/crates/acpmux/schema/acp/v1/*",
-  "cmux-tui/crates/acpmux/scripts/*",
-  "cmux-tui/crates/acpmux/skills/agents/*",
-  "cmux-tui/crates/acpmux/skills/cmux-chat/*",
-  "cmux-tui/crates/acpmux/skills/cmux-quota/*",
-  "cmux-tui/crates/acpmux/skills/cmux-rich-output/*",
-  "cmux-tui/crates/acpmux/skills/cmux-rich-output/templates/*",
-  "cmux-tui/crates/acpmux/skills/cmux-rich-output/tests/*",
-  "cmux-tui/crates/acpmux/skills/cmux-sudo/*",
-  "cmux-tui/crates/acpmux/skills/integrate-harness/*",
-  "cmux-tui/crates/acpmux/spec/*",
-  "cmux-tui/crates/acpmux/src/*",
-  "cmux-tui/crates/acpmux/src/agent/*",
-  "cmux-tui/crates/acpmux/src/agent/command/*",
-  "cmux-tui/crates/acpmux/src/agent_host/*",
-  "cmux-tui/crates/acpmux/src/agent_host/host/*",
-  "cmux-tui/crates/acpmux/src/agent_login/*",
-  "cmux-tui/crates/acpmux/src/agent_tools/*",
-  "cmux-tui/crates/acpmux/src/attach/*",
-  "cmux-tui/crates/acpmux/src/auto_session/*",
-  "cmux-tui/crates/acpmux/src/auto_session/export/*",
-  "cmux-tui/crates/acpmux/src/auto_session/import/*",
-  "cmux-tui/crates/acpmux/src/auto_session/laptop/*",
-  "cmux-tui/crates/acpmux/src/auto_session/machine/*",
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/*",
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/projection/*",
-  "cmux-tui/crates/acpmux/src/autocloud_enroll/*",
-  "cmux-tui/crates/acpmux/src/bin/*",
-  "cmux-tui/crates/acpmux/src/bin/pause_replay/*",
-  "cmux-tui/crates/acpmux/src/catalog/*",
-  "cmux-tui/crates/acpmux/src/chatgpt/*",
-  "cmux-tui/crates/acpmux/src/chats/*",
-  "cmux-tui/crates/acpmux/src/chats/brand/*",
-  "cmux-tui/crates/acpmux/src/claude_stdio/*",
-  "cmux-tui/crates/acpmux/src/claude_token/*",
-  "cmux-tui/crates/acpmux/src/claude_token/store/*",
-  "cmux-tui/crates/acpmux/src/cli/*",
-  "cmux-tui/crates/acpmux/src/cli/cloud_join/*",
-  "cmux-tui/crates/acpmux/src/cli/harness/*",
-  "cmux-tui/crates/acpmux/src/cli/help_examples/*",
-  "cmux-tui/crates/acpmux/src/cli/orchestrate/*",
-  "cmux-tui/crates/acpmux/src/cli/run/*",
-  "cmux-tui/crates/acpmux/src/codex_app_server/*",
-  "cmux-tui/crates/acpmux/src/complete/*",
-  "cmux-tui/crates/acpmux/src/computer_use/*",
-  "cmux-tui/crates/acpmux/src/config/*",
-  "cmux-tui/crates/acpmux/src/cpu_class/*",
-  "cmux-tui/crates/acpmux/src/daemon/*",
-  "cmux-tui/crates/acpmux/src/daemon/handoff/*",
-  "cmux-tui/crates/acpmux/src/death_route/*",
-  "cmux-tui/crates/acpmux/src/deps/*",
-  "cmux-tui/crates/acpmux/src/gauges/*",
-  "cmux-tui/crates/acpmux/src/hand/*",
-  "cmux-tui/crates/acpmux/src/harness_fixture/*",
-  "cmux-tui/crates/acpmux/src/harness_health/*",
-  "cmux-tui/crates/acpmux/src/harness_health/channel/*",
-  "cmux-tui/crates/acpmux/src/hub/*",
-  "cmux-tui/crates/acpmux/src/hub/auto_resume/*",
-  "cmux-tui/crates/acpmux/src/hub/book_tee/*",
-  "cmux-tui/crates/acpmux/src/hub/file_uploads/*",
-  "cmux-tui/crates/acpmux/src/hub/fleet/*",
-  "cmux-tui/crates/acpmux/src/hub/handoff/*",
-  "cmux-tui/crates/acpmux/src/hub/hosts/*",
-  "cmux-tui/crates/acpmux/src/hub/journal_restore/*",
-  "cmux-tui/crates/acpmux/src/hub/ledger/*",
-  "cmux-tui/crates/acpmux/src/hub/mcp_connect/*",
-  "cmux-tui/crates/acpmux/src/hub/lineage/*",
-  "cmux-tui/crates/acpmux/src/hub/list_tee/*",
-  "cmux-tui/crates/acpmux/src/hub/peer_snapshot/*",
-  "cmux-tui/crates/acpmux/src/hub/peers/*",
-  "cmux-tui/crates/acpmux/src/hub/permissions/*",
-  "cmux-tui/crates/acpmux/src/hub/permissions/external/*",
-  "cmux-tui/crates/acpmux/src/hub/person/*",
-  "cmux-tui/crates/acpmux/src/hub/pool/*",
-  "cmux-tui/crates/acpmux/src/hub/remote_sandbox/*",
-  "cmux-tui/crates/acpmux/src/hub/spawn/*",
-  "cmux-tui/crates/acpmux/src/hub/start_gate/*",
-  "cmux-tui/crates/acpmux/src/hub/turns/*",
-  "cmux-tui/crates/acpmux/src/hub/v1_source/*",
-  "cmux-tui/crates/acpmux/src/hub/views/*",
-  "cmux-tui/crates/acpmux/src/hub/workflow_activity/*",
-  "cmux-tui/crates/acpmux/src/hub/worktree_care/*",
-  "cmux-tui/crates/acpmux/src/hypervisor/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/bwrap/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/*",
-  "cmux-tui/crates/acpmux/src/live_models/*",
-  "cmux-tui/crates/acpmux/src/login_env/*",
-  "cmux-tui/crates/acpmux/src/mcp_pool/*",
-  "cmux-tui/crates/acpmux/src/memory_mount/*",
-  "cmux-tui/crates/acpmux/src/pairing/*",
-  "cmux-tui/crates/acpmux/src/place_mode/*",
-  "cmux-tui/crates/acpmux/src/placement/*",
-  "cmux-tui/crates/acpmux/src/pricing/*",
-  "cmux-tui/crates/acpmux/src/protocol/*",
-  "cmux-tui/crates/acpmux/src/review_brief_fixtures/*",
-  "cmux-tui/crates/acpmux/src/rows/*",
-  "cmux-tui/crates/acpmux/src/server/*",
-  "cmux-tui/crates/acpmux/src/server/pull_request_actions/*",
-  "cmux-tui/crates/acpmux/src/server/account_sign_in/*",
-  "cmux-tui/crates/acpmux/src/server/accounts/*",
-  "cmux-tui/crates/acpmux/src/server/chats/*",
-  "cmux-tui/crates/acpmux/src/server/connections/*",
-  "cmux-tui/crates/acpmux/src/server/mesh_relay/*",
-  "cmux-tui/crates/acpmux/src/server/methods/*",
-  "cmux-tui/crates/acpmux/src/server/outbound_queue_tests/*",
-  "cmux-tui/crates/acpmux/src/server/peer_forward/*",
-  "cmux-tui/crates/acpmux/src/server/pull_request_actions/*",
-  "cmux-tui/crates/acpmux/src/server/races/*",
-  "cmux-tui/crates/acpmux/src/server/races/peer/*",
-  "cmux-tui/crates/acpmux/src/server/remote_guard/*",
-  "cmux-tui/crates/acpmux/src/server/requests/*",
-  "cmux-tui/crates/acpmux/src/server/requests/info/*",
-  "cmux-tui/crates/acpmux/src/server/ws_shutdown/*",
-  "cmux-tui/crates/acpmux/src/share_host/*",
-  "cmux-tui/crates/acpmux/src/stats/*",
-  "cmux-tui/crates/acpmux/src/store/*",
-  "cmux-tui/crates/acpmux/src/store/journal_store/*",
-  "cmux-tui/crates/acpmux/src/stress/*",
-  "cmux-tui/crates/acpmux/src/subscription_store/*",
-  "cmux-tui/crates/acpmux/src/subscriptions/*",
-  "cmux-tui/crates/acpmux/src/subscriptions/openrouter/*",
-  "cmux-tui/crates/acpmux/src/tailnet/*",
-  "cmux-tui/crates/acpmux/src/test_support/*",
-  "cmux-tui/crates/acpmux/src/testdata/cmux_vm_image/*",
-  "cmux-tui/crates/acpmux/src/time_breakdown/*",
-  "cmux-tui/crates/acpmux/src/vault/*",
-  "cmux-tui/crates/acpmux/src/vault/store/*",
-  "cmux-tui/crates/acpmux/src/workflow_journal/*",
-  "cmux-tui/crates/acpmux/src/workflow_reply/*",
-  "cmux-tui/crates/acpmux/src/workflow_runs/*",
-  "cmux-tui/crates/acpmux/src/write_journal/*",
-  "cmux-tui/crates/acpmux/tests/*",
-  "cmux-tui/crates/acpmux/tests/agent_host/*",
-  "cmux-tui/crates/acpmux/tests/auto_journey/*",
-  "cmux-tui/crates/acpmux/tests/auto_machine/*",
-  "cmux-tui/crates/acpmux/tests/auto_session/*",
-  "cmux-tui/crates/acpmux/tests/durable_agents/*",
-  "cmux-tui/crates/acpmux/tests/durable_watch_lifecycle/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/memory_inbox/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/prompt_coach/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-long/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-long/events/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-short/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/compacted-short/events/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/plain/*",
-  "cmux-tui/crates/acpmux/tests/fixtures/scorecard-replay/sessions/plain/events/*",
-  "cmux-tui/crates/acpmux/tests/god_daemon/*",
-  "cmux-tui/crates/acpmux/tests/harness_health/*",
-  "cmux-tui/crates/acpmux/tests/hub_carrier/*",
-  "cmux-tui/crates/acpmux/tests/hub_carrier_cases/*",
-  "cmux-tui/crates/acpmux/tests/hub_integration/*",
-  "cmux-tui/crates/acpmux/tests/lane_reports/*",
-  "cmux-tui/crates/acpmux/tests/peer_integration/*",
-  "cmux-tui/crates/acpmux/tests/request_stack/*",
-  "cmux-tui/crates/acpmux/tests/sim/*",
-  "cmux-tui/crates/acpmux/tests/support/*",
-  "cmux-tui/crates/acpmux/tests/transfer_cli/*",
-  "cmux-tui/crates/acpmux/tests/windows_daemon/*",
-  "cmux-tui/crates/acpmux/web/*",
-  "cmux-tui/persisted-formats/*",
-  "cmux-tui/persisted-formats/agent-host-record/*",
-  "cmux-tui/persisted-formats/terminal-host-record/*",
-  "cmux-tui/crates/acpmux/src/server/pull_request_actions/*",
-]
-run = '''
-python3 -I tests/test_ci_daemon_pr_member_steps.py
-scripts/ci/cmux-next-member-tests.sh crates/acpmux
-'''
-
 [step.cmux-next-tui-core]
 job = "linux"
 tier = "push"
@@ -4470,18 +3982,16 @@ exit "$status"
 '''
 
 # The job's 15-minute bound. Warnings never fail a pull request's compile (Leo, 2026-11-19): CI_WARNINGS is soft on
-# a pull request, deny in the post-merge batch. The job's release binary upload (cmux-cloud-cli-<sha>) stays with
-# the workflow's push and dispatch runs; here the musl release build only has to succeed.
+# a pull request, deny in the post-merge batch.
 [step.cmux-cloud-cli]
 job = "linux"
 tier = "push"
 timeout = 900
 alone = true
 title = "cmux cloud CLI"
-about = "cmux-cloud-cli and cmux-cloud-wire are rustfmt-clean, pass clippy and their tests, and the CLI builds for x86_64 musl"
+about = "cmux-cloud-wire is rustfmt-clean and passes clippy and its tests"
 needs = ["rust"]
 inputs = [
-  "cmux-tui/crates/cmux-cloud-cli/**",
   "cmux-tui/crates/cmux-cloud-wire/**",
   "backend/catalog/cloud-operations.json",
   "backend/catalog/cloud-vectors.json",
@@ -4497,11 +4007,9 @@ rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 [ -z "${GITHUB_BASE_REF:-}" ] || export CI_WARNINGS=soft
 status=0
-cargo fmt -p cmux-cloud-cli -p cmux-cloud-wire --check || status=1
-python3 ../scripts/ci/warnings_policy.py run -- cargo clippy -p cmux-cloud-cli -p cmux-cloud-wire --locked --all-targets -- -D warnings || status=1
-cargo test -p cmux-cloud-cli -p cmux-cloud-wire --locked || status=1
-rustup target add x86_64-unknown-linux-musl --toolchain "$channel" || status=1
-cargo build -p cmux-cloud-cli --release --locked --target x86_64-unknown-linux-musl || status=1
+cargo fmt -p cmux-cloud-wire --check || status=1
+python3 ../scripts/ci/warnings_policy.py run -- cargo clippy -p cmux-cloud-wire --locked --all-targets -- -D warnings || status=1
+cargo test -p cmux-cloud-wire --locked || status=1
 exit "$status"
 '''
 
@@ -4576,60 +4084,6 @@ CMUX_NOTICES_ALLOW_CARGO=1 CMUX_NOTICES_CACHE="$RUNNER_TEMP/cmux-notices" \
   --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
 '''
 
-# cmux-vm-clients.yml's rust job; its sdk job is the step cmux-vm-sdk, and `inputs` is the filter the two jobs
-# shared. The job's 30-minute bound (a cold workspace compile; the job's cargo cache is not here). Formatting is a
-# style guard: on feat-cmux-next it warns (Leo 2026-10-19). Warnings never fail a pull request's compile (Leo,
-# 2026-11-19): CI_WARNINGS is soft on a pull request, deny in the post-merge batch.
-[step.cmux-vm-clients-rust]
-job = "linux"
-tier = "push"
-timeout = 1800
-alone = true
-title = "cmux VM Rust clients"
-about = "the cmux VM CLI workspace's toolchain pin matches cmux-tui's, it passes clippy and its tests, its generated client matches openapi.json, and the clients never name the upstream provider"
-needs = ["rust"]
-inputs = [
-  "workers/cmux-vm/openapi.json",
-  "workers/cmux-vm/cli/**",
-  "cmux-tui/crates/cmux-cloud-config/**",
-  "workers/cmux-vm/sdk/**",
-  "skills/cmux-cloud-vm/references/headless.md",
-  "cmux-tui/rust-toolchain.toml",
-  ".github/actions/setup-cmux-tui-rust/**",
-  ".github/actions/runner-cargo-home/**",
-  "scripts/ci/toolchain-r2.sh",
-  "scripts/ci/warnings_policy.py",
-  ".github/workflows/cmux-vm-clients.yml",
-]
-run = '''
-status=0
-diff <(grep -v '^#' workers/cmux-vm/cli/rust-toolchain.toml) cmux-tui/rust-toolchain.toml || status=1
-if grep -rIil freestyle workers/cmux-vm/cli workers/cmux-vm/sdk --exclude-dir=target --exclude-dir=node_modules; then
-  echo "::error::the cmux VM clients must not name the upstream provider"
-  status=1
-fi
-cd workers/cmux-vm/cli
-channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
-rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
-export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
-[ -z "${GITHUB_BASE_REF:-}" ] || export CI_WARNINGS=soft
-if ! cargo fmt --all --check; then
-  echo "::warning title=cmux-vm cli rustfmt::not rustfmt-clean; run cargo fmt --all in workers/cmux-vm/cli"
-fi
-python3 ../../../scripts/ci/warnings_policy.py run -- cargo clippy --locked --workspace --all-targets -- -D warnings || status=1
-cargo test --locked --workspace || status=1
-if ./scripts/regenerate.sh; then
-  if [[ -n "$(git status --porcelain -- .)" ]]; then
-    git --no-pager diff --stat -- .
-    echo "::error::the generated client (crates/cmux-vm-client/src/generated*.rs) is stale: run workers/cmux-vm/cli/scripts/regenerate.sh and commit the result"
-    status=1
-  fi
-else
-  status=1
-fi
-exit "$status"
-'''
-
 # The iOS steps: what cmux-next-ios-kit.yml (the CmuxMobileKit tests) and ios-reliability-matrix.yml (the
 # connectivity and reliability matrix, cmux-next-ios/reliability-matrix/cells.json) ran on a feat-cmux-next pull
 # request; both keep their push, schedule and dispatch runs (the kit's advisory Instant list bench among them).
@@ -4662,7 +4116,6 @@ inputs = [
   "cmux-tui/vendor/smoltcp/**",
   # The phone API contract (cmux-mobile-host tests/phone_api_contract.rs) is cut from these.
   "cmux-tui/spec/sdk-schema.json",
-  "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
   "cmux-tui/crates/cmux-api-compat/**",
   "scripts/ci/ios_reliability_matrix.py",
 ]
@@ -4910,15 +4363,11 @@ inputs = [
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-auto-session/**",
   "cmux-tui/crates/cmux-braid-carrier/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
   "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-disk/**",
-  "cmux-tui/crates/cmux-cloud-handlers/**",
-  "cmux-tui/crates/cmux-cloud-start-core/**",
   "cmux-tui/crates/cmux-cloud-wire/**",
   "cmux-tui/crates/cmux-composer-send/**",
   "cmux-tui/crates/cmux-egress/**",
@@ -5064,15 +4513,11 @@ inputs = [
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-auto-session/**",
   "cmux-tui/crates/cmux-braid-carrier/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
   "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-disk/**",
-  "cmux-tui/crates/cmux-cloud-handlers/**",
-  "cmux-tui/crates/cmux-cloud-start-core/**",
   "cmux-tui/crates/cmux-cloud-wire/**",
   "cmux-tui/crates/cmux-composer-send/**",
   "cmux-tui/crates/cmux-egress/**",
@@ -5477,7 +4922,7 @@ inputs = [
   "scripts/cmux-next/pin-cmux-tui.sh", "scripts/cmux-next/release-derived-data-path.sh",
   "scripts/cmux-next/stale-pcm-retry-needed.sh", "scripts/cmux-next/swift-test-shards.py",
   "scripts/cmux-next/swift-test-with-hang-sampler.sh", "scripts/cmux-next/web-bundle-key.py",
-  "cmux-tui/crates/acpmux/tests/fake_agent.py", "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/environment.json",
+  "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/environment.json",
   "cmux-tui/crates/cmux-layout-reducer/tests/data/*_corpus.txt", "cmux-tui/crates/cmux-tui/src/cli/app.rs",
   "web/scripts/cloud-vm/cmux-tui-upgrade.sh", "webviews/src/agent-session/acpmux/flickerLog.ts",
   "webviews/src/gallery/golden/looks.json", "webviews/test/fixtures/mermaid-front-door.mmd",
@@ -5531,7 +4976,6 @@ inputs = [
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
   "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-phone-acp/**",
   "cmux-tui/crates/cmux-cloud-wire/**",
   "cmux-tui/crates/cmux-deadline/**",
   "cmux-tui/crates/cmux-egress/**",

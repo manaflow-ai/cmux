@@ -24,7 +24,6 @@ if [[ -n "${NX_APP:-}" ]]; then
   app="$NX_APP"
   echo "job.sh: using the fleet-built app $app (no host build)"
 else
-  CMUX_FLEET_BUILD_TAG="$tag" ./scripts/cmux-next/build-acpmux.sh
   ./scripts/reload.sh --tag "$tag"
   app=""
   for candidate in "$HOME"/Library/Developer/Xcode/DerivedData/*/Build/Products/Debug/"cmux DEV $tag.app"; do

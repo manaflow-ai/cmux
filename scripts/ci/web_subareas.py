@@ -273,7 +273,7 @@ AGENT_PANE_PREFIXES = (
 )
 ACPMUX_BUILD_EXACT = {
     "ghostty-next",
-    "workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs",
+    "cmux-tui/crates/cmux-cloud-client/normalize.rs",
     "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
     "docs/remote-agents-and-cloud.md",
 }

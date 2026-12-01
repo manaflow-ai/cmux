@@ -44,12 +44,6 @@ on:
         required: false
         default: remote
         type: string
-      # Callers measure or ship what they build (frame pacing), so they keep
-      # the full release profile unless they ask.
-      acpmux_profile:
-        required: false
-        default: release
-        type: string
       release:
         required: false
         default: false
@@ -114,18 +108,6 @@ on:
         required: false
         default: false
         type: boolean
-      acpmux_profile:
-        description: >-
-          acpmux Cargo profile. devbuild (the default for a tagged reload) is
-          tools/devbuild's: no LTO, 16 codegen units, incremental, cached apart
-          from release builds. release is the shipped profile. The release
-          input always builds acpmux with release.
-        required: false
-        default: devbuild
-        type: choice
-        options:
-          - devbuild
-          - release
 
 # Surface tag/platform/nonce in the run title so the dispatcher can match its run
 # by the nonce it passed (gh workflow run does not return a run id).
@@ -198,7 +180,7 @@ jobs:
       # files behind, so make the ref boundary explicit before building.
       - name: Remove stale checkout files
         shell: bash
-        # build-acpmux.sh leaves Go's module cache in .build/go-path, read-only (a toolchain switch,
+        # A Go build leaves its module cache in .build/go-path, read-only (a toolchain switch,
         # or a clone from before tailnet-go.sh set -modcacherw), and git clean fails on it.
         run: |
           chmod -R u+w .build/go-path 2>/dev/null || true
@@ -272,70 +254,6 @@ jobs:
         with:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-
-      # cmux-next's agent pane starts the in-tree acpmux daemon from the app
-      # bundle. Build it on the fleet before reload.sh; local reloads use the
-      # same commit-addressed cache when one has already been provisioned.
-      - name: Build in-tree acpmux (macOS)
-        if: ${{ inputs.platform == 'macos' && hashFiles('scripts/cmux-next/build-acpmux.sh') != '' }}
-        env:
-          ACPMUX_PROFILE: ${{ inputs.release != true && inputs.acpmux_profile || 'release' }}
-          # The step above cleans the workspace (git clean -ffdx), so the tree's own cmux-tui/target is gone and
-          # every run compiled acpmux's 200+ crates cold: 22 min of a frame-pacing build that its 60-minute
-          # limit then cancelled (job 141247389694, 2026-11-29). On a self-hosted runner, for a trusted ref
-          # outside pull requests, the target dir is the host's stable one (scripts/ci/fleet-rust-cache.sh),
-          # so the next commit compiles incrementally. Detector: tests/test_ci_reload_build_no_cold_wait.py.
-          WARM_TARGET: ${{ runner.environment == 'self-hosted' && !startsWith(github.event_name, 'pull_request') && needs.resolve-ref.outputs.trusted_ref == 'true' && '1' || '' }}
-        run: |
-          set -euo pipefail
-          if [[ -n "$WARM_TARGET" ]]; then
-            # shellcheck disable=SC1091
-            source scripts/ci/fleet-rust-cache.sh
-            if dir="$(fleet_rust_target_dir acpmux-reload-build "" "$PWD/cmux-tui")"; then
-              mkdir -p "$dir" && export CMUX_NEXT_ACPMUX_TARGET_DIR="$dir"
-              echo "acpmux: warm target dir $dir"
-            fi
-          fi
-          # tools/devbuild's profile: a one-file change relinks in seconds
-          # instead of the full profile's LTO pass. build-acpmux.sh names these
-          # overrides in its cache and target-dir keys, so a release-profile
-          # build never reuses this binary.
-          if [[ "$ACPMUX_PROFILE" == devbuild ]]; then
-            export CARGO_PROFILE_RELEASE_LTO=off
-            export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-            export CARGO_PROFILE_RELEASE_INCREMENTAL=true
-          fi
-          acpmux_started=$SECONDS
-          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
-          # A release-profile acpmux is the binary cmux-tui-artifacts.yml already publishes, attested, for this
-          # commit's cmux-tui tree (the one the nightly bundles: app-fetch-tree-companions.sh). Take it when it is
-          # published and build only on a miss. A frame-pacing build runs on a fresh-cloned VM, where the warm
-          # target dir above is always empty, and compiled about 613 crates for 54.8 min until the 60-minute limit
-          # cut it (job 141712616271, 2026-11-30; 8 of 23 runs). Only HEAD's own tree counts (CMUX_TUI_TREE_KEY
-          # unset): build-acpmux.sh refuses another commit's tree. Look once, never wait for a tree to publish.
-          if [[ "$ACPMUX_PROFILE" == release && -x scripts/cmux-next/pin-cmux-tui.sh ]]; then
-            if env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_WAIT_SECONDS=0 timeout 300 scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux \
-                && env -u CMUX_TUI_TREE_KEY scripts/cmux-next/build-acpmux.sh --cached-only --output "$acpmux_bin"; then
-              echo "::notice::acpmux: this tree's published release acpmux, no Cargo build; step $((SECONDS - acpmux_started)) s"
-              echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
-              exit 0
-            fi
-            echo "::notice::acpmux: this tree's release acpmux is not published yet; building it"
-          fi
-          ./scripts/install-rust-ci.sh
-          # ghostty-vt-sys runs `zig build` in ghostty-next with ghostty-next's
-          # own Zig (as cloud-chat-proof.yml does); without it the build stops at
-          # "failed to run `zig build` ... No such file or directory".
-          if [[ -z "${ZIG:-}" ]]; then
-            GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
-            vt_zig="$(sed -n 's/^CMUX_VT_ZIG=//p' "$GITHUB_ENV" | tail -1)"
-            [[ -x "$vt_zig" ]] || { echo "::error::ghostty-next Zig not installed" >&2; exit 1; }
-            export ZIG="$vt_zig"
-          fi
-          build_started=$SECONDS
-          scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
-          echo "::notice::acpmux ($ACPMUX_PROFILE profile) built in $((SECONDS - build_started)) s; step $((SECONDS - acpmux_started)) s"
-          echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
 
       # Reuse an immutable client built from the exact cmux-tui/Ghostty inputs.
       # App-only changes do not require recompiling cmux-tui on a Mac.

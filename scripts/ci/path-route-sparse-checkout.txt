@@ -9,7 +9,6 @@
 /AGENTS.md
 /.gitmodules
 /first-party-apps/cloud/
-/workers/cmux-vm/cli/
 !/Packages/macOS/CmuxNext/**/*.xcstrings
 !/Packages/macOS/CmuxNext/**/*.avif
 !/Packages/macOS/CmuxNext/**/*.png

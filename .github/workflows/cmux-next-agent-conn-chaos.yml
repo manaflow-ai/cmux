@@ -75,7 +75,6 @@ jobs:
         env:
           # fnmatch patterns (a `*` also matches `/`): the connection path and the suite itself.
           CONNECTION_PATHS: >-
-            cmux-tui/crates/acpmux/*
             Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/*
             webviews/src/agent-session/*
             webviews/src/pane/*

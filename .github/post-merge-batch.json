@@ -87,51 +87,9 @@
         "webviews/src/agent-session/acpmux/rows/parity/parity.changes.jsonl",
         "webviews/src/agent-session/acpmux/rows/parity/r1-reply-1.changes.jsonl",
         "webviews/src/agent-session/acpmux/rows/parity/r1-reply-2.changes.jsonl",
-        "webviews/src/agent-session/acpmux/rows/parity/seed-turn.changes.jsonl",
-        "workers/cmux-vm/cli/crates/cmux-vm-client/Cargo.toml",
-        "workers/cmux-vm/cli/crates/cmux-vm-client/src/**",
-        "workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs",
-        "workers/cmux-vm/cli/crates/cmux-vm/Cargo.toml",
-        "workers/cmux-vm/cli/crates/cmux-vm/src/**"
+        "webviews/src/agent-session/acpmux/rows/parity/seed-turn.changes.jsonl"
       ],
       "jobs": {"windows-gnu-check": "cargo check (x86_64-pc-windows-gnu)"}
-    },
-    "acpmux-sim-sweep": {
-      "every_hours": 20,
-      "workflow": "acpmux-sim-sweep.yml",
-      "paths": [
-        "cmux-tui/crates/acpmux/**",
-        "cmux-tui/Cargo.lock",
-        ".github/workflows/acpmux-sim-sweep.yml"
-      ],
-      "jobs": {"sweep": "acpmux simulation sweep"}
-    },
-    "chat-size-ladder": {
-      "every_hours": 20,
-      "workflow": "chat-size-ladder.yml",
-      "paths": [
-        "cmux-tui/crates/acpmux/**",
-        "cmux-tui/crates/coord-sim/**",
-        "cmux-tui/Cargo.lock",
-        "scripts/measure/chat-size-sweep.sh",
-        "scripts/measure/chat-size-compare.py",
-        ".github/workflows/chat-size-ladder.yml"
-      ],
-      "jobs": {"ladder": "chat-size ladder, base vs head (advisory)"}
-    },
-    "swift-acpmux-protocol": {
-      "workflow": "swift-acpmux-protocol.yml",
-      "paths": [
-        "Packages/macOS/CmuxNext/Sources/**",
-        "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
-        "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
-        "scripts/cmux-next/gen-agent-pane-policy-swift.py",
-        "scripts/ci/check-swift-acpmux-protocol.py",
-        "scripts/ci/swift-acpmux-protocol-allowlist.txt",
-        "tests/test_check_swift_acpmux_protocol.py",
-        ".github/workflows/swift-acpmux-protocol.yml"
-      ],
-      "jobs": {"check": "Swift acpmux calls are in the protocol"}
     },
     "rust-workspaces": {
       "workflow": "rust-workspaces.yml",
@@ -225,7 +183,6 @@
         "scripts/cmux-next/swift-test-shards.py",
         "scripts/cmux-next/swift-test-with-hang-sampler.sh",
         "scripts/cmux-next/web-bundle-key.py",
-        "cmux-tui/crates/acpmux/tests/fake_agent.py",
         "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/environment.json",
         "cmux-tui/crates/cmux-layout-reducer/tests/data/*_corpus.txt",
         "cmux-tui/crates/cmux-tui/src/cli/app.rs",
@@ -307,15 +264,11 @@
         "cmux-tui/Cargo.lock",
         "cmux-tui/Cargo.toml",
         "cmux-tui/crates/cmux-agent-pane-policy/**",
-        "cmux-tui/crates/cmux-auto-session/**",
         "cmux-tui/crates/cmux-braid-carrier/**",
         "cmux-tui/crates/cmux-braid-class/**",
         "cmux-tui/crates/cmux-braid-path/**",
         "cmux-tui/crates/cmux-build-space/**",
         "cmux-tui/crates/cmux-bundle/**",
-        "cmux-tui/crates/cmux-cloud-disk/**",
-        "cmux-tui/crates/cmux-cloud-handlers/**",
-        "cmux-tui/crates/cmux-cloud-start-core/**",
         "cmux-tui/crates/cmux-cloud-wire/**",
         "cmux-tui/crates/cmux-composer-send/**",
         "cmux-tui/crates/cmux-egress/**",
@@ -659,11 +612,6 @@
         "webviews/src/agent-session/acpmux/rows/parity/r1-reply-1.changes.jsonl",
         "webviews/src/agent-session/acpmux/rows/parity/r1-reply-2.changes.jsonl",
         "webviews/src/agent-session/acpmux/rows/parity/seed-turn.changes.jsonl",
-        "workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs",
-        "workers/cmux-vm/cli/crates/cmux-vm-client/Cargo.toml",
-        "workers/cmux-vm/cli/crates/cmux-vm-client/src/**",
-        "workers/cmux-vm/cli/crates/cmux-vm/Cargo.toml",
-        "workers/cmux-vm/cli/crates/cmux-vm/src/**",
         "scripts/ci/cmux_tui_tree_key.py",
         ".github/workflows/base-coalesce.yml",
         "schemas/design-scale/design-scale.json",

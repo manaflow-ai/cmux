@@ -134,7 +134,6 @@
     },
     {
       "path": "Contents/Resources/bin/cmux-cloud-plugin",
-      "what": "first-party Cloud app server (first-party-apps/cloud/server)",
       "notices": ["first-party", "section:rust-cmux-cloud", "rust-std", "section:manual-rust-and-zig-standard-libraries"]
     },
     {

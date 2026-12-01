@@ -5,12 +5,6 @@
 # --os: fmt, clippy, test, all, terminal, api-compat and panic go to Blacksmith Linux first (as
 # cmux-tui.yml gates them) unless the step asks for macOS; a test behind cfg(target_os = "macos")
 # needs --os macos, or it runs nothing on Linux. The other modes run on macOS only.
-# duress: the manual acpmux baseline + RFD0050 round, including ignored tests, on an exclusive
-# measurement worker (Linux or Mac). Unit checks run first; artifact is
-# .build/artifacts/acpmux-duress/duress-bench.json. Its one argument is LEGS, not a test filter:
-# empty runs baseline,rfd0050 as before; a comma list of legs (cpu,fork,relay) runs those; `default`
-# runs the bench's own default set, every leg the host's OS can run (a full round of RFD 0124's
-# table: `--arg duress --arg default` on --os linux and --os macos). No SCOPE.
 # MODE: fmt (cargo fmt --check), clippy (-D warnings), test [FILTER] (cargo nextest, a
 # failed test reruns once alone: see workspace_tests), or all [FILTER];
 # test FILTER SCOPE: SCOPE names where the filter's tests are, so cargo builds only those test
@@ -39,9 +33,6 @@
 # rb-testhost: fmt, clippy and tests of cmux-tui/crates/cmux-remote-browser-testhost
 # (its own workspace), then its release binary at .build/artifacts/cmux-remote-browser-testhost
 # (macOS arm64; fetch it with --artifact) for the remote tab's GUI proofs.
-# vm-cli: clippy and tests of the cmux VM API operator CLI (workers/cmux-vm/cli, its own
-# workspace and lockfile), then its release binary at .build/artifacts/cmux-vm (macOS arm64;
-# fetch it with --artifact) to drive a preview or staging cmux VM API from a developer Mac.
 # screen: clippy and tests of cmux-screen (its own workspace: the WebRTC screen host and
 # cmux-tailnet, which links libtailscale built with Go; a pinned Go 1.27.1 is fetched into
 # .build/go-1.27.1 when the host has none), then a release build of both binaries. No fmt
@@ -57,9 +48,6 @@
 # runs it at each feat-cmux-next tip on our own Linux workers; its pass is the channel marker lane
 # hosts install from (`acpmux host self-update`), with the Actions-written R2 channel as fallback.
 # A failed or timed-out run writes no marker. Linux only. No TEST_FILTER.
-# acpmux-hot: cmux-tui/crates/acpmux-hot/bench.sh (the daemon's hot wasm modules: the guest
-# variants, the swap and rollback bench, and a running daemon's sign-in through a module swapped
-# under it), its outputs at .build/artifacts/acpmux-hot (fetch them with --artifact). No TEST_FILTER.
 # optchat-chief: fmt, clippy and tests of Native/OptChat/optchat-chief (its own workspace)
 # on macOS, where the Chief host runs: its macOS-only code (the acpmux socket peer check,
 # cx-ggai: LOCAL_PEERPID, proc_pidpath, the Security framework) runs only here.
@@ -98,8 +86,8 @@ MSG
 fi
 mode="${1:-}"
 filter="${2:-}"
-case "$mode" in fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel [TEST_FILTER]" >&2; exit 2 ;; esac
-if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == acpmux-hot || "$mode" == channel ) && -n "$filter" ]]; then
+case "$mode" in fmt|clippy|test|all|terminal|panic|rd-host|rd-bench|rb-testhost|files-host|optchat-chief|screen|api-compat|api-compat-write|channel) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|panic|rd-host|rd-bench|rb-testhost|files-host|optchat-chief|screen|api-compat|api-compat-write|channel [TEST_FILTER]" >&2; exit 2 ;; esac
+if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == channel ) && -n "$filter" ]]; then
   echo "error: $mode takes no TEST_FILTER" >&2
   exit 2
 fi
@@ -123,21 +111,6 @@ fi
 # that depends on them; the whole workspace when the change reaches the build, such as
 # Cargo.lock). `cmux-ci test --affected` sends it, sharded or not. An affected set with no
 # crate passes without building. It is a scope, not a TEST_FILTER.
-# duress's one argument is LEGS, not a test filter: read it here, before the filter checks below
-# (a leg list holds commas). Empty keeps the drill's pair; `default` passes no legs= word, so the
-# bench picks every leg this OS runs; else a comma list of leg names, nothing else.
-duress_legs=(legs=baseline,rfd0050)
-if [[ "$mode" == duress && -n "$filter" ]]; then
-  if [[ "$filter" == default ]]; then
-    duress_legs=()
-  elif [[ "$filter" =~ ^[a-z0-9]+(,[a-z0-9]+)*$ ]]; then
-    duress_legs=("legs=$filter")
-  else
-    echo "error: duress takes LEGS (a,b or default), not $filter" >&2
-    exit 2
-  fi
-  filter=""
-fi
 affected_base=""
 doc_exclude=()
 if [[ "$filter" == @affected=* ]]; then
@@ -984,12 +957,6 @@ if [[ "$mode" == rd-bench ]]; then
   step "rd-bench artifact" copy_rd_bench
   finish
 fi
-if [[ "$mode" == acpmux-hot ]]; then
-  export FAST_CHECKS_OUT="$root/.build/artifacts/acpmux-hot"
-  warm_target_guard
-  step "acpmux-hot bench" bash "$root/cmux-tui/crates/acpmux-hot/bench.sh"
-  finish
-fi
 # channel (see the mode list at the top). cwd is cmux-tui.
 channel_triple=x86_64-unknown-linux-musl
 channel_out="$root/.build/artifacts/channel"
@@ -1110,21 +1077,6 @@ if [[ "$mode" == rb-testhost ]]; then
   step "rb-testhost artifact" copy_testhost
   finish
 fi
-copy_vm_cli() {
-  mkdir -p "$root/.build/artifacts"
-  cp "$CARGO_TARGET_DIR/release/cmux-vm" "$root/.build/artifacts/cmux-vm" || return 1
-  ls -l "$root/.build/artifacts/cmux-vm"
-}
-if [[ "$mode" == vm-cli ]]; then
-  export CARGO_TARGET_DIR="$root/.build/cmux-vm-cli-target"
-  cd "$root/workers/cmux-vm/cli"
-  warm_target_guard
-  step "vm-cli clippy" cargo clippy --locked --workspace --all-targets ${keep_going[@]+"${keep_going[@]}"} -- -D warnings
-  step "vm-cli test" cargo test --locked --workspace ${no_fail_fast[@]+"${no_fail_fast[@]}"} ${filter:+"$filter"}
-  step "vm-cli release build" cargo build --locked --release -p cmux-vm
-  step "vm-cli artifact" copy_vm_cli
-  finish
-fi
 # files-host: clippy and tests of cmux-tui/crates/cmux-files-host on macOS, then its release
 # binary wrapped as the unsigned "cmux Files (dev).app" at
 # .build/artifacts/cmux-files-host-dev-unsigned.zip (fetch it with --artifact) for
@@ -1200,8 +1152,8 @@ if [[ "$mode" == panic ]]; then
   finish
 fi
 # clippy, test and all build the whole cmux-tui workspace, cmux-tailnet with it (fmt only
-# formats; the terminal crates, api-compat and acpmux-hot do not depend on cmux-tailnet).
-if [[ "$mode" == clippy || "$mode" == test || "$mode" == all || "$mode" == duress ]]; then
+# formats; the terminal crates and api-compat do not depend on cmux-tailnet).
+if [[ "$mode" == clippy || "$mode" == test || "$mode" == all ]]; then
   step go ensure_go
 fi
 if [[ "$mode" == fmt || "$mode" == all ]] && [[ "$shard_i" == 1 ]]; then
@@ -1230,22 +1182,6 @@ if [[ "$mode" == test || "$mode" == all ]]; then
   else
     echo "prune: skipped (a crate scope builds a part of the workspace)"
   fi
-fi
-if [[ "$mode" == duress ]]; then
-  [[ "$first_rc" == 0 ]] || finish
-  duress_out="$root/.build/artifacts/acpmux-duress"
-  mkdir -p "$duress_out"
-  # A skipped bench must never reuse a previous warm checkout's report.
-  FAST_CHECKS_OUT="$(mktemp -d "$duress_out/run.XXXXXXXX")"
-  export FAST_CHECKS_OUT
-  # Compile the exact target once and run its non-load tests before the explicit ignored bench.
-  # Fail directly: a failed native counter check must not proceed to a load measurement.
-  cargo test --locked --release -p acpmux --test duress_daemon
-  ACPMUX_DURESS=1 cargo test --locked --release -p acpmux --test duress_daemon -- \
-    --ignored --nocapture duress_bench ${duress_legs[@]+"${duress_legs[@]}"}
-  test -s "$FAST_CHECKS_OUT/duress-bench.json"
-  # The registered bench caller validates the report before recording measurement rows.
-  cp "$FAST_CHECKS_OUT/duress-bench.json" "$duress_out/duress-bench.json"
 fi
 if [[ "$mode" == terminal ]]; then
   step "base-red list" load_base_red

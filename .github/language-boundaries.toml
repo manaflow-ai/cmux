@@ -114,8 +114,6 @@ name = "acpmux"
 language = "rust"
 policy = "keep"
 paths = [
-  "cmux-tui/crates/acpmux/**",
-  "cmux-tui/crates/acpmux-*/**",
 ]
 
 [[area]]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the Swift and TypeScript copies of the protected-folder list (LAUNCH-NO-TCC-PROMPTS).
 
-The one list is cmux-tui/crates/acpmux/data/protected-folders.json; acpmux reads it with
+The one list is cmux-tui/crates/cmux-config/data/protected-folders.json; the daemon reads it with
 include_str!, and this script writes
 the copies the app's Swift modules and the webviews compile in.
 
@@ -11,7 +11,7 @@ the copies the app's Swift modules and the webviews compile in.
 import json, os, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-SOURCE = "cmux-tui/crates/acpmux/data/protected-folders.json"
+SOURCE = "cmux-tui/crates/cmux-config/data/protected-folders.json"
 SWIFT_COPIES = [
     "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Tree/ProtectedFolderEntry.generated.swift",
     "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/System/ProtectedFolderEntry.generated.swift",

@@ -66,7 +66,6 @@ cmux-tui/bindings/zig/build.zig.zon
 cmux-tui/build-support/notices/REVIEW.md
 cmux-tui/build-support/notices/toolchains/toolchain_notices.py
 cmux-tui/build-support/notices/toolchains/toolchains.json
-cmux-tui/crates/acpmux/Cargo.toml
 cmux-tui/crates/cmux-launch-preread/Cargo.toml
 cmux-tui/crates/cmux-remote-browser-host/Cargo.lock
 cmux-tui/crates/cmux-tailnet/go-version
@@ -79,7 +78,6 @@ cmux.xcodeproj/xcshareddata/xcschemes/cmux.xcscheme
 docs/ci-runners.md
 docs/cmux-next/hot-reload.md
 docs/cmux-next/live-code.md
-first-party-apps/cloud/server/Cargo.lock
 ios/scripts/reload.sh
 plans/cmux-next/app-platform.md
 plans/cmux-next/browser.md
@@ -105,7 +103,6 @@ scripts/build-sign-upload.sh
 scripts/build-webviews-app.sh
 scripts/bump-version.sh
 scripts/check-webviews-bun-version.sh
-scripts/ci/acpmux-build-features.sh
 scripts/ci/apfs_clone.py
 scripts/ci/app_ffi_linux.py
 scripts/ci/app_host_test_products.py
@@ -260,7 +257,6 @@ scripts/ci/zig_package_mirror.py
 scripts/cmux-debug-cli.sh
 scripts/cmux-next/action-signposts-bench.py
 scripts/cmux-next/await-tree-client.sh
-scripts/cmux-next/build-acpmux.sh
 scripts/cmux-next/build-agent-activity-web.sh
 scripts/cmux-next/build-agent-pane-web.sh
 scripts/cmux-next/build-app-ffi.sh
@@ -331,7 +327,6 @@ scripts/cmux-next/recording-shifts-report.py
 scripts/cmux-next/remote-browser-host.pin.json
 scripts/cmux-next/request-nightly-next.sh
 scripts/cmux-next/request-tree-publish.sh
-scripts/cmux-next/resolve-acpmux.sh
 scripts/cmux-next/side-instance.sh
 scripts/cmux-next/sign-cef.sh
 scripts/cmux-next/stale-module-second-build.sh

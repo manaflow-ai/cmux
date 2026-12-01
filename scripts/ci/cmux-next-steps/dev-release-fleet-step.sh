@@ -79,8 +79,6 @@ finish() {
 step "Select Xcode" 5 ./scripts/select-ci-xcode.sh || finish
 CMUX_TUI_TREE_WAIT_SECONDS=120 step "Fetch the same-tree cmux-tui" 50 scripts/cmux-next/pin-cmux-tui.sh fetch || finish
 step "Install Rust (diff sidecar)" 15 ./scripts/install-rust-ci.sh || finish
-CMUX_NEXT_ACPMUX_ARCHS=arm64 step "Build in-tree acpmux for the app bundle" 30 \
-  bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh || finish
 step "Web bundles" 30 bash scripts/ci/ensure-web-bundles.sh || finish
 mkdir -p .build/artifacts
 archive="$root/.build/artifacts/cmux-next-dev-release.app.zip"

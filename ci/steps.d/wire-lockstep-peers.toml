@@ -14,11 +14,6 @@ needs = ["rust"]
 inputs = [
   "cmux-tui/spec/wire/**",
   "cmux-tui/crates/cmux-wire-lockstep/**",
-  "cmux-tui/crates/acpmux/spec/**",
-  "cmux-tui/crates/acpmux/src/capabilities.rs",
-  "cmux-tui/crates/acpmux/src/protocol/**",
-  "cmux-tui/crates/acpmux/src/peer*.rs",
-  "cmux-tui/crates/acpmux/tests/wire_lockstep.rs",
   "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-remote/**",
   "cmux-next-ios/rust/crates/cmux-mobile-link/**",
@@ -34,7 +29,6 @@ cargo run --locked -q -p cmux-wire-lockstep --bin wire-lockstep-check -- --root 
 rc=0
 cargo test --locked -p cmux-remote-protocol --lib wire_lockstep || rc=1
 cargo test --locked -p cmux-remote --lib wire_lockstep || rc=1
-cargo test --locked -p acpmux --test wire_lockstep || rc=1
 cargo test --locked -p cmux-transport --test wire_lockstep || rc=1
 cd ../cmux-next-ios/rust
 cargo test --locked -p cmux-mobile-link --test wire_lockstep || rc=1

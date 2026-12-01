@@ -5,7 +5,7 @@
 #
 # usage: scripts/ci/cmux-tui-mac-cargo-builds.sh TRIPLE
 #
-# Six cargo builds plus the optional login prereader, one per package (building them in one cargo would unify their features).
+# Five cargo builds plus the optional login prereader, one per package (building them in one cargo would unify their features).
 # With CONCURRENT_MIN_BYTES of memory or more (hw.memsize) and CONCURRENT_MIN_CPUS of CPU budget
 # or more (CMUX_CI_CPU_BUDGET, which the runner hook sets to the cores it admitted the job with,
 # else hw.ncpu), both read here at run time, they run at once through scripts/ci/cargo-groups.sh,
@@ -36,9 +36,6 @@ else
   [[ "$cpus" =~ ^[0-9]+$ ]] || cpus=0
 fi
 
-# The script prints one `--features=...` argument or nothing.
-acpmux_features="$(../scripts/ci/acpmux-build-features.sh crates/acpmux/Cargo.toml "$t" acpmux)"
-
 gib=$((mem / 1024 / 1024 / 1024))
 if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
   echo "cmux-tui mac builds: $gib GiB of memory, $cpus cores ($cpus_from), the cargo builds run at once"
@@ -59,8 +56,7 @@ if ((mem >= CONCURRENT_MIN_BYTES && cpus >= CONCURRENT_MIN_CPUS)); then
     "cmux-holder" "$(cb) -p cmux-holder --bin cmux-holder" \
     "cmux-app-host" "$(cb) -p cmux-app-host --bin cmux-app-host" \
     "cmux-relay" "$(cb) -p cmux-relay --bin cmux-relay" \
-    "chatmux-relay" "$(cb) -p chatmux-relay --bin chatmux-relay" \
-    "acpmux-standalone" "$(cb) -p acpmux-standalone --bin acpmux-standalone $acpmux_features"
+    "chatmux-relay" "$(cb) -p chatmux-relay --bin chatmux-relay"
   # cargo-groups.sh gathers the binaries only; the dSYM upload reads every .dSYM from
   # target/<triple>/release, so bring each group's beside its binary.
   for dsym in target/groups/*/"$t"/release/*.dSYM; do
@@ -83,8 +79,4 @@ else
   cargo build -p cmux-app-host --bin cmux-app-host --release --locked --target "$t"
   cargo build -p cmux-relay --bin cmux-relay --release --locked --target "$t"
   cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t"
-  cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" \
-    ${acpmux_features:+"$acpmux_features"}
 fi
-# As the Linux legs: the build id only in this binary, staged as acpmux.
-cp "target/$t/release/acpmux-standalone" "target/$t/release/acpmux"

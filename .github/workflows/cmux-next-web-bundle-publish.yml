@@ -545,8 +545,6 @@ jobs:
             /cmux-tui/
             # cmux-tui's bin crate links the cmux VM CLI by path, and cargo loads every member
             # (tests/test_ci_sparse_cargo_path_deps.py).
-            /workers/cmux-vm/cli/
-            /first-party-apps/cloud/server/
             /scripts/cmux-next/
             # The cas-publish build sources cargo-mem-env.sh, which runs the other two.
             /scripts/ci/cargo-mem-env.sh

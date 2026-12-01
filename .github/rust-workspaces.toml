@@ -36,10 +36,6 @@ root = "Native/DiffSidecar"
 covered_by = ".github/workflows/ci-web.yml"
 
 [[workspace]]
-root = "workers/cmux-vm/cli"
-covered_by = ".github/workflows/cmux-vm-clients.yml"
-
-[[workspace]]
 root = "cmux-tui/relays/cloudflare-do"
 covered_by = ".github/workflows/cloudflare-relay.yml"
 
@@ -63,10 +59,6 @@ run = true
 root = "cmux-next-ios/rust"
 run = true
 test_jobs = 4
-
-[[workspace]]
-root = "first-party-apps/cloud/server"
-run = true
 
 [[workspace]]
 root = "samples/apps/ssh-terminal/server"
@@ -115,10 +107,6 @@ args = ["--no-default-features", "--features", "bench,link,portal-dbus"]
 apt = ["dbus"]
 
 [[workspace]]
-root = "cmux-tui/crates/acpmux-hot/guest"
-skip = "wasm32-wasip2 guest of the dev-only acpmux-hot prototype; built and run by hand on the fleet (crates/acpmux-hot/bench.sh), not linked into any app"
-
-[[workspace]]
 root = "cmux-tui/crates/cmux-codecs"
 skip = "VP9 and AV1 screen-share adapters and codec-bench, run by hand on the fleet (`cmux-ci test`); builds libvpx from source, not linked into the app"
 
@@ -135,10 +123,6 @@ run = true
 
 [[workspace]]
 root = "cmux-tui/crates/cmux-remote-browser-testhost"
-run = true
-
-[[workspace]]
-root = "cmux-tui/crates/coord-sim"
 run = true
 
 [[workspace]]

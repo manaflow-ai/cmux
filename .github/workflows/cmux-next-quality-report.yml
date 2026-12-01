@@ -105,73 +105,6 @@ jobs:
         if: steps.done.outputs.done != 'true'
         run: python3 -I scripts/cmux-next/tests/test_quality_report.py
 
-      - name: Initialize v2 gate measures
-        if: steps.done.outputs.done != 'true'
-        run: |
-          v2_gate_out="$RUNNER_TEMP/quality/v2-measures.ndjson"
-          echo "V2_GATE_OUT=$v2_gate_out" >> "$GITHUB_ENV"
-          mkdir -p "$(dirname "$v2_gate_out")"
-          : > "$v2_gate_out"
-
-      - name: Set up Rust for agent-service v2 god and small rows
-        if: steps.done.outputs.done != 'true'
-        timeout-minutes: 30
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      # The home below only reads the rows the gates wrote, so it gets its own build before the gates run. When the
-      # gates spend their whole limit (run 45522943505: the core group alone ran past 85 minutes on a slow runner),
-      # acpmux was never built under the gate profile, and the home spent its 17 minutes compiling and wrote nothing.
-      # Built here, the home runs in seconds and writes a report, naming every gate that did not get to run.
-      - name: Build the v2 gate home
-        if: steps.done.outputs.done != 'true'
-        continue-on-error: true
-        timeout-minutes: 25
-        working-directory: cmux-tui
-        # `timeout` inside the step's limit, as for the gates below: a cargo the runner leaves behind holds the lock.
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          timeout --signal=TERM --kill-after=60s 1380s cargo bench --profile gate -p acpmux --bench v2 --no-run
-
-      - name: Run v2 gate measures
-        if: steps.done.outputs.done != 'true'
-        continue-on-error: true
-        # The whole gate script took 1,805 s at a cold native build (cmux-ci run 43709036687:
-        # cmux-tui-core-lib 954 s, row 7c) on an 8-CPU runner; this job runs on 4, where the step has since taken
-        # 54 to 60 minutes and one night finished at 57m27s. The limits leave those runs room to finish.
-        timeout-minutes: 90
-        working-directory: cmux-tui
-        # `timeout` ends the script's whole process group inside the step's limit. When the CI runner cuts a step it
-        # signals only the step's shell, and a cargo left behind holds cmux-tui/target's lock, so the home below waits
-        # out its own limit on "Blocking waiting for file lock" and writes nothing (Nov 19).
-        run: |
-          set -o pipefail
-          timeout --signal=TERM --kill-after=60s 5100s ../scripts/cmux-next/run-v2-gates.sh
-
-      - name: Write the v2 god-small input
-        id: v2-home
-        if: steps.done.outputs.done != 'true'
-        continue-on-error: true
-        timeout-minutes: 20
-        working-directory: cmux-tui
-        run: |
-          set -o pipefail
-          out="$RUNNER_TEMP/quality"
-          mkdir -p "$out"
-          # hq#11702: the report names a home that wrote nothing, with its error line. The exit is pre-written as -1
-          # so an outside kill reads as unfinished; the inner timeout leaves a useful 124 and elapsed time.
-          echo -1 > "$out/v2-home.exit"
-          home_limit=1020
-          start=$SECONDS
-          # The gate runner above appends one JSONL line per marked row.
-          code=0
-          timeout --signal=TERM --kill-after=30s "${home_limit}s" \
-            cargo bench --profile gate -p acpmux --bench v2 -- --measures "$V2_GATE_OUT" --output "$out/v2-god-small.json" \
-            2> "$out/v2-home.stderr" || code=$?
-          echo "$((SECONDS - start))" > "$out/v2-home.seconds"
-          echo "$code" > "$out/v2-home.exit"
-          cat "$out/v2-home.stderr" >&2
-          exit "$code"
-
       # Reads only, on the route App's own budget (not the GITHUB_TOKEN every workflow shares): this repository's
       # perf-cron-state artifact, and cmuxterm-hq's hang-watch issues (the fallback crash source). These tokens are
       # minted after the slow Rust work so their one-hour lifetime covers the reads that use them.
@@ -347,22 +280,3 @@ jobs:
         run: |
           python3 -I scripts/cmux-next/quality-report.py sticky \
             --report "$RUNNER_TEMP/quality/quality-metrics-full.json" --md "$RUNNER_TEMP/quality/quality-report.md"
-
-      - name: Fail when a marked v2 gate has no measure
-        if: steps.done.outputs.done != 'true'
-        run: |
-          set -euo pipefail
-          report="$RUNNER_TEMP/quality/v2-god-small.json"
-          test -s "$report" || { echo "v2 gate home did not write $report" >&2; exit 1; }
-          python3 -I - "$report" <<'PY'
-          import json
-          import sys
-
-          with open(sys.argv[1], encoding="utf-8") as stream:
-              rows = json.load(stream)["rows"]
-          failed = [row for row in rows if row.get("status") == "failed"]
-          if failed:
-              for row in failed:
-                  print(f"v2 gate failed: {row['name']}: {row.get('reason', 'unknown reason')}", file=sys.stderr)
-              raise SystemExit(1)
-          PY

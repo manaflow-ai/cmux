@@ -13,10 +13,6 @@ needs = ["rust"]
 inputs = [
   "cmux-tui/spec/wire/**",
   "cmux-tui/crates/cmux-wire-lockstep/**",
-  "cmux-tui/crates/acpmux/spec/**",
-  "cmux-tui/crates/acpmux/src/capabilities.rs",
-  "cmux-tui/crates/acpmux/src/protocol/**",
-  "cmux-tui/crates/acpmux/src/peer_*.rs",
   "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-remote/**",
   "cmux-next-ios/rust/crates/cmux-mobile-link/**",
