@@ -2,7 +2,7 @@ public import AppKit
 import CmuxNextCompat
 
 /// The field editor of a text field inside a menu: it runs ⌘A, ⌘C, ⌘V, ⌘X, ⌘Z and ⇧⌘Z itself
-/// (``MenuEditShortcut``). While a menu tracks, the main menu's Edit items can't take them, and the
+/// (`NSTextView.performMenuEditShortcut(_:)`). While a menu tracks, the main menu's Edit items can't take them, and the
 /// window's own field editor drops a Command key (manaflow-ai/cmux#71459). Outside a menu it keys as
 /// the stock field editor does.
 public final class MenuFieldEditor: NSTextView {
@@ -15,12 +15,12 @@ public final class MenuFieldEditor: NSTextView {
     public required init?(coder: NSCoder) { fatalError() }
 
     public override func keyDown(with event: NSEvent) {
-        if MenuEditShortcut.perform(event, in: self) { return }
+        if performMenuEditShortcut(event) { return }
         super.keyDown(with: event)
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        MenuEditShortcut.perform(event, in: self) || super.performKeyEquivalent(with: event)
+        performMenuEditShortcut(event) || super.performKeyEquivalent(with: event)
     }
 }
 
@@ -45,6 +45,7 @@ open class MenuEditingSearchFieldCell: NSSearchFieldCell {
 }
 
 /// A search field that can sit in a menu item and keeps the standard edit shortcuts there.
+// lint:allow namespace-type: an instantiable NSSearchField subclass (init(frame:) inherited); only its cell class differs
 public final class MenuSearchField: NSSearchField {
     public override class var cellClass: AnyClass? {
         get { MenuEditingSearchFieldCell.self }

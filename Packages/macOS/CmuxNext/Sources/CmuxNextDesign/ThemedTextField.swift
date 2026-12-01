@@ -24,8 +24,9 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
         didSet { applyThemeColors() }
     }
 
-    /// A field in a menu item (an app scene's `TextField` in the menu bar menu) keeps ⌘A, ⌘C, ⌘V, ⌘X
-    /// and ⌘Z there (``MenuEditingTextFieldCell``); anywhere else the cell is a stock one.
+    /// Every themed field uses ``MenuEditingTextFieldCell``: in a menu item (an app scene's `TextField`
+    /// in the menu bar menu) it edits with a ``MenuFieldEditor``, so ⌘A, ⌘C, ⌘V, ⌘X and ⌘Z work there;
+    /// anywhere else it edits with the window's stock field editor, as before.
     public override class var cellClass: AnyClass? {
         get { MenuEditingTextFieldCell.self }
         set {}

@@ -3,7 +3,7 @@ import AppKit
 import CmuxNextCompat
 import Testing
 
-/// manaflow-ai/cmux#71459: ⌘A did nothing in the workspace menu's name field. While a menu tracks, the main menu's
+/// manaflow-ai/cmux#71459 (`NSEvent.menuEditAction`, `NSTextView.performMenuEditShortcut`): ⌘A did nothing in the workspace menu's name field. While a menu tracks, the main menu's
 /// Edit items can't run, so every text field in a menu runs ⌘A, ⌘C, ⌘V, ⌘X, ⌘Z and ⇧⌘Z in its own editor.
 @MainActor
 @Suite struct MenuEditShortcutTests {
@@ -36,21 +36,21 @@ import Testing
     }
 
     @Test func theStandardEditKeysMapToTheirActions() throws {
-        #expect(MenuEditShortcut.action(for: try Self.key("a")) == #selector(NSText.selectAll(_:)))
-        #expect(MenuEditShortcut.action(for: try Self.key("c")) == #selector(NSText.copy(_:)))
-        #expect(MenuEditShortcut.action(for: try Self.key("v")) == #selector(NSText.paste(_:)))
-        #expect(MenuEditShortcut.action(for: try Self.key("x")) == #selector(NSText.cut(_:)))
-        #expect(MenuEditShortcut.action(for: try Self.key("z")) == MenuEditShortcut.undo)
-        #expect(MenuEditShortcut.action(for: try Self.key("Z", [.command, .shift])) == MenuEditShortcut.redo)
+        #expect(try Self.key("a").menuEditAction == #selector(NSText.selectAll(_:)))
+        #expect(try Self.key("c").menuEditAction == #selector(NSText.copy(_:)))
+        #expect(try Self.key("v").menuEditAction == #selector(NSText.paste(_:)))
+        #expect(try Self.key("x").menuEditAction == #selector(NSText.cut(_:)))
+        #expect(try Self.key("z").menuEditAction == Selector(("undo:")))
+        #expect(try Self.key("Z", [.command, .shift]).menuEditAction == Selector(("redo:")))
         // A layout whose letters aren't Latin: the ANSI A key is still Select All.
-        #expect(MenuEditShortcut.action(for: try Self.key("ф", keyCode: 0)) == #selector(NSText.selectAll(_:)))
+        #expect(try Self.key("ф", keyCode: 0).menuEditAction == #selector(NSText.selectAll(_:)))
     }
 
     @Test func otherKeysAreNotEditShortcuts() throws {
-        #expect(MenuEditShortcut.action(for: try Self.key("a", [])) == nil, "a plain letter types")
-        #expect(MenuEditShortcut.action(for: try Self.key("a", [.command, .option])) == nil)
-        #expect(MenuEditShortcut.action(for: try Self.key("A", [.command, .shift])) == nil, "⇧⌘A is not Select All")
-        #expect(MenuEditShortcut.action(for: try Self.key("w")) == nil)
+        #expect(try Self.key("a", []).menuEditAction == nil, "a plain letter types")
+        #expect(try Self.key("a", [.command, .option]).menuEditAction == nil)
+        #expect(try Self.key("A", [.command, .shift]).menuEditAction == nil, "⇧⌘A is not Select All")
+        #expect(try Self.key("w").menuEditAction == nil)
     }
 
     @Test func aMenuFieldRunsEachEditKeyInItsOwnEditor() throws {
@@ -58,10 +58,10 @@ import Testing
         defer { window.close() }
         #expect(item.view != nil)
         for character in ["a", "c", "v", "x"] {
-            #expect(MenuEditShortcut.perform(try Self.key(character), inMenuOf: window), "⌘\(character) did nothing in the menu's field")
+            #expect(window.performMenuEditShortcut(try Self.key(character)), "⌘\(character) did nothing in the menu's field")
         }
         #expect(editor.ran == ["selectAll", "copy", "paste", "cut"])
-        #expect(!MenuEditShortcut.perform(try Self.key("w"), inMenuOf: window), "⌘W is no edit key: it goes on")
+        #expect(!window.performMenuEditShortcut(try Self.key("w")), "⌘W is no edit key: it goes on")
     }
 
     @Test func undoAndRedoRunInTheMenuFieldsUndoManager() throws {
@@ -76,9 +76,9 @@ import Testing
         window.makeFirstResponder(editor)
         editor.insertText("api", replacementRange: NSRange(location: 0, length: 0))
         editor.breakUndoCoalescing()
-        #expect(MenuEditShortcut.perform(try Self.key("z"), in: editor))
+        #expect(editor.performMenuEditShortcut(try Self.key("z")))
         #expect(editor.string.isEmpty, "⌘Z left \(editor.string)")
-        #expect(MenuEditShortcut.perform(try Self.key("Z", [.command, .shift]), in: editor))
+        #expect(editor.performMenuEditShortcut(try Self.key("Z", [.command, .shift])))
         #expect(editor.string == "api")
     }
 
@@ -88,7 +88,7 @@ import Testing
         defer { window.close() }
         window.contentView = editor
         window.makeFirstResponder(editor)
-        #expect(!MenuEditShortcut.perform(try Self.key("a"), inMenuOf: window))
+        #expect(!window.performMenuEditShortcut(try Self.key("a")))
         #expect(editor.ran.isEmpty)
     }
 
@@ -99,14 +99,34 @@ import Testing
         var replayed: [String] = []
         let hold = MenuPickKeyHold(tracking: MenuTracking(center: center), replay: { replayed.append($0.characters ?? "") },
                                    afterMenuAction: { $0() })
-        let (editor, window, _) = menuEditor()
+        // The item owns the field's view: kept for the whole test, so `enclosingMenuItem` still finds it.
+        let (editor, window, item) = menuEditor()
         defer { window.close() }
+        #expect(item.view != nil)
         center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
         #expect(hold.capture(try Self.key("a"), in: window))
         #expect(editor.ran == ["selectAll"], "⌘A was held, not run in the field")
         #expect(hold.capture(try Self.key("h", []), in: window), "a typed key during a pick's blink is still held")
         center.post(name: NSMenu.didEndTrackingNotification, object: menu)
         #expect(replayed == ["h"], "the edit key was replayed after the menu closed")
+    }
+
+    /// A key held during a pick's blink stays first: an edit key typed after it waits behind it, not ahead of it
+    /// ("h" then ⌘V never pastes before the "h").
+    @Test func anEditKeyBehindHeldKeysWaitsInTypingOrder() throws {
+        let center = NotificationCenter(), menu = NSMenu(title: "Workspace")
+        var replayed: [String] = []
+        let hold = MenuPickKeyHold(tracking: MenuTracking(center: center), replay: { replayed.append($0.characters ?? "") },
+                                   afterMenuAction: { $0() })
+        let (editor, window, item) = menuEditor()
+        defer { window.close() }
+        #expect(item.view != nil)
+        center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        #expect(hold.capture(try Self.key("h", []), in: window))
+        #expect(hold.capture(try Self.key("v"), in: window))
+        #expect(editor.ran.isEmpty, "⌘V ran ahead of the held \"h\"")
+        center.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        #expect(replayed == ["h", "v"])
     }
 }
 #endif
