@@ -237,7 +237,7 @@ import Testing
     }
 
     /// A started client over `transport`, its list landed.
-    private static func listedClient(_ transport: FakePanelsTransport) async throws -> AppsClient {
+    static func listedClient(_ transport: FakePanelsTransport) async throws -> AppsClient {
         let client = AppsClient(transport: transport)
         client.start()
         for _ in 0..<100 where !client.hasList { await Task.yield() }
@@ -245,8 +245,8 @@ import Testing
         return client
     }
 
-    private static func mount(_ provider: AppsPanelsPageProvider, surface: String, app: String = "local/customize",
-                              section: String? = nil) async throws -> JSONValue {
+    static func mount(_ provider: AppsPanelsPageProvider, surface: String, app: String = "local/customize",
+                      section: String? = nil) async throws -> JSONValue {
         var params: [String: JSONValue] = ["surface": .string(surface), "app": .string(app), "context": .object(["session_id": "s1"])]
         if let section { params["section"] = .string(section) }
         return try await provider.call("cmux.apps.panels.mount", params: .object(params), context: Self.page)
@@ -582,7 +582,7 @@ private final class Heard {
 }
 
 @MainActor
-private final class FakePanelsTransport: AppsTransport {
+final class FakePanelsTransport: AppsTransport {
     var availability: AppsAvailability = .available(epoch: 1)
     private let manifest: AppJSON
     private let bundleDirectory: String?

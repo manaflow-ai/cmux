@@ -18,7 +18,7 @@ import { Switch } from "../../ui/Switch";
 import { offsetRange, sliceBand, type VisibleSlice } from "../../ui/visibleSlice";
 import { SceneContextMenu, SceneMenu } from "./sceneMenus";
 import { SceneReorderable } from "./SceneReorderable";
-import { SceneSymbol } from "./SceneSymbol";
+import { SceneSymbol, SymbolContext, type SceneSymbolResolver } from "./SceneSymbol";
 import { nodeChoreography } from "./nodeChoreography";
 import { SceneChoreography } from "./SceneChoreography";
 import { SceneParticles } from "./SceneParticles";
@@ -1183,6 +1183,7 @@ export function SceneRenderer({
   hostScrolled = false,
   visibleSlice = null,
   autofocus = true,
+  resolveSymbol,
 }: {
   store: SceneStore;
   dispatch: SceneDispatch;
@@ -1193,6 +1194,8 @@ export function SceneRenderer({
   visibleSlice?: VisibleSlice | null;
   /** False: the scene's fields never take focus on their own; a click still focuses them. */
   autofocus?: boolean;
+  /** The host's drawing of an SF Symbol the pack has no icon for (`symbol_base`). */
+  resolveSymbol?: SceneSymbolResolver;
 }) {
   const root = useSyncExternalStore(store.subscribeRoot, store.getRoot, store.getRoot);
   const origin = useRef<HTMLDivElement | null>(null);
@@ -1203,19 +1206,21 @@ export function SceneRenderer({
   const generation = useSyncExternalStore(store.subscribeRoot, store.getGeneration, store.getGeneration);
   return (
     <AssetContext.Provider value={resolveAsset}>
-      <AutofocusContext.Provider value={autofocus}>
-        <ScrollContext.Provider value={scroll}>
-          <OriginContext.Provider value={origin}>
-            {root ? (
-              <div ref={origin} className="cmux-app-scene-root">
-                <SceneAppeared key={generation} store={store} generation={generation}>
-                  <SceneNodeView id={root} store={store} dispatch={dispatch} />
-                </SceneAppeared>
-              </div>
-            ) : null}
-          </OriginContext.Provider>
-        </ScrollContext.Provider>
-      </AutofocusContext.Provider>
+      <SymbolContext.Provider value={resolveSymbol}>
+        <AutofocusContext.Provider value={autofocus}>
+          <ScrollContext.Provider value={scroll}>
+            <OriginContext.Provider value={origin}>
+              {root ? (
+                <div ref={origin} className="cmux-app-scene-root">
+                  <SceneAppeared key={generation} store={store} generation={generation}>
+                    <SceneNodeView id={root} store={store} dispatch={dispatch} />
+                  </SceneAppeared>
+                </div>
+              ) : null}
+            </OriginContext.Provider>
+          </ScrollContext.Provider>
+        </AutofocusContext.Provider>
+      </SymbolContext.Provider>
     </AssetContext.Provider>
   );
 }
