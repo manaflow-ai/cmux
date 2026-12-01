@@ -576,6 +576,18 @@ impl Hub {
         // Where the next daemon's adoption of its host reads the log from (`hosts/checkpoint.rs`).
         self.checkpoint_at_turn_end(session, child);
         self.send_offer_result(session);
+        // The Antigravity subagents it started end with it, and their child's work is read.
+        let outcome = match &result {
+            Ok(v)
+                if v.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                    || (was_stopping && !carries_on) =>
+            {
+                "cancelled"
+            }
+            Ok(_) => "completed",
+            Err(_) => "failed",
+        };
+        self.read_antigravity_children(session, outcome);
         self.lane_turn_ended(session, true, turn);
         self.inbox_turn_ended(session, turn_id, turn, true);
         match stopped_early {

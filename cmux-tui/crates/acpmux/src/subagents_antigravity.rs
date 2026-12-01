@@ -12,13 +12,17 @@
 //! subagent whose end never came (webviews `subagentsLeft`). Only a failed call ends it: the child
 //! never started.
 //!
-//! The subagent's id is the tool call's id, the one id every update of it carries.
+//! The subagent's id is the tool call's id, the one id every update of it carries. Its own work
+//! (its child conversation's tool calls and messages) is read once its turn ended
+//! (`antigravity_children.rs`, `hub/antigravity_children.rs`).
 
 use super::{SubagentTree, truncate_last_message};
 use serde_json::{Value, json};
 
 /// agy's tool that starts a subagent.
 const INVOKE_SUBAGENT: &str = "invoke_subagent";
+/// The most Antigravity subagents of one chat waiting for their child's work to be read.
+const ANTIGRAVITY_UNREAD_MAX: usize = 64;
 
 impl SubagentTree {
     /// The subagent events of one agy `invoke_subagent` tool call, or None for any other tool
@@ -28,12 +32,20 @@ impl SubagentTree {
         update: &Value,
         owner: Option<&str>,
     ) -> Option<Vec<Value>> {
-        if update.get("name").and_then(Value::as_str) != Some(INVOKE_SUBAGENT) {
+        let call = update.get("toolCallId").and_then(Value::as_str)?;
+        if update.get("name").and_then(Value::as_str) != Some(INVOKE_SUBAGENT)
+            && !self.antigravity_calls.contains(call)
+        {
             return None;
         }
-        let call = update.get("toolCallId").and_then(Value::as_str)?;
+        // A replay (a resumed chat's `session/load`, a log read again) is history: its launch is
+        // no news of a subagent running, and its end came with its turn.
+        if self.replaying {
+            return Some(vec![]);
+        }
         let input = update.get("rawInput").filter(|v| v.is_object()).or_else(|| update.get("args"));
         let mut event = self.spawn(call, owner)?;
+        self.antigravity_calls.insert(call.to_owned());
         let failed = update.get("status").and_then(Value::as_str) == Some("failed");
         if let Some(kind) = text(input, "TypeName") {
             event.insert("kind".into(), json!(kind));
@@ -53,9 +65,23 @@ impl SubagentTree {
         }
         event.insert("toolCallId".into(), json!(call));
         event.insert("state".into(), json!(if failed { "failed" } else { "running" }));
+        if !failed
+            && !self.antigravity_unread.iter().any(|id| id == call)
+            && self.antigravity_unread.len() < ANTIGRAVITY_UNREAD_MAX
+        {
+            self.antigravity_unread.push(call.to_owned());
+        }
         self.remember_label(call, &event);
         self.label(call, &mut event);
         Some(vec![Value::Object(event)])
+    }
+}
+
+impl SubagentTree {
+    /// The Antigravity subagents whose child's work is not read yet, taken: the hub reads them
+    /// once their turn ended (`hub/antigravity_children.rs`).
+    pub fn take_antigravity_unread(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.antigravity_unread)
     }
 }
 

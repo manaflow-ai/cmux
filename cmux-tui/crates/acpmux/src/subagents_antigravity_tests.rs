@@ -87,3 +87,46 @@ fn other_antigravity_tool_calls_are_not_subagents() {
     );
     assert!(command.is_empty(), "{command:?}");
 }
+
+/// A live call waits once for its child's work to be read at its turn's end; a replayed one ran
+/// before and waits for nothing.
+#[test]
+fn a_live_invoke_subagent_call_waits_once_for_its_childs_work() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    annotate(&mut tree, call("completed"));
+    assert_eq!(tree.take_antigravity_unread(), vec![CALL.to_owned()]);
+    assert!(tree.take_antigravity_unread().is_empty(), "taken once");
+
+    let mut replayed = SubagentTree::default();
+    replayed.set_own(Some(CHAT));
+    let mut params = json!({"sessionId": CHAT, "update": call("completed")});
+    replayed.annotate_live(&mut params, false);
+    assert!(replayed.take_antigravity_unread().is_empty());
+}
+
+/// An update of a known call that names no tool is still the Antigravity subagent's: its
+/// launch is never read as an OpenCode child's end.
+#[test]
+fn a_known_calls_update_without_its_tool_name_stays_antigravitys() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    let mut bare = call("completed");
+    bare.as_object_mut().unwrap().remove("name");
+    let events = annotate(&mut tree, bare);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["state"], "running");
+}
+
+/// A replayed launch (a resumed chat's history) says nothing of a subagent running.
+#[test]
+fn a_replayed_invoke_subagent_call_reopens_nothing() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    let mut params = json!({"sessionId": CHAT, "update": call("completed")});
+    tree.annotate_live(&mut params, false);
+    assert!(params.pointer("/_meta/acpmux/subagents").is_none(), "{params}");
+    assert!(tree.running_now(true).is_empty());
+}

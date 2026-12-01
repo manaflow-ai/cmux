@@ -122,6 +122,19 @@ pub struct SubagentTree {
     /// lists what a whole read does. None for a live update (`set_clock`).
     #[serde(skip)]
     logged_at: Option<u64>,
+    /// Antigravity subagents started live whose child conversation's work is not read yet
+    /// (`subagents_antigravity.rs`): the hub reads each once its turn ended
+    /// (`hub/antigravity_children.rs`). At most `ANTIGRAVITY_UNREAD_MAX`; a daemon that restarts
+    /// before the turn's end reads none of them.
+    #[serde(skip)]
+    antigravity_unread: Vec<String>,
+    /// The `invoke_subagent` calls read as Antigravity subagents, so a later update of one that
+    /// names no tool is still theirs, never OpenCode's. Ids `parents` holds, so no larger than it.
+    #[serde(skip)]
+    antigravity_calls: HashSet<String>,
+    /// The update being annotated is a replay (`annotate_live` with `live` false).
+    #[serde(skip)]
+    replaying: bool,
 }
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
@@ -329,8 +342,10 @@ impl SubagentTree {
                 _ => preview.streaming = false,
             }
         }
+        self.replaying = !live;
         let mut events =
             params.get("update").map(|u| self.events(u, owner.as_deref())).unwrap_or_default();
+        self.replaying = false;
         for event in &mut events {
             let Some(id) = event.get("id").and_then(Value::as_str) else { continue };
             self.mark_background_work(id.to_owned(), event);
@@ -397,6 +412,9 @@ impl SubagentTree {
         if live {
             self.note_background(&events);
             self.note_running(&events);
+        } else {
+            // A replay's subagents ran before: their work is in the log, or was never read.
+            self.antigravity_unread.clear();
         }
         self.note_recent(&events, live);
         self.note_listed(&events, live);

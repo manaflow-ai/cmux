@@ -27,6 +27,7 @@ mod agent_messaging_tests;
 mod agent_pairs;
 pub(crate) mod agent_timer;
 pub(crate) mod agent_vm;
+mod antigravity_children;
 mod app_exit;
 pub(crate) mod approval_review;
 #[cfg(test)]
