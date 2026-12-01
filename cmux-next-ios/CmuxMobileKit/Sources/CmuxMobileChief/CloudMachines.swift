@@ -536,8 +536,10 @@ extension CloudMachinesModel {
                          pausedBySpendCap: false, hourlyRateUSD: 0.06, pausedHourlyRateUSD: nil, runningSince: nil, desktop: false,
                          evictAt: nil, keep: false),
         ]
-        model.plan = CloudMachinePlan(planID: "pro", maxActive: 3, maxSaved: 10, memoryOptionsMB: [4096, 8192, 16384, 32768],
-                                      lockedMemoryOptionsMB: [32768], hoursIncluded: 200, active: 2, saved: 3, hoursUsed: 41.5)
+        // cmux NEXT Plus: 4, 8 and 16 GB; 32 and 64 GB shown locked on New Cloud Machine (Pro and Max include them).
+        model.plan = CloudMachinePlan(planID: "next_plus", maxActive: 8, maxSaved: 32, memoryOptionsMB: [4096, 8192, 16384],
+                                      lockedMemoryOptionsMB: [32768, 65536], hoursIncluded: 200, active: 2, saved: 3, hoursUsed: 41.5,
+                                      state: "active")
         model.snapshots = [
             CloudMachineSnapshot(id: "snap_gallery00000000001", machine: "vm_gallery0000000000001", name: "Before Xcode 27", sizeMB: 6144,
                                  status: "ready", createdAt: ago(86_400 * 2), archiveOf: nil, archiveUntil: nil),
