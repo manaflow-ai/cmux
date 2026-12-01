@@ -149,6 +149,71 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(len(named), 2, calls)
         self.assertTrue(all(c[-1].endswith(f"tok={token}]") for c in named), calls)
 
+    def spill_gh(self) -> None:
+        """A gh whose hour depends on the token: the job token is on a 5,000 hour, pool-a has 9000 left, pool-b
+        12000, pool-bad 11000 but answers every call 403. Anything else prints the token it ran with."""
+        self.write_exe("gh", """#!/bin/sh
+            case "$*" in
+              *rate_limit*)
+                case "$GH_TOKEN" in
+                  job-token) printf '4990\\t10\\t1795297923\\n' ;;
+                  pool-a) printf '3500\\t9000\\t1795297923\\n' ;;
+                  pool-b) printf '500\\t12000\\t1795297923\\n' ;;
+                  pool-bad) printf '1500\\t11000\\t1795297923\\n' ;;
+                  *) printf '0\\t12500\\t1795297923\\n' ;;
+                esac ;;
+              *)
+                if [ "$GH_TOKEN" = pool-bad ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
+                echo "ran with $GH_TOKEN"
+                echo "note on stderr" >&2 ;;
+            esac
+            """)
+
+    def spill_step(self, script: str, pool: str = "pool-a pool-b") -> subprocess.CompletedProcess:
+        return self.step(script, extra_env={"GH_TOKEN": "job-token", "GITHUB_REPOSITORY": "o/r",
+                                            "CI_READ_POOL_TOKENS": pool})
+
+    def test_a_read_on_the_job_token_spills_to_the_pool_token_with_most_left(self) -> None:
+        self.spill_gh()
+        done = self.spill_step("gh api repos/o/r/pulls/1 --jq .x; gh pr view 1 --repo o/r; gh run list -R o/r")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with pool-b"] * 3)
+        self.assertEqual(done.stderr.count("note on stderr"), 3, done.stderr)
+        named = [c for c in self.lines(done) if "gh-bucket" not in c[-1]]
+        self.assertEqual(len(named), 3, named)
+        self.assertTrue(all(" spill=" in c[-1] for c in named), named)
+        self.assertNotIn("pool-b", done.stderr.replace("ran with pool-b", ""))
+
+    def test_writes_other_repositories_and_unnamed_repos_stay_on_the_job_token(self) -> None:
+        self.spill_gh()
+        done = self.spill_step("gh api -X PATCH repos/o/r/pulls/1 -f title=t; gh api repos/o/r/issues/1/labels -f labels[]=x;"
+                               " gh api repos/other/r/pulls/1; gh pr view 1; gh workflow run x.yml -R o/r;"
+                               " gh api repos/o/r/pulls/1 --input - </dev/null; gh run download 5 -R o/r; gh api graphql -f query=q")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 8)
+        self.assertFalse(any(" spill=" in c[-1] for c in self.lines(done)))
+
+    def test_a_job_token_on_a_bigger_hour_or_no_pool_never_spills(self) -> None:
+        self.spill_gh()
+        done = self.step("gh api repos/o/r/pulls/1", extra_env={"GH_TOKEN": "app-token", "GITHUB_REPOSITORY": "o/r",
+                                                                 "CI_READ_POOL_TOKENS": "pool-a"})
+        self.assertEqual(done.stdout.splitlines(), ["ran with app-token"])
+        for pool in ("", "   "):
+            done = self.spill_step("gh api repos/o/r/pulls/1", pool=pool)
+            self.assertEqual(done.stdout.splitlines(), ["ran with job-token"], pool)
+        done = self.step("gh api repos/o/r/pulls/1", extra_env={"GH_TOKEN": "job-token", "GITHUB_REPOSITORY": "o/r",
+                                                                 "CI_READ_POOL_TOKENS": "pool-b",
+                                                                 "API_CALL_LOG_READ_POOL": "off"})
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"])
+
+    def test_a_pool_token_that_fails_runs_the_read_again_on_the_job_token(self) -> None:
+        self.spill_gh()
+        done = self.spill_step("gh api repos/o/r/pulls/1; echo status=$?", pool="pool-a pool-bad")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token", "status=0"])
+        self.assertNotIn("403", done.stderr)
+        self.assertTrue(any(c[-1].startswith("spill-miss") for c in self.lines(done)), self.lines(done))
+
     def test_a_path_without_curl_or_python_still_has_neither(self) -> None:
         # workers/iroh-v2's deploy guard refuses when `command -v curl` fails; a wrapper function named curl made it
         # succeed on a PATH with no curl (PR #49486's iroh-v2 backend job, 2026-11-21). The child bash inherits the
@@ -196,6 +261,31 @@ class BlindSpots(unittest.TestCase):
                 self.assertTrue([c for c in self.lines(done) if "pulls" in c[-1]], done.stderr)
                 shutil.rmtree(self.temp / "api-call-log", ignore_errors=True)
 
+
+
+class ReadSpillWiring(unittest.TestCase):
+    """Every workflow that spends the job token and loads the log hands the shim the CI read pool; a
+    pull_request_target workflow never does (it may run a fork's code with this repository's secrets)."""
+
+    def test_job_token_workflows_set_the_read_pool_and_pull_request_target_ones_never(self) -> None:
+        import re
+        import yaml  # noqa: PLC0415
+
+        missing, leaked = [], []
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
+            text = path.read_text()
+            doc = yaml.load(text, Loader=yaml.BaseLoader) or {}
+            on = doc.get("on") or {}
+            triggers = [on] if isinstance(on, str) else list(on)
+            env = doc.get("env") if isinstance(doc.get("env"), dict) else {}
+            if "pull_request_target" in triggers:
+                if "CI_READ_POOL_TOKEN" in text:
+                    leaked.append(path.name)
+            elif "BASH_ENV" in env and re.search(r"github\.token|secrets\.GITHUB_TOKEN", text) and \
+                    "CI_READ_POOL_TOKENS" not in env:
+                missing.append(path.name)
+        self.assertEqual(leaked, [], "a pull_request_target workflow must not get CI_READ_POOL_TOKEN_*")
+        self.assertEqual(missing, [], "set the top-level CI_READ_POOL_TOKENS the others set (copy it from ci.yml)")
 
 if __name__ == "__main__":
     unittest.main()
