@@ -1,4 +1,5 @@
 public import AppKit
+import CCmuxLaunchShellFFI
 
 /// Where every cmux-next window opens, so no window lands on a display the
 /// user did not open it from.
@@ -65,26 +66,27 @@ public struct WindowPlacement {
     /// main screen. With no screen the frame is kept.
     public nonisolated static func restoredFrame(_ frame: CGRect, display: String?,
                                                  screens: [(id: String?, visible: CGRect)]) -> CGRect {
-        guard !screens.isEmpty else { return frame }
-        let saved = display.flatMap { id in screens.first { $0.id == id } }
-        let displayGone = display != nil && saved == nil
-        if !displayGone, screens.contains(where: { canGrabTitleBar(of: frame, on: $0.visible) }) { return frame }
-        let area = { (rect: CGRect) in rect.isNull ? 0 : rect.width * rect.height }
-        if let shown = screens.max(by: { area($0.visible.intersection(frame)) < area($1.visible.intersection(frame)) }),
-           area(shown.visible.intersection(frame)) > 0 {
-            return contain(frame, in: shown.visible)
-        }
-        let target = (saved ?? screens[0]).visible
-        let size = CGSize(width: min(frame.width, target.width), height: min(frame.height, target.height))
-        return CGRect(x: target.midX - size.width / 2, y: target.midY - size.height / 2, width: size.width, height: size.height)
+        let saved = display.flatMap { id in screens.firstIndex { $0.id == id } }
+        let visible = screens.map { unsafeBitCast($0.visible, to: CmuxLaunchShellRect.self) } // CGRect is four doubles, as the C struct
+        return unsafeBitCast(cmux_launch_shell_restored_frame(unsafeBitCast(frame, to: CmuxLaunchShellRect.self), visible, visible.count, saved ?? -1, display != nil && saved == nil), to: CGRect.self)
+    }
+
+    /// The launch window goes to its saved `frame` on today's displays, unless it already drew on
+    /// screen where Rust says it stays (`keeps_shown_frame`): it opened at the layout cache's
+    /// frame, and moving it after its first paint is the relaunch move (Leo, 2026-11-27: "look like
+    /// as it was asap").
+    public static func placeLaunch(_ window: NSWindow?, at frame: CGRect, display: String?, defaultSize: CGSize) {
+        let visible = WindowPlacementFallback.visible(frame, display: display)
+        let target = LaunchDisplay.placed(visible, defaultSize: defaultSize) ?? visible
+        let screens = NSScreen.screens.map { unsafeBitCast($0.visibleFrame, to: CmuxLaunchShellRect.self) }
+        if let window, window.isVisible, cmux_launch_shell_keeps_shown_frame(unsafeBitCast(window.frame, to: CmuxLaunchShellRect.self), unsafeBitCast(target, to: CmuxLaunchShellRect.self), screens, screens.count) { return }
+        LayoutCacheWindow.place(window, at: target)
     }
 
     /// The top 28 points of `frame` (its title bar) show at least 40 x 10 points on `visible`:
     /// enough to grab and drag.
     public nonisolated static func canGrabTitleBar(of frame: CGRect, on visible: CGRect) -> Bool {
-        let titleBar = CGRect(x: frame.minX, y: frame.maxY - 28, width: frame.width, height: 28)
-        let shown = visible.intersection(titleBar)
-        return !shown.isNull && shown.width >= 40 && shown.height >= 10
+        cmux_launch_shell_can_grab_title_bar(unsafeBitCast(frame, to: CmuxLaunchShellRect.self), unsafeBitCast(visible, to: CmuxLaunchShellRect.self))
     }
 
     /// `frame` moved (and shrunk if needed) inside `visible`, keeping its

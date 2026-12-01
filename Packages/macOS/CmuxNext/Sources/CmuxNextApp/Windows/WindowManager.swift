@@ -389,8 +389,7 @@ final class WindowManager {
         if let keptWorkspace { select(keptWorkspace, in: launch.state) }
         launch.sidebar.container.restoreIfChanged(width: record.sidebarWidth.map { CGFloat($0) }, presentation: record.sidebarHidden ? .hidden : .shown)
         if services.environment.testWindow == nil, let frame = restored.window(front)?.frame {
-            let visible = WindowPlacementFallback.visible(frame, display: restored.window(front)?.display)
-            LayoutCacheWindow.place(launch.window, at: LaunchDisplay.placed(visible, defaultSize: WindowController.defaultSize) ?? visible)
+            WindowPlacement.placeLaunch(launch.window, at: frame, display: restored.window(front)?.display, defaultSize: WindowController.defaultSize)
         }
         return launch
     }
@@ -400,8 +399,7 @@ final class WindowManager {
     private func placeLaunchWindow(_ document: WindowStateDocument) {
         guard services.environment.testWindow == nil, let launch = launchWindowID.flatMap(controller(for:)),
               let frame = document.lastFrame?.rect else { return }
-        let visible = WindowPlacementFallback.visible(frame, display: document.lastDisplay)
-        LayoutCacheWindow.place(launch.window, at: LaunchDisplay.placed(visible, defaultSize: WindowController.defaultSize) ?? visible)
+        WindowPlacement.placeLaunch(launch.window, at: frame, display: document.lastDisplay, defaultSize: WindowController.defaultSize)
     }
 
     func restoresSession(_ id: String) -> Bool { registry.restoresSession(id, launchWindow: launchWindowID, saved: previousLaunch?.windowIDs) }
