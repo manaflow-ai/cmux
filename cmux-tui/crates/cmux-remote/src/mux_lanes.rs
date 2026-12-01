@@ -11,6 +11,14 @@ const MAX_TRACKED_REQUESTS: usize = 4096;
 #[derive(Default)]
 pub(crate) struct MuxLaneTracker {
     state: Mutex<MuxLaneState>,
+    /// RFD 0164 A6 (no dead view), off by default ([`crate::client::SNAPSHOT_RESUME_ENV`]):
+    /// a snapshot viewer's READY rides the control lane, so the screen the
+    /// daemon has now reaches the phone before the bulk lane's replay of the
+    /// output missed during a drop. The receiving side
+    /// ([`crate::mux_resume_order::SnapshotResumeOrder`]) restores the order
+    /// the bulk lane gave: it drops replayed output the READY already holds
+    /// and holds history pages until their READY arrives.
+    snapshot_resume: bool,
 }
 
 #[derive(Default)]
@@ -137,6 +145,8 @@ struct MuxEnvelope<'a> {
     mode: Option<MuxName<'a>>,
     #[serde(borrow)]
     op: Option<MuxName<'a>>,
+    #[serde(borrow)]
+    phase: Option<MuxName<'a>>,
 }
 
 fn parse_envelope(line: &[u8]) -> Result<MuxEnvelope<'_>, serde_json::Error> {
@@ -144,6 +154,10 @@ fn parse_envelope(line: &[u8]) -> Result<MuxEnvelope<'_>, serde_json::Error> {
 }
 
 impl MuxLaneTracker {
+    pub(crate) fn with_snapshot_resume(snapshot_resume: bool) -> Self {
+        Self { snapshot_resume, ..Self::default() }
+    }
+
     pub(crate) fn observe_request(&self, line: &[u8], lane: Lane) {
         let Ok(envelope) = parse_envelope(line) else { return };
         if let Some(id) = envelope.id {
@@ -169,7 +183,19 @@ impl MuxLaneTracker {
                 // when the READY lands: bytes printed just after a reconnect
                 // vanish. One ordered lane keeps the cut and the bytes after
                 // it in host order.
+                "snapshot"
+                    if self.snapshot_resume
+                        && envelope.phase.as_ref().map(MuxName::as_str) == Some("ready") =>
+                {
+                    Lane::Control
+                }
                 "snapshot" | "digest" => Lane::Bulk,
+                // `resized` is not a bare ack: it carries the screen replay
+                // and pending sequence cut at the new grid, so it is a cut of
+                // the same byte stream as `output` and must stay in its lane
+                // (the `resize-surface` reply itself follows its request on
+                // Interactive). `detached` ends that stream: on another lane
+                // it could overtake the surface's last output.
                 "output" | "vt-state" | "render-state" | "render-delta" | "frame"
                 | "browser-state" | "resized" | "colors-changed" | "scroll-changed"
                 | "detached" => Lane::Bulk,
@@ -256,12 +282,70 @@ pub(crate) fn classify_client_line(line: &[u8]) -> Lane {
         // answers as non-JSON lines, which go on the control lane; the line goes with them so
         // the manifest never overtakes it.
         Some("projection.serve") => Lane::Control,
-        // Mutations default to one ordered lane with compact PTY input. This
-        // keeps a later close, move, focus, resize, or configuration change
-        // from overtaking input already accepted from the local mux client.
-        Some(_) => Lane::Interactive,
+        Some(name) if is_interactive_command(name) => Lane::Interactive,
+        // Everything else, including any command added later, waits behind
+        // keystrokes: a large or unknown command never queues ahead of PTY input.
+        Some(_) => Lane::Control,
         None => Lane::Control,
     }
+}
+
+/// Commands that carry what a person is doing right now: keys and pointer
+/// input, the resize and focus that follow them, and the layout and close
+/// changes that must not overtake input already sent to the same surface.
+/// Exact names, so a new command lands on Control until someone puts it here.
+fn is_interactive_command(name: &str) -> bool {
+    matches!(
+        name,
+        // Keystrokes, pasted text and replies the terminal is waiting on.
+        "send"
+            | "send-key"
+            | "terminal-clipboard-reply"
+            // Browser pane input.
+            | "browser-key"
+            | "browser-key-press"
+            | "browser-insert-text"
+            | "browser-mouse"
+            | "browser-mouse-guarded"
+            | "browser-wheel"
+            | "browser-wheel-guarded"
+            // Size and scroll.
+            | "resize-surface"
+            | "resize-attached-view"
+            | "release-attached-view-size"
+            | "release-surface-size"
+            | "set-client-sizing"
+            | "set-size-policy"
+            | "set-size-counts"
+            | "note-size-activity"
+            | "set-viewport-pane-width"
+            | "scroll-surface"
+            // Focus and selection.
+            | "client-focus"
+            | "report-focus"
+            | "focus-pane"
+            | "focus-direction"
+            | "select-tab"
+            | "select-screen"
+            | "select-workspace"
+            | "zoom-pane"
+            // Layout and close: a close or split never overtakes keys sent
+            // to the surface it changes.
+            | "split"
+            | "new-pane"
+            | "new-pane-right"
+            | "swap-pane"
+            | "float-pane"
+            | "set-split-ratio"
+            | "set-ratio"
+            | "set-layout-sizes"
+            | "set-row-heights"
+            | "undo-layout"
+            | "close-surface"
+            | "close-pane"
+            | "close-terminal"
+            | "close-tabs"
+    )
 }
 
 #[cfg(test)]

@@ -37,7 +37,8 @@ Two halves, one file:
   usable a new turn sent to the chat must be answered (live_ms), so the chat is reattached to its agent, not
   only bound to its tab; where the build serves `debug.agent_pane` (a DEV build; a NIGHTLY's release router
   drops `debug.*`), the shown page must also report a live event (`liveEvent`, as bench_relaunch_reconnect.py
-  reads it). `first-run` (the #36274 case) stays out of the default until cmux#36306 (its fix) lands. Each round prints
+  reads it). A `chat` round also records `page_painted_ms`: when the page's own app drew the chat
+  (`agent_pane.page_painted`, ms since the process started), not its inert saved copy; not budgeted. `first-run` (the #36274 case) stays out of the default until cmux#36306 (its fix) lands. Each round prints
   `L5-ROUND {json}` (quit_ms: quit asked to process gone; quit_to_usable_ms: quit asked to the end of the
   poll that found it usable, the budgeted number; ready_ms: to the start of that poll, a lower bound), and the
   run prints `L5 {json}` with the verdict. Exit 0 only when every round restored everything within budget.
@@ -71,6 +72,10 @@ sys.path.insert(0, str(HERE))
 SCROLLBACK_LINES = 2000
 POLL_S = 0.05
 HARNESS = "l5fake"
+# The folders under ~/.config a Mac build reads harness profiles from: NEXT's own `cmux-next` (cmux_config::NEXT_DIR
+# since #56195) and `cmux` (builds before it, which a base= bench can be). With only `cmux` every chat round
+# answered "unknown harness l5fake" and the restart-to-chat bench reported no row.
+HARNESS_DIRS = ("cmux-next", "cmux")
 KEYS = ("workspaces", "terminal_pid", "scrollback_sha256", "chat")
 PROMPT = "l5 hello"
 DEFAULT_FAKE_AGENT = HERE.parent.parent / "cmux-tui" / "crates" / "acpmux" / "tests" / "fake_agent.py"
@@ -183,12 +188,13 @@ def wait(probe, seconds: float, every: float = 0.25):
 
 def write_harness(home: str, fake_agent: str) -> None:
     """The acpmux test agent as harness `l5fake`, a profile in the instance's own HOME (cmux reads it live)."""
-    folder = Path(home) / ".config" / "cmux" / "harnesses"
-    folder.mkdir(parents=True, exist_ok=True)
-    profile = folder / f"{HARNESS}.toml"
-    profile.write_text(f'schema = 1\nid = "{HARNESS}"\nname = "L5 test agent"\nprotocol = "acp"\n'
-                       f'command = "/usr/bin/python3"\nargs = [{json.dumps(str(fake_agent))}]\n')
-    profile.chmod(0o600)
+    for name in HARNESS_DIRS:
+        folder = Path(home) / ".config" / name / "harnesses"
+        folder.mkdir(parents=True, exist_ok=True)
+        profile = folder / f"{HARNESS}.toml"
+        profile.write_text(f'schema = 1\nid = "{HARNESS}"\nname = "L5 test agent"\nprotocol = "acp"\n'
+                           f'command = "/usr/bin/python3"\nargs = [{json.dumps(str(fake_agent))}]\n')
+        profile.chmod(0o600)
 
 
 def seed(inst: Instance, fake_agent: str, work: str, front_terminal: bool = True) -> dict:
@@ -350,6 +356,51 @@ def state(inst: Instance, topo: dict | None = None) -> dict:
     return {k: v for k, v in found.items() if v is not None}
 
 
+
+# ---- why a round's daemon did not survive (printed on failure only) -------------------------
+
+DIAG_LOG_LINES = 40
+DIAG_APP_WORDS = ("daemon", "end sessions", "quit", "owner", "ensure", "terminal", "kept layout")
+
+
+def app_processes(app: Path) -> list[str]:
+    """This run's own processes (their command line names the app bundle): pid, ppid, pgid, age and command."""
+    try:
+        done = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,pgid=,etime=,command="], capture_output=True,
+                              text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        return [f"ps: {error}"]
+    return [line.strip()[:300] for line in done.stdout.splitlines() if str(app) in line]
+
+
+def tail(path: Path, lines: int, words: tuple[str, ...] = ()) -> list[str]:
+    """The last LINES lines of PATH (with WORDS: only lines naming one of them, any case)."""
+    try:
+        text = path.read_text(errors="replace").splitlines()
+    except OSError as error:
+        return [f"{path.name}: {error}"]
+    if words:
+        text = [line for line in text if any(word in line.lower() for word in words)]
+    return [line[:400] for line in text[-lines:]]
+
+
+def daemon_diagnosis(home: str, out: Path, ps_before: list[str], ps_after: list[str]) -> dict:
+    """What a round that lost its daemon leaves to read: the app's processes either side of the quit, the
+    daemon-related lines of both app logs, and the end of every log under the run's Library (the terminal owner's
+    bounded client log sits at its state root there). A failed CI job uploads no artifact, so this goes to stdout."""
+    logs = {}
+    library = Path(home) / "Library"
+    found = sorted(library.rglob("*.log"), key=lambda p: p.stat().st_mtime if p.exists() else 0)[-8:] if library.exists() else []
+    for path in found:
+        logs[str(path.relative_to(home))] = tail(path, DIAG_LOG_LINES)
+    for name in ("app.log", "app-relaunched.log"):
+        for base in (out, Path(home).parent):
+            if (base / name).exists():
+                logs[name] = tail(base / name, DIAG_LOG_LINES, DIAG_APP_WORDS)
+                break
+    return {"ps_before_quit": ps_before, "ps_after_quit": ps_after, "logs": logs}
+
+
 # ---- the check ------------------------------------------------------------------------------
 
 def launch(app: Path, env: dict, out_log: Path) -> tuple[subprocess.Popen, int, int]:
@@ -365,6 +416,11 @@ def launch(app: Path, env: dict, out_log: Path) -> tuple[subprocess.Popen, int, 
     os.close(marks_write)
     os.set_blocking(marks_read, False)
     return process, marks_read, marks_write
+
+
+# The page's own app drew the shown chat (AgentPaneModel `.painted` without `copy`), in ms since the process started.
+PAGE_PAINTED_MARK = "agent_pane.page_painted"
+PAGE_PAINT_WAIT_S = 10.0
 
 
 def usable(inst: Instance, before: dict, chat: str, shown_before: list[dict], which: str,
@@ -533,6 +589,21 @@ def fronted(shown: list[dict], which: str, made: dict) -> bool:
     return False
 
 
+def still_running(error) -> bool:
+    """The CLI's own deadline passed while the app was still doing the action ("state": "in_progress", not_run false):
+    the focus is under way, not refused, so the front check after it decides (pure). Nightly 4632039939901 round 10
+    failed here at load 18: `tab focus` past its 1999 ms deadline with the work done and its opens still closing."""
+    text = error if isinstance(error, str) else json.dumps(error, default=str)
+    start = text.find("{")
+    try:
+        answer = json.loads(text[start:]) if start >= 0 else {}
+    except ValueError:
+        return False
+    data = answer.get("data") if isinstance(answer, dict) else None
+    return (isinstance(data, dict) and answer.get("code") == "timeout" and data.get("state") == "in_progress"
+            and data.get("not_run") is False)
+
+
 def put_front(inst: Instance, which: str, made: dict) -> str | None:
     """Puts the round's front in the front window before the quit, as a person leaves it; None, or why it failed."""
     if which == "first-run":
@@ -546,11 +617,44 @@ def put_front(inst: Instance, which: str, made: dict) -> str | None:
         steps = [lambda: inst.cmux("workspace", ws, "focus"), lambda: inst.cmux("tab", tab, "focus")]
     for step in steps:
         answer = step()
-        if isinstance(answer, dict) and answer.get("error"):
+        if isinstance(answer, dict) and answer.get("error") and not still_running(answer["error"]):
             return f"putting {which} in front failed: {answer['error']}"
     if not wait(lambda: fronted(front(inst.topology()), which, made), 0 if which == "first-run" else 10, 0.1):
         return f"{which} never showed in the front window: {json.dumps(front(inst.topology()))[:300]}"
     return None
+
+
+def uptime_ns() -> int:
+    """`CLOCK_UPTIME_RAW` nanoseconds, the clock of the app's stall records (0 off macOS)."""
+    clock = getattr(time, "CLOCK_UPTIME_RAW", None)
+    return time.clock_gettime_ns(clock) if clock is not None else 0
+
+
+# Stalls kept per round, and app frames kept per stall.
+STALLS_KEPT, STALL_FRAMES = 8, 10
+STALL_IMAGES = ("CmuxNext", "Ghostty", "ghostty", "CEF", "cef_", "Chromium")
+
+
+def launch_stalls(inst: "Instance", spawned_ns: int, window_ms: float = 6000) -> list[dict]:
+    """The relaunched app's main-thread stalls (`debug.hangs`, every one past the watchdog's 50 ms threshold) in its
+    first `window_ms`, by start: `at_ms` from the spawn (the launch marks' clock to within the spawn's few ms), length,
+    CPU (close to `ms`: app work; much lower: a wait), the scheduled task it caught, and the app's own frames of its
+    one stack sample. The launch marks say when each step ran but not what held the main thread between two of them
+    (run 2: ~290-370 ms between `cef.step.create_window` and `cef.step.first_window` with little marked in between)."""
+    if not spawned_ns:
+        return []
+    hangs = call(inst.sock, "debug.hangs", {"limit": 32}, timeout=10)
+    out = []
+    for record in hangs.get("records") or []:
+        at_ms = (float(record.get("start_uptime_ns") or 0) - spawned_ns) / 1e6
+        if not 0 <= at_ms <= window_ms:
+            continue
+        frames = [str(f) for f in record.get("frames") or []]
+        ours = [f[:110] for f in frames if any(k in f for k in STALL_IMAGES)][:STALL_FRAMES]
+        out.append({"at_ms": round(at_ms), "ms": round(float(record.get("duration_ms") or 0)),
+                    "cpu_ms": round(float(record.get("cpu_ms") or 0)), "kind": record.get("kind"),
+                    "task": record.get("task_owner"), "frames": ours or [f[:110] for f in frames[:STALL_FRAMES]]})
+    return sorted(out, key=lambda r: r["at_ms"])[:STALLS_KEPT]
 
 
 def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: dict, made: dict, args, out: Path):
@@ -563,6 +667,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         row["failures"] = [failed]
         safe_print("L5-ROUND " + json.dumps(row, default=str), flush=True)
         return row, process
+    ps_before = app_processes(app)
     asked = time.monotonic()
     reply = call(inst.sock, "action.run", {"action": "quitKeepSessions"}, timeout=10)
     row["quit_reply"] = reply.get("error") or "ok"
@@ -575,6 +680,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         process.wait(timeout=10)
     gone = time.monotonic()
     row.setdefault("quit_ms", round((gone - asked) * 1000))
+    ps_after = app_processes(app)
     # The daemon must have kept the terminal's process through the quit.
     try:
         os.kill(made["terminal_pid"], 0)
@@ -587,6 +693,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         except OSError:
             pass
     # --layout-film: the relaunched app samples its sidebar per display frame from its first window (bench hooks).
+    spawned_ns = uptime_ns()
     process, marks_read, _ = launch(app, {**env, "CMUX_BENCH_LAUNCH_MOTION": "1"} if args.layout_film else env, out / "app-relaunched.log")
     row["pid_after"] = process.pid
     launched = time.monotonic()
@@ -629,8 +736,25 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
             break
         time.sleep(POLL_S)
     drain()
+    # The chat drawn live: the page's own app painted it (`agent_pane.page_painted`), not the inert saved copy that
+    # `agent_pane.painted` also counts (a usable round can come ~500 ms before it, bench fc27ac4f, 2026-11-23). Not
+    # budgeted; a build without the mark reads None after PAGE_PAINT_WAIT_S.
+    if ok and which == "chat":
+        until = time.monotonic() + PAGE_PAINT_WAIT_S
+        while PAGE_PAINTED_MARK not in marks and time.monotonic() < until and process.poll() is None:
+            time.sleep(POLL_S)
+            drain()
     os.close(marks_read)
     row["marks"] = marks
+    if process.poll() is None:
+        row["stalls"] = launch_stalls(inst, spawned_ns)
+    if which == "chat":
+        row["page_painted_ms"] = marks.get(PAGE_PAINTED_MARK)
+        # A round that never got usable still drew its chat: the page's own marks split its paint time (a usable
+        # round reads them after its live turn, below). Every chat round of run 2 failed on "l5 workspaces not
+        # back", so `page.*` never landed and the ~1 s from transport_open to page_painted could not be split.
+        if not ok and process.poll() is None:
+            marks.update(page_marks(inst))
     row["front_after"] = front(inst.topology())
     row["usable"] = ok
     row["quit_to_usable_ms"] = round((done - asked) * 1000) if ok else None
@@ -658,6 +782,9 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
                                 f"{film['settled_ms']} ms")
     if not row["terminal_alive_while_quit"]:
         failures.append(f"the terminal's process {made['terminal_pid']} ended with the app")
+    if not ok or not row["terminal_alive_while_quit"]:
+        diagnosis = daemon_diagnosis(inst.home, out, ps_before, ps_after)
+        safe_print("L5-DAEMON-DIAG " + json.dumps({"round": n, **diagnosis}, default=str), flush=True)
     if ok and which == "chat":
         # After the budgeted time: the chat answers through the relaunched app's reattached session.
         row["live_ms"], why_not = live_turn(inst, made["chat"], n)
@@ -728,6 +855,9 @@ def check(args) -> int:
         smoke.login_keychain(env)  # this smoke's own CannotRun, which its main reports (ui loads its own copy)
         # Before the launch: the app's acpmux reads the harness folder when it starts, and on a NIGHTLY
         # `cmux harness reload` after the launch did not reach it ("unknown harness l5fake", nightly 4191131679101).
+        # A DEV build (dmg=build) reads harnesses from its own acpmux build home unless the run names its config
+        # root (acpmux ProfileSources::current), so the run names ~/.config, the folder write_harness fills.
+        env["XDG_CONFIG_HOME"] = str(Path(env["HOME"]) / ".config")
         write_harness(env["HOME"], args.fake_agent)
 
     smoke.PREPARE_HOME = prepare

@@ -111,6 +111,7 @@ MARKS = [
     ("services.windows", "services: window manager"),
     ("services.palette_updater", "services: palette, update sheet"),
     ("dfl.services", "dfl: services"),
+    ("dfl.app_actions", "dfl: AppActions.bind"),
     ("dfl.bind", "dfl: actions bound"),
     ("dfl.settings", "dfl: settings and control"),
     ("dfl.menu", "dfl: main menu"),
@@ -126,7 +127,10 @@ MARKS = [
     ("first_window_frame_committed", "first window frame committed"),
     ("launch.non_paint_services", "non-paint services started (updater, ssh, reach)"),
     ("launch.post_frame_feeds", "acpmux-backed feeds started"),
-    ("launch.post_window_warmups", "warm-ups started (Chromium, spares, page hosts)"),
+    ("launch.post_window_warmups", "warm-ups started (Chromium, agent tab import)"),
+    ("launch.background_released", "background work released: the open workspace is live"),
+    ("launch.background_released_by_backstop", "background work released by its backstop"),
+    ("launch.background_released_by_input", "background work released by a key or click"),
     ("launch.agent_page_warmup", "agent page WebKit warm-up started"),
     ("daemon.connect_start", "first connect attempt"),
     ("daemon.status_start", "server status spawn"),
@@ -183,6 +187,17 @@ LAUNCH_ORDER = [
 
 # Apps given with --app, by tag; other tags are DerivedData builds.
 APPS = {}
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def app_tag(path):
@@ -563,7 +578,7 @@ class Launch:
                 return False
             # An active launch's FIFO has the bench's own writer: no end of file at a crash, so its pid is checked.
             watching = getattr(self, "hold_fd", None) is not None  # a Launch built without __init__ (tests) has none
-            ready, _, _ = select.select([self.read_fd], [], [], min(remaining, 0.5) if watching else remaining)
+            ready = _readable([self.read_fd], min(remaining, 0.5) if watching else remaining)
             if not ready:
                 if watching and time.monotonic() < deadline and self.alive():
                     continue
