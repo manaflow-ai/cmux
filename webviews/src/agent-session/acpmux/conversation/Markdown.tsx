@@ -6,7 +6,7 @@ import { BlockTail, InlineTail } from "./InlineTail";
 // code blocks rendered by @pierre/diffs (see CodeBlock.tsx), vega-lite charts (DiagramBlock.tsx), live
 // ```cmux-render pages (RenderCard.tsx), and `$…$`, `$$…$$`, `\(…\)`
 // and `\[…\]` math typeset by KaTeX (see Math.tsx).
-import { Fragment, memo, useId, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, useId, useMemo, useRef, type CSSProperties, type ReactNode, useLayoutEffect } from "react";
 
 import { CodeBlock } from "./CodeBlock";
 import { InlinePreview } from "./InlinePreview";
@@ -17,8 +17,9 @@ import { RenderCard } from "./RenderCard";
 import { isChart } from "./diagramBlockModel";
 import { canRender } from "./renderCardModel";
 import { renderFence } from "./renderCall";
-import { TourBlock, isTourFence } from "../repoTour/TourBlock";
-import { RemoteMedia } from "../chips/ReplyMedia";
+import { TourBlock } from "../repoTour/TourBlock";
+import { isTourFence } from "../repoTour/tourBlockModel";
+import { CompareButton, RemoteMedia } from "../chips/ReplyMedia";
 import { isRemoteMedia } from "../chips/replyMediaModel";
 import { CodeHandoff, PlainCode } from "./StreamingCode";
 import { MathDisplay } from "./Math";
@@ -30,13 +31,15 @@ import { ReplyFoldersContext, replyFolders } from "../chips/replyFolders";
 
 import "../../../markdown-task-checkbox.css";
 import { TaskCheckbox } from "../../../ui/TaskCheckbox";
-import { imageOnlyItems, proseImages, type ThumbItem } from "./inlineMedia";
+import { imageOnlyItems, proseImages, videoPair, type ThumbItem } from "./inlineMedia";
 import { acpmuxPerf } from "../perf";
 import { useStartedMentions } from "../started/startedSessionCardModel";
 import { entranceAllowed } from "../../shared/pageReveal";
 
 import { type MdBlock, parseMarkdown, footnoteOrder, MAX_REPLY_DATA_URLS, dataUrlsOverBudget } from "./markdownModel";
-import { type InlineOptions, renderInline, InlineImage } from "./inlineMarkdown";
+import { ReplyScan } from "./replyScan";
+import { type InlineOptions, renderInline } from "./inlineMarkdown";
+import { InlineImage } from "./InlineImage";
 
 /// A long list number (`1000.`) widens its items' indent so it never draws over their text; a
 /// number of one or two digits keeps the list's usual indent.
@@ -49,8 +52,11 @@ function listNumberStyle(block: { ordered: boolean; start: number; items: unknow
 /// Thumbnails of `items` (inlineMedia.ts): one alone, or a row where each has the same share of
 /// the width, so a before/after pair sits side by side, captioned by its label or alt text.
 /// A written label (`Before:`) is always its caption; an alt text is one only in a row.
-function Thumbs({ items, opts }: { items: ThumbItem[]; opts: InlineOptions }) {
+/// A paragraph of only two videos (a before/after pair) also offers Compare; two clips merely named in a
+/// sentence do not: both on one clock (VideoPlayback.tsx).
+function Thumbs({ items, opts, compare = false }: { items: ThumbItem[]; opts: InlineOptions; compare?: boolean }) {
   const row = items.length > 1;
+  const pair = compare ? videoPair(items) : undefined;
   return (
     <span className={`cv-thumbs${row ? " is-row" : ""}`} data-count={items.length}>
       {items.map((item, index) => {
@@ -62,6 +68,7 @@ function Thumbs({ items, opts }: { items: ThumbItem[]; opts: InlineOptions }) {
           </span>
         );
       })}
+      {pair && <CompareButton items={pair} />}
     </span>
   );
 }
@@ -121,7 +128,7 @@ function Block({
         return (
           <p className={`cv-p cv-p--images${motion}`}>
             <InlineTail trailing={trailing}>
-              <Thumbs items={images} opts={opts} />
+              <Thumbs items={images} opts={opts} compare />
             </InlineTail>
           </p>
         );
@@ -267,6 +274,7 @@ function Block({
         <CodeBlock
           code={block.code}
           lang={block.lang}
+          open={block.open}
           actions={trailing}
           artifactIdentity={artifactIdentity}
           artifactRevision={artifactRevision}
@@ -368,6 +376,17 @@ function closedInline(prefix: string): boolean {
   );
 }
 
+/// A fresh span's delay, fixed when the span first draws. A running animation whose delay changes
+/// jumps ahead by the change, and `now` moves on every token: rewriting it each render played each
+/// fade up to twice as fast, and dirtied every fading span's inline style once a token (StyleRecalc
+/// "Inline CSS style declaration was mutated" 2.8 a token in transcript-replay INVALIDATIONS=1).
+const freshDelays = new WeakMap<Reveal, { animationDelay: string }>();
+function freshDelay(step: Reveal, now: number): { animationDelay: string } {
+  let style = freshDelays.get(step);
+  if (!style) freshDelays.set(step, (style = { animationDelay: `${-(now - step.born)}ms` }));
+  return style;
+}
+
 /// `text` with its newest characters in spans that fade in (`.cv-fresh`). Each span keeps its key
 /// and a negative animation delay, so a re-render never restarts its fade. Only plain trailing
 /// text fades by step: when the newest text has Markdown syntax or a line break in it, the plain
@@ -394,7 +413,7 @@ function renderFresh(text: string, tail: FreshTail, opts: InlineOptions): ReactN
     const step = tail.steps[index]!;
     const start = Math.max(0, end - step.count);
     spans.unshift(
-      <span key={`f${step.id}`} className="cv-fresh" style={{ animationDelay: `${-(tail.now - step.born)}ms` }}>
+      <span key={`f${step.id}`} className="cv-fresh" style={freshDelay(step, tail.now)}>
         {fresh.slice(start, end)}
       </span>,
     );
@@ -406,7 +425,22 @@ function renderFresh(text: string, tail: FreshTail, opts: InlineOptions): ReactN
 
 /// A top-level block that renders again only when its parsed block changes: a streaming reply's
 /// finished blocks keep their objects (IncrementalMarkdown), so each delta renders only the tail.
-const BlockView = memo(Block);
+/// `closed`: the block lies before the streaming reply's last safe boundary. While measuring
+/// (perf.ts), each committed render of a closed block counts as `markdown.closed`, and every one
+/// after its first as `markdown.closed.rerender`: a closed block is drawn once, so that one stays 0.
+const BlockView = memo(function TopBlock({
+  closed = false,
+  ...props
+}: Parameters<typeof Block>[0] & { closed?: boolean }) {
+  const closedRenders = useRef(0);
+  useLayoutEffect(() => {
+    if (!closed || !acpmuxPerf.enabled) return;
+    acpmuxPerf.render("markdown.closed");
+    if (closedRenders.current > 0) acpmuxPerf.render("markdown.closed.rerender");
+    closedRenders.current += 1;
+  });
+  return <Block {...props} />;
+});
 
 export type MarkdownProps = InlineOptions & {
   /** Markdown source. */
@@ -447,6 +481,7 @@ export function Markdown({
   messageAt,
   trailing,
   skills,
+  tools,
   commonmark = false,
   claims,
 }: MarkdownProps) {
@@ -468,19 +503,32 @@ export function Markdown({
   );
   const blocks =
     whole ?? acpmuxPerf.timed("markdown.parse", () => parser.current!.update(children, { streaming, messageAt }));
+  // While streaming, the blocks before the parser's last safe boundary are closed (BlockView).
+  const closedCount = streaming && !whole ? parser.current!.closedCount : 0;
   // Blocks there at the first render (history, a row scrolled into view) never animate.
   const atMount = useRef<Set<string> | null>(null);
   atMount.current ??= new Set(blocks.map((entry) => entry.key));
   // Blocks first drawn while entrances wait (the page hidden or just shown again).
   const awayBlocks = useRef(new Set<string>());
+  // A streaming reply's closed text is read once, as it closes, and only the text after it on each
+  // chunk (replyScan.ts), so a chunk costs the same at 200 words and at 20,000.
+  const scan = useRef<ReplyScan | null>(null);
+  scan.current ??= new ReplyScan();
+  const closedEnd = whole ? -1 : parser.current!.closedState.end;
+  const generation = whole ? -1 : parser.current!.closedState.generation;
+  const scanned = useMemo(
+    () =>
+      closedEnd < 0
+        ? { noteIds: footnoteOrder(children).join(" "), folderKey: replyFolders(children).join("\n") }
+        : scan.current!.read(children, { end: closedEnd, generation }),
+    [children, closedEnd, generation],
+  );
   // Notes are numbered by first reference; the key keeps `opts` (and every memoized block) the
   // same object until a new reference arrives.
-  // The reveal clock can re-render a streaming reply while its source is unchanged. Keep the
-  // full footnote scan on source changes instead of repeating it for each animation frame.
-  const noteIds = useMemo(() => footnoteOrder(children).join(" "), [children]);
+  const noteIds = scanned.noteIds;
   // The folders this reply's paths are in, joined so a streaming reply keeps the same value (and
   // its memoized blocks) until a new folder arrives; its bare file names may be files there.
-  const folderKey = useMemo(() => replyFolders(children).join("\n"), [children]);
+  const folderKey = scanned.folderKey;
   const folders = useMemo(() => (folderKey ? folderKey.split("\n") : []), [folderKey]);
   // The reply's data URL budget; only a reply longer than the budget can pass it.
   const budgetSource = children.length > MAX_REPLY_DATA_URLS ? children : "";
@@ -500,6 +548,7 @@ export function Markdown({
       ...(commits ? { commits } : {}),
       ...(thumbnails === false ? { thumbnails } : {}),
       ...(skills?.size ? { skills } : {}),
+      ...(tools ? { tools } : {}),
       ...(commonmark ? { commonmark } : {}),
       ...(claims?.length ? { claims } : {}),
     };
@@ -513,6 +562,7 @@ export function Markdown({
     started,
     thumbnails,
     skills,
+    tools,
     commonmark,
     claims,
   ]);
@@ -543,12 +593,14 @@ export function Markdown({
     return (
       <BlockView
         key={entry.key}
+        closed={index < closedCount}
         block={entry.block}
         opts={opts}
         depth={0}
         enter={streaming && live && !awayBlocks.current.has(entry.key)}
         code={open ? "open" : plainCode ? "plain" : live || streamedFences.current.has(entry.key) ? "handoff" : "final"}
-        tail={index === blocks.length - 1 ? freshTail : undefined}
+        // Only the open block fades its newest text in: a closed block is drawn once and never again.
+        tail={index === blocks.length - 1 && index >= closedCount ? freshTail : undefined}
         trailing={index === trailingIndex ? trailing : undefined}
         artifactIdentity={artifactIdentity ? `${artifactIdentity}\u0000${entry.key}` : undefined}
         artifactRevision={artifactRevisions.current.get(entry.block)}
