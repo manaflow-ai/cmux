@@ -398,6 +398,8 @@ def pr_context(workflow: dict, event: str, number: int, run: int) -> dict[str, A
         "labels": [],
         "body": "",
         "title": f"PR {number}",
+        # an agent's pull request: gated jobs run only for agents (#67787, scripts/ci/pr_author.py)
+        "user": {"login": "cmux-agents-lander[bot]", "type": "Bot"},
     }
     return {
         "github": {

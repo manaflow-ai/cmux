@@ -6,7 +6,8 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { click, ops, renderPage, rowElement } = await import("./testing");
+const { click, ops, renderCard, renderPage, rowElement } = await import("./testing");
+const { ThemeStudio } = await import("./components/ThemeStudio");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -97,7 +98,7 @@ describe("the Theme page rows' context menu", () => {
     ["single", "appearance.theme"],
     ["app", "appearance.appTheme"],
   ])("the %s row copies %s", async (row, key) => {
-    page = await renderPage({ path: "/settings/theme" });
+    page = await renderCard(<ThemeStudio />);
     const menu = await openThemeMenu(page, row);
     expect([...menu.querySelectorAll("[role=menuitem]")].map((button) => button.textContent)).toEqual([
       "Copy Setting Key",

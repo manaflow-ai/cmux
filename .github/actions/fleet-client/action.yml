@@ -40,13 +40,24 @@ runs:
         # 46559667654; 4 of 5 sampled cmux ios verify jobs). Two 5 s tries 1 s apart, so one dropped packet on a
         # tailnet runner is no red. Only exit 7 (no route on every try) stops here; an HTTP error goes on to the fetch,
         # which reports it. A red verify is rerun on another runner by its workflow's catch-up job.
-        python3 -I "$fetch" probe "$CONTROLLER" --timeout 5 --tries 2 --sleep 1
-        probe_rc=$?
+        # Actions runs this step under `bash -e`, so the probe's status is read with `||`: a bare call ended the step on
+        # any nonzero exit, and an HTTP error never reached the fetch.
+        probe_rc=0
+        python3 -I "$fetch" probe "$CONTROLLER" --timeout 5 --tries 2 --sleep 1 || probe_rc=$?
         if [[ "$probe_rc" -eq 7 ]]; then
           echo "::error title=fleet client::runner ${RUNNER_NAME:-?} has no route to the controller (probe, ~11 s): failing fast so the job is rerun on a runner with one"
           exit 7
         fi
-        python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1
+        # Exit 8: this runner is on the tailnet and the controller gave no answer, so it is the controller that is down
+        # (a restart or a blip), and no other runner would do better. Failing fast there turned every fleet job on the
+        # base red for an 11 s outage (cmux run 46589283933, 12-01 06:20Z), so the fetch waits it out instead: 6 tries,
+        # 10/20/30/40/50 s apart, 2.5 to 5.5 min, then fails naming the controller.
+        if [[ "$probe_rc" -eq 8 ]]; then
+          echo "fleet client: the controller did not answer the probe; retrying the fetch for up to ~5 min"
+          python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 6 --sleep 10 || exit 1
+        else
+          python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1
+        fi
         if [[ ! -f "$client_dir/ci-client.py" ]]; then
           echo "::error title=fleet client::the controller's client has no ci-client.py"
           exit 1
