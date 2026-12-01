@@ -19,6 +19,30 @@ import Testing
         }
     }
 
+    /// 2026-11-29 06:33Z and 07:04Z: a Claude chat with no connection on a machine with no model-route report started
+    /// "on its own software" and died on "Not logged in · Please run /login". It now ends with the route-unavailable
+    /// refusal unless the machine's own Claude sign-in works now; any other agent, or a chat with its connection, starts.
+    @MainActor @Test func aClaudeChatOnAMachineWithNoReportNeedsAWorkingSignIn() async {
+        #expect(CloudMachineRoute.refusesUnreported(.unsupported, family: "claude", carriesConnection: false))
+        #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: "claude", carriesConnection: true))
+        #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: "codex", carriesConnection: false))
+        #expect(!CloudMachineRoute.refusesUnreported(.unsupported, family: nil, carriesConnection: false))
+        for verdict in [CloudMachineRoute.Verdict.ready, .notEdge, .holdsCredential, .invalid, .noDaemon] {
+            #expect(!CloudMachineRoute.refusesUnreported(verdict, family: "claude", carriesConnection: false))
+        }
+        let failure = CloudMachineRoute.routeUnavailable(machine: "vm_1")
+        #expect(failure.message == CloudStartSessionStrings.routeUnavailable("vm_1", id: "vm_1", agent: "claude", agentName: "Claude", router: false))
+        #expect(failure.retry == .move(machineID: "vm_1"))
+        // Through `prepare`, once the pinned FFI judges a report (the machine prints none: unsupported).
+        await withKnownIssue("the pinned FFI release has no cloud_machine_route yet", isIntermittent: true) {
+            await #expect(throws: CloudMoveFailure.self) {
+                try await CloudMachineRouteTests.machine(printing: "").prepare(family: "claude") {}
+            }
+            try await CloudMachineRouteTests.machine(printing: "").prepare(family: "claude", ownSignIn: { true }) {}
+            try await CloudMachineRouteTests.machine(printing: "").prepare(carriesConnection: true, family: "claude") {}
+        }
+    }
+
     /// With no reading of the chat's agent (an agent Cloud does not serve), only an unrouted machine starts on the chat's
     /// own connection: one that holds a provider login, or whose agent service is down, is refused whatever the chat
     /// carries; without a connection an unrouted one is too.
