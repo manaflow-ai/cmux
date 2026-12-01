@@ -22,6 +22,8 @@ import json
 import re
 import secrets
 import shlex
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -34,6 +36,9 @@ SCRIPT_FILE = f"{GUEST_DIR}/proof-model-stub.json"
 LOG_FILE = f"{GUEST_DIR}/proof-model-stub.log"
 READY_FILE = f"{GUEST_DIR}/proof-model-stub.ready"
 GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth"
+# Codex's OAuth client: acpmux's CODEX_CLIENT_ID (cmux-tui/crates/acpmux/src/chatgpt/mod.rs); a test pins the two.
+CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+ACPMUX_CODEX_CLIENT_RS = ROOT / "cmux-tui/crates/acpmux/src/chatgpt/mod.rs"
 
 
 def claude_login() -> str:
@@ -49,7 +54,11 @@ def codex_login(now: float | None = None) -> str:
     def b64(o: object) -> str:
         return base64.urlsafe_b64encode(json.dumps(o, separators=(",", ":")).encode()).decode().rstrip("=")
 
-    claims = {"email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
+    # acpmux's import (cmux-tui/crates/acpmux/src/chatgpt/import.rs, jwt::unverified) takes only an ID token whose
+    # `aud` names Codex's OAuth client and which has a `sub`; without them every staging and prod proof stopped at
+    # "import codex chatgpt connection: chatgpt.wrong_client" (run 46450289766) once #69707 put the nightly on this stub.
+    claims = {"aud": CODEX_CLIENT_ID, "sub": f"proofstub|user_{seed[:8]}",
+              "email": "proof-stub@cmux.invalid", "exp": int(now) + 30 * 86400,
               "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct_proofstub",
                                               "chatgpt_user_id": f"user_{seed[:8]}"}}
 
@@ -67,7 +76,8 @@ def bearer(claude: bool, login: str) -> str:
     return login if claude else json.loads(login)["tokens"]["access_token"]
 
 
-def script(browser_url: str, marker: str, folder_file: str | None) -> dict:
+def script(browser_url: str, marker: str, folder_file: str | None,
+           empty_file: str | None = None, empty_word: str | None = None) -> dict:
     """The turn a real agent makes for the proof's prompt, as stub steps: the folder's file read by shell (Claude's
     Bash, Codex's exec_command), the page opened and read with agent-browser, then the one-line reply built only from
     those tool results. A folder that never arrived or a browser that never ran leaves the word or the title out of
@@ -75,6 +85,14 @@ def script(browser_url: str, marker: str, folder_file: str | None) -> dict:
     steps: list[dict] = []
     if folder_file:
         steps.append({"shell": f"cat {shlex.quote(folder_file)}"})
+    if empty_file:
+        # --empty-folder: what a real agent does for its this_folder ask: learn its working folder, call this_folder
+        # (the cmux-cloud-repos MCP tool) with it, write the word's file there, and say projected= as the tool said.
+        steps.append({"shell": "pwd"})
+        steps.append({"tool": {"name_match": "this_folder$", "input": {"path": "{{result.0~^\\s*(/\\S*)}}"}}})
+        steps.append({"shell": f"printf '%s\\n' {shlex.quote(empty_word or '')} > {shlex.quote(empty_file)} && "
+                               "grep -q 'is a live projection' <<'CMUX_THIS_FOLDER'\n{{result.1}}\nCMUX_THIS_FOLDER\n"
+                               "[ $? -eq 0 ] && echo projected=true || echo projected=false"})
     url = shlex.quote(browser_url)
     steps.append({"shell": f"agent-browser open {url} >/dev/null && agent-browser get title && agent-browser get text h1"})
     b = len(steps) - 1
@@ -82,6 +100,8 @@ def script(browser_url: str, marker: str, folder_file: str | None) -> dict:
              f" h1={{{{result.{b}~\\n\\s*([^\\n]*?)\\s*$}}}}")
     if folder_file:
         reply += " folder={{result.0~(folder[0-9a-f]+)}}"
+    if empty_file:
+        reply += "\n{{result.2~(projected=(?:true|false))}} {{result.1~^\\s*(.*?)\\s*$}}"
     steps.append({"text": reply})
     return {"version": 1, "steps": steps}
 
@@ -105,6 +125,35 @@ CLAUDE_SETTINGS_PROGRAM = "\n".join([
     "p.write_text(json.dumps(c))",
     "print('settings.json base URL: http://127.0.0.1:' + sys.argv[1])",
 ])
+
+
+# acpmux's claude_token.add asks Anthropic about a pasted Claude token and refuses one it does not know, as it does
+# the made-up one (runs 46450242852, 46450289766: "add claude connection: Anthropic refused this Claude token").
+# The app's daemon asks this runner's own stub instead (key_check.rs ACPMUX_CI_ANTHROPIC_CHECK_BASE, loopback only),
+# whose GET /v1/models answers 200.
+CHECK_BASE_ENV = "ACPMUX_CI_ANTHROPIC_CHECK_BASE"
+
+
+def start_check_stub(home: str, wait_s: float = 15.0) -> tuple[subprocess.Popen | None, str, str]:
+    """The runner's own stub for the daemon's Claude token check: (process, base URL, why it did not start)."""
+    ready = Path(home, "check-stub.ready")
+    try:
+        proc = subprocess.Popen([sys.executable, "-I", str(STUB_PY), "--port", "0", "--ready-file", str(ready)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+    except OSError as err:
+        return None, "", f"the check stub did not start: {err}"
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return None, "", f"the check stub exited {proc.returncode}"
+        try:
+            port = int(json.loads(ready.read_text())["port"])
+            return proc, f"http://127.0.0.1:{port}", ""
+        except (OSError, ValueError, KeyError, TypeError):
+            time.sleep(0.2)
+    proc.kill()
+    return None, "", f"the check stub wrote no port in {wait_s:.0f} s"
 
 
 def install_command(claude: bool, nonce: str, turn: dict) -> str:
