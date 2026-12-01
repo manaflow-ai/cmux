@@ -1202,6 +1202,7 @@ async fn mux_socket_carries_a_client_control_and_its_circuit_as_two_streams() {
             accepts_parked: false,
             grant: None,
             inline: false,
+            wake: false,
         },
     )
     .await;
