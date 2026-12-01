@@ -1,6 +1,6 @@
 import CmuxHomeCore
 import CmuxNextDaemon
-internal import CmuxNextHomeModel
+import CmuxNextHomeModel
 import CmuxNextWakeups
 import Foundation
 
@@ -40,7 +40,9 @@ nonisolated extension CloudHomeSource {
             let key = conversation.rawValue
             let holds = HomeRules.EchoHolds(
                 generation: state.generation,
-                holds: state.editHolds[conversation].map { [key: .init(inFlight: UInt64(max($0.inFlight, 0)), awaited: $0.awaited, seen: $0.seen)] } ?? [:],
+                holds: state.editHolds[conversation].map {
+                    [key: HomeRules.EchoHold(inFlight: UInt64(max($0.inFlight, 0)), awaited: $0.awaited, seen: $0.seen)]
+                } ?? [:],
                 viewed: state.viewed.contains(conversation) ? [key] : []
             )
             guard let reply: HomeRules.EchoStepReply = try? HomeRules.call("cloud.echo_step", HomeRules.EchoStepRequest(state: holds, event: event))
@@ -60,7 +62,7 @@ nonisolated extension CloudHomeSource {
                     state.editHolds[conversation]?.deadline.cancel()
                 case .scheduleDeadline(_, let afterMs):
                     let generation = state.generation
-                    state.editHolds[conversation]?.deadline.schedule(after: .milliseconds(Int64(clamping: afterMs))) { [weak self] in
+                    state.editHolds[conversation]?.deadline.schedule(after: .milliseconds(afterMs)) { [weak self] in
                         self?.editDeadlinePassed(conversation, generation: generation)
                     }
                 case .endSubscription:

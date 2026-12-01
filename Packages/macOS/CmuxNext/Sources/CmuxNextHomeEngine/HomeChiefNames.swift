@@ -1,6 +1,6 @@
 public import CmuxHomeCore
 public import CmuxNextDaemon
-internal import CmuxNextHomeModel
+import CmuxNextHomeModel
 import Foundation
 
 /// Each Chief's one name, by its conversation: what the Home list's tile, the chat header, the
@@ -24,7 +24,7 @@ import Foundation
 public nonisolated struct HomeChiefNames: Hashable, Sendable {
     /// The renames being saved by conversation id: the rules' `Names` (cmux-home-rules
     /// `chief_settings/chief_names.rs`), which `chief_settings.namesStep` / `namesOf` / `namesAll` read.
-    private var state = HomeRules.ChiefNames()
+    private var state = HomeRules.ChiefNamesState()
 
     public init() {}
 
@@ -73,8 +73,10 @@ public nonisolated struct HomeChiefNames: Hashable, Sendable {
 
     /// Rust's `chief_settings.namesStep`; a failed call leaves the renames as they are.
     private mutating func step(_ event: HomeRules.ChiefNamesEvent) {
-        let request = HomeRules.ChiefNamesStepRequest(state: state, event: event)
-        if let next: HomeRules.ChiefNames = try? HomeRules.call("chief_settings.namesStep", request) { state = next }
+        if let next: HomeRules.ChiefNamesState = try? HomeRules.call("chief_settings.namesStep",
+                                                                     HomeRules.ChiefNamesStepRequest(state: state, event: event)) {
+            state = next
+        }
     }
 
     /// The registry name of this Mac's Chief whose conversation is `conversation`, from the owner's
@@ -180,18 +182,18 @@ public nonisolated struct HomeConversationRename: Hashable, Sendable {
 extension HomeChiefRenameFailure {
     /// The failure rule `op` names for `error` (no command error: no connection).
     nonisolated static func ruled(_ op: String, _ error: any Error) -> HomeChiefRenameFailure {
-        var wire = HomeRules.ChiefRenameError()
+        var wire = HomeRules.ChiefRenameCommandError()
         if case DaemonError.command(_, let message, let code, let details, _) = error {
-            wire = HomeRules.ChiefRenameError(commandError: true, message: message, code: code, details: details)
+            wire = .init(commandError: true, message: message, code: code, details: details)
         }
-        let reply: HomeRules.ChiefRenameFailure? = try? HomeRules.call(op, HomeRules.ChiefRenameFailureRequest(error: wire))
+        let reply = try? HomeRules.call(op, HomeRules.ChiefRenameFailureRequest(error: wire)) as HomeRules.ChiefRenameFailure
         switch reply {
-        case .signedOut?: return .signedOut
-        case .changedElsewhere?: return .changedElsewhere
-        case .invalidName?: return .invalidName
-        case .notFound?: return .notFound
-        case .refused(let message)?: return .refused(message)
-        case .noConnection?, nil: return .noConnection
+        case .signedOut: return .signedOut
+        case .changedElsewhere: return .changedElsewhere
+        case .invalidName: return .invalidName
+        case .notFound: return .notFound
+        case .refused(let message): return .refused(message)
+        case .noConnection, nil: return .noConnection
         }
     }
 }
