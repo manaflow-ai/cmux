@@ -279,6 +279,8 @@ impl Conn {
             // desktop link` wrote, merged by Codex into this server) never reaches a folded
             // server: the acpmux server would list no tools inside a chat.
             .env_remove(acpmux::desktop_link::GUEST_ENV)
+            // The gateway's mark is for the server it started, not a server behind it.
+            .env_remove(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV)
             .envs(launch.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -467,6 +469,13 @@ impl Upstream {
         &self.spec.name
     }
 
+    /// What decides this server's tool list ([`super::upstream_listing::key`]): its command's
+    /// file, args and env names, its shared launch or HTTP path; `None` when its command cannot
+    /// be read.
+    pub(super) fn listing_key(&self) -> Option<String> {
+        super::upstream_listing::key(&self.spec)
+    }
+
     /// The tools under their cmux names: the stored list from an earlier
     /// start, else the server's own, starting it. `taken` holds names already
     /// in use; a clash is left out.
@@ -625,13 +634,22 @@ impl Upstream {
                 Link::Process(Arc::new(Conn::start(&own, &self.prefix)?))
             }
         });
+        // Its own client's name as `title`: a Computer Use server cmux does not start itself (the
+        // acpmux gateway's or a shared helper's) labels the person's approval cards with it, the
+        // name the bridge's own env carries when cmux starts it (`LABEL_ENV` above).
+        let mut client_info = json!({"name": "cmux", "version": env!("CARGO_PKG_VERSION")});
+        if self.is_computer_use()
+            && let Some(client) = super::chat_tools::client_name()
+        {
+            client_info["title"] = json!(client);
+        }
         let init = self
             .request(
                 "initialize",
                 json!({
                     "protocolVersion": PROTOCOL_VERSION,
                     "capabilities": {},
-                    "clientInfo": {"name": "cmux", "version": env!("CARGO_PKG_VERSION")},
+                    "clientInfo": client_info,
                 }),
                 START_TIMEOUT,
             )
