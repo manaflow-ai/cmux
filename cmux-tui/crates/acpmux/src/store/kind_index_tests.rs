@@ -429,16 +429,22 @@ fn a_copy_read_again_hashes_only_the_lines_added_since() {
         return; // No birth time on this file system: no copies kept.
     };
     let lines = meta.len() - kind_index::HEADER_WIDTH as u64;
-    // The first read of the copy the scan wrote hashes it whole; read again, unchanged, none.
-    assert_eq!(hashed_by(&store), (expect(&log), lines));
+    // The copy this store wrote is checked as written: read again, unchanged, it hashes none.
     assert_eq!(hashed_by(&store), (expect(&log), 0));
-    // Added to: the next read hashes the added lines only.
+    assert_eq!(hashed_by(&store), (expect(&log), 0));
+    // A store of its own hashes it whole once, then none.
+    let other = LocalStore::new(root.clone(), 1 << 30).unwrap();
+    assert_eq!(hashed_by(&other), (expect(&log), lines));
+    assert_eq!(hashed_by(&other), (expect(&log), 0));
+    // Added to by this store: checked as added, none hashed; the other store hashes the added
+    // lines only.
     grow(&mut log);
     assert_eq!(scanned(&store, &kinds), expect(&log));
     let grown = std::fs::metadata(&copy).unwrap().len();
     assert!(grown > meta.len(), "the copy was added to");
-    assert_eq!(hashed_by(&store), (expect(&log), grown - meta.len()));
     assert_eq!(hashed_by(&store), (expect(&log), 0));
+    assert_eq!(hashed_by(&other), (expect(&log), grown - meta.len()));
+    assert_eq!(hashed_by(&other), (expect(&log), 0));
     // A line damaged in place, the file's length kept: hashed whole, read past, made again.
     let mut bytes = std::fs::read(&copy).unwrap();
     let at = bytes[kind_index::HEADER_WIDTH..].iter().position(|b| *b == b'x').unwrap();
@@ -453,11 +459,13 @@ fn a_copy_read_again_hashes_only_the_lines_added_since() {
     let (got, hashed) = hashed_by(&store);
     assert_eq!(got, expect(&log), "the damaged line is not read");
     assert!(hashed >= lines, "hashed whole: {hashed} of {lines}");
-    // The copy made again is another file: its first read hashes it whole, the next none.
-    let (got, hashed) = hashed_by(&store);
+    // The copy made again is another file, checked as this store wrote it: none hashed; the
+    // other store hashes it whole once.
+    assert_eq!(hashed_by(&store), (expect(&log), 0));
+    let (got, hashed) = hashed_by(&other);
     assert_eq!(got, expect(&log));
     assert!(hashed >= lines, "a new copy hashed whole: {hashed} of {lines}");
-    assert_eq!(hashed_by(&store), (expect(&log), 0));
+    assert_eq!(hashed_by(&other), (expect(&log), 0));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -1616,8 +1624,8 @@ fn a_scan_of_a_placed_copy_reads_only_the_lines_of_its_kinds() {
     grow(&mut log, 1_000);
     assert_eq!(scanned(&store, &["user_message", "turn_result"]), log);
     let index = store.segments("c").unwrap()[0].0;
-    let copy_len = std::fs::metadata(store.kind_index_path("c", index)).unwrap().len();
     for round in 0..3 {
+        let copy_len = std::fs::metadata(store.kind_index_path("c", index)).unwrap().len();
         kind_index::COPY_BYTES.with(|n| n.set(0));
         assert_eq!(scanned(&store, &["turn_result"]), of(&log, &["turn_result"]), "round {round}");
         let read = kind_index::COPY_BYTES.with(std::cell::Cell::get);
