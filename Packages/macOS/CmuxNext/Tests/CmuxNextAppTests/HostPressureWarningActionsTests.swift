@@ -28,7 +28,7 @@ import Testing
         let indicator = HostPressureIndicatorView(services: AppServices(environment: AppEnvironment.current(["CMUX_NEXT_SHOWCASE": "1"])),
                                                   store: store, notifications: NotificationCenter(), windowVisible: { _ in true },
                                                   service: {
-                                                      let made = HostPressureService(acpmux: nil, store: store)
+                                                      let made = HostPressureService(store: store)
                                                       service = made
                                                       return made
                                                   }) {}

@@ -5,6 +5,11 @@ import CmuxNextDaemon
 import Foundation
 import Testing
 
+/// A Cloud VM chat's child chats (its sub-sessions, `acpmux new` chats) on the Mac: the chat's
+/// remote wire lists them with the chat in `_acpmux/watch` from the VM daemon's
+/// `agent-session-children`, so its Subagents summary shows them; their parents feed the sidebar's
+/// session tree; and a row opens a child beside the chat.
+@MainActor @Suite(.serialized) struct RemoteChildSessionsTests {
     /// The sidebar's tree nests a workspace showing a VM child chat under the one showing its
     /// parent, from the parents the VM's daemon listed; a chat of this Mac still follows its lane.
     @Test func aRemoteChildsWorkspaceNestsUnderItsParents() {

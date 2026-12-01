@@ -57,7 +57,7 @@ import Testing
         host.dependencies = .init(executable: URL(fileURLWithPath: "/nonexistent/cmux-mobile-host"),
                                   baseURL: URL(string: "https://mobile.invalid")!, stackProjectID: "test", buildSpace: .nightly,
                                   stateDirectory: directory, accessToken: { _ in throw CancellationError() },
-                                  daemonSocket: { try socket.ask() }, acpmux: { nil }, fileRoots: { [] },
+                                  daemonSocket: { try socket.ask() }, fileRoots: { [] },
                                   computerName: { "Mac" }, macIdentity: { _ in try reads.read() })
         return host
     }
@@ -167,7 +167,7 @@ import Testing
         host.dependencies = .init(executable: URL(fileURLWithPath: "/nonexistent/cmux-mobile-host"),
                                   baseURL: URL(string: "https://mobile.invalid")!, stackProjectID: "test", buildSpace: .nightly,
                                   stateDirectory: directory, accessToken: { _ in throw CancellationError() },
-                                  daemonSocket: { try socket.ask() }, acpmux: { nil }, fileRoots: { [] },
+                                  daemonSocket: { try socket.ask() }, fileRoots: { [] },
                                   computerName: { "Mac" }, macIdentity: { _ in try reads.read() })
         defer { host.stop() }
         host.follow(allowed: { toggle.on })
@@ -234,7 +234,7 @@ import Testing
         host.dependencies = .init(executable: URL(fileURLWithPath: "/nonexistent/cmux-mobile-host"),
                                   baseURL: URL(string: "https://mobile.invalid")!, stackProjectID: "test", buildSpace: .nightly,
                                   stateDirectory: directory, accessToken: { _ in throw CancellationError() },
-                                  daemonSocket: { try await socket.ask() }, acpmux: { nil }, fileRoots: { [] },
+                                  daemonSocket: { try await socket.ask() }, fileRoots: { [] },
                                   computerName: { "Mac" }, macIdentity: { _ in try reads.read() })
         defer { host.stop() }
         host.follow(allowed: { toggle.on })

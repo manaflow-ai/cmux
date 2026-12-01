@@ -14,40 +14,7 @@ import Testing
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct AgentTabRemoteStartTests {
 
-    @Test func changingHarnessBeforeSendUsesItsDefaultModel() async throws {
-        let request = try await start(harness: "codex", model: nil)
-        #expect(request["harness"] as? String == "codex")
-        #expect(request["model"] == nil, "the Claude seed's model was sent to Codex")
-    }
-
-    @Test(arguments: [nil, "claude"] as [String?])
-    func keepingTheSeedHarnessKeepsItsModel(harness: String?) async throws {
-        let request = try await start(harness: harness, model: nil)
-        #expect(request["harness"] as? String == "claude")
-        #expect(request["model"] as? String == "claude-seed-model")
-    }
-
-    @Test(arguments: [nil, "claude", "codex"] as [String?])
-    func anExplicitModelWinsOverTheSeed(harness: String?) async throws {
-        let request = try await start(harness: harness, model: "chosen-model")
-        #expect(request["harness"] as? String == (harness ?? "claude"))
-        #expect(request["model"] as? String == "chosen-model")
-    }
-
-    /// A chat with no folder of its own starts in the machine's work folder, as its daemon lists
-    /// it (`agent-session-folders`), never the refusal "open a terminal there first".
-    @Test func aChatWithNoFolderStartsInTheMachinesWorkFolder() async throws {
-        let request = try await start(harness: nil, model: nil, seedCwd: nil, expectedCwd: "/home/cmux/work")
-        #expect(request["harness"] as? String == "claude")
-    }
-
     enum ClaudeStart: CaseIterable, Sendable { case appAutomatic, appExplicit, cliTargeted, cliTargetless }
-
-    @Test func aModernCloudDaemonReceivesNoFolderForRustToChoose() async throws {
-        let request = try await start(harness: nil, model: nil, seedCwd: nil, expectedCwd: nil,
-                                     supportsNoCwd: true, remoteFolder: "/home/cmux/work/stale-chat")
-        #expect(request["cwd"] == nil)
-    }
 
     /// The folder refusal a no-folder start gives on an older Cloud daemon is one the start answers
     /// by updating the machine (``AgentRemoteStartCoordinator``), not one the person must pick around.

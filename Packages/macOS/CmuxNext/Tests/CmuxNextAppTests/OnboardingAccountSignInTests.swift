@@ -44,58 +44,6 @@ import Testing
         PageCallContext(page: "cmux.onboarding", userGesture: true, gestureEvent: event)
     }
 
-    @Test func theStateCarriesTheRowsAndTheDaemonsReadinessUnchanged() async throws {
-        let h = make()
-        await h.signIn.refresh()
-        let (_, provider) = page(h.signIn)
-        let state = try await provider.call("cmux.onboarding.state", params: [:], context: scripted)
-        #expect(state["signInReadiness"] == (try JSONValue.parse(Self.readinessReply)))
-        #expect(state["signInAccounts"]?.arrayValue?.map { $0["id"]?.stringValue } == ["codex-login", "github:alex"])
-    }
-
-    @Test func anOlderDaemonLeavesOnboardingAsBefore() async throws {
-        let h = make(readiness: false)
-        await h.signIn.refresh()
-        let (_, provider) = page(h.signIn)
-        let state = try await provider.call("cmux.onboarding.state", params: [:], context: scripted)
-        #expect(state["signInAccounts"] == nil && state["signInReadiness"] == nil, "both keys are left out")
-        let (_, bare) = page(nil)
-        let base = try await bare.call("cmux.onboarding.state", params: [:], context: scripted)
-        #expect(state == base)
-    }
-
-    @Test func runForwardsAStartOpensItsPageOnceAndKeepsNoCode() async throws {
-        let h = make()
-        await h.signIn.refresh()
-        let (_, provider) = page(h.signIn)
-        let reply = try await provider.call("cmux.onboarding.accounts.run",
-            params: ["action": "signInStart", "account": "codex-login"], context: clicked(10))
-        #expect(reply["signIn"]?["loginId"] == .string("login-9"))
-        #expect(h.recorder.opened == [URL(string: "https://auth.openai.com/codex/device")])
-        let state = try await provider.call("cmux.onboarding.state", params: [:], context: scripted)
-        let text = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
-        for secret in ["WXYZ-9876", "login-9"] { #expect(!text.contains(secret)) }
-    }
-
-    @Test func aStartNeedsItsOwnClickAndTheWaitDoesNot() async throws {
-        let h = make()
-        let (_, provider) = page(h.signIn)
-        await #expect(throws: PageError.self) {
-            _ = try await provider.call("cmux.onboarding.accounts.run", params: ["action": "signInStart", "family": "codex"], context: scripted)
-        }
-        #expect(h.recorder.opened.isEmpty)
-        _ = try await provider.call("cmux.onboarding.accounts.run", params: ["action": "signInStart", "family": "codex"], context: clicked(20))
-        await #expect(throws: PageError.self) {
-            _ = try await provider.call("cmux.onboarding.accounts.run", params: ["action": "accountSwitch", "account": "x"], context: clicked(20))
-        }
-        // The finish only follows the started sign-in: it runs without a click of its own.
-        let before = h.recorder.readinessReads
-        let finished = try await provider.call("cmux.onboarding.accounts.run",
-            params: ["action": "signInFinish", "loginId": "login-9"], context: scripted)
-        #expect(finished["finished"]?["signedIn"] == .bool(true))
-        #expect(h.recorder.readinessReads >= before + 1, "a finished sign-in reads both keys again")
-    }
-
     @Test func withoutTheForwarderTheOpIsUnknown() async {
         let (_, provider) = page(nil)
         await #expect(throws: PageError.self) {

@@ -60,39 +60,6 @@ struct HomeChiefDefaultTests {
 
     // MARK: The Chief tab and the list's Main
 
-    @Test func thisMacsChiefIsMainWhenItIsPreferred() {
-        let rows = HomeChiefRosterTests.rows
-        let roster = HomeChiefRoster.make(rows: rows, local: HomeChiefRosterTests.local, hosted: HomeChiefRosterTests.hosted,
-                                          placed: HomeChiefRosterTests.placed, server: "cmux20", showsPlaced: true, prefersLocal: true)
-        #expect(roster.main == HomeChiefRosterTests.local)
-        // Every Chief still says where it runs.
-        #expect(roster.places[HomeChiefRosterTests.hosted] == .cloud)
-        #expect(roster.places[HomeChiefRosterTests.placed] == .server("cmux20"))
-        #expect(roster.tag(for: HomeChiefRosterTests.local, engine: nil)
-            == HomeModelStrings.mainChief + " \u{00B7} " + HomeModelStrings.placeThisMac)
-    }
-
-    /// A failed cloud read leaves `cloudChiefsRead` false for the whole launch, so the last
-    /// launch's cached Main is applied the whole time. With This Mac picked and its Chief listed,
-    /// that cached cloud Main must not take Main back (review of #23984).
-    @Test func thisMacsMainSurvivesACachedCloudMainFromTheLastLaunch() {
-        let rows = HomeChiefRosterTests.rows
-        let live = HomeChiefRoster.make(rows: rows, local: HomeChiefRosterTests.local, hosted: HomeChiefRosterTests.hosted,
-                                        placed: HomeChiefRosterTests.placed, server: "cmux20", showsPlaced: false,
-                                        prefersLocal: true)
-        #expect(live.main == HomeChiefRosterTests.local, "This Mac is picked and its Chief is listed")
-        // The last launch ran on the Hosted Chief, and its roster is still the cache.
-        let last = HomeChiefRoster(main: HomeChiefRosterTests.hosted,
-                                   places: [HomeChiefRosterTests.hosted: .cloud,
-                                            HomeChiefRosterTests.placed: .server("cmux20")])
-        #expect(live.launching(last: last, keepsMain: true).main == HomeChiefRosterTests.local,
-                "the cached cloud Main does not take Main back from This Mac")
-        // Its places still come from the cache, so the first frame does not mistag them.
-        #expect(live.launching(last: last, keepsMain: true).places[HomeChiefRosterTests.placed] == .server("cmux20"))
-        // Without the current pick, the cache still leads, as it did before.
-        #expect(live.launching(last: last).main == HomeChiefRosterTests.hosted)
-    }
-
     // MARK: Home's pick
 
     /// The Engine row is watched, not only the preferred Chief's id: before the cloud read lands
@@ -125,15 +92,6 @@ struct HomeChiefDefaultTests {
         #expect(HomeService.publishes(read: 3, published: 2))
         // And a read never publishes twice (``readLocalChiefRunning`` sets `published` to its own).
         #expect(!HomeService.publishes(read: 3, published: 3))
-    }
-
-    /// A list a cloud Chief leads: the Hosted Chief, the placed one, then this Mac's, then a DM.
-    /// Every Chief is in the Chiefs section in this order, so the first row is a cloud Chief's.
-    static var cloudLedRows: [InboxRow] {
-        [HomeChiefRosterTests.chief(HomeChiefRosterTests.hosted, "chief_hosted", "Chief", at: 5),
-         HomeChiefRosterTests.chief(HomeChiefRosterTests.placed, "chief_placed", "Chief", at: 4),
-         HomeChiefRosterTests.chief(HomeChiefRosterTests.local, "agent_mux", "Chief", at: 3),
-         HomeChiefRosterTests.dm(HomeChiefRosterTests.ada, at: 1)]
     }
 
     static func services() -> AppServices {

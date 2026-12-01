@@ -5,6 +5,10 @@ import CmuxNextPages
 import CmuxNextSettings
 import Testing
 
+/// `cmux.chief.backend.add` (u2586): what the page sends becomes the one acpmux add request. An
+/// endpoint's key goes in that add (acpmux stores it in the profile's own Keychain item under the
+/// same lock as the id check), only when typed; a command keeps its arguments; a bad form is refused.
+@Suite struct ChiefBackendPageRouteTests {
     @Test func aCommandKeepsItsArguments() throws {
         let backend = try BroughtChiefBackend(["kind": "command", "name": "My Agent", "command": "my-agent", "args": ["--acp", "--fast"]])
         #expect(backend.kind == .command("my-agent", args: ["--acp", "--fast"]))

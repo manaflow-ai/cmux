@@ -11,7 +11,7 @@ struct IPhoneHostChiefTests {
         IPhoneHostService.Dependencies(
             executable: URL(fileURLWithPath: "/bin/cmux-mobile-host"), baseURL: URL(fileURLWithPath: "/dev/null"),
             stackProjectID: "p", buildSpace: .nightly, stateDirectory: URL(fileURLWithPath: "/tmp/cmux-mobile-state"),
-            accessToken: { _ in "t" }, daemonSocket: { "/tmp/cmux-tui-501/cmux-app-tag.sock" }, acpmux: { nil },
+            accessToken: { _ in "t" }, daemonSocket: { "/tmp/cmux-tui-501/cmux-app-tag.sock" },
             fileRoots: { ["/a"] }, computerName: { "Mac" }, chief: { chief })
     }
 

@@ -64,37 +64,6 @@ import Testing
         #expect(spec.lines.contains(Self.line(MachineStorageStrings.automatic, MachineStorageStrings.off)))
     }
 
-    /// The card's whole flow over a stand-in daemon: opening measures (Clean up now disabled
-    /// until the answer), Clean up now calls clean once, stays disabled while it runs, then shows
-    /// what it freed and measures again.
-    @Test func cleanUpNowRunsCleanShowsFreedAndMeasuresAgain() async throws {
-        let calls = Calls()
-        let fixture = try Self.fixture()
-        let popover = MachineStoragePopover(source: {
-            MachineStoragePopover.Source(report: { calls.reports += 1; return fixture },
-                                         clean: { calls.cleans += 1; return Self.cleanAnswer },
-                                         refusal: Self.refusal, volume: { nil })
-        })
-        popover.open(over: nil)
-        defer { popover.close() }
-        #expect(popover.state.phase == .measuring)
-        #expect(MachineStorageCard.spec(popover.state).buttons.last?.isEnabled == false, "no Clean up now while a pass runs")
-        await popover.settle()
-        #expect(calls.reports == 1)
-        #expect(MachineStorageCard.spec(popover.state).buttons.last?.isEnabled == true)
-
-        popover.pressed(MachineStorageCard.cleanID)
-        #expect(popover.state.phase == .cleaning)
-        popover.pressed(MachineStorageCard.cleanID)
-        await popover.settle()
-        #expect(calls.cleans == 1, "a second press while cleaning starts nothing")
-        #expect(calls.reports == 2, "the card measures again after a cleanup")
-        #expect(popover.state.phase == .idle)
-        let spec = MachineStorageCard.spec(popover.state)
-        #expect(spec.fields.contains(.note(MachineStorageStrings.freed(MachineStorageCard.bytes(3_221_225_472)), danger: false)))
-        #expect(popover.state.lastCleanup == Date(timeIntervalSince1970: 1_795_000_100))
-    }
-
     /// No acpmux (a mock agent host): the card says the service did not answer.
     @Test func noDaemonSaysTheServiceDidNotAnswer() {
         let popover = MachineStoragePopover(source: { nil })

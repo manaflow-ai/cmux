@@ -2,6 +2,9 @@
 import Foundation
 import Testing
 
+/// The page's finish sound (`pane.finishSound {kind}`): each kind decodes, anything else is
+/// refused, the op is served on the page host, and sounds are at least 1.5 s apart.
+@MainActor @Suite struct AgentPaneFinishSoundTests {
     @Test func soundsAreRateLimited() {
         #expect(AgentPaneFinishSound.admits(now: 10, last: nil))
         #expect(!AgentPaneFinishSound.admits(now: 11, last: 10))

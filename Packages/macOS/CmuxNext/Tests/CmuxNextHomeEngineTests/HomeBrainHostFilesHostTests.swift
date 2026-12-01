@@ -10,7 +10,7 @@ struct HomeBrainHostFilesHostTests {
     private static func host(filesHost: FilesHost?) -> HomeBrainHost {
         var host = HomeBrainHost(executable: URL(fileURLWithPath: "/App/cmux DEV one.app/Contents/Resources/bin/optchat-chief"),
                                  muxHome: URL(fileURLWithPath: "/Home/mux", isDirectory: true),
-                                 daemonSocket: "/tmp/d.sock", controlSocket: "/tmp/c.sock", acpmux: nil)
+                                 daemonSocket: "/tmp/d.sock", controlSocket: "/tmp/c.sock")
         host.filesHost = filesHost
         return host
     }

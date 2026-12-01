@@ -9,6 +9,10 @@ import Foundation
 import Testing
 @testable import CmuxNextApp
 
+/// cmux issue 59902: `cmux billing status` answered `http_404` on a production Mac. The billing calls
+/// (`/api/billing/plan`, `/api/billing/checkout`) went to the Cloud API origin (`cloud-api.cmux.dev`), which has no
+/// billing routes; they are cmux.com's, on the web origin. So the plan read, Checkout and Manage Billing all failed.
+@MainActor struct BillingClientOriginTests {
     @Test func billingCallsGoToTheWebOriginNotTheCloudAPI() {
         let cloud = Self.cloud()
         #expect(cloud.configuration.apiBaseURL != cloud.configuration.authWebOrigin, "the rig needs two origins")

@@ -72,27 +72,33 @@ actor AppTestDaemonOwner {
             resolved = false
         }
         for endpoint in Array(endpoints) {
-            let exited = await Self.reap(endpoint, process: processes[endpoint]) {
-                let connection = DaemonConnection(endpoint: endpoint)
-                do {
-                    _ = try await connection.start()
-                    // endTerminals uses its own socket and retains this identity. Close the
-                    // subscribed connection first so EOF cannot start a replacement owner.
-                    await connection.closeAndWait()
-                    let reply = try await connection.shutdownDaemon(endTerminals: true)
-                    return reply.accepted == true
-                } catch {
-                    await connection.closeAndWait()
-                    throw error
-                }
-            }
+            let exited = await Self.shutdown(endpoint)
             #expect(exited, "test daemon exit was not confirmed: \(String(describing: endpoint.pid)); preserving its state directory")
             if exited {
                 endpoints.remove(endpoint)
-                processes[endpoint] = nil
             } else { resolved = false }
         }
         return resolved
+    }
+
+    private func record(_ endpoint: DaemonEndpoint) {
+        endpoints.insert(endpoint)
+    }
+
+    /// Test teardown: a graceful shutdown over the daemon's socket, then its kernel exit event. An endpoint
+    /// without a pid, or a daemon that refuses or does not exit in 60 s, is not confirmed.
+    private static func shutdown(_ endpoint: DaemonEndpoint) async -> Bool {
+        guard let pid = endpoint.pid, pid > 1 else { return false }
+        let connection = DaemonConnection(endpoint: endpoint)
+        do {
+            _ = try await connection.start()
+            await connection.closeAndWait()
+            guard try await connection.shutdownDaemon(endTerminals: true).accepted == true else { return false }
+        } catch {
+            await connection.closeAndWait()
+            return false
+        }
+        return await ProcessExit.exitEvent(pid: pid, within: .seconds(60), clock: ContinuousClock())
     }
 
     /// A full listen backlog must not block ownership recording or teardown. If this

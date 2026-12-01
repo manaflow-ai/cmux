@@ -41,7 +41,4 @@ struct AgentPaneMachineLinkTests {
         #expect(fine == socket)
         #expect(await up.reconnect.isEmpty)
     }
-
-    }
-
 }

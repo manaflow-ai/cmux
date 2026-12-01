@@ -36,7 +36,7 @@ import Testing
         host.dependencies = .init(executable: URL(fileURLWithPath: "/nonexistent/cmux-mobile-host"),
                                   baseURL: URL(string: "https://mobile.invalid")!, stackProjectID: "test", buildSpace: .nightly,
                                   stateDirectory: directory, accessToken: { _ in throw CancellationError() },
-                                  daemonSocket: { "/nonexistent/daemon.sock" }, acpmux: { nil }, fileRoots: { [] },
+                                  daemonSocket: { "/nonexistent/daemon.sock" }, fileRoots: { [] },
                                   computerName: { "Mac" }, macIdentity: { try reads.read($0) })
         return host
     }

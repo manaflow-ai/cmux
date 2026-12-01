@@ -6,6 +6,10 @@ import Darwin
 import Foundation
 import Testing
 
+/// acpmux reads only the settings file, so a value MDM forces for `agents.defaultPermissionMode`
+/// reaches it only through the app's settings push. The push an MDM-managed app sends to the
+/// daemon's socket carries the forced value, marked managed, over the file's own value.
+@MainActor @Suite(.serialized) struct ChatSettingsPushPermissionModeTests {
     /// A forced value that is not a string still goes out forced, as a value the daemon does not
     /// know (`""`), which it treats as the harness's own mode: never dropped, which would let the
     /// file or a pick choose full access.
