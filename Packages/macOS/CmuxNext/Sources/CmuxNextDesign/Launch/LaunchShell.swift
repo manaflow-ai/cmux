@@ -120,11 +120,11 @@ public final class LaunchShell {
         mark(layoutCache == nil ? "layout_cache.none" : "layout_cache.read")
         let cachedFrame = layoutCache?.front.flatMap { layoutCache?.frame(for: $0.id) }
         // No stage-0 window, but a restored frame is still known: the real window takes it first.
-        // Not across a display change (the saved frame may be off every screen) or into full screen
-        // (cmux-launch-shell `Reason` 4 LayoutDiffers, 9 FullScreen): there the real window places itself.
-        let trustsFrame = read && plan.reason != 4 && plan.reason != 9
-        let restoredFrame: CGRect? = !trustsFrame ? nil : plan.uses_default_frame ? cachedFrame
-            : CGRect(x: plan.frame_x, y: plan.frame_y, width: plan.frame_width, height: plan.frame_height)
+        // Rust's `Reason::pins_frame` says when the record's frame is the one; where nothing of the
+        // record is restored, the layout cache's frame is (the real window opens there).
+        let restoredFrame: CGRect? = !read ? nil : plan.pins_frame
+            ? CGRect(x: plan.frame_x, y: plan.frame_y, width: plan.frame_width, height: plan.frame_height)
+            : plan.uses_default_frame ? cachedFrame : nil
         guard read, plan.shows_window else {
             return LaunchShell(prepared: nil, plannedFrame: restoredFrame, layoutCache: layoutCache, mark: mark)
         }
