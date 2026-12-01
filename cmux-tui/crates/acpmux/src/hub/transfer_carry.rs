@@ -151,6 +151,6 @@ pub(super) fn too_old(why: &str, host: &str) -> Option<RpcError> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_carry_tests.rs"]
 mod tests;
