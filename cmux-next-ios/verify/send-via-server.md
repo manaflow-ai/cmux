@@ -105,6 +105,19 @@ authentication. It adds nothing to the app's existing reading in `verify/testfli
 `project.yml` currently sets `ITSAppUsesNonExemptEncryption: false`, while that reading says `YES`; settle
 which one App Store Connect gets before the next submission.
 
+For Leo to settle (not changed here; not legal advice):
+
+- **`false` (what `project.yml` says).** Holds only if every bit of encryption the app ships is Apple's OS
+  encryption or HTTPS through it, or the app falls under the EAR's Note 4 exclusion (encryption not its primary
+  function). The app's own WireGuard, TLS (`rustls`) and mailbox seals are not Apple's OS encryption.
+- **`YES` (what `verify/testflight-readiness.md` argues).** The app implements standard published algorithms
+  itself, so it "uses encryption"; as a mass-market app with standard algorithms only it needs no CCATS
+  (EAR 740.17(b)(1)), and App Store Connect's answers are: exempt no, proprietary no, standard yes.
+- **Apple's rule for standard algorithms.** Apple's export compliance guide: an app that uses encryption other
+  than, or in addition to, the encryption in Apple's operating systems sets `ITSAppUsesNonExemptEncryption` to
+  YES; if it uses only standard algorithms it chooses that option, and needs no documentation for the United
+  States. Distribution in France may need a separate declaration (check Apple's current page).
+
 ## Plans and limits
 
 Leo, 2026-11-30: "Ok and how's the 'we host server' thing going? Should that be behind premium sub?" Decided:
