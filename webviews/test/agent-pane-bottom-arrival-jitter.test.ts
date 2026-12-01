@@ -145,7 +145,7 @@ await requireBrowserLane("agent-pane-bottom-arrival-jitter.test.ts", async () =>
     });
     vite = await createServer({
       configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-      server: { port: 0, host: "127.0.0.1", strictPort: false },
+      server: { port: 0, host: "127.0.0.1", strictPort: false, watch: null },
       logLevel: "error",
     });
     await vite.listen();
@@ -291,7 +291,17 @@ await requireBrowserLane("agent-pane-bottom-arrival-jitter.test.ts", async () =>
       const frames = await stop(page);
       const after = await gap(page);
       const dump = process.env.CMUX_BOTTOM_ARRIVAL_DUMP;
-      if (dump) writeFileSync(`${dump}-${name}-${id}.json`, JSON.stringify({ scenario, before, after, frames }));
+      if (dump === "-")
+        console.log(
+          `bottom-arrival ${name} ${scenario.label}: gap ${before}->${after}, ${frames.length} frames, drops ${JSON.stringify(drops(frames))}\n` +
+            frames
+              .map(
+                (frame) =>
+                  `  ${frame.t} top=${frame.top.toFixed(1)} foot=${frame.foot?.toFixed(1)} composer=${frame.composer?.toFixed(1)} rows=${Object.keys(frame.rows).length}`,
+              )
+              .join("\n"),
+        );
+      else if (dump) writeFileSync(`${dump}-${name}-${id}.json`, JSON.stringify({ scenario, before, after, frames }));
       await page.close();
       expect({ drops: drops(frames), gap: after }).toEqual({ drops: [], gap: before });
     },
