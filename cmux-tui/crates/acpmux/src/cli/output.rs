@@ -1288,6 +1288,14 @@ async fn collect_once(
         }
         Err(e) => return Err(agent_error(&e, id, produced).into()),
     };
+    // A chat only the mesh hub reaches ran the prompt on its own machine: wait for that turn
+    // there and read its reply (`hub_reply.rs`), never `no_turn`.
+    if !prompt.resend
+        && steered.turn().is_none()
+        && let Some(sent) = crate::cli::hub_reply::mesh_prompt(&result)
+    {
+        return crate::cli::hub_reply::wait(&client, id, &result, &sent, deadline).await;
+    }
     let mut reply = t
         .items
         .iter()

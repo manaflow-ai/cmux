@@ -169,11 +169,19 @@ path = "tests/test_cmux_next_fast_tier_seed_coalesce.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_fast_tier_seed_prune_deadline.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_fast_tier_seed_reserved.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_fast_tier_seed_retry_window.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_fixture_daemon_capabilities.py"
 lane = "linux-guard"
 
 [[test]]
@@ -608,16 +616,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_tree_takeover.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_autocloud_template.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_host_artifacts.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_vmd_patch_reboot.py"
 lane = "linux-guard"

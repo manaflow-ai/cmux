@@ -1252,6 +1252,14 @@ def gallop_on() -> bool:
     return os.environ.get("POST_MERGE_GALLOP", "").strip() != "0"
 
 
+def gallop_legs_one() -> bool:
+    """POST_MERGE_GALLOP_LEGS_ONE (vars, default on; "0" turns it off): the matrix legs of one suite job red since the
+    same first red gallop as one, the first leg for all. Each leg galloped on its own before: on 11-30 the six
+    pr-pipeline-linux legs, all red since 8d6cb478ee5, started six 40-108 min gallop probes per batch run (37 probe runs,
+    2,134 runner-min that day) to find the same green."""
+    return os.environ.get("POST_MERGE_GALLOP_LEGS_ONE", "").strip() != "0"
+
+
 def first_parent_back(sha: str, n: int) -> str:
     """The commit n first parents before sha, or "" when the history ends first (or git cannot say)."""
     try:
@@ -1314,6 +1322,7 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
     cache: dict[int, object] = {}
     out: list[tuple[str, str, str, str]] = []
     seen: set[tuple[str, str, str, str]] = set()
+    galloping: dict[tuple[str, str, str], str] = {}  # (suite, job base, first red sha) -> the leg galloping for all
     for name in reds:
         suite = verdicts[name][0]
         first = green = None
@@ -1349,6 +1358,10 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
             if gallops is None or back is None or not gallop_on():
                 skip[name] = reach
                 continue
+            leg_key = (suite, job_base(name), first["head_sha"])
+            if leg_key in galloping and gallop_legs_one():
+                skip[name] = f"{reach}; galloping with its leg `{galloping[leg_key]}`"
+                continue
 
             def verdict_of(p: dict, at: str, suite=suite, name=name, only=only) -> str:
                 if p["id"] not in cache:
@@ -1363,6 +1376,7 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
                 skip[name] = f"{reach}; no green galloping back {n} commits"
                 continue
             if kind == "probe":
+                galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
                 key = (suite, only, at, first["head_sha"])
                 if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(f"{PROBE} {suite} {only or 'all'} at ")
                                                for p in probes):
@@ -1383,7 +1397,14 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
         if any(p.get("status") != "completed" for p in running):
             skip[name] = "a probe of it is still running"
             continue
-        start = chain_start(good, first["head_sha"]) if chain_start else ""
+        try:
+            start = chain_start(good, first["head_sha"]) if chain_start else ""
+        except RuntimeError as err:
+            # git could not read good..bad. Judge 141873671139 (11-30 16:25Z) died here with "fatal: not a git
+            # repository" while its runner pruned the checkout, so no red of that batch was judged and the revert was
+            # skipped. "" would count every past probe as a finished bisect; skip this red for one batch instead.
+            skip[name] = f"git could not read `{good[:11]}..{first['head_sha'][:11]}` ({str(err)[-120:]}); next batch"
+            continue
         done = 0
         for p in mine:
             if start and not (p.get("display_title") or "").endswith(f" at {start}"):
@@ -1695,9 +1716,20 @@ def known_verdict(runs: list[dict], probe: Probe, jobs_of, steps_of=None) -> tup
     "skipped" counts too: the job's own condition skipped it there, and would again."""
     # A states probe also reads the whole render's verdict at the same commit: it rendered those states too.
     titles = {probe_title(probe), probe_title(Probe(**{**probe.__dict__, "states": ""}))}
+    # A lone probe also reads the whole suite's run at the same commit: a lone job that does not run alone falls back
+    # to it (cmd_judge), so that run holds the lone job's verdict.
+    whole = Probe(**{**probe.__dict__, "only": "", "states": ""}) if probe.only.startswith(LONE_PREFIX) else probe
+    titles.add(probe_title(whole))
     for run in runs:
         if (run.get("display_title") or "") in titles and run.get("status") == "completed":
-            conclusion = probe_conclusion(jobs_of(run["id"])[0], probe, steps_of(run["id"]) if steps_of else None)
+            verdicts = jobs_of(run["id"])[0]
+            steps = steps_of(run["id"]) if steps_of else None
+            conclusion = probe_conclusion(verdicts, probe, steps)
+            # Skipped by its own condition in a whole-suite run with nothing lost: the same probe skips again. Not
+            # read here, every new batch's bisect re-ran it: `web / webviews-test-history` at 872d9a8096b ran the
+            # whole web suite three times on 11-29/30 (runs 46321153447, 46333172519, 46337581915: ~850 runner-min).
+            if not conclusion and steps is not None and whole_suite_skip(verdicts, whole, steps):
+                conclusion = "skipped"
             if conclusion in ("success", "failure", "skipped"):
                 return conclusion, run
     return None
