@@ -356,6 +356,14 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
 }
 
 impl Hub {
+    /// How long a gate on an inbound circuit waits for this machine's book to list the dialer
+    /// ([`Self::mesh_book_machine_within`]): a heartbeat at once (the relay's 2.5 s floor at worst)
+    /// and the read after it, inside the dialer's 10 s wait for the service's answer
+    /// (`hub_carrier::Timings::handshake`).
+    // timeout: past this the gate refuses as unlisted; the dialer's own wait is longer.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) const ADMIT_BOOK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
     /// Read the address book's rows of this person's other machines into the list
     /// (`mesh_book::mine`).
     pub(crate) fn apply_mesh_book(
@@ -420,6 +428,57 @@ impl Hub {
     #[cfg(feature = "hub-carrier")]
     pub(crate) fn mesh_book_machine(&self, key: &str) -> Option<String> {
         self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).machines.get(key).cloned()
+    }
+
+    /// [`Self::mesh_book_machine`] for a machine that just reached this one (a gate on an
+    /// inbound circuit, whose dialer the carrier's handshake already proved is one of the
+    /// person's machines): on a miss, ask for a heartbeat now (a book read follows each one the
+    /// hub takes) and look again at each read until `wait` ends. The list here is only as new as
+    /// this machine's last read, one heartbeat behind the hub at best: a machine whose own
+    /// heartbeat ran late drops out of one read and is back on the hub well before the next
+    /// read here. A move's source read its book while the target was briefly unlisted, its
+    /// hub control rode the target's absence out, and the target's page circuit came back
+    /// within the second and was refused at once (session-move-gcp, 2026-12-01 04:48Z:
+    /// "this machine's hub book does not list the asking machine for its account").
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_machine_within(
+        &self,
+        key: &str,
+        wait: std::time::Duration,
+    ) -> Option<String> {
+        if let Some(host) = self.mesh_book_machine(key) {
+            return Some(host);
+        }
+        let deadline = tokio::time::Instant::now() + wait;
+        let beat = self.mesh_beat.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
+        // The beat is a nudge; only a read answers. With no relay, no read comes: answer now.
+        let Some(beat) = beat else {
+            return None;
+        };
+        let nudge = async move { beat.now(wait).await };
+        tokio::pin!(nudge);
+        let mut nudged = false;
+        loop {
+            let changed =
+                self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).machines_changed.clone();
+            let notified = changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            // A read between the miss and `enable` would be missed: look once more.
+            if let Some(host) = self.mesh_book_machine(key) {
+                return Some(host);
+            }
+            let ended = tokio::time::sleep_until(deadline);
+            tokio::pin!(ended);
+            loop {
+                tokio::select! {
+                    biased;
+                    () = &mut notified => break,
+                    () = &mut nudge, if !nudged => nudged = true,
+                    () = &mut ended => return self.mesh_book_machine(key),
+                }
+            }
+        }
     }
 
     /// Each of this person's other machines the book lists: `(daemonId, host)`.

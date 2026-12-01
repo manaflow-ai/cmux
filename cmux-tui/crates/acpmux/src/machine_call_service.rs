@@ -259,7 +259,8 @@ impl MachineCallGate for ConfiguredGate {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         // Defense in depth beside the carrier's handshake, as for a workspace circuit.
-        let Some(host) = hub.mesh_book_machine(from) else {
+        let wait = Hub::ADMIT_BOOK_WAIT;
+        let Some(host) = hub.mesh_book_machine_within(from, wait).await else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account yet; \

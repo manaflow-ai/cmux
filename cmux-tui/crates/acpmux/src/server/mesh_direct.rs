@@ -144,7 +144,8 @@ pub(crate) async fn run_from(
     if !switch_on(hub).await {
         return Err(refused(OFF, "direct sends are off on that machine (meshRelay.directSend)"));
     }
-    if hub.mesh_book_machine(from).is_none() {
+    let wait = Hub::ADMIT_BOOK_WAIT;
+    if hub.mesh_book_machine_within(from, wait).await.is_none() {
         return Err(refused(UNLISTED, "that machine's hub book does not list the sending machine"));
     }
     let post = params

@@ -788,3 +788,56 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
     assert_eq!(hub.mesh_book_beat("ssh-box"), Some(5));
     assert_eq!(hub.mesh_book_beat("teammate-box"), None, "a teammate's machine is not mine");
 }
+
+/// A gate on an inbound circuit whose dialer this machine's last book read lacks asks for a
+/// heartbeat (a read follows it) and admits the dialer once a read lists it, rather than refusing
+/// at once: a move's target, briefly unlisted on the hub while the source read its book, dialed
+/// the source back for the move's pages and was refused "this machine's hub book does not list
+/// the asking machine for its account" (session-move-gcp, 2026-12-01 04:48Z). A dialer no read
+/// lists is still refused once the wait ends, and with no relay (no read can come) at once.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_gate_miss_asks_for_a_read_and_admits_a_machine_it_lists() {
+    use std::time::Duration;
+    let hub = hub();
+    // The read before the move: machine-b's heartbeat ran late, so the hub left it out.
+    let without_b =
+        || AddressBook { daemons: vec![daemon("d-a", "machine-a", "person-1")], ..book() };
+    hub.apply_mesh_book(without_b(), "person-1", Some("d-a"));
+
+    // No relay: nothing would read the book again, so the miss answers at once.
+    let began = tokio::time::Instant::now();
+    assert_eq!(hub.mesh_book_machine_within("d-b", Duration::from_secs(5)).await, None);
+    assert!(began.elapsed() < Duration::from_millis(1), "no wait without a relay");
+
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+    let asked = {
+        let hub = hub.clone();
+        tokio::spawn(
+            async move { hub.mesh_book_machine_within("d-b", Duration::from_secs(5)).await },
+        )
+    };
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!asked.is_finished(), "a miss with a relay is not an answer yet");
+    assert!(beat.covers() >= 1, "it asked for a heartbeat, which a book read follows");
+    // A read that still lacks it does not end the wait.
+    hub.apply_mesh_book(without_b(), "person-1", Some("d-a"));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!asked.is_finished(), "a read without it keeps waiting");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(asked.await.expect("join").as_deref(), Some("machine-b"));
+
+    // Listed: at once. Never listed: refused when the wait ends.
+    let began = tokio::time::Instant::now();
+    assert_eq!(
+        hub.mesh_book_machine_within("d-b", Duration::from_secs(5)).await.as_deref(),
+        Some("machine-b")
+    );
+    assert_eq!(hub.mesh_book_machine_within("d-z", Duration::from_secs(5)).await, None);
+    assert!(
+        began.elapsed() >= Duration::from_secs(5),
+        "a dialer no read lists waits the bound out"
+    );
+    assert!(began.elapsed() < Duration::from_secs(6), "and no longer");
+}
