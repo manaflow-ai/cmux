@@ -15,7 +15,7 @@
 // cmux.json `agentPane.editedFiles.*` (turnChanges/settings.ts): `show` always or collapsed (the
 // card, its one row until the reader opens it) or never (the plain tool rows); `scope` turn, or
 // session (one card, at the session's latest edit).
-import { useContext, useMemo, useState } from "react";
+import { useContext, useMemo, useState, type ReactElement } from "react";
 import { commonDirectory, turnFiles, turnPathsOnly, type PathRef, type TurnFile } from "../diff";
 import { EditDiff } from "./EditDiff";
 import { cornerAction } from "./cornerActions";
@@ -36,6 +36,15 @@ import { TurnShots } from "../turnChanges/TurnShotsPair";
 import { HEADER_TOGGLE_ATTRIBUTE, headerToggleClick } from "./headerToggle";
 import { ChevronDown, DiffFile, Undo } from "./icons";
 import { Icon } from "../icons/Icon";
+import { ContextMenu } from "../../../ui/ContextMenu";
+import {
+  FOLDER_ACTIONS,
+  absolutePath,
+  fileMenuItems,
+  openInEditorLabel,
+  useEditors,
+  useFolderHost,
+} from "../folderActions";
 import { ToolRows } from "./TurnRows";
 import { useTranscriptReadOnly } from "./readOnly";
 import "./cardFit.css";
@@ -117,6 +126,18 @@ function Card({
   // the Codex app lists them: a watched or checkpointless chat no longer shows /Users/... paths.
   const cwd = useContext(SessionCwdContext);
   const fromRoot = (path: string) => shownPath(path, [counts.root, cwd]);
+  // A file row's right-click menu and the card's Open in Editor row (folderActions.ts): a chat folder on this Mac.
+  const folderHost = useFolderHost();
+  const editors = useEditors();
+  const withFileMenu = (path: string | undefined, node: ReactElement, key?: string) => {
+    const absolute = path && folderHost ? absolutePath(path, [counts.root, cwd, folderHost.folder]) : undefined;
+    if (!absolute || !folderHost) return node;
+    return (
+      <ContextMenu key={key} items={fileMenuItems(absolute, folderHost, editors, t)} asChild>
+        {node}
+      </ContextMenu>
+    );
+  };
   // Undo works from the tool calls' full texts, by the paths the agent wrote.
   const changes = useMemo(() => turnChanges(row.id, rows, toolFiles), [row.id, rows, toolFiles]);
   const undoState = useUndoState(row.id);
@@ -324,7 +345,8 @@ function Card({
           >
             {files.map((file) => {
               const markdown = single ? undefined : markdownPath(file);
-              return (
+              return withFileMenu(
+                file.path,
                 <div className="acpmux-edited-section" key={file.path} data-path={file.path}>
                   <EditDiff
                     file={file}
@@ -342,21 +364,24 @@ function Card({
                   {undoState.phase === "done" && (
                     <FileStatus status={status(file)} path={file.path} rowId={row.id} onOpenDiff={onOpenDiff} t={t} />
                   )}
-                </div>
+                </div>,
+                file.path,
               );
             })}
             {plain.map((entry) => {
               // An edit with no diff: its repo-relative path, or "Unknown file".
               const display = entry.path ? fromRoot(entry.path) : "";
               const markdown = !entry.failed && entry.path ? markdownPath({ ...entry, path: entry.path }) : undefined;
-              return (
+              return withFileMenu(
+                entry.failed ? undefined : entry.path,
                 <div className="acpmux-edited-plain" key={`plain-${entry.key}`}>
                   <span className="acpmux-edited-path" data-path={entry.path} title={display || undefined}>
                     {entry.path ? display : t("edited.unknownFile")}
                   </span>
                   {entry.failed && <span className="acpmux-edited-failed">{t("tools.failed")}</span>}
                   {markdown && <OpenWrittenMarkdown path={markdown} />}
-                </div>
+                </div>,
+                `plain-${entry.key}`,
               );
             })}
             {/* The turn's page pictures show with the card's contents: collapsed, they wait until it opens. */}
@@ -367,6 +392,17 @@ function Card({
       )}
       {single && !fold.present && undoState.phase === "done" && (
         <FileStatus status={status(single)} path={single.path} rowId={row.id} onOpenDiff={onOpenDiff} t={t} />
+      )}
+      {/* The chat folder in the default editor, on the chat's latest card. */}
+      {folderHost && !earlier && (
+        <button
+          type="button"
+          className="acpmux-edited-more acpmux-edited-folder"
+          onClick={() => folderHost.run(FOLDER_ACTIONS.openInEditor, folderHost.session)}
+        >
+          <Icon name="code" size={14} />
+          {openInEditorLabel(editors, t)}
+        </button>
       )}
     </div>
   );

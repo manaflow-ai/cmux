@@ -26,6 +26,9 @@ import { forkMenuRows } from "../header/forkMenu";
 import { revokeAccessRows, type chatAccessGrants } from "../header/grantsMenu";
 import { headerState, type HeaderState } from "../header/headerState";
 import { instructionsRow, projectFilesRow } from "../header/instructionsRow";
+import { folderRow } from "../header/folderRow";
+import { editorList, folderActions, type FolderHost } from "../folderActions";
+import { isAgentHome } from "../sessionList";
 import { chatMini, miniRow, showInMini } from "../header/miniRow";
 import { chatDetailRow } from "../header/chatDetailRow";
 import type { QuickActionMode } from "../header/quickActions";
@@ -53,6 +56,7 @@ export type ChatMenuDeps = {
   checkpointLabels: CheckpointStrings;
   checkpoints: ReturnType<typeof useCheckpoints>;
   directClient: RefObject<AcpmuxDirectClient | undefined>;
+  folderHost: FolderHost | undefined;
   forkable: boolean;
   handoffLabels: HandoffStrings;
   handoffTargets: HarnessTarget[];
@@ -108,6 +112,7 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
     checkpointLabels,
     checkpoints,
     directClient,
+    folderHost,
     forkable,
     handoffLabels,
     handoffTargets,
@@ -265,6 +270,15 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
     : projectFilesRow({ cwd: localCwd, family: summary?.family || summary?.harness }, (cwd, name) =>
         ignoreFailure(callNative("project.addFiles", { cwd, name })),
       );
+  // Folder ▸ (header/folderRow.ts): Open in Editor, Open In ▸, Reveal in Finder, Open Terminal Here
+  // and Copy Path for a project folder on this Mac, then the two rows above, in one row's place.
+  const folder = quick
+    ? undefined
+    : folderRow(
+        folderHost && !isAgentHome(folderHost.folder) ? folderActions(folderHost, editorList(), t) : undefined,
+        [instructions, projectFiles],
+        t,
+      );
   const display = {
     key: "display",
     label: t("chatDisplay.menu"),
@@ -283,8 +297,7 @@ export function chatMenuItems(deps: ChatMenuDeps): ChatMenuItem[] {
     transcriptView ?? { ...display, icon: "site.permission.localfonts" },
     ...replay,
     ...steerQueueRow,
-    ...(instructions ? [instructions] : []),
-    ...(projectFiles ? [projectFiles] : []),
+    ...(folder ? [folder] : []),
     {
       key: "inspector",
       label: t("inspector.title"),
