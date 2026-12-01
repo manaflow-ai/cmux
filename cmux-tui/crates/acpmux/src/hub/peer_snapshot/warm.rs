@@ -209,7 +209,7 @@ impl PlanRow for Value {
 /// (`PeerRow::value`: its text written out, tools and all, and read back as a tree) only to read
 /// these: 1,515 of the 39,754 busy daemon samples on the owner's Mac (2026-11-30, load 135-286).
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct WarmRow {
+pub(crate) struct WarmRow {
     pub session_id: Box<str>,
     pub created_at: u64,
     pub updated_at: u64,
@@ -427,7 +427,7 @@ impl Hub {
 
     /// The rows peer `peer` lists now that [`plan`] may read, as [`WarmRow`]s: judged and copied
     /// out on what each keeps hot (`peer_row.rs`), no row parsed. `out` is the caller's, reused.
-    pub(super) fn peer_rows_into(&self, peer: &str, out: &mut Vec<WarmRow>) {
+    pub(crate) fn peer_rows_into(&self, peer: &str, out: &mut Vec<WarmRow>) {
         out.clear();
         let rows = self.remote_sessions.read();
         let now = now_ms();
