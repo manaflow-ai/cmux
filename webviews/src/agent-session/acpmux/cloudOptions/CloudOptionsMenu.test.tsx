@@ -179,10 +179,15 @@ test("picking a team, a size and a snapshot sends each as a patch; the active te
 });
 
 test("picking Default or a locked size does not trigger cloud.spare.warm", async () => {
-  const { rows, calls } = await openMenu({ size: "sm" });
-  const defaultRow = rows.find((row) => row.textContent?.includes(translate("cloudOptions.sizeDefault")))!;
+  const { container, calls } = await openMenu({ size: "sm" });
+  const defaultRow = (await openGroup("size")).find((row) =>
+    row.textContent?.includes(translate("cloudOptions.sizeDefault")),
+  )!;
   await act(async () => defaultRow.click());
-  await act(async () => sizeRow(rows, "lg").click());
+  await reopen(container);
+  const lg = sizeRow(await openGroup("size"), "lg");
+  expect(lg.isConnected).toBe(true);
+  await act(async () => lg.click());
   expect(calls.filter((entry) => entry.method === "cloud.spare.warm")).toEqual([]);
 });
 
