@@ -253,15 +253,6 @@ impl super::daemon_skew::RawDaemon for SocketDaemon {
     }
 }
 
-/// The refusal `cli/computer_use.rs` still answers for another machine; that CLI moves to
-/// [`super::relay::call_machine`] and [`super::relay::machines`], as [`SocketDaemon`] did.
-pub fn other_machines_unavailable() -> DaemonError {
-    DaemonError::Refused {
-        code: "unavailable".to_owned(),
-        message: "computer use on another machine is unavailable here; Computer Use on this machine still works".to_owned(),
-    }
-}
-
 impl Daemon for SocketDaemon {
     fn endpoint(&self) -> Result<Value, DaemonError> {
         self.request(ENDPOINT_CMD, json!({}))

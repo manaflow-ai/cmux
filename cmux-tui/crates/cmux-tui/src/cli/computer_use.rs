@@ -214,7 +214,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request, String> {
 }
 
 /// The CLI's daemons: the session daemon of `--socket`/`--session` (or the
-/// default) for the worker endpoint, and acpmux for other machines.
+/// default) for the worker endpoint, and the person's cmux links for other machines.
 struct CliDaemon {
     global: GlobalArgs,
 }
@@ -242,11 +242,11 @@ impl Daemon for CliDaemon {
     fn endpoint(&self) -> Result<Value, DaemonError> {
         legacy(&self.global, ENDPOINT_CMD, json!({}))
     }
-    fn remote_call(&self, _params: Value) -> Result<Value, DaemonError> {
-        Err(crate::computer_use_bridge::client::other_machines_unavailable())
+    fn remote_call(&self, params: Value) -> Result<Value, DaemonError> {
+        crate::computer_use_bridge::relay::call_machine(params)
     }
     fn machines(&self) -> Result<Value, DaemonError> {
-        Err(crate::computer_use_bridge::client::other_machines_unavailable())
+        crate::computer_use_bridge::relay::machines()
     }
     /// No socket file where this CLI would connect: no app runs the daemon (cmux19 with
     /// NIGHTLY installed but not open, 2026-11-27: `status` waited out the 30 s budget, then

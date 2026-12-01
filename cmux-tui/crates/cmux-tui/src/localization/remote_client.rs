@@ -86,7 +86,6 @@ pub(crate) struct RemoteClientMessages {
     pub(super) wireguard_start_failed: &'static str,
     pub wireguard_hub_conflict: &'static str,
     pub via_machine_conflict: &'static str,
-    pub acpmux_socket_unknown: &'static str,
     pub(super) machine_refused_consent: &'static str,
     pub(super) machine_refused_service_off: &'static str,
     pub(super) machine_refused: &'static str,
@@ -133,7 +132,7 @@ impl RemoteClientMessages {
         template.replace("{message}", message).replace("{reason}", reason)
     }
 
-    /// `cmux ssh HOST`'s carrier refusal, one line: `host`, acpmux's `reason` and `error`.
+    /// `cmux ssh HOST`'s carrier refusal, one line: `host`, the link's `reason` and `error`.
     pub(crate) fn ssh_carrier_refused(&self, host: &str, reason: &str, error: &str) -> String {
         self.ssh_carrier_refused
             .replace("{host}", host)
@@ -353,9 +352,8 @@ through an in-process WireGuard peer (owner-only wg-quick file; no root)
 instead; exclusive with --wireguard-config
   --wireguard-hub-token-stdin  read that hub's client token as one line on stdin
   --via-machine MACHINE  dial a loopback ws route (ws://127.0.0.1:PORT/) on another
-of your machines through your own carrier (acpmux), with no inbound port; MACHINE
-is a name `acpmux machine ls` lists, an acpmux peer name or its node key
-(`acpmux machine status --json`, wgPublicKey)
+of your paired machines over cmux link, with no inbound port; MACHINE is its
+install name or link key (`cmux link peer list`)
   --ssh-binary PATH  --remote-binary PATH  --ssh-arg ARG  --no-install
   --ssh-forced-command  the SSH key's forced command already runs remote-link,
 so the client never runs remote-probe or an install over it
@@ -378,11 +376,11 @@ and tries again, within a redial budget; it never exits on its own.
 "#,
     ssh_help: r#"USAGE: cmux remote ssh [USER@]HOST[:PORT] [OPTIONS]
 
-When HOST is the bare name of one of your machines that this machine's hub
-lists (`acpmux machine ls`), and no other option is given, cmux attaches to that
-machine's cmux session over your hub carrier: no sshd, no keys, nothing to
-install there. When the carrier refuses, cmux prints why and uses system ssh.
-  --carrier  the hub carrier only; a refusal ends here
+When HOST is the install name or link key of one of your paired machines
+(`cmux link peer list`), and no other option is given, cmux attaches to that
+machine's cmux session over cmux link: no sshd, no keys, nothing to install
+there. When the link refuses, cmux prints why and uses system ssh.
+  --carrier  cmux link only; a refusal ends here
   --ssh      system ssh only, skipping the carrier
 
 Direct SSH uses one carrier by default. Pass --lanes auto or isolated to opt in
@@ -455,9 +453,9 @@ OPTIONS:
   create: --device-key KEY [--device-name NAME] binds the invitation to the
 device whose key `cmux remote device-key` printed: only that device can use
 it, and it enrolls with no approval step
-  create: --via-machine KEY names the hub route the invitation carries (a
-machine's node key); a machine joined to a hub carries its own by default, so
-redeeming it elsewhere dials through the hub with no --via-machine
+  create: --via-machine KEY names the machine the invitation is dialed through
+(its link key); a machine with a cmux link carries its own by default, so
+redeeming it elsewhere dials over cmux link with no --via-machine
   create relay access: repeat --relay-route ROUTE --relay-slot SLOT with
 --relay-ticket-file PATH, in occurrence order,
 for up to two relay fallbacks
@@ -520,9 +518,9 @@ for up to two relay fallbacks
     ssh_destination_required: "ssh expects the destination before options",
     ssh_destination_invalid: "invalid SSH destination",
     ssh_carrier_and_ssh: "ssh takes --carrier or --ssh, not both",
-    ssh_carrier_needs_machine: "--carrier reaches one of your machines by its bare name (as `acpmux machine ls` lists it), with no user@, :port or other option",
+    ssh_carrier_needs_machine: "--carrier reaches one of your paired machines by its install name or link key (as `cmux link peer list` lists it), with no user@, :port or other option",
     ssh_carrier_falls_back: "trying system ssh (pass --carrier to stop here, --ssh to skip the carrier)",
-    ssh_carrier_refused: "the hub carrier did not reach {host}: {error} ({reason})",
+    ssh_carrier_refused: "cmux link did not reach {host}: {error} ({reason})",
     forward_workspace_required: "forward needs --workspace-root on the daemon",
     forward_port_required: "forward needs --port",
     dial_tcp_port_required: "dial-tcp needs --port",
@@ -541,9 +539,8 @@ for up to two relay fallbacks
     wireguard_start_failed: "could not start the in-process WireGuard tunnel: {error}",
     wireguard_hub_conflict: "--wireguard-config and --wireguard-hub cannot be combined; one link owns a tunnel or dials through a hub, not both",
     via_machine_conflict: "--via-machine carries the route through another machine; it cannot be combined with --wireguard-config or --wireguard-hub",
-    acpmux_socket_unknown: "--via-machine needs this machine's acpmux, and its socket could not be found (set ACPMUX_SOCKET)",
     machine_refused_consent: "the owner of that machine has not allowed control from elsewhere: on that Mac, open Settings > Devices and turn on Control, then run this again ({reason})",
-    machine_refused_service_off: "that machine serves no cmux-tui remote daemon to its other machines: on it, run `acpmux config --set remote_daemon=127.0.0.1:PORT` ({reason})",
+    machine_refused_service_off: "that machine serves no cmux-tui remote daemon to its other machines: on it, add \"remote_daemon\": \"127.0.0.1:PORT\" to the owner_session block of server.json ({reason})",
     machine_refused: "that machine refused the connection, and retrying will not change it: {message} ({reason})",
     wireguard_hub_token_needs_hub: "--wireguard-hub-token-stdin needs --wireguard-hub",
     stdin_claimed_twice: "only one input can come from stdin: --wireguard-hub-token-stdin and --invite-file - cannot be combined",
@@ -657,8 +654,8 @@ ID とセッション:
 --wireguard-config とは併用できません
   --wireguard-hub-token-stdin  そのハブのクライアントトークンを標準入力から 1 行で読みます
   --via-machine マシン  自分の別のマシンのループバック ws ルート (ws://127.0.0.1:ポート/) に
-自分のキャリア (acpmux) 経由で接続します。受信ポートは不要です。マシンは `acpmux machine ls`
-に出る名前、acpmux のピア名、またはそのノード鍵です (`acpmux machine status --json` の wgPublicKey)
+cmux リンク経由で接続します。受信ポートは不要です。マシンはペアリング済みマシンの
+インストール名またはリンクキーです (`cmux link peer list`)
   --ssh-binary パス  --remote-binary パス  --ssh-arg 引数  --no-install
   --ssh-forced-command  SSH 鍵の強制コマンドがすでに remote-link を実行するため、
 その接続では remote-probe もインストールも実行しません
@@ -681,12 +678,12 @@ ID とセッション:
 "#,
     ssh_help: r#"使用方法: cmux remote ssh [ユーザー@]ホスト[:ポート] [オプション]
 
-ホストがこのマシンのハブに表示される自分のマシンの名前 (`acpmux machine ls`) だけで、
-他のオプションがない場合、cmux はハブの搬送路でそのマシンの cmux セッションに
-接続します。sshd、鍵、インストールは不要です。搬送路が拒否した場合は理由を表示し、
+ホストがペアリング済みの自分のマシンのインストール名またはリンクキー (`cmux link peer list`)
+だけで、他のオプションがない場合、cmux は cmux リンクでそのマシンの cmux セッションに
+接続します。sshd、鍵、インストールは不要です。リンクが拒否した場合は理由を表示し、
 システムの ssh を使います。
-  --carrier  ハブの搬送路のみ。拒否されたらそこで終了します
-  --ssh      システムの ssh のみ。搬送路を使いません
+  --carrier  cmux リンクのみ。拒否されたらそこで終了します
+  --ssh      システムの ssh のみ。cmux リンクを使いません
 
 直接 SSH は既定で 1 本の搬送接続を使用します。複数接続を使うには
 --lanes auto または isolated を指定します。リモートバイナリを確認し、
@@ -756,9 +753,9 @@ ID とセッション:
   create: --device-key キー [--device-name 名前] で、`cmux remote device-key`
 が出力したキーのデバイスに招待を限定します。そのデバイスだけが使え、
 承認なしで登録されます
-  create: --via-machine キー で、招待が持つハブ経路 (マシンのノード鍵) を
-指定します。ハブに参加したマシンは既定で自分の鍵を持たせるので、別の
-マシンで使うときも --via-machine なしでハブ経由で接続します
+  create: --via-machine キー で、招待の接続に使うマシン (そのリンクキー) を
+指定します。cmux リンクを持つマシンは既定で自分の鍵を持たせるので、別の
+マシンで使うときも --via-machine なしで cmux リンク経由で接続します
   create のリレーアクセスでは --relay-route、--relay-slot、
 --relay-ticket-file の組を出現順に最大 2 回指定します。
   connect では `cmux remote connect` の全オプションを使用できます。
@@ -819,9 +816,9 @@ ID とセッション:
     ssh_destination_required: "ssh の接続先をオプションより前に指定してください",
     ssh_destination_invalid: "SSH の接続先が無効です",
     ssh_carrier_and_ssh: "ssh には --carrier と --ssh のどちらか一方だけを指定してください",
-    ssh_carrier_needs_machine: "--carrier は自分のマシンに名前だけ (`acpmux machine ls` に表示される名前) で接続します。ユーザー@、:ポート、その他のオプションは付けられません",
+    ssh_carrier_needs_machine: "--carrier はペアリング済みの自分のマシンにインストール名またはリンクキー (`cmux link peer list` に表示されるもの) だけで接続します。ユーザー@、:ポート、その他のオプションは付けられません",
     ssh_carrier_falls_back: "システムの ssh を試します (ここで止めるには --carrier、搬送路を飛ばすには --ssh)",
-    ssh_carrier_refused: "ハブの搬送路で {host} に接続できませんでした: {error} ({reason})",
+    ssh_carrier_refused: "cmux リンクで {host} に接続できませんでした: {error} ({reason})",
     forward_workspace_required: "forward にはデーモン上の --workspace-root が必要です",
     forward_port_required: "forward には --port が必要です",
     dial_tcp_port_required: "dial-tcp には --port が必要です",
@@ -840,9 +837,8 @@ ID とセッション:
     wireguard_start_failed: "プロセス内 WireGuard トンネルを開始できませんでした: {error}",
     wireguard_hub_conflict: "--wireguard-config と --wireguard-hub は併用できません。1 つのリンクはトンネルを所有するかハブ経由で接続するかのどちらかです",
     via_machine_conflict: "--via-machine は別のマシン経由でルートを運びます。--wireguard-config や --wireguard-hub とは併用できません",
-    acpmux_socket_unknown: "--via-machine にはこのマシンの acpmux が必要ですが、そのソケットが見つかりません (ACPMUX_SOCKET を設定してください)",
     machine_refused_consent: "そのマシンの所有者が他のマシンからの操作を許可していません: その Mac で 設定 > デバイス を開いて「操作」をオンにしてから、もう一度実行してください ({reason})",
-    machine_refused_service_off: "そのマシンは他のマシンに cmux-tui リモートデーモンを提供していません: そのマシンで `acpmux config --set remote_daemon=127.0.0.1:PORT` を実行してください ({reason})",
+    machine_refused_service_off: "そのマシンは他のマシンに cmux-tui リモートデーモンを提供していません: そのマシンで server.json の owner_session ブロックに \"remote_daemon\": \"127.0.0.1:PORT\" を追加してください ({reason})",
     machine_refused: "そのマシンが接続を拒否しました。再試行しても変わりません: {message} ({reason})",
     wireguard_hub_token_needs_hub: "--wireguard-hub-token-stdin には --wireguard-hub が必要です",
     stdin_claimed_twice: "標準入力から読めるのは 1 つだけです。--wireguard-hub-token-stdin と --invite-file - は併用できません",
