@@ -3864,6 +3864,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/resource_router/topology/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_router/topology/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_router/topology/workspace_mutations/*",
+  "cmux-tui/crates/cmux-tui-core/src/resource_router/version_skew_fixtures/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/*",
   "cmux-tui/crates/cmux-tui-core/src/resource_selector/id_forms/*",
   "cmux-tui/crates/cmux-tui-core/src/scripts/*",
