@@ -19,7 +19,7 @@ import UIKit
     static let radii = [("Ultralight-S", 1.15), ("Regular-S", 3.7), ("Black-S", 6.2)]
 
     static func root() throws -> URL {
-        var root = URL(fileURLWithPath: #filePath)
+        var root = URL(fileURLWithPath: CheckoutPath.of(#filePath))
         while !FileManager.default.fileExists(atPath: root.appendingPathComponent("design/icons/source").path) {
             let parent = root.deletingLastPathComponent()
             try #require(parent.path != root.path, "no design/icons/source above \(#filePath)")

@@ -11,7 +11,10 @@ A host that is not an .app is the xctest tool itself, which agent-sim already ru
 own Developer/usr/bin/xctest). Dropping that TestHostPath (and its bundle id) makes agent-sim run the bundle as the
 logic test it is. Targets hosted by a real .app (app-hosted unit tests, UI tests' runners) are left as they are.
 
-Usage: ios_sim_logic_xctestrun.py IN.xctestrun OUT.xctestrun
+With --env KEY=VALUE (repeatable) every test target also gets KEY in its TestingEnvironmentVariables, which
+the fleet phone tool passes to the test process (ios-sim-linux-test.sh sets CMUX_REPO_ROOT, the repo fixtures' root).
+
+Usage: ios_sim_logic_xctestrun.py IN.xctestrun OUT.xctestrun [--env KEY=VALUE ...]
 Prints one line per rewritten target. OUT must sit beside IN: __TESTROOT__ is the file's own directory.
 """
 
@@ -69,14 +72,39 @@ def rewrite(plist: dict[str, Any]) -> list[str]:
     return changed
 
 
+def add_env(plist: dict[str, Any], env: dict[str, str]) -> int:
+    """Sets env in every test target's TestingEnvironmentVariables; returns how many targets it set."""
+    targets = _targets(plist)
+    for _, target in targets:
+        current = target.get("TestingEnvironmentVariables")
+        if not isinstance(current, dict):
+            current = {}
+        current.update(env)
+        target["TestingEnvironmentVariables"] = current
+    return len(targets)
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print(__doc__.strip().splitlines()[-2], file=sys.stderr)
+    args = argv[1:]
+    env: dict[str, str] = {}
+    paths: list[str] = []
+    while args:
+        arg = args.pop(0)
+        if arg == "--env" and args and "=" in args[0]:
+            key, _, value = args.pop(0).partition("=")
+            env[key] = value
+        else:
+            paths.append(arg)
+    if len(paths) != 2:
+        print("Usage: ios_sim_logic_xctestrun.py IN.xctestrun OUT.xctestrun [--env KEY=VALUE ...]", file=sys.stderr)
         return 2
-    src, dst = Path(argv[1]), Path(argv[2])
+    src, dst = Path(paths[0]), Path(paths[1])
     with src.open("rb") as f:
         plist = plistlib.load(f)
     changed = rewrite(plist)
+    if env:
+        n = add_env(plist, env)
+        print(f"ios_sim_logic_xctestrun: {', '.join(sorted(env))} set in {n} test target(s)")
     with dst.open("wb") as f:
         plistlib.dump(plist, f, fmt=plistlib.FMT_XML)
     for line in changed:

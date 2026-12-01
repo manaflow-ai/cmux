@@ -9,7 +9,7 @@ import Testing
 @Suite struct ConnectionContractCopyTests {
     static func contract(filePath: String = #filePath) throws -> [String: Any] {
         // Tests/CmuxMobileModelTests/<file> -> cmux-next-ios
-        let root = URL(fileURLWithPath: filePath)
+        let root = URL(fileURLWithPath: CheckoutPath.of(filePath))
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let url = root.appendingPathComponent("rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json")

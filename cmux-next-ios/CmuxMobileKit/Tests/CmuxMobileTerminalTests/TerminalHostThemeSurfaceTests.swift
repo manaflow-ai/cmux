@@ -258,7 +258,7 @@ import UIKit
     /// The Mac's bundled van Gogh, read from the Mac package in this checkout (the simulator runs on
     /// the Mac that built the tests and sees its disk).
     static func starryNight() -> Data? {
-        var root = URL(fileURLWithPath: #filePath)
+        var root = URL(fileURLWithPath: CheckoutPath.of(#filePath))
         for _ in 0..<5 { root.deleteLastPathComponent() } // Tests/CmuxMobileTerminalTests/<file> in cmux-next-ios/CmuxMobileKit
         return try? Data(contentsOf: root.appendingPathComponent(
             "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/BackdropArt/van-gogh-starry-night.avif"))

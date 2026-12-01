@@ -49,7 +49,7 @@ struct HybridParityFixture: Sendable {
     static let names = ["claude-code-2.1.310", "codex-0.164.0", "opencode-1.19.5", "shell-bash-5.2"]
 
     static func url(_ name: String) -> URL {
-        URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        URL(fileURLWithPath: CheckoutPath.of(#filePath)).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("verify/agent-cli-hybrid/parity/\(name).json")
     }
