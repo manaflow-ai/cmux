@@ -53,7 +53,9 @@ GATEWAY_MAC = frozenset({
     "cmux-next-split-table.yml#measure-fleet",
     "cmux-next-ui-shells.yml#build-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
-    "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
+    # #63833 put it on the pool after #64245 moved the rest; vars.CMUX_IOS_VERIFY_RUNNER == 'cmux-linux' (default off)
+    # runs it on cmux-linux over the RFD 0253 public route (test_ios_verify_reaches_the_controller_publicly_on_linux).
+    "cmux-next-ios-verify-auto.yml#verify-fleet",
     "nightly-interaction-latency.yml#benches-fleet",
     "rivals-nightly.yml#record-rivals-fleet",
     # #65798: the NIGHTLY readbacks submit one fleet step and wait; cmux-linux timed out fetching the client.
@@ -223,6 +225,30 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(sorted(bare), [],
                          "a job that fetches the fleet client on the cmux-linux pool alone has no route to the controller "
                          "(\"runner NAME has no route to the controller\"): run it on the gateway runner (mac-gateway)")
+
+    def test_ios_verify_reaches_the_controller_publicly_on_linux(self) -> None:
+        # Leo, 2026-11-26: "How about freeing up the Mac's from doing things that don't need Mac's asap?" cmux ios
+        # verify only waits on fleet steps; behind its flag it runs on cmux-linux and reaches the tailnet-only
+        # controller through the RFD 0253 public route (GitHub OIDC). Off, it is the mac-gateway job it was.
+        job = dict(jobs())["cmux-next-ios-verify-auto.yml#verify-fleet"]
+        flag = "vars.CMUX_IOS_VERIFY_RUNNER == 'cmux-linux'"
+        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                         f"{flag} && 'cmux-linux' || 'mac-gateway' }}}}")
+        self.assertEqual(job["permissions"].get("id-token"), "write")
+        # The Mac pins tailnet: the id-token grant never moves it onto the public route.
+        self.assertEqual(job["env"]["CMUX_CI_REACH"], f"${{{{ {flag} && 'public' || 'tailnet' }}}}")
+        steps = job["steps"]
+        uses = [str(s.get("uses", "")) for s in steps]
+        client = uses.index("./.github/actions/fleet-client")
+        names = [s.get("name") for s in steps]
+        rust = names.index("Rust for the head's cargo check (cmux-linux)")
+        verify = names.index("Run cmux ios verify and post the record")
+        self.assertLess(client, verify)
+        # As strict as the Mac: the head's `cargo check` must run, not come back "skipped" for want of cargo.
+        self.assertLess(rust, verify)
+        self.assertIn(flag, steps[rust]["if"])
+        self.assertIn("rustup", steps[rust]["run"])
+        self.assertIn("python3 -I scripts/ci/ios_verify.py", steps[verify]["run"])
 
     def test_batch_swift_reads_public_results_before_using_a_private_gateway(self) -> None:
         found = dict(jobs())

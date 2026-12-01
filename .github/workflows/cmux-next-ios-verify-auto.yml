@@ -258,14 +258,21 @@ jobs:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: cmux ios verify
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
-    # It fetches the fleet client, and the cmux-linux pool has no route to the tailnet-only controller (#64245).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    # It fetches the fleet client. The cmux-linux pool has no tailnet route to the controller (#64245), so it stays
+    # on mac-gateway unless vars.CMUX_IOS_VERIFY_RUNNER is 'cmux-linux' (default off): then it reaches the controller
+    # over the RFD 0253 public route (GitHub OIDC, id-token below, CMUX_CI_REACH=public) and no Mac is held.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CMUX_IOS_VERIFY_RUNNER == 'cmux-linux' && 'cmux-linux' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     # Two simulator shards in parallel (their own bounds in ios_verify.py), plus queue time for a simulator worker.
     timeout-minutes: 150
     permissions:
       contents: read
       pull-requests: read
       actions: read
+      # The public route's GitHub OIDC token. Only read with CMUX_CI_REACH=public; 'tailnet' (the Mac) never uses it.
+      id-token: write
+    env:
+      # 'tailnet' keeps the mac-gateway job exactly as before: fleet_client never takes the public route there.
+      CMUX_CI_REACH: ${{ vars.CMUX_IOS_VERIFY_RUNNER == 'cmux-linux' && 'public' || 'tailnet' }}
     concurrency:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       cancel-in-progress: true
@@ -441,6 +448,15 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-issues: write
           permission-pull-requests: write
+      # The head's scripts include `cargo check -p cmux-mobile-link`; ios_verify.py marks a missing cargo "skipped",
+      # which the Mac never hits. On cmux-linux install rustup (rust-toolchain.toml pins the version) so it runs.
+      - name: Rust for the head's cargo check (cmux-linux)
+        if: ${{ steps.proved.outputs.go == 'true' && vars.CMUX_IOS_VERIFY_RUNNER == 'cmux-linux' }}
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
       - name: Run cmux ios verify and post the record
         id: verify
         if: ${{ steps.proved.outputs.go == 'true' }}
