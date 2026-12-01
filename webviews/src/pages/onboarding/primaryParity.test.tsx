@@ -5,12 +5,15 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { installDom } from "../settings/testDom";
-import { createStrings } from "../shared/i18n";
-import { agentsState, computerUseState, importState, makeItYoursState } from "./fixtures";
+import { importWithDom } from "../../../test/support/importWithDom";
+const { createStrings } = await importWithDom(() => import("../shared/i18n"));
+const { agentsState, computerUseState, importState, makeItYoursState } = await importWithDom(
+  () => import("./fixtures"),
+);
 import table from "./generated/strings.json";
-import { OnboardingPage } from "./Onboarding";
+const { OnboardingPage } = await importWithDom(() => import("./Onboarding"));
 import type { OnboardingState } from "./ops";
-import { OnboardingStore } from "./store";
+const { OnboardingStore } = await importWithDom(() => import("./store"));
 
 const restore = installDom();
 afterAll(restore);

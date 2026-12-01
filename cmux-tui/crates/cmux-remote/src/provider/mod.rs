@@ -142,6 +142,20 @@ pub struct ConnectRequest {
     pub routing: BTreeMap<String, String>,
 }
 
+#[cfg(test)]
+impl ConnectRequest {
+    /// A single-lane request to `endpoint` with no routing hints, for tests: a field
+    /// added here then breaks no test literal in another file.
+    pub(crate) fn for_test(endpoint: Url) -> Self {
+        Self {
+            endpoint,
+            session: SessionId::ZERO,
+            lane_policy: LanePolicy::Single,
+            routing: BTreeMap::new(),
+        }
+    }
+}
+
 impl fmt::Debug for ConnectRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let routing_keys = self.routing.keys().map(String::as_str).collect::<Vec<_>>();
