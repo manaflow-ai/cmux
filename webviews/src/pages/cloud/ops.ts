@@ -112,8 +112,9 @@ export const AccountOps = {
 } as const;
 
 /**
- * The public plans page. "See plans" links it while billing is not built (`cloud.billing.checkout`
- * answers owner.unreachable); switch "See plans" back to the checkout when billing lands.
+ * The public plans page. "See plans" runs the plan's checkout (`cloud.billing.checkout {plan}`, the classic
+ * cmux.com checkout behind the platform's CLOUD_BILLING_CLASSIC_CHECKOUT); it links this page when no plan is
+ * named or the deployment answers `cloud.billing.off` (payments not open).
  */
 export const PLANS_URL = "https://cmux.com/pricing";
 
@@ -462,9 +463,6 @@ export interface MachineResult {
   revision: number;
 }
 
-/** A delete's answer; a retry after the delete answers the same. */
-export type DeletedResult = Result<"cloud.machine.delete">;
-
 /** `CloudSnapshot` as the catalog declares it. */
 export type CloudSnapshot = Wire.CloudSnapshot;
 
@@ -488,16 +486,11 @@ export type RetentionOverrides = Wire.CloudRetentionOverrides;
 /** Why the platform deletes a machine at `evict_at`. */
 export type DeleteReason = Wire.CloudDeleteReason;
 
-/** `cloud.billing.checkout {plan}`: the host opens the https URL in the browser. */
-export type CheckoutResult = Result<"cloud.billing.checkout">;
-
 /** `cloud.usage.current`: this month's usage, its price and the payment method on file. */
 export type CloudUsage = Result<"cloud.usage.current">;
 
 /** `cloud.migration.status` (contract 4). */
 export type MigrationStatus = Result<"cloud.migration.status">;
-
-export type MigrationState = MigrationStatus["state"];
 
 /** `cloud.migration.start`: one way, per user. */
 export type MigrationStarted = Result<"cloud.migration.start">;

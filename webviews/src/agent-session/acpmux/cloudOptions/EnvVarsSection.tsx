@@ -3,18 +3,21 @@ import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
 import { openCloudEnvironment } from "../cloudEnvironment";
-import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
+import { AUTO_ENVIRONMENT, autoEditEnvironment } from "../cloudEnvironmentChoice";
+import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
 import { postNative } from "../native";
 import {
   dependencyEnvironments,
   dependencyPicked,
   folderPicked,
+  isFolderSecret,
   readFolderEnv,
   withAllFolder,
   withDependency,
   withFolder,
   type FolderEnvAnswer,
+  folderSendable,
 } from "./envVars";
 import type { CloudOptionsSectionProps } from "./types";
 import "./envVarsSection.css";
@@ -30,6 +33,8 @@ export type EnvVarsSectionProps = CloudOptionsSectionProps & {
   post?: Post;
   /// Omit the redundant section heading when rendered inside the Environment variables submenu.
   bare?: boolean;
+  /// Called before opening the Cloud Environment editor sheet (e.g. to close the parent menu).
+  onOpenEditor?: () => void;
 };
 
 type FolderState =
@@ -48,6 +53,7 @@ export function EnvVarsSection({
   environments,
   post = postNative,
   bare = false,
+  onOpenEditor,
 }: EnvVarsSectionProps) {
   const t = useT();
   const id = useId();
@@ -87,7 +93,13 @@ export function EnvVarsSection({
   const own = environment === AUTO_ENVIRONMENT ? undefined : environment;
   const dependencies = dependencyEnvironments(listed ?? [], own);
   const variables = folder?.state === "ready" ? folder.answer.variables : [];
-  const allFolder = variables.length > 0 && variables.every((v) => folderPicked(value.envVars, v.name));
+  const sendable = variables.filter(folderSendable);
+  const allFolder = sendable.length > 0 && sendable.every((v) => folderPicked(value.envVars, v.name));
+  const openEditor = (section: "variables" | "secrets") => {
+    onOpenEditor?.();
+    const target = own ?? autoEditEnvironment(listed ?? []);
+    openCloudEnvironment({ ...(target ? { environmentId: target } : {}), section });
+  };
 
   return (
     <section
@@ -116,12 +128,7 @@ export function EnvVarsSection({
             </option>
           ))}
         </select>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={disabled || !own}
-          onClick={() => own && openCloudEnvironment({ environmentId: own, section: "variables" })}
-        >
+        <Button variant="ghost" size="sm" disabled={disabled} onClick={() => openEditor("variables")}>
           {t("environment.edit")}
         </Button>
       </div>
@@ -130,13 +137,13 @@ export function EnvVarsSection({
         <fieldset className="acpmux-cloud-env-group" aria-labelledby={`${id}-folder`}>
           <div className="acpmux-cloud-env-group-head">
             <span id={`${id}-folder`}>{t("cloudOptions.env.folder")}</span>
-            {variables.length > 1 && (
+            {sendable.length > 1 && (
               <label className="acpmux-cloud-env-all">
                 <Switch
                   size="sm"
                   checked={allFolder}
                   disabled={disabled}
-                  onCheckedChange={(on) => onChange({ envVars: withAllFolder(value.envVars, variables, on) })}
+                  onCheckedChange={(on) => onChange({ envVars: withAllFolder(value.envVars, sendable, on) })}
                 />
                 {t("cloudOptions.env.includeAll")}
               </label>
@@ -151,25 +158,41 @@ export function EnvVarsSection({
           {variables.length > 0 && (
             <>
               <ul className="acpmux-cloud-env-list">
-                {variables.map((variable) => (
-                  <li key={variable.name}>
-                    <label>
-                      <Switch
-                        size="sm"
-                        checked={folderPicked(value.envVars, variable.name)}
-                        disabled={disabled}
-                        onCheckedChange={(on) => onChange({ envVars: withFolder(value.envVars, variable, on) })}
-                      />
+                {variables.map((variable) =>
+                  !folderSendable(variable) ? (
+                    <li key={variable.name} className="acpmux-cloud-env-secret-row" data-folder-secret={variable.name}>
+                      <span className="acpmux-cloud-env-secret-lock" aria-hidden="true">
+                        <LockIcon />
+                      </span>
                       <code>{variable.name}</code>
                       <span className="acpmux-cloud-env-meta">
-                        {variable.file}
-                        {variable.secret && ` · ${t("cloudOptions.env.secret")}`}
+                        {variable.file} · {t("cloudOptions.env.secret")}
                       </span>
-                    </label>
-                  </li>
-                ))}
+                      <Button variant="ghost" size="sm" disabled={disabled} onClick={() => openEditor("secrets")}>
+                        {t("environment.edit")}
+                      </Button>
+                    </li>
+                  ) : (
+                    <li key={variable.name} data-folder-routed={isFolderSecret(variable) ? variable.name : undefined}>
+                      <label>
+                        <Switch
+                          size="sm"
+                          checked={folderPicked(value.envVars, variable.name)}
+                          disabled={disabled}
+                          onCheckedChange={(on) => onChange({ envVars: withFolder(value.envVars, variable, on) })}
+                        />
+                        <code>{variable.name}</code>
+                        <span className="acpmux-cloud-env-meta">
+                          {variable.file}
+                          {isFolderSecret(variable) &&
+                            ` · ${t("cloudOptions.env.secretRouted", { host: variable.hosts?.[0] ?? "" })}`}
+                        </span>
+                      </label>
+                    </li>
+                  ),
+                )}
               </ul>
-              <p className="acpmux-cloud-env-note">{t("cloudOptions.env.folderHint")}</p>
+              <p className="acpmux-cloud-env-note">{t("cloudOptions.env.folderHintVault")}</p>
             </>
           )}
         </fieldset>
