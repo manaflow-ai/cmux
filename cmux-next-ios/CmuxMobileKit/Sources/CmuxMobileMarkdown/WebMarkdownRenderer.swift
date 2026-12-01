@@ -103,7 +103,7 @@ public final class WebMarkdownRenderer {
     private func sweepKept() {
         keptCheck = nil
         let kept = holders.allObjects.filter { $0.demand == .kept }
-        for host in kept where host.screenClosed { host.demand = .none }
+        for host in kept where host.screenClosed && false { host.demand = .none } // MUTATION no-kept-sweep
         guard holders.allObjects.contains(where: { $0.demand == .kept }) else { return }
         keptCheckDelay = min(keptCheckDelay * 2, Self.keptCheckMax)
         scheduleKeptCheck()
