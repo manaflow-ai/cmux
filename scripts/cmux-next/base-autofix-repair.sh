@@ -6,7 +6,7 @@
 # The workflow's Changed areas step decides the repairs (GRAPH, STRINGS, SDK, CAPABILITIES, SHORTCUTS, APPHOST,
 # ACTIONS, SETTINGS, RATCHETS, CLOUD, LOCKS, ACPMUXIR, PHONEAPI, IOSFFI, FMT, CLIPPY: true or false); the Mac job hands on its verdicts
 # (EXPORTS_VERIFIED, SETTINGS_VERIFIED) and its exports (EXPORTS_DIR, when it made any); the
-# webviews-fmt job hands on WEBVIEWS_PATCH. The CI target graph is dumped from REPO's own manifest
+# webviews-fmt job hands on WEBVIEWS_PATCH, and the clippy-fix job its cargo clippy --fix (CLIPPY_FIX_DIR). The CI target graph is dumped from REPO's own manifest
 # in the pinned Swift 6.2 Linux container (ci-target-graph.py).
 #
 # With CMUX_BASE_AUTOFIX_AGAIN=1 (base-autofix-land.sh, on a tip that moved the inputs of a held
@@ -106,7 +106,22 @@ fi
 [[ "${PHONEAPI:-}" == true ]] && args+=(--phone-api)
 [[ "${IOSFFI:-}" == true ]] && args+=(--ios-ffi)
 [[ "${FMT:-}" == true ]] || args+=(--no-fmt)
-if [[ "${CLIPPY:-}" == true && -n "${CLIPPY_CHANGED:-}" && -s "$CLIPPY_CHANGED" ]]; then
+# CLIPPY_FIX_DIR: the clippy-fix job's result at this commit (cmux-next-base-autofix.yml): its "fixed:"/"left:" lines
+# (clippy.txt) and its edits (clippy.patch). That job runs on a cmux-linux pool runner, where the base's clippy build
+# is warm (the clippy base seed, scripts/ci/clippy-base-seed.sh); this job runs on a one-shot VM (it holds the push
+# token), whose checkout path no warm build is keyed to, so clippy here built cold and ran past its budget on
+# --workspace (run 46337547931, 2026-11-30). A round on a moved tip makes it here again (the result is for the older
+# commit), and so does a result whose patch no longer applies or a run whose clippy-fix job did not finish.
+clippy_done=0
+if [[ "$again" != 1 && -n "${CLIPPY_FIX_DIR:-}" && -f "$CLIPPY_FIX_DIR/clippy.txt" ]]; then
+  if [[ ! -s "$CLIPPY_FIX_DIR/clippy.patch" ]] || git -C "$repo" apply --whitespace=nowarn "$CLIPPY_FIX_DIR/clippy.patch"; then
+    cat "$CLIPPY_FIX_DIR/clippy.txt"
+    clippy_done=1
+  else
+    echo "::warning::the clippy-fix job's patch does not apply here; cargo clippy --fix runs in this job instead" >&2
+  fi
+fi
+if [[ "$clippy_done" == 0 && "${CLIPPY:-}" == true && -n "${CLIPPY_CHANGED:-}" && -s "$CLIPPY_CHANGED" ]]; then
   # 15 of the job's 65 minutes (autofix-clippy.sh, CMUX_AUTOFIX_CLIPPY_BUDGET_S): a cold whole-workspace pass
   # outran the job (run 46278765736), and the repairs after it took 33 cold (run 46267761313: the acpmux protocol
   # bless 18), so 1 + 15 + 33 stays inside the 57 minutes the last round's push needs. Past it clippy is left and
