@@ -39,6 +39,7 @@ import { useAttachmentIntake, useSendWhenAttached } from "./composer/attachmentI
 import { reordered } from "./composer/stripReorder";
 import { DropOverlay } from "./composer/DropOverlay";
 import { useHarnessesListed } from "./catalog";
+import { appTryMessage } from "./appTryCommand";
 import { customizeMessage } from "./customizeCommand";
 import { useNewTabCommand, type NewTabCommandActions } from "./newtab/useNewTabCommand";
 import { reportInputReadyWhenFocused } from "./newtab/inputReady";
@@ -298,7 +299,7 @@ export function NewTabPage({
     if (next === "agent" && command.intercept(value, harness, attachments.length)) return;
     // `/customize …` goes as the ask it stands for (customizeCommand.ts). Here, the one place every
     // way of starting a chat passes: Enter on the field, Enter on the Ask row, a click on that row.
-    const sent = next === "agent" ? (customizeMessage(value.trim()) ?? value) : value;
+    const sent = next === "agent" ? (customizeMessage(value.trim()) ?? appTryMessage(value.trim()) ?? value) : value;
     const result = onSubmit(next, sent, folder, attachments.length ? attachments : undefined, chat);
     // The suggestions float over the note: they close until the next edit, so it shows.
     if (result)
