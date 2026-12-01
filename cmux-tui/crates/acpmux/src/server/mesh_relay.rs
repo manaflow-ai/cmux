@@ -319,24 +319,33 @@ fn heartbeat_wait(options: &RelayOptions, ttl_seconds: u64) -> Duration {
 const BOOK_READ_BUDGET: Duration = Duration::from_secs(20);
 
 /// The address book read in flight: one at a time, so a slow hub gets one read per answer
-/// rather than one per heartbeat, and none holds back a heartbeat. Ended with the relay.
-#[derive(Default)]
-struct BookRead(Option<tokio::task::JoinHandle<()>>);
+/// rather than one per heartbeat, and none holds back a heartbeat. Ended with the relay: its
+/// scope owns the read (check-spawn-owner), and dropping it cancels and aborts a read still running.
+struct BookRead {
+    scope: cmux_scope::Scope,
+    task: Option<tokio::task::JoinHandle<Option<()>>>,
+}
+
+impl Default for BookRead {
+    fn default() -> Self {
+        Self { scope: cmux_scope::Scope::new("mesh-relay-book-read"), task: None }
+    }
+}
 
 impl BookRead {
     /// Start `read` unless the last one is still running; true when it started.
     fn start(&mut self, read: impl std::future::Future<Output = ()> + Send + 'static) -> bool {
-        if self.0.as_ref().is_some_and(|task| !task.is_finished()) {
+        if self.task.as_ref().is_some_and(|task| !task.is_finished()) {
             return false;
         }
-        self.0 = Some(tokio::spawn(read));
+        self.task = Some(self.scope.spawn_until_cancelled("mesh-relay-book-read", read));
         true
     }
 }
 
 impl Drop for BookRead {
     fn drop(&mut self) {
-        if let Some(task) = self.0.take() {
+        if let Some(task) = self.task.take() {
             task.abort();
         }
     }
@@ -402,7 +411,7 @@ pub(crate) struct Beat {
 }
 
 impl Beat {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             nudge: tokio::sync::Notify::new(),
             asked: Default::default(),
@@ -420,7 +429,7 @@ impl Beat {
     }
 
     /// The requests a heartbeat reading the sessions now covers.
-    fn covers(&self) -> u64 {
+    pub(crate) fn covers(&self) -> u64 {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
 
@@ -512,7 +521,11 @@ async fn heartbeats(
         };
         let listing = Heartbeat { host: host.clone(), sessions, leaving: false, health };
         let mut taken = false;
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let wait = tokio::select! {
+            () = crate::pause_quiet::entered() => continue,
             r = client.heartbeat(&listing) => match r {
                 Ok(reply) => {
                     beat.taken(covered);
@@ -724,11 +737,16 @@ async fn inbox(
                 () = ended(&mut stop, &hub) => break,
             }
         }
+        // No long-poll across a pause: its answer woke the VM (`pause_quiet.rs`).
+        if !crate::pause_quiet::awake_or(ended(&mut stop, &hub)).await {
+            break;
+        }
         let started = Instant::now();
         // Only as many as it can deliver now: a leased message waits for its ack.
         let room = other_room + read_room;
         let polled = tokio::select! {
             r = client.inbox(options.inbox_wait, room) => r,
+            () = crate::pause_quiet::entered() => continue,
             () = ended(&mut stop, &hub) => break,
         };
         let wait = match polled {
@@ -1074,6 +1092,17 @@ fn without_unsent_answer(mut params: serde_json::Value, message: &InMessage) -> 
     params
 }
 
+/// The machine a `move_out` asked with `to: "local"` moves the chat to: the asker, as the hub
+/// stamped it (its daemon key, and its host when the stamp names one), the shape
+/// `transfer_hub {resolve}` answers.
+fn local_move_target(key: &str, host: Option<&str>) -> serde_json::Value {
+    let mut machine = serde_json::json!({"daemonId": key});
+    if let Some(host) = host.filter(|h| !h.is_empty()) {
+        machine["host"] = serde_json::Value::String(host.to_owned());
+    }
+    machine
+}
+
 async fn run_control(
     hub: &Arc<Hub>,
     message: &InMessage,
@@ -1118,11 +1147,15 @@ async fn run_control(
             Ok(args) => args,
             Err(why) => return Some(Ack::refused(why)),
         };
-        // Only the hub's authenticated sender stamp identifies the requesting machine.
-        if args.to.eq_ignore_ascii_case("local") {
+        // Only the hub's authenticated sender stamp identifies the requesting machine, and it is
+        // the target as stamped: no read of this daemon's machine list (`move_out`).
+        let sender = if args.to.eq_ignore_ascii_case("local") {
             args.to = message.from.daemon_id.clone()?;
-        }
-        let result = crate::cli::run::session_move::move_out(hub, args).await;
+            Some(local_move_target(&args.to, message.from.host.as_deref()))
+        } else {
+            None
+        };
+        let result = crate::cli::run::session_move::move_out(hub, args, sender).await;
         return Some(match result {
             Ok(result) => Ack::answered(&message.message_id, result.to_string()),
             Err(error) => Ack::refused(format!("{error:#}")),

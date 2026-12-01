@@ -36,7 +36,10 @@ meaningful"):
   rapid-close-3      three of them closed as fast
   open-while-close   a close, then a new tab while the close still animates
   browser-split      splitBrowserRight from the terminal (ask-08552f8ea0, #56574): blank frames in the new pane's half of the
-                     content (the right 40%) fail; the layout's own motion, the first page time and the shift are reported
+                     content (the right 40%) fail, and so does a tab drawn in the measured pane's own strip on its
+                     way to the new pane (main_strip_changed_frames, oddity ghost-tab; Leo, 2026-11-30: "it shouldn't
+                     play the top new tab thing appearing there then appearing where it should be"); the layout's own
+                     motion, the first page time and the shift are reported
 Loads (--loads; parse_load, LOAD_PRESETS): idle and cpu and agents as before, and the instant-at-any-load modes:
   L0 idle; L1 the focused chat streams 60 chunks/s and a 2,000 lines/s tool output; L2 10 other chats streaming at
   30 chunks/s (3 as tabs of a pane split beside the measured one, the rest in background workspaces); L3 the focused
@@ -1231,6 +1234,10 @@ class Harness:
                 switch = judge.judge_switch(window, mark, self.rec.w, (x0 + int((x1 - x0) * 0.6), y0, x1, y1), self.rec.frame_ms,
                                             reference=reference, strip=None, px_per_point=self.rec.scale, tolerance=self.args.tolerance)
                 switch["gate"] = "blank-only"
+                # The measured pane's own strip, as wide as before the split: the new tab must not show there first.
+                if self.strip:
+                    switch.update(judge.ghost_strip(window, mark, self.rec.w, self.strip, self.args.tolerance,
+                                                    min_px=max(4, int(4 * self.rec.scale))))
             else:
                 switch = self.judge(window, mark, reference=reference, strip=strip)
             if kind == "close":

@@ -109,6 +109,11 @@ on:
       - "webviews/src/agent-session/acpmux/rows/parity/**"
       - "webviews/test/fixtures/adopted-codex-turn.events.json"
       - "workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/machine-channel-warm-target.sh"
+      - "scripts/ci/prefetch-sparse-checkout.sh"
+      - "scripts/ci/toolchain-r2.sh"
+      - "scripts/cmux-next/gen-phone-lane-fields.py"
   # Every pull request (no paths): feat-cmux-next requires `clippy (changed cmux-tui
   # packages)`, and a required check must report. The `changes` job below says whether
   # the change touches a `push` path above; when it touches none, every job is skipped,

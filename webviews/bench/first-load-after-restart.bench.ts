@@ -66,6 +66,17 @@
 // prints `RESTART_SETTLED_JSON {...}` (bench/restartSettled.ts): first content, settled (the live chat showing the
 // newest answer with nothing in view moving after), shifts after first content and how far they moved, and the
 // bytes the daemon sent. scripts/measure/restart-settled-linux.sh runs it per link beside the terminal's reattach.
+// Duress offline (Leo, 2026-11-22: "testing under duress. you should also be able to simulate duress 'offline' aka
+// without a true agent thing, just like how i introduced that stuff in the gui"): SIM=<scenario|long:N|path> records
+// a chat-sim transcript (bench/simLogs.ts: a scenario of `bun scripts/chat-sim.ts --list`, long:N for chat-sim's
+// `--long N`, or an .ndjson from its `--emit-ndjson` or `--sanitize`, or a session directory) instead of the
+// TURNS-turn chat, and the bench waits for that transcript's newest reply instead of `Answer TURNS:` (TURNS and
+// CONTENT are then unused). With RUNNING=1 the daemon holds the transcript up to a turn that has just started, and
+// from the relaunched page's attach on it streams the transcript's remaining records (about as many as the
+// recording takes at the rate, at most half the chat) at SIM_RATE records/s (60 by default) to every page attached
+// to the chat, so each load is measured while the chat streams: its shift frames and settle then include the rows
+// the stream adds. `FIRST_LOAD_JSON` and `RESTART_SETTLED_JSON` carry `sim` (the transcript, records served,
+// records streamed, rate). Unset, every mode and default is as above.
 // FIXTURE=replay REPLAY=FILE serves a recorded (sanitized) chat instead, a coordinator's notices and all.
 // FIXTURE=work gives every turn its work (thoughts, tool calls, notices), which a finished turn folds: the
 // settled line then also counts rows that showed and are gone by the last frame (goneRows, goneFrames).
@@ -112,6 +123,7 @@ import {
 import { snapshotCss } from "../scripts/agent-pane/snapshotCss.mjs";
 import { installPaintedFrames } from "../test/support/paintedFrames";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
+import { simChat, simLog } from "./simLogs";
 import { classifyFrames, type FrameMetrics, type FrameRail, type FrameRecord } from "./firstLoadFrames";
 import { perfRow } from "./perfRow";
 import { kindsMatch, newestPage } from "./daemonPage";
@@ -279,13 +291,29 @@ const ROWS_ENDED = (() => {
   return new TextDecoder().decode(file.endsWith(".gz") ? Bun.gunzipSync(bytes) : bytes);
 })();
 const ROWS_ENDED_MS = Number(process.env.ROWS_ENDED_MS ?? 1000);
-const LATEST =
-  FIXTURE === "work" ? `Turn ${TURNS} done.` : FIXTURE === "replay" ? replayLatest(replayed) : `Answer ${TURNS}:`;
 const webviews = path.resolve(import.meta.dir, "..");
 const chatSnapshotSource = path.join(webviews, "src/agent-session/acpmux/chatSnapshot");
 
 /// RUNNING=1: the last turn is still running at restart, as a working agent's is.
 const RUNNING = process.env.RUNNING === "1";
+/// SIM=<scenario|long:N|path>: the recorded chat is that chat-sim transcript (bench/simLogs.ts); SIM_RATE: the
+/// records a second a running one streams after the relaunch. Not with FIXTURE=work or replay (those serve their own).
+const SIM = process.env.SIM || undefined;
+if (SIM && process.env.FIXTURE && process.env.FIXTURE !== "plain")
+  throw new Error("SIM takes no FIXTURE (it is the fixture)");
+const SIM_RATE = Number(process.env.SIM_RATE ?? 60);
+if (!Number.isFinite(SIM_RATE) || SIM_RATE <= 0) throw new Error("SIM_RATE must be a positive number of records/s");
+const simulated = SIM
+  ? simChat(simLog(SIM, PAPERCUT_CHAT), { running: RUNNING, restRecords: (SIM_RATE * RECORD_MS) / 1000 })
+  : undefined;
+/// The newest answer's text: the bench waits until a row in view holds it.
+const LATEST = simulated
+  ? simulated.latest
+  : FIXTURE === "work"
+    ? `Turn ${TURNS} done.`
+    : FIXTURE === "replay"
+      ? replayLatest(replayed)
+      : `Answer ${TURNS}:`;
 /// CPU=N slows each relaunched page's CPU N times (CDP Emulation.setCPUThrottlingRate), as a loaded Mac does after an
 /// update (Leo's cosmic-gray, 2026-11-16: load1 150 on 15 cores, 100-570 ms frames for 40 s), so a multi-frame settle
 /// shows each frame. 1 (default) is off.
@@ -450,9 +478,27 @@ const worked = (FIXTURE === "work" ? workRecords : FIXTURE === "replay" ? replay
   ...event,
   sessionId: PAPERCUT_CHAT,
 }));
-const events = FIXTURE === "plain" ? plain.events : worked;
-const listedBase: Record<string, unknown> =
-  FIXTURE !== "plain"
+/// SIM: the chat-sim transcript's records, as the daemon holds them when the app restarts.
+const simServed = (simulated?.served ?? []).map(({ seq, at, dir, kind, msg }) => ({
+  sessionId: PAPERCUT_CHAT,
+  seq,
+  at,
+  dir,
+  kind,
+  msg,
+}));
+const events: typeof plain.events = simulated ? simServed : FIXTURE === "plain" ? plain.events : worked;
+const listedBase: Record<string, unknown> = simulated
+  ? {
+      // The chat-sim transcript's summary: the papercut chat's fields, with its own turns and running turn.
+      ...plain.session,
+      status: simulated.turn ? "running" : "ready",
+      ...(simulated.turn ? { turn: simulated.turn } : {}),
+      turnCount: simulated.turns,
+      updatedAt: simServed.at(-1)?.at ?? plain.session.updatedAt,
+      lastSeq: simServed.at(-1)?.seq ?? 0,
+    }
+  : FIXTURE !== "plain"
     ? {
         ...plain.session,
         status: OPEN ? "running" : "ready",
@@ -466,6 +512,71 @@ const listedRow: Record<string, unknown> = NO_MODES
   ? listedBase
   : { ...listedBase, currentModeId: "bypassPermissions" };
 const session: Record<string, unknown> = NO_MODES ? listedBase : { ...listedRow, modes: CLAUDE_MODES };
+/// SIM with RUNNING=1: the records the daemon holds before the restart (the log is cut back to them before each
+/// warm load), and the stream of the rest (`streamSim`), from the relaunched page's attach on.
+const SERVED_RECORDS = events.length;
+const simStream = {
+  armed: false,
+  timer: undefined as ReturnType<typeof setInterval> | undefined,
+  sent: 0,
+  /// The sockets with the chat attached: each streamed record goes to every one, as acpmux sends a chat's records.
+  attached: new Set<{ send(data: string): unknown }>(),
+};
+/// Starts streaming the transcript's rest once (when armed): every tick sends what is due at SIM_RATE since the
+/// start, so a late tick on a loaded runner catches up rather than slowing the rate.
+const streamSim = () => {
+  if (!simulated || !simStream.armed || simulated.rest.length === 0) return;
+  simStream.armed = false;
+  const startedAt = Date.now();
+  let next = 0;
+  simStream.timer = setInterval(
+    () => {
+      const due = Math.min(simulated.rest.length, Math.floor(((Date.now() - startedAt) * SIM_RATE) / 1000) + 1);
+      for (; next < due; next += 1) {
+        const event = { ...simulated.rest[next]!, sessionId: PAPERCUT_CHAT, at: Date.now() };
+        events.push(event);
+        (session as { lastSeq: number }).lastSeq = event.seq;
+        simStream.sent += 1;
+        const frame = JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event });
+        for (const ws of simStream.attached) {
+          try {
+            ws.send(frame);
+          } catch {
+            // Closed: its page reads the log again on its next attach.
+          }
+        }
+      }
+      if (next >= simulated.rest.length) stopSim();
+    },
+    Math.max(4, Math.floor(1000 / SIM_RATE)),
+  );
+};
+const stopSim = () => {
+  simStream.armed = false;
+  if (simStream.timer) clearInterval(simStream.timer);
+  simStream.timer = undefined;
+};
+/// Before a warm load: the daemon holds the served records again, and nothing streams.
+const resetSim = () => {
+  if (!simulated) return;
+  stopSim();
+  simStream.sent = 0;
+  events.length = SERVED_RECORDS;
+  (session as { lastSeq: number }).lastSeq = events.at(-1)?.seq ?? 0;
+};
+/// What `sim` in the JSON lines says (undefined without SIM, so the lines are as before).
+const simJson = () =>
+  simulated
+    ? {
+        spec: SIM,
+        records: SERVED_RECORDS + simulated.rest.length,
+        served: SERVED_RECORDS,
+        streamable: simulated.rest.length,
+        rate: SIM_RATE,
+        turns: simulated.turns,
+        latest: LATEST,
+      }
+    : undefined;
 /// The newest page before `beforeSeq`, oldest first, and whether older remain: the daemon's attach or older-history
 /// page, cut by count and `maxBytes` (daemonPage.ts).
 const newest = (limit: number, beforeSeq = Infinity, maxBytes?: unknown, kinds?: unknown) =>
@@ -1344,6 +1455,8 @@ type Round = {
   wireDown: number;
   /// ROWS_WINDOW: row-store batches the page took (0: it drew the chat by v1).
   rowsTaken: number;
+  /// SIM with RUNNING=1: the transcript's records the daemon streamed this round (absent without SIM).
+  simStreamed?: number;
 };
 
 /** The settled page as a static page (BOUND=1): settled DOM, scripts removed, at the app's origin (stylesheets, fonts), scroll offset restored by an inline script before first paint. Returns ms from navigation to first contentful paint, median of BOUND_DRAWS loads in fresh pages. No restart can show the settled page sooner. */
@@ -1435,6 +1548,9 @@ try {
       open() {
         load.socketOpenedAt ||= Date.now();
       },
+      close(ws) {
+        simStream.attached.delete(ws);
+      },
       message(ws, raw) {
         const message = JSON.parse(String(raw)) as { id?: number; method: string; params?: Record<string, unknown> };
         if (message.id === undefined) return;
@@ -1474,12 +1590,15 @@ try {
             }, OPEN_ENDS_MS);
             delayedReplies.add(timer);
           }
+          if (message.method === "_acpmux/attach" && simulated) simStream.attached.add(ws);
           // A socket the page gave up on meanwhile takes nothing.
           try {
             ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
           } catch {
             // Closed: the page asks again on its next socket.
           }
+          // SIM with RUNNING=1: the agent writes on from the relaunched page's attach (after its page, in order).
+          if (message.method === "_acpmux/attach") streamSim();
         };
         const socket = socketState(ws);
         if (relaunching && message.method === "_acpmux/attach" && (EARLY_CHANGE || ATTACH_DELAY_MS > 0)) {
@@ -1544,6 +1663,7 @@ try {
   releases.push([
     "stand-in acpmux",
     () => {
+      stopSim();
       for (const timer of delayedReplies) clearTimeout(timer);
       delayedReplies.clear();
       return daemon.stop(true);
@@ -1875,6 +1995,7 @@ try {
   /// The load before the restart: acpmux up, chat opened and settled, copy written as the page does
   /// (chatSnapshot/live.ts `watchChatSnapshot`).
   const warm = async (): Promise<ChatSnapshot> => {
+    resetSim();
     servedCopy = null;
     downMode = undefined;
     downUntil = 0;
@@ -2040,6 +2161,7 @@ try {
         await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
         await cdp.send("Profiler.start");
       }
+      simStream.armed = true;
       const start = await page.evaluate(
         ({ session, tail, recordMs }) => {
           const w = window as unknown as BenchWindow & { __firstLoadUntil?: number };
@@ -2123,8 +2245,10 @@ try {
         bytesDown: 0,
         wireDown: 0,
         rowsTaken: 0,
+        ...(simulated ? { simStreamed: simStream.sent } : {}),
       };
     } finally {
+      stopSim();
       servingSpare = false;
       await page.close();
     }
@@ -2152,6 +2276,7 @@ try {
           true,
         );
       }
+      simStream.armed = true;
       load = {
         refused: 0,
         socketOpenedAt: 0,
@@ -2339,6 +2464,7 @@ try {
         bytesDown: load.bytesDown,
         wireDown: load.wireDown,
         rowsTaken: got.rowsTaken,
+        ...(simulated ? { simStreamed: simStream.sent } : {}),
         lastAskMs: (() => {
           const opened = since(load.socketOpenedAt);
           const before = opened === null ? [] : got.asks.filter((at) => at <= opened);
@@ -2346,6 +2472,7 @@ try {
         })(),
       };
     } finally {
+      stopSim();
       downMode = undefined;
       downUntil = 0;
       relaunching = false;
@@ -2382,11 +2509,18 @@ try {
     frames: (r: Round) => r.metrics.frames,
   } as const;
   // Recording length is per mode (`recordMs`: a refused mode records longer), so it goes with the mode.
-  const json: Record<string, unknown> = { turns: TURNS, downMs: DOWN_MS, rounds: ROUNDS };
+  const json: Record<string, unknown> = {
+    turns: simulated?.turns ?? TURNS,
+    downMs: DOWN_MS,
+    rounds: ROUNDS,
+    ...(simulated ? { sim: simJson() } : {}),
+  };
+  const streamed = simulated?.rest.length ? `, then up to ${simulated.rest.length} at ${SIM_RATE}/s` : "";
+  const chatLabel = simulated ? `SIM=${SIM} (${SERVED_RECORDS} records${streamed})` : `${TURNS} turns`;
   let failed = false;
   for (const [mode, rounds] of byMode) {
     console.log(
-      `first-load-after-restart [${mode}]: ${TURNS} turns, acpmux unavailable ${DOWN_MS} ms from navigation, recorded ${recordMs(mode)} ms, ${rounds.length} rounds; content ${CONTENT}, ${HEIGHT_DELTA} px shorter, ${PAGES} pages`,
+      `first-load-after-restart [${mode}]: ${chatLabel}, acpmux unavailable ${DOWN_MS} ms from navigation, recorded ${recordMs(mode)} ms, ${rounds.length} rounds; content ${CONTENT}, ${HEIGHT_DELTA} px shorter, ${PAGES} pages`,
     );
     console.log(
       "round | blank after content | shift frames | rail frames | final first paint ms | first content ms | layout shift | frames | copy drawn ms | swap ms | tail asked ms | acpmux up ms | refused | socket ms | initialize ms | attach ms | live ms",
@@ -2504,7 +2638,7 @@ try {
       link: LINK_NAME,
       mode,
       downMs: DOWN_MS,
-      turns: TURNS,
+      turns: simulated?.turns ?? TURNS,
       engine: ENGINE,
       rounds: rounds.length,
       firstContentMs: median(settled.map((one) => one.firstContentMs).filter((v): v is number => v !== null)),
@@ -2516,6 +2650,7 @@ try {
       shiftPxMax: max(settled.map((one) => one.shiftPxMax)),
       fixture: FIXTURE,
       open: OPEN,
+      ...(simulated ? { sim: { ...simJson(), streamedEach: rounds.map((r) => r.simStreamed) } } : {}),
       openEndsMs: OPEN_ENDS_MS,
       cpu: CPU,
       goneRows: median(settled.map((one) => one.goneRows)),

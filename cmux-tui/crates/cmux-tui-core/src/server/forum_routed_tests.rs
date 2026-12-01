@@ -84,13 +84,13 @@ fn send(mux: &Arc<Mux>, conn: &Conn, operation: &str, params: Value, key: Option
         &conn.writer,
         &conn.scheduler
     ));
-    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Some(reply) = conn.outbound.try_pop() {
             return serde_json::from_str(&reply).unwrap();
         }
         assert!(Instant::now() < deadline, "no reply to {operation}");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 

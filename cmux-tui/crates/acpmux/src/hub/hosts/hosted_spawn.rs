@@ -118,7 +118,7 @@ impl Hub {
         let first = match self.start_hosted(session, meta, &launcher, &spec, tap.clone()).await {
             Ok(child) => {
                 if let Some(dir) = scratch {
-                    dir.keep();
+                    let _ = dir.keep();
                 }
                 return Ok(launched(child));
             }
@@ -159,7 +159,7 @@ impl Hub {
         match self.start_hosted(session, meta, &launcher, &spec, tap).await {
             Ok(child) => {
                 if let Some(dir) = scratch {
-                    dir.keep();
+                    let _ = dir.keep();
                 }
                 Ok(launched(child))
             }
@@ -188,7 +188,7 @@ impl Hub {
         // A start runs only once the session's old host is gone (`ensure_child`), so a host this
         // build could not speak to no longer counts: cleared before the new host's record is
         // live, so no off push in between ends the new one for it (#26337).
-        session.floor.unjudged_host.store(false, Ordering::SeqCst);
+        session.floor.new_host_here();
         let record = crate::agent_host::program_wait::spawn(launcher, spec)
             .await
             .map_err(|error| HostStartFailed { error, started: None })?;
@@ -208,7 +208,7 @@ impl Hub {
         if meta.remote_origin {
             started.set("remoteEnvPolicy", crate::agent::REMOTE_ENV_POLICY_ID.into());
         }
-        self.append(session, "mux", "host_started", started);
+        self.append_host_started(session, started);
         // Its first adoption resumes from a checkpoint, not the whole log (`checkpoint.rs`).
         self.prime_adoption_checkpoint(session, &record.incarnation);
         // A new host: its log is read back again under MDM's off, no end is pending for it, and

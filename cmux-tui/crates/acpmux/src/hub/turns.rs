@@ -23,10 +23,9 @@ mod prompt_blocks;
 mod prompt_entry;
 mod run_prompt;
 
+pub(super) use acceptance::release_acceptance;
 use acceptance::*;
-pub(super) use acceptance::{KEPT_ACCEPTS, release_acceptance};
 pub(super) use agent_blocks::agent_blocks;
-use prompt_blocks::*;
 pub(super) use prompt_blocks::{acp_prompt_blocks, remove_pdf_attachments};
 
 /// A prompt not written to its agent: a Stop came while its model-sized copies were made, or
@@ -736,7 +735,7 @@ impl Hub {
         // Nor does any parent take one once a shutdown began: no agent may start from then on
         // (`shutdown.rs`), and the shutdown sets that before it ends the lane turns it cuts.
         let refused = if super::queue::refuses_closing_run(session, run.provenance.as_ref()) {
-            Some(super::queue::closing_error())
+            Some(super::queue::closed_error(session))
         } else if super::queue::is_lane_report(run.provenance.as_ref()) && self.shutting_down() {
             Some(super::shutdown::shutting_down_error())
         } else {

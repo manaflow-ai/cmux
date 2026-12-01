@@ -62,6 +62,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             scripts/ci/fleet_client_fetch.py
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Compile the shim on a fleet Mac
         run: |

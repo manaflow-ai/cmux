@@ -185,8 +185,8 @@ struct CloudBringBack {
         let place = services.cloud.place, flow = toMachine ? nil : entry.session
         place.begin(session: flow, toCloud: false, trigger: invocation["trigger"]?.stringValue, from: services.machines.machineName(entry.machineID) ?? "",
                     to: CloudPlaceFlows.thisMac, cargo: CloudPlaceFlows.Cargo.read(tab: tab, session: entry.session, services: services, invocation: invocation))
-        guard let machine = services.machines.session(entry.machineID) else {
-            // Gone from the loaded machine list: deleted, so a Retry could never reach it and none is kept.
+        guard let machine = try await services.cloud.confirm.session(entry.machineID, unread: { Failure(message: $0, retry: again) }) else {
+            // Gone by its own record (an unread one is no deleted machine: it throws, Retry kept): deleted, so a Retry could never reach it.
             if services.cloud.hasLoadedCurrentMachines { throw Failure(message: CloudMoveStrings.machineDeleted, retry: pinned.map { _ in again }) }
             throw Failure(message: CloudMoveStrings.noSuchMachine(entry.machineID), retry: again)
         }
@@ -204,7 +204,7 @@ struct CloudBringBack {
         _ = try await connected(machine)
         let pending: CloudMachineSession?
         if let id = pinned {
-            guard let session = services.machines.session(id) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: again) }
+            guard let session = try await services.cloud.confirm.session(id, unread: { Failure(message: $0, retry: again) }) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: again) }
             progress.reaching(session.machine)
             pending = try await connected(session)
         } else {

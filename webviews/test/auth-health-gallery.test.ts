@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { AFTER_PAINT_CAP_MS } from "../src/agent-session/acpmux/afterNextPaint";
 import { readFileSync } from "node:fs";
 import strings from "../src/agent-session/acpmux/generated/strings.json";
 import type { PlayContext } from "../src/gallery/play";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
+import { actTurn, until } from "./support/until";
 
 const { default: fixture } = await importWithDom(() => import("../src/agent-session/acpmux/AuthHealth.gallery"));
 
@@ -219,12 +219,12 @@ test("a same-target recheck keeps known refusal, while A-B-A discards the old se
     return null;
   }
   // A new selection reads its sign-in after the frame that draws it (#49246), so each render lets
-  // that frame pass: jsdom paints none, so the read goes out at afterNextPaint's cap. act renders
-  // when its callback returns, so the wait is a second act.
-  const frame = () => act(() => new Promise((resolve) => setTimeout(resolve, AFTER_PAINT_CAP_MS + 20)));
+  // that frame pass: jsdom paints none, so the read goes out at afterNextPaint's cap. Each render
+  // waits for that read to arrive (a turn of the loop at a time, inside act so renders flush).
   const render = async (sessionId: string) => {
+    const reads = pending.length;
     await act(async () => root.render(createElement(Probe, { sessionId })));
-    await frame();
+    await until(() => pending.length > reads, actTurn);
   };
   try {
     await render("A");
@@ -263,19 +263,19 @@ test("old-daemon and wrong-host target replies settle unknown without blocking",
   const root = createRoot(dom.window.document.createElement("div"));
   let reply: unknown = UNKNOWN_AUTH;
   let result: ReturnType<typeof useSessionAuth> | undefined;
-  const read = async () => reply;
+  let reads = 0;
+  const read = async () => ((reads += 1), reply);
   function Probe({ epoch }: { epoch: number }) {
     result = useSessionAuth({ target: { harness: "claude", host: "air-blue" } }, read, epoch);
     return null;
   }
   try {
-    const frame = () => act(() => new Promise((resolve) => setTimeout(resolve, AFTER_PAINT_CAP_MS + 20)));
     await act(async () => (root.render(createElement(Probe, { epoch: 0 })), Promise.resolve()));
-    await frame();
+    await until(() => reads === 1 && result?.pending === false, actTurn);
     expect([result?.auth.state, result?.pending]).toEqual(["unknown", false]);
     reply = { state: "signedOut", source: "turn", evidenceAt: 1, host: "other" };
     await act(async () => (root.render(createElement(Probe, { epoch: 1 })), Promise.resolve()));
-    await frame();
+    await until(() => reads === 2 && result?.pending === false, actTurn);
     expect([result?.auth.state, result?.pending]).toEqual(["unknown", false]);
   } finally {
     await act(async () => root.unmount());
