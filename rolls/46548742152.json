@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46548742152",
+  "recorded_at": "2026-12-01T01:14:53Z",
+  "reason": "cmux-tui 3ac5c9a17614 changes the image's cmux-tui (pinned 5d54eeb13ae8)",
+  "dry_run": false,
+  "cmux_tui": "3ac5c9a17614e9eb457c3d50d8befc2ce61cca34",
+  "fixes": [
+    {
+      "sha": "3ac5c9a17614e9eb457c3d50d8befc2ce61cca34",
+      "mergedAt": "2026-12-01T00:17:13Z",
+      "subject": "acpmux pending: fetch only the rows that wait on a permission or hold a message (#70442)"
+    },
+    {
+      "sha": "f4c5f6cf203199bd3866597dc6ea5b99ad14836e",
+      "mergedAt": "2026-11-30T16:15:39-08:00",
+      "subject": "Revert \"cloud: route Cloud machine creation through server-owned cloud.machine.place (#69333)\" (#70646)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T01:14:53Z",
+    "snapshot_id": "sh-a21489776cad48bba75760cf965e0673",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46548742152): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "eddc98af440ec1cb4a0a05b651da915a19d8df7b",
+    "image": "cloud-native-auto-3ac5c9a1-46548742152-1",
+    "revision": "ci-46548742152-1",
+    "at": "2026-12-01T01:14:53Z"
+  },
+  "rolled_back": false
+}
