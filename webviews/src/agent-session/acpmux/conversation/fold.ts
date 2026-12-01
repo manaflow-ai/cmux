@@ -111,7 +111,7 @@ export function settleFoldsIn(root: Element): void {
 }
 
 /// A gap this long between painted frames means dropped frames (about three at 60 Hz).
-export const FOLD_DROP_MS = 50;
+export const FOLD_DROP_MS = 50; // motion-allow: a frame-drop threshold, not an animation's duration
 
 /// Clips `node` while pinned shut and marks it `data-fold-clip` for style rules. Reading the clip from inline style (`[style*="overflow"]` in `:has()`, bottomStack.css) made Chromium restyle the page on every inline style write: ~16 ms per rail pointer tick (test/latency/rail-sweep.ts).
 export function clipFold(node: HTMLElement, on: boolean): void {
