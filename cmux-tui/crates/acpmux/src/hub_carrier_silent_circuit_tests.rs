@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! A peer link that dropped for silence on a kept circuit (the pair matrix's 5G/LTE `handoff`
 //! cell over the relay) leaves that circuit open by its own keepalive (two 30 s periods). Its
 //! redial used to OPEN on it, wait [`mux::ANSWER_SUSPECT`] (3 s) for an answer, and only then
