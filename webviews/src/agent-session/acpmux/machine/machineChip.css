@@ -59,8 +59,6 @@
 .acpmux-machine-menu-head {
   /* The state dot's size, as the machine card's (machineCard.css), and how far it hangs off the icon. */
   --acpmux-machine-chip-dot: 6px;
-  --acpmux-machine-chip-dot-out-x: -2px;
-  --acpmux-machine-chip-dot-out-y: -1px;
 }
 .acpmux-machine-chip {
   display: inline-flex;
@@ -98,8 +96,8 @@
 }
 .acpmux-machine-chip-icon > .acpmux-machine-chip-dot {
   position: absolute;
-  inset-inline-end: var(--acpmux-machine-chip-dot-out-x);
-  bottom: var(--acpmux-machine-chip-dot-out-y);
+  inset-inline-end: calc(-1 * var(--grid-half-step));
+  bottom: calc(var(--grid-half-step) / -2);
   box-shadow: 0 0 0 1.5px var(--agent-bg, transparent);
 }
 .acpmux-machine-chip-name {
@@ -126,6 +124,7 @@
   margin-inline-end: var(--ds-space-1);
 }
 .acpmux-machine-chip-dot {
+  --acpmux-machine-chip-dot: 6px;
   display: inline-block;
   flex: none;
   width: var(--acpmux-machine-chip-dot);
@@ -138,13 +137,13 @@
 }
 .acpmux-machine-chip-dot[data-dot="busy"] {
   background: var(--agent-warning, currentColor);
-  animation: acpmux-machine-chip-pulse calc(var(--cmux-motion-large) * 6) var(--cmux-ease-out) infinite alternate;
+  animation: acpmux-machine-chip-pulse var(--cmux-spinner-period) var(--cmux-ease-out) infinite;
 }
 .acpmux-machine-chip-dot[data-dot="error"] {
   background: var(--agent-danger, currentColor);
 }
 @keyframes acpmux-machine-chip-pulse {
-  to {
+  50% {
     opacity: 0.35;
   }
 }
@@ -215,4 +214,33 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Session Info's machine row as the menu's trigger (MachineRowMenu.tsx): the row's own layout, the whole row the button. */
+.acpmux-machine-row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--grid-gap);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: default;
+}
+.acpmux-machine-row .acpmux-session-info-row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-machine-row .acpmux-session-info-row__end {
+  margin-inline-start: auto;
+}
+.acpmux-machine-row:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--agent-text);
+  outline-offset: var(--grid-half-step);
 }

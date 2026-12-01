@@ -217,7 +217,7 @@ async function openDevices() {
   await settle();
 }
 
-test("a raw id is never the machine's name: the chip says Cloud and the card its size", async () => {
+test("a raw id is never the machine's name: the chip says Cloud and its size", async () => {
   const raw = "chat-9e1847ba4db343bc";
   machine("ready", raw);
   const targets: HeaderMoveTarget[] = [{ id: "vm-2", label: "chat-0f3a9c1d77e24b6a", kind: "cloud" }];
@@ -227,11 +227,12 @@ test("a raw id is never the machine's name: the chip says Cloud and the card its
     offloads: ["bringBack"],
     targets,
   });
-  expect(text(".acpmux-machine-chip-name")).toBe("Cloud");
-  expect(chip().getAttribute("aria-label")).toBe("Machine: Cloud");
+  // The name is the shared one (useMachineName): Cloud and the record's size.
+  expect(text(".acpmux-machine-chip-name")).toBe("Cloud · 4 vCPU");
+  expect(chip().getAttribute("aria-label")).toBe("Machine: Cloud · 4 vCPU");
   await openDevices();
   // The record is still found by the id the app gave: its size and state draw under the friendly name.
-  expect(text(".acpmux-machine-card-name")).toBe("Cloud");
+  expect(text(".acpmux-machine-card-name")).toBe("Cloud · 4 vCPU");
   expect(text(".acpmux-machine-card-specs")).toContain("4 vCPU");
   expect(text(".acpmux-machine-card-status")).toBe("Awake");
   expect(row("machine-move-vm-2")!.textContent).toBe("Cloud");

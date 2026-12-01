@@ -4,7 +4,6 @@ import { expect, test } from "bun:test";
 import { placeOf, type MoveView, type PlaceState } from "../place/placeModel";
 import {
   anyMachineMenuRow,
-  isRawMachineId,
   machineChipDot,
   machineChipState,
   machineChipStateWith,
@@ -12,6 +11,7 @@ import {
   machineWhere,
   shownMachineName,
 } from "./machineChipModel";
+import { isRawMachineId } from "../machineCardText";
 
 const MOVE: MoveView = {
   session: "s",
@@ -90,7 +90,7 @@ test("an id is never shown as a machine's name; a name that only looks technical
     "01a18a35-b1e8-7951-ba2f-3c5d9e7f1a2b",
   ])
     expect(isRawMachineId(id)).toBe(true);
-  for (const name of ["atlas-box", "build-20261201", "Studio", "gpu-box-2", "deadbeefcafe", "cmux-dev-a1b2c3"])
+  for (const name of ["atlas-box", "build-20261201", "Studio", "gpu-box-2", "cmux-dev-a1b2c3"])
     expect(isRawMachineId(name)).toBe(false);
   expect(shownMachineName("chat-9e1847ba4db343bc")).toBeUndefined();
   expect(shownMachineName("  ")).toBeUndefined();

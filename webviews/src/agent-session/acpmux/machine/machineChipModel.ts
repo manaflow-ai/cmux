@@ -7,6 +7,7 @@
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
 import type { StringKey } from "../i18n";
 import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
+import { isRawMachineId } from "../machineCardText";
 
 /// The chip's state word and dot. `ready` draws no word: the name says it.
 export type MachineChipState =
@@ -109,16 +110,6 @@ export const STATE_WORDS: Readonly<Partial<Record<MachineChipState, StringKey>>>
   waking: "machineCard.waking",
   machineFailed: "machineCard.failed",
 };
-
-/// A name that is an id, not a name a person gave or would say: a UUID, or a run of 12 or more hex
-/// digits holding both a letter and a digit, alone or after one word ("chat-9e1847ba4db343bc").
-/// "build-20261201" and "atlas-box" are names.
-export function isRawMachineId(name: string): boolean {
-  const text = name.trim();
-  if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(text)) return true;
-  const run = /^(?:[a-z]+[-_])?([0-9a-f]{12,})$/i.exec(text)?.[1];
-  return run !== undefined && /\d/.test(run) && /[a-f]/i.test(run);
-}
 
 /// The machine's name as the chip may show it: none for a missing name or a raw id, so the chip says
 /// Cloud or This Mac (and the card its size) rather than "chat-9e1847ba4db343bc". The name is fixed at

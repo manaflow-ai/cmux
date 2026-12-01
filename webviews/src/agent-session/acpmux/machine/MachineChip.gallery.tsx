@@ -147,11 +147,17 @@ function Stage({
     >
       <div
         className="acpmux-composer"
-        style={{ display: "flex", flexDirection: "column", gap: 8, padding: 8, container: "composer / inline-size" }}
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: "var(--ds-space-1)",
+          padding: "var(--ds-space-2)",
+          container: "composer / inline-size",
+        }}
       >
-        <div style={{ ...fake, padding: "4px 8px" }}>Ask anything</div>
+        <div style={{ ...fake, padding: "var(--ds-space-1) var(--ds-space-2)" }}>Ask anything</div>
         {placement === "below-field" && <div style={{ display: "flex" }}>{chip}</div>}
-        <div style={{ position: "relative", display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ position: "relative", display: "flex", alignItems: "center", gap: "var(--ds-space-1)" }}>
           {/* Before the chip in the row, as the pane's mode chip is (machineChip.css `order`). */}
           <span style={{ ...fake, order: -3 }}>+</span>
           <span style={{ ...fake, order: -3 }}>Opus 4.5</span>
