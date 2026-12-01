@@ -47,6 +47,9 @@ public enum CmuxMobilePreferences {
         /// Settings → Transport → Direct on Wi-Fi (on by default); read at each dial
         /// (`FFIMacLinkDialer.applyLanDirectToCore`, the same key).
         public static let lanDirect = "cmuxMobile.settings.lanDirect"
+        /// Settings → Transport → Tailscale Carrier (off by default; `off`, `direct-only`, `on`); read at
+        /// each dial (`FFIMacLinkDialer.applyTailnetCarrierToCore`, the same key).
+        public static let tailnetCarrier = "cmuxMobile.settings.tailnetCarrier"
         /// Settings → Transport → Agent CLI Screen Changes (off by default): a Claude Code,
         /// Codex or opencode terminal comes as the cells that changed, not its PTY bytes.
         /// Read at each terminal attach (`DaemonTerminalSession.agentCLIHybridDefaultsKey`).
@@ -65,6 +68,9 @@ public enum CmuxMobilePreferences {
         /// Settings → Composer → Swipe Down to Collapse (off by default; `ComposerReturnTextView`).
         public static let swipeDownCollapsesComposer = "cmuxMobile.settings.swipeDownCollapsesComposer"
         public static let followUp = "cmuxMobile.settings.followUp"
+        /// Settings → Composer → Session Facts (RFD 0130, off by default): `off`, `pulse` (live
+        /// counters beside the context meter) or `door` (an info mark); either opens the Session card.
+        public static let composerFooterFacts = "cmuxMobile.settings.composerFooterFacts"
         /// Workspaces → one line per workspace (the Mac's Compact Workspace List).
         public static let compactWorkspaceList = "cmuxMobile.settings.compactWorkspaceList"
         /// Settings → Advanced → Site Monograms on Tab Cards (taste prototype, off by default): a
@@ -85,17 +91,18 @@ public enum CmuxMobilePreferences {
     public static let defaultKeyClicks = false
     public static let defaultPredictiveEcho = true
     public static let defaultPredictiveEchoFullScreen = false
-    public static let defaultTerminalFitToPhone = false
+    /// `TerminalFitDefault` holds the value Settings reads too.
+    public static let defaultTerminalFitToPhone = TerminalFitDefault.fitToPhone
     public static let defaultTerminalJumpToBottom = true
     /// Off: a shell line is not prose. On for talking to an agent CLI in
     /// prose (Leo, 2026-11-24: "an autocorect toggle in the terminal composer").
     public static let defaultTerminalComposerAutocorrect = false
     public static let defaultTerminalChatToggle = false
-    /// Off until Leo picks it up (UI merges default-off).
-    public static let defaultTerminalPlainScroll = false
+    /// Off again (iOS regression row 18, Aziz 2026-11-26, Leo "Ok"); `TerminalScrollDefault` holds the value Settings reads too.
+    public static let defaultTerminalPlainScroll = TerminalScrollDefault.plainScroll
     public static let defaultQuietCloudConnect = false
     public static let defaultTerminalZoomFullScreenApps = false
-    public static let defaultTerminalHistoryFind = true
+    public static let defaultTerminalHistoryFind = false
     public static let defaultDismissKeyboardAfterSend = true
     public static let defaultTabCardMonograms = false
     /// Off until Leo picks it up (2026-11-24: "don't unilaterally MERGE ui stuff yet ... having people be able to
@@ -180,8 +187,9 @@ public enum CmuxMobilePreferences {
             ? defaultPredictiveEchoFullScreen : defaults.bool(forKey: Key.predictiveEchoFullScreen)
     }
 
-    /// The Mac's terminal resizes to the phone (on), or keeps its size while
-    /// the phone re-wraps it at its own width (off, the default;
+    /// The Mac's terminal resizes to the phone (on, the default: the original
+    /// phone-claimed grid, Leo 2026-11-29), or keeps its size while
+    /// the phone re-wraps it at its own width (off;
     /// `TerminalProjectingSession`). Read when a terminal page opens.
     public static func terminalFitToPhone(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: Key.terminalFitToPhone) == nil

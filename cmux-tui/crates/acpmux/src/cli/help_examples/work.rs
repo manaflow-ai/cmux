@@ -1,5 +1,5 @@
 //! Help examples for the work groups: `task`, `process`, `worktree`, `briefs`, `bead`, `inbox`,
-//! `forum`, `watch`, `chats`, `hand`, `router` (see `help_examples/mod.rs`).
+//! `forum`, `watch`, `chats`, `hand`, `router`, `exec-router` (see `help_examples/mod.rs`).
 
 use super::Example;
 
@@ -644,6 +644,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "chats export",
+        &[
+            ("Export every chat on this device", "acpmux chats export --all -o chats.json"),
+            ("Export one chat to stdout", "acpmux chats export codex:019a2b3c"),
+        ],
+    ),
+    (
         "chats open",
         &[
             ("Open a chat again", "acpmux chats open claude-code:5f0c2a9e"),
@@ -746,6 +753,29 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ("Ask for full control instead of view-only", "acpmux share-host link --control"),
         ],
     ),
-    ("router", &[("Start the local CodeRouter", "acpmux router serve")]),
-    ("router serve", &[("Start the local router listeners", "acpmux router serve")]),
+    (
+        "exec-router",
+        &[
+            ("Show where the last heavy commands ran, and why", "acpmux exec-router trace"),
+            ("Prove local and routed give identical results", "acpmux exec-router conformance"),
+        ],
+    ),
+    (
+        "exec-router trace",
+        &[
+            ("Show the last 20 routing decisions", "acpmux exec-router trace"),
+            ("The last 100, as JSON rows", "acpmux --json exec-router trace --last 100"),
+        ],
+    ),
+    (
+        "exec-router conformance",
+        &[
+            ("Run every case here and routed, and compare", "acpmux exec-router conformance"),
+            ("One JSON row per case, then the summary", "acpmux --json exec-router conformance"),
+            (
+                "Only two cases, keeping the work copies",
+                "acpmux exec-router conformance --case failing-exit --case cargo-build-test --keep",
+            ),
+        ],
+    ),
 ];
