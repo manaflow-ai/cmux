@@ -1436,11 +1436,13 @@ async fn finish_link(
     };
     lan::enroll_later(connected.link.clone(), request.mac_device_id.clone());
     // The phone's side of why links end, handed to the Mac on this link (`link-events`).
-    cmux_mobile_link::link_journal::follow(
-        connected.link.clone(),
-        &connected.session_id,
-        &format!("{transport:?} {:?}", *path.borrow()),
-    );
+    cmux_mobile_link::link_journal::follow(connected.link.clone(), &connected.session_id, &{
+        // The Mac address this link reached and its kind (`lan`, `tailnet`, `wan`).
+        let peer = *connected.peer.borrow();
+        let scope = cmux_mobile_link::dial::peer_scope(peer);
+        let peer = peer.map_or_else(String::new, |ip| ip.to_string());
+        format!("{transport:?} {:?} peer={peer} scope={scope}", *path.borrow())
+    });
     let mut media_status = media.as_ref().map(cmux_mobile_link::hybrid::MediaManager::status);
     let link = connected.link.clone();
     let closed_hold = held_turn.clone();
