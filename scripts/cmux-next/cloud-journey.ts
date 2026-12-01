@@ -4837,12 +4837,14 @@ export function ownerKindGated(command: string): string {
 
 /**
  * A start behind the owner read, both in one exec ({@link ownerKindGated}). A record that reads owner calls `onOwner`
- * with the read's guest ms and returns the start's answer. Any other answer (not owner yet, or no read) runs `waitKind`,
+ * with the read's guest ms and returns the start's answer. Any other answer (not owner yet, no read, or a throw) runs `waitKind`,
  * the journey's own wait, which fails the run as it did before, and then the start on its own.
  */
 export async function startAfterOwnerKind(exec: Exec, command: string, timeoutMs: number, waitKind: () => Promise<void>, onOwner: (kindMs: number | null) => void): Promise<ExecResult> {
-  const r = await exec(guestTimed(ownerKindGated(command)), timeoutMs);
-  if (/^vm-kind=owner$/m.test(r.stdout)) {
+  // A throw is an answer lost too (a 503 vm_unavailable on a claimed machine's first exec): the owner read then never
+  // answered, so its own wait runs and fails the run under "machine kind owner", naming the machine, as before #60809.
+  const r = await exec(guestTimed(ownerKindGated(command)), timeoutMs).catch(() => null);
+  if (r && /^vm-kind=owner$/m.test(r.stdout)) {
     const m = /@@kind_ms (\d+)/.exec(r.stdout);
     onOwner(m ? Number(m[1]) : null);
     return r;
@@ -5091,11 +5093,19 @@ export const STUB_BYPASS_PROGRAM =
   // Inode and mtime now, against the stub's stamp: a changed inode is a writer that replaced the file after the stub
   // step; the env key names (names only, never a value) say what that writer kept.
   `echo "settings.json file: $(stat -c '%i %Y' /home/cmux/.claude/settings.json 2>/dev/null || echo missing), stub wrote $(head -c 64 ${STUB_SETTINGS_STAMP} 2>/dev/null | tr -d '\\n' || true), env keys $(python3 -I -c 'import json,sys; print(",".join(sorted((json.load(open(sys.argv[1])).get("env") or {}).keys())) or "none")' /home/cmux/.claude/settings.json 2>/dev/null)"; ` +
+  // Managed settings outrank every other source, a --settings flag included (acpmux claude_cloud_auth.rs): the image's
+  // edge route there sends a stub chat to a real model while settings.json still names the stub (run 46408742691).
+  `echo "managed settings base URL host: $(grep -oE '"ANTHROPIC_BASE_URL": *"[a-z]+://[^/"]+' /etc/claude-code/managed-settings.json 2>/dev/null | sed -E 's#.*://##' || true)"; ` +
   `n=0; for d in /proc/[0-9]*; do [ -O "$d" ] || continue; ` +
   `c=$(tr '\\0\\n' '  ' < "$d/cmdline" 2>/dev/null | cut -c1-60); ` +
   `printf '%s\\n' "$c" | grep -qE '(^|/)claude( |$)|claude-(agent|code)' || continue; ` +
   `e=$(tr '\\0' '\\n' < "$d/environ" 2>/dev/null); ` +
-  `echo "pid \${d#/proc/}: $c :: $(printf '%s\\n' "$e" | grep -oE '^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)=' | tr -d = | tr '\\n' ' ')base host $(printf '%s\\n' "$e" | sed -nE 's#^ANTHROPIC_BASE_URL=[a-z]+://([^/]+).*#\\1#p')"; ` +
+  // A launch --settings flag (acpmux apply_team, apply_machine_login) sits past the 60-character cut: name whether one
+  // is there and the host its ANTHROPIC_BASE_URL sets ("empty" when it blanks it), never a value past the host.
+  `f=$(tr '\\0' '\\n' < "$d/cmdline" 2>/dev/null | grep -A1 -x -- '--settings' | tail -n +2 | head -1); ` +
+  `if [ -z "$f" ]; then fs="none"; else fh=$(printf '%s' "$f" | grep -oE '"ANTHROPIC_BASE_URL": *"[^"]*' | sed -E 's#.*"##; s#^[a-z]+://##; s#/.*##'); ` +
+  `case "$f" in *ANTHROPIC_BASE_URL*) fs="base \${fh:-empty}";; *) fs="no base";; esac; fi; ` +
+  `echo "pid \${d#/proc/}: $c :: $(printf '%s\\n' "$e" | grep -oE '^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CONFIG_DIR)=' | tr -d = | tr '\\n' ' ')base host $(printf '%s\\n' "$e" | sed -nE 's#^ANTHROPIC_BASE_URL=[a-z]+://([^/]+).*#\\1#p'), settings flag $fs"; ` +
   `n=$((n + 1)); [ "$n" -ge 6 ] && break; done; true`;
 
 /**
@@ -5112,6 +5122,10 @@ export function stubRouteVerdict(facts: string, launchCredential: boolean): stri
   else if (launchCredential && !procs.some((l) => /CLAUDE_CODE_OAUTH_TOKEN/.test(l.split(" :: ")[1] ?? ""))) {
     causes.push("Claude's process holds no CLAUDE_CODE_OAUTH_TOKEN: the start's launch credential did not reach the agent (a warm or reused agent, or the daemon dropped it), not an expired test-account login");
   }
+  const managedHost = /managed settings base URL host: ([^\s;]*)/.exec(facts)?.[1] ?? "";
+  if (managedHost && !managedHost.startsWith("127.0.0.1")) causes.push(`managed settings route Claude to ${managedHost}, which outranks settings.json's stub`);
+  const flagHosts = procs.map((l) => /settings flag base ([^\s;]*)/.exec(l)?.[1]).filter((h): h is string => Boolean(h) && !h!.startsWith("127.0.0.1"));
+  if (flagHosts.length) causes.push(`Claude's launch --settings flag sets its base URL to ${[...new Set(flagHosts)].join(", ")}, which outranks settings.json's stub (acpmux apply_team or apply_machine_login)`);
   if (!settingsHost.startsWith("127.0.0.1")) causes.push(`settings.json's base URL is ${settingsHost || "unset"}, not the stub: Claude took the machine's model route${settingsRewrite(facts)}`);
   return causes.length ? `cause: ${causes.join("; ")}` : "cause: unknown (Claude held the launch credential and the stub's base URL)";
 }
@@ -8585,7 +8599,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const why = await failedTurnWhy(exec, session, last);
           if (modelStub || gatewayStub) {
             // A stub turn that errored never reaches the reply step's stubBypassFacts: name which route Claude took here.
-            const facts = await exec(STUB_BYPASS_PROGRAM).then((r) => r.stdout.trim().replace(/\n/g, "; ").slice(0, 1100), () => "");
+            const facts = await exec(STUB_BYPASS_PROGRAM).then((r) => r.stdout.trim().replace(/\n/g, "; ").slice(0, 1400), () => "");
             throw new Error(`acp wait exit ${wait}: ${why}; ${stubRouteVerdict(facts, launchCredential)}; ${facts || "route facts unread"}`);
           }
           throw new Error(`acp wait exit ${wait}: ${why}`);

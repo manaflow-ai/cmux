@@ -231,6 +231,12 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: read
+    # Fixed build stamps (acpmux-build-id's ACPMUX_BUILD_OVERRIDE, cmux-build-identity's CMUX_TUI_BUILD_COMMIT and _TIME),
+    # as cmux-next-degenerate-lab-seed.yml builds with: with git's, both build scripts rerun on every commit.
+    env:
+      ACPMUX_BUILD_OVERRIDE: degenerate-lab
+      CMUX_TUI_BUILD_COMMIT: degenerate-lab
+      CMUX_TUI_BUILD_TIME: "0"
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -244,6 +250,19 @@ jobs:
       - name: Set up pinned Rust
         if: matrix.part == 'daemon' || matrix.part == 'chat'
         uses: ./.github/actions/setup-cmux-tui-rust
+
+      # About 29 of a daemon or chat cell's ~33 min was a cold release build of acpmux's dependencies at two cargo jobs
+      # (more SIGKILLs the 32 GB VM: 50 GB of rustc at eight). cmux-next-degenerate-lab-seed.yml saves that build's
+      # dependencies at the feat-cmux-next tip; a miss restores the newest entry, and a failed restore is a cold build.
+      - name: Restore the lab's cargo build from R2
+        id: cargo-cache
+        if: matrix.part == 'daemon' || matrix.part == 'chat'
+        continue-on-error: true
+        timeout-minutes: 6
+        uses: ./.github/actions/cargo-build-r2
+        with:
+          mode: restore
+          name: degenerate-lab-release
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: matrix.part == 'webview'
@@ -292,7 +311,7 @@ jobs:
           out="$RUNNER_TEMP/degenerate-lab"
           status=0
           python3 -I scripts/cmux-next/degenerate-lab/lab.py "$PART" --preset "$PRESET" --scale "$SCALE" --load "$LOAD" \
-            --profile --out "$out" --fixtures "$RUNNER_TEMP/degenerate-lab-fixtures" --target-dir "$RUNNER_TEMP/target" || status=$?
+            --profile --out "$out" --fixtures "$RUNNER_TEMP/degenerate-lab-fixtures" --target-dir "$GITHUB_WORKSPACE/cmux-tui/target" || status=$?
           cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
           # Fixtures are regenerated from their seed; the results are what is kept.
           rm -rf "$RUNNER_TEMP/degenerate-lab-fixtures"
