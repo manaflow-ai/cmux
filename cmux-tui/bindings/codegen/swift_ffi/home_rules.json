@@ -157,7 +157,10 @@
       "swift": "HomeRules.DockRequest",
       "access": "internal",
       "fields": {
-        "capabilities": "HomeRules.DockCapabilities"
+        "capabilities": {
+          "type": "HomeRules.DockCapabilities",
+          "default": "HomeRules.DockCapabilities()"
+        }
       }
     },
     "dock::home_dock::Capabilities": {
@@ -179,6 +182,73 @@
     "dock::home_dock::PlaceholderPlan": {
       "swift": "HomeRules.PlaceholderPlan",
       "access": "internal"
+    },
+    "dock::PlaceReq": {
+      "swift": "HomeRules.SidebarPlaceRequest",
+      "access": "internal",
+      "fields": {
+        "index": {
+          "type": "Int"
+        }
+      }
+    },
+    "dock::pins::Placed": {
+      "swift": "HomeRules.SidebarPlaced",
+      "access": "internal"
+    },
+    "dock::pins::PlacePlan": {
+      "swift": "HomeRules.SidebarPlacePlan",
+      "access": "internal"
+    },
+    "dock::MarkReq": {
+      "swift": "HomeRules.SidebarMarkRequest",
+      "access": "internal",
+      "fields": {
+        "marks": {
+          "type": "[String]"
+        }
+      }
+    },
+    "dock::pins::SeqRow": {
+      "swift": "HomeRules.SidebarSeqRow",
+      "access": "internal"
+    },
+    "dock::HideReq": {
+      "swift": "HomeRules.SidebarHideRequest",
+      "access": "internal",
+      "fields": {
+        "rows": {
+          "type": "[HomeRules.SidebarSeqRow]"
+        }
+      }
+    },
+    "dock::ChiefOpenReq": {
+      "swift": "HomeRules.ChiefTabOpenRequest",
+      "access": "internal"
+    },
+    "dock::chief_tab_key::KeyState": {
+      "swift": "HomeRules.ChiefTabKeyState",
+      "access": "internal"
+    },
+    "dock::chief_tab_key::KeyEvent": {
+      "swift": "HomeRules.ChiefTabKeyEvent",
+      "access": "internal"
+    },
+    "dock::chief_tab_key::KeyStep": {
+      "swift": "HomeRules.ChiefTabKeyStep",
+      "access": "internal"
+    },
+    "dock::KeyStepReq": {
+      "swift": "HomeRules.ChiefTabKeyStepRequest",
+      "access": "internal",
+      "fields": {
+        "state": {
+          "type": "HomeRules.ChiefTabKeyState"
+        },
+        "event": {
+          "type": "HomeRules.ChiefTabKeyEvent"
+        }
+      }
     }
   },
   "names": {
