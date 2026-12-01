@@ -336,8 +336,8 @@ struct ConnectFlags {
     forward_scheme: String,
     rpc_request: Option<String>,
     /// `--repo LOCAL[:REMOTE]`: once connected, seed LOCAL's repo into REMOTE on the
-    /// host over this same link (`link/seed_cli.rs`: the git carry pack, else clone,
-    /// else copy). REMOTE defaults to `~/<LOCAL's folder name>`.
+    /// host. Off in this build ([`RepoSeed::seed`] answers `seed.unavailable`): the seed
+    /// went with the Cloud machine copy. REMOTE defaults to `~/<LOCAL's folder name>`.
     repo: Option<String>,
 }
 
@@ -1620,7 +1620,11 @@ impl RepoSeed {
     /// pushed this folder to that place before, else a full seed.
     fn seed(&self, socket: &Path) -> Value {
         let started = Instant::now();
-        // The repo seed went with the Cloud machine copy (`link seed`); not ported yet.
+        // Off: `link seed push` (link/seed_cli.rs before the cut) fell back to the Cloud machine
+        // copy (`link sync push`, link/sync_cli), uploaded its bundle through sync_cli (fs-v1 or
+        // the CAS store with a Cloud credential), projected folders with sync_cli/project.rs and
+        // gated on link/machine_gate's Cloud machine checks; all of that went with Cloud
+        // machines.
         let _ = socket;
         let mut line = serde_json::json!({
             "seeded": false,
