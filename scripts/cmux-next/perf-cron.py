@@ -121,6 +121,13 @@ SUPERSEDE_AFTER_HOURS = 24  # a tip measurement younger than this keeps its Mac 
 SUPERSEDED_LINUX_HOURS = 2  # a superseded tip's Linux parts get this long to finish (supersede_for_unread)
 ABANDON_HOURS = 12          # of active time: the hours a measurement spent yielding to the fleet do not count
 ABANDON_WALL_HOURS = 48     # the hard cap, yielding included
+# A tip measurement older than this (yielding included) closes at its bound (close_at_bound) with the parts it has, so
+# one finishes within the 24 h cmuxterm-hq's perf-cron-measures probe allows (tools/fleet-reconcilers/probes.py
+# perf_cron_fresh_results): a part's rows are stored only when its measurement finishes. 2026-12-01: tip 1b98b229
+# started 11-29 22:52Z, ran 23 of 40 parts by 11-30 03:53Z and then yielded 22 h to the shared cmux20-bench; none of
+# its rows were stored and NOW's perf-cron red stood 26 h, since only ABANDON_HOURS of active time (yielding left out)
+# or ABANDON_WALL_HOURS closed it. Four hours under the probe's bound leave room for the next tick and its report.
+CLOSE_WALL_HOURS = 20
 # A tip measurement closed at its bound (close_at_bound) has this long to finish before it is abandoned after all.
 CLOSE_GRACE_HOURS = 6
 MAX_YIELDS = 3
@@ -2236,7 +2243,7 @@ def rerun_stale_linux(state, cur, t):
 
 def drop_dead_measurement(state, t, measurable):
     """End the measurement in flight when it ran too long (ABANDON_HOURS of active time, or ABANDON_WALL_HOURS in
-    all) or, while it still has a Mac part to run, the cron no longer measures its commit (another split-spring.sh
+    all; a tip with a part done closes at CLOSE_WALL_HOURS in all, close_at_bound) or, while it still has a Mac part to run, the cron no longer measures its commit (another split-spring.sh
     measurement version than the tip's). Returns why, or None. The plan calls it before it looks for a new commit, so
     a dropped measurement is replaced in the same tick (cmd_plan then deletes its part files).
 
@@ -2248,8 +2255,9 @@ def drop_dead_measurement(state, t, measurable):
     (give_up_host)."""
     cur = state.get("current")
     why = None
-    over = cur and (active_hours(cur, t) > ABANDON_HOURS or hours_between(parse_iso(cur["started_at"]), t) > ABANDON_WALL_HOURS)
-    if over and close_at_bound(cur, t):
+    wall = hours_between(parse_iso(cur["started_at"]), t) if cur else 0.0
+    over = cur and (active_hours(cur, t) > ABANDON_HOURS or wall > ABANDON_WALL_HOURS)
+    if (over or (cur and wall > CLOSE_WALL_HOURS)) and close_at_bound(cur, t):
         return "closed at its bound"
     if over and not (cur.get("closed_at") and hours_between(parse_iso(cur["closed_at"]), t) <= CLOSE_GRACE_HOURS):
         why = "abandoned"
@@ -2281,8 +2289,8 @@ def close_at_bound(cur, t):
         return False
     if not any(isinstance(p, dict) and p.get("state") == "done" for p in (cur.get("parts") or {}).values()):
         return False
-    reason = (f"not run: the measurement reached its bound ({ABANDON_HOURS} h active or {ABANDON_WALL_HOURS} h in "
-              "all) and ended with the parts it had")
+    reason = (f"not run: the measurement reached its bound ({ABANDON_HOURS} h active, or {CLOSE_WALL_HOURS} h in all "
+              "for a tip) and ended with the parts it had")
     for name in cur["parts_todo"]:
         cur["parts"][name] = {"state": "not_run", "reason": reason}
     cur["parts_todo"] = []

@@ -318,6 +318,30 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(state["history"][-1]["failed_parts"], ["stress"])
         self.assertIn("bound", state["history"][-1]["failed_why"]["stress"])
 
+    def test_a_tip_yielding_past_its_wall_close_finishes_with_what_it_has(self):
+        # 2026-12-01: tip 1b98b229 ran 23 of 40 parts in 5 h, then yielded 22 h to a busy cmux20-bench; yielding does
+        # not count against ABANDON_HOURS, so nothing closed it before ABANDON_WALL_HOURS and no row was stored for
+        # 26 h (NOW's perf-cron red). CLOSE_WALL_HOURS closes it inside the probe's 24 h.
+        self.assertLess(cron.CLOSE_WALL_HOURS, 24)
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, "a" * 40, None, lambda sha: ["motion", "stress"], None)
+        cron.record_part(state["current"], "build", {"state": "done"}, "r", at(1))
+        cron.record_part(state["current"], "motion", {"state": "done"}, "r", at(2))
+        cron.start_yield(state["current"], at(3))
+        self.assertIsNone(cron.drop_dead_measurement(state, at(cron.CLOSE_WALL_HOURS - 1), lambda sha: True),
+                          "under its wall close it waits on")
+        self.assertEqual(cron.drop_dead_measurement(state, at(cron.CLOSE_WALL_HOURS + 1), lambda sha: True),
+                         "closed at its bound")
+        self.assertEqual(state["current"]["parts"]["stress"]["state"], "not_run")
+        self.assertEqual(state["current"]["parts_todo"], [])
+
+    def test_a_yielding_tip_with_no_part_done_is_not_closed_at_its_wall_close(self):
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, "a" * 40, None, lambda sha: ["motion"], None)
+        cron.start_yield(state["current"], at(0))
+        self.assertIsNone(cron.drop_dead_measurement(state, at(cron.CLOSE_WALL_HOURS + 1), lambda sha: True))
+        self.assertEqual(state["current"]["sha"], "a" * 40)
+
     def test_a_closed_tip_that_never_finishes_is_abandoned_after_the_grace(self):
         state = cron.empty_state(T0)
         cron.decide(state, T0, "a" * 40, None, lambda sha: ["motion", "stress"], None)
