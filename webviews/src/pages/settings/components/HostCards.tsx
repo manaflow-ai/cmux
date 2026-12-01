@@ -590,6 +590,7 @@ export function AdvancedInfo() {
     <>
       {host?.settings_file && (
         <section className="group" data-card="advanced">
+          <h3 className="group-title">Configuration</h3>
           <div className="rows">
             <ActionRow title={t("settingsWindow.settingsFile")} help="">
               <span className="row-help selectable">{host.settings_file}</span>
@@ -600,23 +601,19 @@ export function AdvancedInfo() {
           </div>
         </section>
       )}
-      <section className="group" data-card="problems">
-        <h3 className="group-title">{t("settingsWindow.problems", settingsFileName(host))}</h3>
-        <div className="rows">
-          {problems.length === 0 ? (
-            <div className="row">
-              <div className="empty">{t("settingsWindow.noProblems")}</div>
-            </div>
-          ) : (
-            problems.map((problem, index) => (
+      {problems.length > 0 && (
+        <section className="group" data-card="problems">
+          <h3 className="group-title">{t("settingsWindow.problems", settingsFileName(host))}</h3>
+          <div className="rows">
+            {problems.map((problem, index) => (
               <div className="row selectable" key={`${problem.path}-${index}`} data-problem="">
                 <div className="row-title">{problem.path || settingsFileName(host)}</div>
                 <div className="row-help">{problem.message}</div>
               </div>
-            ))
-          )}
-        </div>
-      </section>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   );
 }
