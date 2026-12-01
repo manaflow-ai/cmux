@@ -126,6 +126,24 @@ fn the_create_rules_answer() {
         &json!({"code": "cmux.cloud.indeterminate", "attempt": 1, "attempts": 3}),
     );
     assert_eq!(retries, json!({"retries": true}));
+    // The one create's route: a start that asks the person nothing goes as them, from any entry point.
+    let (_, own) = call(
+        c"cloud_create_as_person",
+        &json!({"startedByPerson": true, "policyAsksFirst": true, "directAllowed": true}),
+    );
+    assert_eq!(own, json!({"asPerson": true, "asksFirst": false}));
+    let (_, asked) = call(
+        c"cloud_create_as_person",
+        &json!({"startedByPerson": false, "policyAsksFirst": true, "directAllowed": true}),
+    );
+    assert_eq!(asked, json!({"asPerson": false, "asksFirst": true}));
+    let (_, fresh) = call(c"cloud_create_route", &json!({"asPerson": true, "team": "team_a"}));
+    assert_eq!(fresh, json!({"route": "direct"}));
+    let (_, kept) = call(
+        c"cloud_create_route",
+        &json!({"route": "relay", "wasSent": true, "asPerson": true, "team": "team_a"}),
+    );
+    assert_eq!(kept, json!({"route": "relay"}));
     let (code, note) = call(
         c"cloud_create_spare_note",
         &json!({"answer": {"machine": {"id": "vm_x"}, "spare_fallback": "all_skipped",
