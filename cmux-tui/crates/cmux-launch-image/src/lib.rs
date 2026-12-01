@@ -5,7 +5,8 @@
 //!
 //! The macOS app captures a window and encodes it as PNG; everything else is
 //! here: where a window's image lives, its atomic publish, the caps, pruning,
-//! and when a capture is due ([`schedule`]).
+//! when a capture is due ([`schedule`]), and whether a page's cached image may fill its region of
+//! a capture ([`region`]).
 //!
 //! # Files
 //!
@@ -23,6 +24,11 @@
 //! `.tmp` file, syncs it, renames it to a new name and syncs the folder. The
 //! launch record names that path with the pixel size read from the same bytes,
 //! so the record and the image always describe the same frame.
+//!
+//! Publishes in one folder (threads or processes) take turns on its hidden
+//! [`LOCK_NAME`] file for the naming, link and caps, never the write: a publish's
+//! image is its window's newest when it links, and no other publish's caps can
+//! remove it before the record names it.
 //!
 //! # Caps
 //!
@@ -42,6 +48,7 @@
 
 pub mod ffi;
 mod png;
+pub mod region;
 pub mod schedule;
 
 use std::fs::{self, File, OpenOptions};
@@ -61,6 +68,10 @@ pub const TMP_SUFFIX: &str = ".tmp";
 pub const PRUNE_GRACE: Duration = Duration::from_millis(ffi::CMUX_LAUNCH_IMAGE_PRUNE_GRACE_MS);
 /// How many generations a publish tries when another publish took its name.
 const PUBLISH_ATTEMPTS: u64 = 8;
+/// The hidden file a publish holds an exclusive lock on while it names, links and caps, so
+/// concurrent publishes (threads or processes) never prune a path another one is returning.
+/// Never parsed as an image and never pruned.
+pub const LOCK_NAME: &str = ".publish.lock";
 
 /// The longest window id used as its own key.
 pub const MAX_PLAIN_KEY: usize = 64;
@@ -225,6 +236,18 @@ impl Store {
         png: &[u8],
         now_nanos: u64,
     ) -> Result<Image, PublishError> {
+        self.publish_with(window_id, png, now_nanos, |_| {})
+    }
+
+    /// [`Self::publish_at`] that calls `before_return` with the published path after the caps ran,
+    /// just before it returns and unlocks (tests).
+    fn publish_with(
+        &self,
+        window_id: &str,
+        png: &[u8],
+        now_nanos: u64,
+        before_return: impl FnOnce(&Path),
+    ) -> Result<Image, PublishError> {
         if window_id.is_empty() {
             return Err(PublishError::EmptyWindowId);
         }
@@ -234,10 +257,6 @@ impl Store {
         }
         let (pixel_width, pixel_height) = png_pixel_size(png).ok_or(PublishError::NotPng)?;
         let key = window_key(window_id);
-        let entries = self.entries();
-        let newest =
-            entries.iter().filter(|e| e.key == key).map(|e| e.generation).max().unwrap_or(0);
-        let first = now_nanos.max(newest.saturating_add(1));
         let longest = self.dir.join(format!("{key}.{}.{EXTENSION}", u64::MAX));
         if longest.as_os_str().len() > MAX_PATH_BYTES {
             return Err(PublishError::PathTooLong);
@@ -250,6 +269,19 @@ impl Store {
             let _ = fs::remove_file(&tmp);
             return Err(error.into());
         }
+        // Naming, linking and capping run under the folder's lock (the costly write above does
+        // not), so this publish's generation is the newest its window has when it links, and no
+        // other publish's caps run between that link and the return.
+        let _lock = match self.lock() {
+            Ok(lock) => lock,
+            Err(error) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(error.into());
+            }
+        };
+        let newest =
+            self.entries().iter().filter(|e| e.key == key).map(|e| e.generation).max().unwrap_or(0);
+        let first = now_nanos.max(newest.saturating_add(1));
         // A hard link never replaces: a name another publish took is skipped, so a published path
         // never gets other bytes.
         let mut published = None;
@@ -278,13 +310,29 @@ impl Store {
         // The rename is durable once the folder is synced; a failure here only risks the newest
         // image after a power loss, which reads as the previous one or none.
         let _ = File::open(&self.dir).and_then(|dir| dir.sync_all());
-        self.enforce_caps(&key);
+        let name = format!("{key}.{generation}.{EXTENSION}");
+        self.enforce_caps(&key, &name);
+        before_return(&path);
         Ok(Image { path, generation, pixel_width, pixel_height, bytes })
     }
 
+    /// Takes the folder's exclusive publish lock ([`LOCK_NAME`]); it is released when the file
+    /// drops.
+    fn lock(&self) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.dir.join(LOCK_NAME))?;
+        file.lock()?;
+        Ok(file)
+    }
+
     /// Drops each window's images past [`Caps::keep_per_window`], then whole windows past
-    /// [`Caps::max_windows`] (least recently published first, never `just_published`).
-    fn enforce_caps(&self, just_published: &str) {
+    /// [`Caps::max_windows`] (least recently published first, never `just_published`). The file
+    /// `published_name` (the image the caller is about to return) is never removed.
+    fn enforce_caps(&self, just_published: &str, published_name: &str) {
         let entries = self.entries();
         let mut windows: Vec<&str> = Vec::new();
         let mut kept: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
@@ -309,7 +357,7 @@ impl Store {
         doomed.extend(
             entries.iter().filter(|e| evict.contains(&e.key.as_str())).map(|e| e.name.as_str()),
         );
-        for name in doomed {
+        for name in doomed.into_iter().filter(|n| *n != published_name) {
             let _ = fs::remove_file(self.dir.join(name));
         }
     }
@@ -408,26 +456,5 @@ fn now_nanos() -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_round_trip_and_reject_others() {
-        assert_eq!(parse_name("abc.12.png"), Some(("abc", 12)));
-        assert_eq!(parse_name("w-00ff.1.png"), Some(("w-00ff", 1)));
-        assert_eq!(parse_name(".abc.12.png.7.tmp"), None);
-        assert_eq!(parse_name("abc.png"), None);
-        assert_eq!(parse_name("abc.x1.png"), None);
-        assert_eq!(parse_name("notes.txt"), None);
-    }
-
-    #[test]
-    fn keys_are_file_safe() {
-        assert_eq!(window_key("7f3a-WIN_1"), "7f3a-WIN_1");
-        for id in ["../../etc/passwd", "a.b", "", "é", &"x".repeat(65)] {
-            let key = window_key(id);
-            assert!(key.starts_with("w-") && key.len() == 18, "{id:?} -> {key}");
-        }
-        assert_ne!(window_key("a.b"), window_key("a.c"));
-    }
-}
+#[path = "tests.rs"]
+mod tests;

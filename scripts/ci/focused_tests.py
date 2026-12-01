@@ -37,9 +37,12 @@ Nothing here is a hand list that rots: the map is derived from the tree at the h
           name plans/cmux-next/action-surfaces.json) and is a doc only when no test names it.
   caps    At most 60 webviews files (nearest by import distance) and 8 Swift test targets per
           car; more, or a CmuxNext route that selects everything, is deferred to the candidate.
-  cargo   The cmux-tui files the change touches. The crates come from cargo_affected.py
-          (owners plus reverse dependencies, from cargo metadata), which the runner calls where
-          cargo is installed; this map does not repeat it.
+  cargo   The cmux-tui files the change touches, and a file outside cmux-tui/ that a crate's
+          source names with a "../" path (include_str!, CARGO_MANIFEST_DIR fixtures: cmux-config's
+          tests read examples/looks/, schemas/ and Swift sources such as BackdropShader.swift;
+          cargo_affected.outside_reads). The crates come from cargo_affected.py (owners plus
+          reverse dependencies, from cargo metadata), which the runner calls where cargo is
+          installed; this map does not repeat it.
   python  A changed tests/test_*.py runs itself. Any other file selects the tests/test_*.py
           that name its repo path, or, for a script or workflow with a distinctive basename,
           that basename (`fast-tier.py`, `cmux-next.yml`). The lane comes from
@@ -55,6 +58,7 @@ broader tiers (fast tier, swift test) still cover it at the candidate build.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -306,6 +310,14 @@ def is_doc(path: str) -> bool:
     return path.endswith(".md") or path.startswith("plans/") or path.startswith("docs/")
 
 
+def cargo_outside_reads(root: Path) -> dict[str, set[str]]:
+    """Paths outside cmux-tui/ that a crate's source reads ("../" literals): path -> crates."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import cargo_affected  # noqa: E402
+
+    return cargo_affected.outside_reads(root) if (root / cargo_affected.WORKSPACE).is_dir() else {}
+
+
 def cmux_next_tests(root: Path, files: list[str]) -> tuple[list[str] | None, set[str]]:
     """(test targets or None for all, the files the graph owns) from cmux_next_route.py."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -323,6 +335,79 @@ def python_tests(root: Path) -> dict[str, str]:
             for directory in PYTHON_TEST_DIRS for p in sorted((root / directory).glob("test_*.py"))}
 
 
+# A folder a test enumerates counts only when it is small: one that lists cmux-tui/crates to find the crates reads
+# no single file of it, and would route every Rust change to every such test.
+MAX_READ_DIR_FILES = 500
+CODE_DIRS = ("scripts/", "tests/")  # imports already map these; a read of one is not a data dependency
+
+
+def _chain(node: ast.AST) -> str | None:
+    """`ROOT / "docs" / "privacy.md"` (any Path chain of string parts) as "docs/privacy.md"; a bare string constant too."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        left, right = _chain(node.left), _chain(node.right)
+        if right is not None and isinstance(node.right, ast.Constant):
+            return right if left is None else f"{left}/{right}"
+    return None
+
+
+def declared_reads(text: str) -> set[str]:
+    """The repo-relative paths a Python source spells out: string constants and Path-division chains
+    (`ROOT / "docs" / "privacy.md"`, `ROOT / ".github" / "workflows"`). Whether one is a file or a directory is
+    decided against the tree by test_reads()."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        value = _chain(node) if isinstance(node, (ast.Constant, ast.BinOp)) else None
+        if value and len(value) < 200 and "\n" not in value and " " not in value:
+            found.add(value.strip("/").removeprefix("./"))
+    return found
+
+
+ENUMERATES = re.compile(r"\.(?:glob|rglob|iterdir)\(|os\.(?:walk|listdir|scandir)\(|\bglob\.glob\(")
+
+
+def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]) -> dict[str, set[str]]:
+    """Per test: the tracked files, and the directories it enumerates (a glob, rglob, iterdir, walk or listdir in
+    its source), that it spells with two or more segments outside scripts/ and tests/ (the import graph covers
+    those), itself and through the tests/ helper modules it imports. A directory a source only names to open one
+    file under it counts for that file, which the exact read already gives. This is the detector for "a PR edits a
+    file a test reads and the test does not run": test_ci_step_table.py reaches every .github/workflows file
+    through test_ci_post_merge_checks.load_workflows (a glob); test_egress_gate.py spells ROOT / "docs" / "privacy.md"."""
+    exists: dict[str, bool] = {}
+    cache: dict[str, set[str]] = {}
+
+    def reads_of(text: str) -> set[str]:
+        if text in cache:
+            return cache[text]
+        enumerates = bool(ENUMERATES.search(text))
+        out = set()
+        for r in declared_reads(text):
+            if "/" not in r or r.startswith(CODE_DIRS) or "*" in r or r.startswith(("/", "..")):
+                continue
+            if r not in exists:
+                exists[r] = (root / r).exists()
+            if exists[r] and ((root / r).is_file() or (enumerates and len(tracked(root, r)) <= MAX_READ_DIR_FILES)):
+                out.add(r)
+        cache[text] = out
+        return out
+
+    helper: dict[str, set[str]] = {}
+
+    def helper_reads(stem: str) -> set[str]:
+        if stem not in helper:
+            helper[stem] = set().union(*(reads_of((root / p).read_text(encoding="utf-8", errors="replace"))
+                                         for p in modules.get(stem, ()) if p.startswith("tests/") and (root / p).is_file()))
+        return helper[stem]
+
+    return {test: reads_of(text).union(*(helper_reads(name) for name in python_imports(text) if name in modules))
+            for test, text in corpus.items()}
+
+
 def distinctive(path: str) -> str | None:
     name = Path(path).name
     if not path.startswith(BASENAME_DIRS) or name in COMMON or "." not in name or len(name) < 8:
@@ -338,10 +423,12 @@ def plan(root: Path, files: list[str]) -> dict:
     python: dict[str, str] = {}
     swift: dict[tuple[str, str], str] = {}
     cargo: list[str] = []
+    outside = None  # cargo_outside_reads(root), read on the first path outside cmux-tui/
     web: dict[str, str] = {}
     native: dict[str, str] = {}
     docs: list[str] = []
     unmapped = []
+    reads = None  # test_reads(), read on the first path
     corpus_web = None  # WebTests, read on the first webviews change
     py_imports = PythonImports(root) if any(f.startswith(PY_MODULE_DIRS) and f.endswith(".py") for f in files) else None
     test_imports = {test: python_imports(text) for test, text in corpus.items()} if py_imports else {}
@@ -357,9 +444,6 @@ def plan(root: Path, files: list[str]) -> dict:
             swift.setdefault((next_package, target), "cmux_next_route.py")
     for path in files:
         hit = path in next_files and bool(next_tests is None or next_tests)
-        if path.endswith(".md"):
-            docs.append(path)
-            continue
         if path.startswith(WEB):
             if corpus_web is None:
                 corpus_web = WebTests(root)
@@ -400,6 +484,19 @@ def plan(root: Path, files: list[str]) -> dict:
         if path.startswith("cmux-tui/"):
             cargo.append(path)
             hit = True
+        else:
+            if outside is None:
+                outside = cargo_outside_reads(root)
+            if any(path == ref or path.startswith(ref + "/") for ref in outside):
+                cargo.append(path)
+                hit = True
+        if reads is None:
+            reads = test_reads(root, corpus, (py_imports or PythonImports(root)).modules)
+        for test, found in reads.items():
+            via = next((r for r in sorted(found) if path == r or path.startswith(r + "/")), None)
+            if test != path and via:
+                python.setdefault(test, f"reads {via} (reaches {path})")
+                hit = True
         name = distinctive(path)
         for test, text in corpus.items():
             if test != path and (path in text or (name and name in text)):
