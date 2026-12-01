@@ -99,8 +99,8 @@ async fn a_chat_moved_by_hand_mid_turn_goes_on_once_on_the_machine_and_once_back
     assert_eq!((wished.holder.clone(), wished.epoch), (device(), 1), "{wished:?}");
     assert!(wished.keep_in_cloud, "a chat moved to the Cloud is kept there");
 
-    // The laptop hears the wish at its next renewal: it stops the turn, copies the chat and
-    // gives it. The machine takes it over at epoch 2, with nobody having gone away.
+    // The laptop hears the wish at once (`wishes.rs`), or at its next renewal at the latest: it
+    // stops the turn, copies the chat and gives it. The machine takes it over at epoch 2, with nobody having gone away.
     world.pass(RENEW_MS);
     world
         .until_view(&id, "the laptop gave the chat to the machine", |view| {
