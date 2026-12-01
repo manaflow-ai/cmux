@@ -12,6 +12,7 @@ import {
 import { pageAttention } from "./attention";
 import { pageScrollQuiet } from "./scrollQuiet";
 import { replyRowKey } from "./replyRowKey";
+import { readTripwires, newerTripwires, type TripwireState } from "./tripwires/state";
 import { sentFrom, type SentFrom } from "./conversation/sentFromHarness";
 import { stuckAttention } from "./loopEpisode";
 import { markAgentProgressSource } from "./subagents/agentProgressSource";
@@ -1304,6 +1305,8 @@ function backgroundCallLabel(tool: AcpmuxActivity["tool"], command?: string, fal
 }
 
 export class AcpmuxDirectClient {
+  private tripwireTurns = new Map<string, TripwireState>();
+
   // Quiet alone never ends a socket. A request waiting this long triggers one cheap
   // `probeDaemon`; any daemon answer, even an error, keeps the socket. Timed from the request:
   // the bridge answers some frames itself (`_acpmux/status`, refusals).
@@ -3179,6 +3182,7 @@ export class AcpmuxDirectClient {
     this.clearIndexedHistory();
     this.latestRecap = undefined;
     this.planBuilds.clear();
+    this.tripwireTurns.clear();
     this.memoryEarly.clear();
     this.presetApprovals.clear();
     this.surge = undefined;
@@ -10215,6 +10219,18 @@ export class AcpmuxDirectClient {
       if (left && this.subagents.stopRunning(left, event.at)) this.takeSubagentRows();
       if (event.kind === "race" && msg.parent === this.selectedSessionId && typeof msg.id === "string") {
         for (const listener of this.raceListeners) listener(msg as RaceRecord);
+      } else if (event.kind === "tripwires") {
+        const state = readTripwires(msg);
+        if (state) {
+          const latest = newerTripwires(readTripwires(this.summary?.tripwires), state);
+          if (state.turnId) {
+            const row = this.rows.get(`summary-${state.turnId}`);
+            const turnState = newerTripwires(this.tripwireTurns.get(state.turnId) ?? row?.tripwires, state);
+            if (row) this.rows.set(row.id, { ...row, version: (row.version ?? 0) + 1, tripwires: turnState });
+            else this.tripwireTurns.set(state.turnId, turnState);
+          }
+          this.summary = { ...this.summary, tripwires: latest };
+        }
       } else if (event.kind === "claim_checks") {
         this.markClaims(msg);
       } else if (event.kind === BOOKMARKS_KIND) {
@@ -10902,6 +10918,7 @@ export class AcpmuxDirectClient {
             at: event.at,
             kind: "turnSummary",
             ...(resultStartedAtMs !== undefined && { turnStartedAtMs: resultStartedAtMs }),
+            tripwires: (turnId ? this.tripwireTurns.get(turnId) : undefined) ?? this.rows.get(summaryId)?.tripwires,
             // A turn paged in from the transcript (`fetchNativeOlder`) is in no log: nothing forks or edits
             // through it (acpmux forks only through a logged record, `fork_through.rs`).
             ...(event.seq >= 1 ? { seq: event.seq } : {}),
@@ -10922,7 +10939,10 @@ export class AcpmuxDirectClient {
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
             ...(msg.cancelForced === true || stalledEnd ? { stopForced: true as const } : {}),
           });
-        if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
+        if (event.kind === "turn_result") {
+          if (turnId) this.tripwireTurns.delete(turnId);
+          this.deferLateSteers(turnId, status);
+        }
         this.streamingAssistant = undefined;
         this.streamingAssistantMessageId = undefined;
         this.streamingActivity = undefined;
@@ -11869,6 +11889,7 @@ export class AcpmuxDirectClient {
     const value: AcpmuxSnapshot["summary"] = summary
       ? {
           sessionId: summary.sessionId,
+          tripwires: readTripwires(summary.tripwires),
           cwd: summary.cwd,
           turnCount: summary.turnCount,
           usage: this.usage,

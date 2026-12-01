@@ -548,6 +548,8 @@ export type AcpmuxRow = {
   /// A finished reply's checked claims ("tests pass") from acpmux `claim_checks` (hub/claim_check.rs);
   /// each phrase draws a mark (conversation/ClaimMark.tsx).
   claims?: ClaimCheck[];
+  /// The recorded evidence for this completed turn, never a later turn's results.
+  tripwires?: import("./tripwires/state").TripwireState;
   streaming?: boolean;
   pending?: boolean;
   failed?: boolean;
@@ -1391,6 +1393,7 @@ export type AcpmuxSnapshot = {
   /// Background tasks row (session-info/agentSide.ts).
   surge?: SurgeHold;
   summary?: {
+    tripwires?: import("./tripwires/state").TripwireState;
     sessionId: string;
     cwd?: string;
     turnCount?: number;

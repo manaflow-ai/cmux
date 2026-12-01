@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useRef, useState, useSyncExternalStore, useLayoutEffect, useReducer } from "react";
 import { Icon } from "../icons/Icon";
+import { TripwireRecap } from "../tripwires/TripwireStatus";
 import { NeedsYouLabel } from "../needsYou/NeedsYouMark";
 import { useT, type StringKey } from "../i18n";
 import { askTagText } from "../question/askTag";
@@ -23,10 +24,10 @@ import type { AnswerBlock } from "../subagents/restart";
 import {
   answerState,
   claimAnswer,
+  givenAnswer,
   setAnswerState,
   subscribeAnswers,
   type AnswerState,
-  givenAnswer,
 } from "./waitingAskStore";
 import "./NextStepCard.css";
 
@@ -141,6 +142,7 @@ export const NextStepCard = memo(function NextStepCard({
     if (!pending || !registerKey) return;
     return registerKey(() => primary.current?.click());
   }, [pending, registerKey]);
+
   // The ask's tag (a tagged ask's, or a wrap-up question's own leading word, wrapUp.ts) as a quiet
   // chip before the question, the hat's chip (hatQuestions.css), never as raw "[trust]" text.
   // Leo, 2026-11-19, on a pinned "[trust] Trust ~/fun/cmux ...?": "odd looking".
@@ -189,7 +191,14 @@ export const NextStepCard = memo(function NextStepCard({
     observer.observe(element);
     return () => observer.disconnect();
   }, [ask.question, ask.detail, whole, settled]);
-  const recap = ask.recap ? <p className="acpmux-next-step__recap">{inlineText(ask.recap)}</p> : null;
+  const recap =
+    ask.recap || ask.tripwires?.length ? (
+      <>
+        {ask.recap && <p className="acpmux-next-step__recap">{inlineText(ask.recap)}</p>}
+        {ask.tripwires && <TripwireRecap items={ask.tripwires} />}
+      </>
+    ) : null;
+
   // A wrap-up with nothing to decide (wrapUp.ts): the recap alone, in the same box.
   if (!ask.question) return recap ? <div className="acpmux-next-step acpmux-next-step--recap">{recap}</div> : null;
   if (settled) {

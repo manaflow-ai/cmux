@@ -11748,6 +11748,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }}
     />
   );
+
   const framesDock = quick ? undefined : (
     <FramesDock
       pane={framesPaneKey(snapshot.sessionId)}
@@ -11757,6 +11758,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   );
   const pane = drawPaneBody({
+    showTripwireCall: showCall,
     held,
     framesDock,
     knowsWhatItIs,

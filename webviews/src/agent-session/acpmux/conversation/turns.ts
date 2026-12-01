@@ -4,13 +4,13 @@
 // Stop-gap seam: acpmux owns turn structure (acp-ui.md, OWNERSHIP-PRINCIPLES.md). Once it serves turn-structured rows (`acp.view.subscribe`, `_acpmux/view`), `turnView` maps them field-for-field and nothing else changes.
 import {
   isLineRow,
+  onlyQuietThoughts,
   pathKey,
   SINCE_DIVIDER,
   TURN_RETRY,
   type AcpmuxActivity,
   type AcpmuxFileDiff,
   type AcpmuxRow,
-  onlyQuietThoughts,
   sentByPerson,
 } from "../model";
 import type { Folds } from "./viewFolds";
@@ -61,7 +61,7 @@ import { startedTasks, startsTask, TASK_LINE } from "./taskLines";
 import { isWaitingMessage } from "./pendingMessages";
 import { appendLaneNotice } from "./laneNoticeBatches";
 import { agentMessage } from "./agentMessages";
-import { turnCopyParts, turnCopySaid, turnCallParts } from "./turnCopy";
+import { turnCopyParts, turnCallParts, turnCopySaid } from "./turnCopy";
 import { turnEndActions } from "./turnEndActions.experiment";
 import { turnWork, wallSpan } from "./waterfallSpans";
 import { isVisiblyEmptyMessage, isVisiblyEmptyText } from "./visibleMessage";
@@ -2542,12 +2542,20 @@ function shapeTurn(
     (!live || concluding) && answerComplete && !wrapUp && !tagged && summary.status === "completed"
       ? steeredAsk(body)
       : undefined;
-  const nextStep = live && !concluding ? undefined : (wrapUp ?? tagged ?? cutOff?.ask);
+  const closing = wrapUp ?? tagged ?? cutOff?.ask;
+  const tripwires = summary.tripwires?.items;
+  const nextStep =
+    live && !concluding
+      ? undefined
+      : tripwires?.length
+        ? { ...(closing ?? { tag: "wrap_up", question: "", options: [], rest: answer?.text ?? "" }), tripwires }
+        : closing;
   // The turn's last browser walkthrough, read once the turn has ended; drawn once.
   const walked = live && !concluding ? undefined : lastWalkthrough(worked);
   let walkedDrawn = false;
   // The next-step card draws once per turn.
   let cardDrawn = false;
+
   const shaped: AcpmuxRow[] = [];
   // A derived row's version must change whenever what it draws does: memoized rows and the height
   // cache compare versions only. Answer versions stay far below VERSION_SPAN.
@@ -2905,7 +2913,7 @@ function shapeTurn(
     shaped.push(...between(after));
     // A wrap-up in a turn with no answer to hang under goes after the last row, under its
     // walkthrough: the strip always draws before the card.
-    if (nextStep && wrapUp && !cardDrawn && final) {
+    if (nextStep && (wrapUp || tripwires?.length) && !cardDrawn && final) {
       if (walked && !walkedDrawn) shaped.push(strip(summary.at));
       shaped.push(card(summary.at));
     }
