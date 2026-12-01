@@ -1218,3 +1218,142 @@ async fn one_route_is_not_raced_against_itself() {
     let source = h.source.as_ref().unwrap();
     assert_eq!(source.calls.load(Ordering::Acquire), 0, "a source with one route was asked");
 }
+
+/// A silent (half-open) carrier whose `ReconnectPolicy::maximum_duration` expires must retire its
+/// dead session, wake the multiplexer reader and pending streams with a fatal error, and stop
+/// redialing. Before this fix, a heartbeat-triggered recovery swallowed `ReconnectDeadlineExceeded`
+/// without closing the old half-open session, so `ServiceMultiplexer::reader_loop` stayed blocked,
+/// `held.alive()` stayed true, new streams hung until their 180 s deadline, and the heartbeat
+/// looped `resume_deadline` every ~16 s indefinitely.
+#[tokio::test(start_paused = true)]
+async fn a_silent_carrier_whose_maximum_duration_passes_retires_its_session_and_stops_redialing() {
+    use cmux_remote::service::{EndpointRole, ServiceMultiplexer};
+    use cmux_remote_protocol::Service;
+    use std::collections::BTreeMap;
+
+    let h = harness_with(
+        ReconnectPolicy { maximum_duration: Some(Duration::from_secs(10)), ..policy() },
+        false,
+        false,
+    )
+    .await;
+    let multiplexer = ServiceMultiplexer::new(h.client.clone(), EndpointRole::Client);
+    let mut fatal = multiplexer.subscribe_fatal();
+
+    // Let the link settle, then make the existing carrier silently drop frames while new dials
+    // fail (the half-open relay state seen when a Cloud machine link dies without an EOF).
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    h.group.silent.store(true, Ordering::Release);
+    h.group.down.store(true, Ordering::Release);
+
+    // Open a stream while the carrier is half-open: the OPEN frame writes into the silent link
+    // and `receive()` blocks waiting for the daemon's reply until the multiplexer fails it.
+    let stream = multiplexer.open(Service::MuxControl, BTreeMap::new()).await.unwrap();
+
+    // Within heartbeat detection (<= 6 s) + maximum_duration (10 s), the recovery gives up,
+    // retires the dead session, and fails the multiplexer and pending stream.
+    tokio::time::timeout(Duration::from_secs(25), fatal.wait_for(|msg| msg.is_some()))
+        .await
+        .expect("multiplexer never saw fatal after maximum_duration expired")
+        .unwrap();
+    assert!(h.client.recovery_ended(), "connection did not mark recovery ended");
+    assert!(!h.client.carrier_recovering(), "ended connection still reports recovering");
+    assert_eq!(*h.client.subscribe_state().borrow(), ConnectionState::Disconnected);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), stream.receive())
+            .await
+            .expect("pending stream hung after recovery ended")
+            .is_err(),
+        "pending stream must fail once the multiplexer stops"
+    );
+
+    // Later operations fail immediately instead of starting another recovery window.
+    let err = h
+        .client
+        .await_ready(Instant::now() + Duration::from_secs(30))
+        .await
+        .expect_err("await_ready succeeded on a recovery-ended connection");
+    assert!(matches!(err, ConnectionError::ReconnectDeadlineExceeded { .. }), "{err:?}");
+
+    // And the heartbeat stops redialing instead of looping `resume_deadline` forever.
+    let after = Instant::now();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(
+        h.group.dials_since(after),
+        0,
+        "heartbeat kept redialing after maximum_duration ended recovery"
+    );
+    multiplexer.shutdown().await;
+    let _ = h.client.close().await;
+}
+
+/// A shorter caller deadline (`await_ready`) on a connection that also has a longer
+/// `ReconnectPolicy::maximum_duration` only ends the caller's wait; the connection itself keeps
+/// recovering and reconnects once the carrier comes back.
+#[tokio::test(start_paused = true)]
+async fn a_shorter_caller_deadline_does_not_end_a_connection_with_maximum_duration() {
+    let h =
+        harness(ReconnectPolicy { maximum_duration: Some(Duration::from_secs(10)), ..policy() })
+            .await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    h.group.down.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_millis(1)).await;
+
+    let deadline = Instant::now() + Duration::from_millis(1_500);
+    let result = h.client.await_ready(deadline).await;
+    assert!(matches!(result, Err(ConnectionError::ReconnectDeadlineExceeded { .. })), "{result:?}");
+    assert!(!h.client.recovery_ended(), "shorter caller deadline must not terminate recovery");
+
+    h.group.down.store(false, Ordering::Release);
+    h.client.network_changed();
+    assert!(wait_state(&h.client, ConnectionState::Connected, Duration::from_secs(2)).await);
+    assert!(h.client.await_ready(Instant::now() + Duration::from_secs(1)).await.is_ok());
+}
+
+/// Even when the half-open carrier is frozen in both directions (so `close()` on the dead link
+/// cannot unblock a pending read or write), `maximum_duration` expiry still wakes the blocked
+/// multiplexer reader and any send stuck on the dead link.
+#[tokio::test(start_paused = true)]
+async fn a_frozen_carrier_wakes_blocked_readers_and_writers_when_maximum_duration_passes() {
+    use cmux_remote::service::{EndpointRole, ServiceMultiplexer};
+    use cmux_remote_protocol::Service;
+    use std::collections::BTreeMap;
+
+    let h = harness_with(
+        ReconnectPolicy { maximum_duration: Some(Duration::from_secs(10)), ..policy() },
+        false,
+        false,
+    )
+    .await;
+    let multiplexer = ServiceMultiplexer::new(h.client.clone(), EndpointRole::Client);
+    let mut fatal = multiplexer.subscribe_fatal();
+
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    h.group.freeze(true, true);
+    h.group.down.store(true, Ordering::Release);
+
+    let opener = multiplexer.clone();
+    let blocked_open =
+        tokio::spawn(async move { opener.open(Service::MuxControl, BTreeMap::new()).await });
+
+    tokio::time::timeout(Duration::from_secs(25), fatal.wait_for(|msg| msg.is_some()))
+        .await
+        .expect("multiplexer never saw fatal on a frozen carrier after maximum_duration")
+        .unwrap();
+    assert!(h.client.recovery_ended());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), blocked_open)
+            .await
+            .expect("send stuck on frozen carrier did not wake after recovery ended")
+            .unwrap()
+            .is_err(),
+        "blocked open must fail once recovery ends"
+    );
+
+    let after = Instant::now();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(h.group.dials_since(after), 0, "heartbeat kept redialing on frozen carrier");
+    multiplexer.shutdown().await;
+    let _ = h.client.close().await;
+}

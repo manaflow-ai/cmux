@@ -320,6 +320,11 @@ pub struct ClientConnection {
     /// The daemon refused a reconnect because it no longer has the session.
     /// Permanent: the connection never dials that session again.
     session_unavailable: AtomicBool,
+    /// Permanent failure recorded once the connection's own reconnect policy
+    /// gives up (`maximum_duration`, `maximum_attempts`, or a non-retryable
+    /// failure). A shorter caller deadline (`await_ready`, `send_by`) never
+    /// sets this.
+    recovery_ended: watch::Sender<Option<TerminalRecovery>>,
     /// Every redial spends a token here, across recoveries.
     redial_budget: StdMutex<TokenBucket>,
     /// The published link state, for owners that wait on it instead of
@@ -345,6 +350,39 @@ pub struct ClientConnection {
     /// True while the gate said asleep and nothing acted since: the link
     /// sends nothing. An application send clears it.
     quiet: watch::Sender<bool>,
+}
+
+#[derive(Clone, Debug)]
+enum TerminalRecovery {
+    DeadlineExceeded { attempts: u32 },
+    Exhausted { attempts: u32, last: String },
+    Fatal(String),
+}
+
+impl TerminalRecovery {
+    fn from_error(error: &ConnectionError) -> Self {
+        match error {
+            ConnectionError::ReconnectDeadlineExceeded { attempts } => {
+                Self::DeadlineExceeded { attempts: *attempts }
+            }
+            ConnectionError::ReconnectExhausted { attempts, last } => {
+                Self::Exhausted { attempts: *attempts, last: last.clone() }
+            }
+            other => Self::Fatal(other.to_string()),
+        }
+    }
+
+    fn to_error(&self) -> ConnectionError {
+        match self {
+            Self::DeadlineExceeded { attempts } => {
+                ConnectionError::ReconnectDeadlineExceeded { attempts: *attempts }
+            }
+            Self::Exhausted { attempts, last } => {
+                ConnectionError::ReconnectExhausted { attempts: *attempts, last: last.clone() }
+            }
+            Self::Fatal(message) => ConnectionError::Protocol(message.clone()),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -529,6 +567,7 @@ impl ClientConnection {
             closed: AtomicBool::new(false),
             close_state,
             session_unavailable: AtomicBool::new(false),
+            recovery_ended: watch::channel(None).0,
             redial_budget: StdMutex::new(TokenBucket::new(
                 redial_budget,
                 tokio::time::Instant::now(),
@@ -652,6 +691,9 @@ impl ClientConnection {
         if self.session_unavailable() {
             return Err(ConnectionError::SessionUnavailable);
         }
+        if let Some(ended) = self.terminal_recovery_error() {
+            return Err(ended);
+        }
         // The published generation, not the session's: replay holds the
         // session lock for its whole run, and a wait for it would outlive the
         // deadline, then read the replayed generation and redial a link that
@@ -695,6 +737,29 @@ impl ClientConnection {
         self.session_unavailable.load(Ordering::Acquire)
     }
 
+    /// Whether the connection's own reconnect policy gave up (`maximum_duration`,
+    /// `maximum_attempts`, or a non-retryable failure) and retired the dead
+    /// carrier. Permanent: every later operation fails instead of redialing on a
+    /// half-open carrier.
+    pub fn recovery_ended(&self) -> bool {
+        self.recovery_ended.borrow().is_some()
+    }
+
+    fn terminal_recovery_error(&self) -> Option<ConnectionError> {
+        self.recovery_ended.borrow().as_ref().map(TerminalRecovery::to_error)
+    }
+
+    fn set_recovery_ended(&self, error: &ConnectionError) {
+        self.recovery_ended.send_if_modified(|slot| {
+            if slot.is_none() {
+                *slot = Some(TerminalRecovery::from_error(error));
+                true
+            } else {
+                false
+            }
+        });
+    }
+
     /// True while this connection redials a carrier it lost (`Reconnecting`,
     /// or `Disconnected` between bursts) and may still resume the session: not
     /// closed, and the daemon has not said the session is gone. A send now
@@ -702,6 +767,7 @@ impl ClientConnection {
     pub fn carrier_recovering(&self) -> bool {
         !self.closed.load(Ordering::Acquire)
             && !self.session_unavailable()
+            && !self.recovery_ended()
             && matches!(
                 self.diagnostics_state(),
                 ConnectionState::Reconnecting | ConnectionState::Disconnected
@@ -815,6 +881,9 @@ impl ClientConnection {
             if self.session_unavailable() {
                 return Err(ConnectionError::SessionUnavailable);
             }
+            if let Some(ended) = self.terminal_recovery_error() {
+                return Err(ended);
+            }
             let session = self.by_deadline(deadline, self.session.read()).await?.clone();
             let generation = session.generation();
             if let Some(expected) = expected_generation
@@ -823,7 +892,21 @@ impl ClientConnection {
                 return Err(ConnectionError::GenerationChanged { expected, actual: generation });
             }
             let sequence = session.next_outbound_sequence(lane);
-            match session.send_with_backpressure(lane, stream, payload.clone(), flags).await {
+            let mut ended = self.recovery_ended.subscribe();
+            let sent = tokio::select! {
+                biased;
+                changed = ended.wait_for(|slot| slot.is_some()) => {
+                    if let Ok(slot) = changed && let Some(terminal) = slot.as_ref() {
+                        return Err(terminal.to_error());
+                    }
+                    if let Some(terminal) = self.terminal_recovery_error() {
+                        return Err(terminal);
+                    }
+                    return Err(ConnectionError::Closed);
+                }
+                sent = session.send_with_backpressure(lane, stream, payload.clone(), flags) => sent,
+            };
+            match sent {
                 Ok(sequence) => return Ok(sequence),
                 Err(SessionError::StaleGeneration { expected: actual, .. }) => {
                     if let Some(expected) = expected_generation {
@@ -898,6 +981,9 @@ impl ClientConnection {
             if self.session_unavailable() {
                 return Err(ConnectionError::SessionUnavailable);
             }
+            if let Some(ended) = self.terminal_recovery_error() {
+                return Err(ended);
+            }
             if let Some(received) = self
                 .deferred_receive
                 .lock()
@@ -908,7 +994,21 @@ impl ClientConnection {
             }
             let session = self.session.read().await.clone();
             let generation = session.generation();
-            match session.receive().await {
+            let mut ended = self.recovery_ended.subscribe();
+            let received = tokio::select! {
+                biased;
+                changed = ended.wait_for(|slot| slot.is_some()) => {
+                    if let Ok(slot) = changed && let Some(terminal) = slot.as_ref() {
+                        return Err(terminal.to_error());
+                    }
+                    if let Some(terminal) = self.terminal_recovery_error() {
+                        return Err(terminal);
+                    }
+                    return Err(ConnectionError::Closed);
+                }
+                received = session.receive() => received,
+            };
+            match received {
                 Ok(Some(frame)) => {
                     self.mark_received();
                     if frame.flags.contains(FrameFlags::HEARTBEAT_RESPONSE) {
@@ -950,6 +1050,8 @@ impl ClientConnection {
             },
         };
         if self.closed.load(Ordering::Acquire)
+            || self.session_unavailable()
+            || self.recovery_ended()
             || self.session.read().await.generation() != generation
             || self.last_received() > observed
         {
@@ -1156,6 +1258,9 @@ impl ClientConnection {
         if self.session_unavailable() {
             return Err(ConnectionError::SessionUnavailable);
         }
+        if let Some(ended) = self.terminal_recovery_error() {
+            return Err(ended);
+        }
         let mut close_state = self.close_state.subscribe();
         let _reconnecting = match deadline {
             None => self.lock_reconnecting(&mut close_state).await?,
@@ -1185,6 +1290,9 @@ impl ClientConnection {
         if self.session_unavailable() {
             return Err(ConnectionError::SessionUnavailable);
         }
+        if let Some(ended) = self.terminal_recovery_error() {
+            return Err(ended);
+        }
         // A redial reaches the machine: a background recovery of an idle link
         // whose machine is asleep waits for an action (an application send)
         // or a read that says it woke, before its deadline starts.
@@ -1192,14 +1300,20 @@ impl ClientConnection {
             self.wait_while_asleep(&mut close_state).await?;
         }
         self.set_diagnostics_state(ConnectionState::Reconnecting);
-        let result = self.recover_locked(&mut close_state, deadline).await;
+        let (result, policy_terminal) = match self.recover_locked(&mut close_state, deadline).await
+        {
+            Ok(()) => (Ok(()), false),
+            Err((error, terminal)) => (Err(error), terminal),
+        };
         if matches!(result, Err(ConnectionError::SessionUnavailable)) {
             self.session_unavailable.store(true, Ordering::Release);
+        } else if policy_terminal && let Err(error) = &result {
+            self.set_recovery_ended(error);
         }
         if result.is_err() && !self.closed.load(Ordering::Acquire) {
             self.set_diagnostics_state(ConnectionState::Disconnected);
         }
-        if self.session_unavailable() {
+        if self.session_unavailable() || self.recovery_ended() {
             self.retire_gone_session().await;
         }
         result
@@ -1255,13 +1369,16 @@ impl ClientConnection {
         &self,
         close_state: &mut watch::Receiver<CloseState>,
         caller_deadline: Option<tokio::time::Instant>,
-    ) -> Result<(), ConnectionError> {
+    ) -> Result<(), (ConnectionError, bool)> {
         let policy = self.config.reconnect;
         let policy_deadline = match policy.maximum_duration {
             Some(duration) => {
                 Some(tokio::time::Instant::now().checked_add(duration).ok_or_else(|| {
-                    ConnectionError::Protocol(
-                        "reconnect maximum duration cannot be represented".into(),
+                    (
+                        ConnectionError::Protocol(
+                            "reconnect maximum duration cannot be represented".into(),
+                        ),
+                        true,
                     )
                 })?)
             }
@@ -1270,6 +1387,11 @@ impl ClientConnection {
         let recovery_deadline = match (policy_deadline, caller_deadline) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
+        };
+        let policy_deadline_expired = || {
+            policy_deadline.is_some_and(|pd| {
+                caller_deadline.is_none_or(|cd| pd <= cd) || tokio::time::Instant::now() >= pd
+            })
         };
         let remaining = |bound: Duration| {
             recovery_deadline
@@ -1296,12 +1418,21 @@ impl ClientConnection {
         group.abandon();
         loop {
             if self.closed.load(Ordering::Acquire) {
-                return Err(ConnectionError::Closed);
+                return Err((ConnectionError::Closed, false));
             }
             if recovery_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-                return Err(ConnectionError::ReconnectDeadlineExceeded { attempts: attempt });
+                return Err((
+                    ConnectionError::ReconnectDeadlineExceeded { attempts: attempt },
+                    policy_deadline_expired(),
+                ));
             }
-            self.spend_redial_token(recovery_deadline, attempt, close_state).await?;
+            if let Err(error) =
+                self.spend_redial_token(recovery_deadline, attempt, close_state).await
+            {
+                let terminal = matches!(error, ConnectionError::ReconnectDeadlineExceeded { .. })
+                    && policy_deadline_expired();
+                return Err((error, terminal));
+            }
             attempt = attempt.saturating_add(1);
             in_burst = in_burst.saturating_add(1);
             self.set_diagnostics_state(ConnectionState::Reconnecting);
@@ -1382,7 +1513,7 @@ impl ClientConnection {
             let reconnect = loop {
                 tokio::select! {
                     biased;
-                    _ = close_state.changed() => return Err(ConnectionError::Closed),
+                    _ = close_state.changed() => return Err((ConnectionError::Closed, false)),
                     reconnect = &mut dial => break reconnect,
                     // A dial on the network that just went away may hang until
                     // its timeout; drop it and dial on the new one.
@@ -1414,7 +1545,7 @@ impl ClientConnection {
                 ),
             };
             if self.closed.load(Ordering::Acquire) && result.is_ok() {
-                return Err(ConnectionError::Closed);
+                return Err((ConnectionError::Closed, false));
             }
             report.ended(result.as_ref().map(|_| ()));
             // Every failed redial is the reason the link reports, a gone session too.
@@ -1434,10 +1565,13 @@ impl ClientConnection {
                     // A route opened after it: the network is back, redial at once (RFD 0164 A8).
                     let mut answered = false;
                     if policy.maximum_attempts.is_some_and(|maximum| attempt >= maximum) {
-                        return Err(ConnectionError::ReconnectExhausted {
-                            attempts: attempt,
-                            last: error.to_string(),
-                        });
+                        return Err((
+                            ConnectionError::ReconnectExhausted {
+                                attempts: attempt,
+                                last: error.to_string(),
+                            },
+                            true,
+                        ));
                     }
                     // A dead or slow standby is dropped with this attempt: the source took it
                     // out of its slot, so this was its last handle and QUIC closes it on drop.
@@ -1457,7 +1591,7 @@ impl ClientConnection {
                     } else if let Some(source) = &self.reconnect_groups {
                         let next = tokio::select! {
                             biased;
-                            _ = close_state.changed() => return Err(ConnectionError::Closed),
+                            _ = close_state.changed() => return Err((ConnectionError::Closed, false)),
                             // Discovery dials relay or peer transports too; one
                             // on the network that went away is dropped, and the
                             // new burst below dials the current group at once.
@@ -1527,7 +1661,7 @@ impl ClientConnection {
                     // while a redial was in flight still wakes the park.
                     let woken = tokio::select! {
                         biased;
-                        _ = close_state.changed() => return Err(ConnectionError::Closed),
+                        _ = close_state.changed() => return Err((ConnectionError::Closed, false)),
                         _ = network.changed() => true,
                         _ = actions.changed(), if parking => true,
                         next = back => {
@@ -1543,7 +1677,18 @@ impl ClientConnection {
                         delay = delay.saturating_mul(4).min(policy.maximum_delay);
                     }
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    let terminal = match &error {
+                        ConnectionError::ReconnectDeadlineExceeded { .. } => {
+                            policy_deadline_expired()
+                        }
+                        ConnectionError::Closed
+                        | ConnectionError::SessionUnavailable
+                        | ConnectionError::GenerationChanged { .. } => false,
+                        _ => true,
+                    };
+                    return Err((error, terminal));
+                }
             }
         }
     }

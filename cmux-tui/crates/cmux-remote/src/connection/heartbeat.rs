@@ -41,7 +41,10 @@ pub(super) async fn run_heartbeat(
             _ = tokio::time::sleep(wait) => false,
         };
         let Some(connection) = weak.upgrade() else { return };
-        if connection.closed.load(Ordering::Acquire) || connection.session_unavailable() {
+        if connection.closed.load(Ordering::Acquire)
+            || connection.session_unavailable()
+            || connection.recovery_ended()
+        {
             return;
         }
         // The machine is asleep and nothing acted: a probe is the byte that would wake it.
@@ -66,6 +69,9 @@ pub(super) async fn run_heartbeat(
             // sends, so no probe could be answered. Redial now instead of waiting one out.
             route.forget();
             let _ = connection.recover(generation).await;
+            if connection.session_unavailable() || connection.recovery_ended() {
+                return;
+            }
             continue;
         }
         // After a network change the old route may be gone with a write stuck on it: the
@@ -95,6 +101,9 @@ pub(super) async fn run_heartbeat(
             None => {
                 route.forget_if_gone();
                 let _ = connection.recover(generation).await;
+                if connection.session_unavailable() || connection.recovery_ended() {
+                    return;
+                }
                 continue;
             }
         }
@@ -136,6 +145,8 @@ pub(super) async fn run_heartbeat(
         let Ok(live) = answered else { return };
         let live = live.unwrap_or(false);
         if connection.closed.load(Ordering::Acquire)
+            || connection.session_unavailable()
+            || connection.recovery_ended()
             || connection.session.read().await.generation() != generation
         {
             continue;
@@ -143,6 +154,9 @@ pub(super) async fn run_heartbeat(
         if !live && connection.last_received() <= observed {
             route.forget_if_gone();
             let _ = connection.recover(generation).await;
+            if connection.session_unavailable() || connection.recovery_ended() {
+                return;
+            }
         }
     }
 }
@@ -194,6 +208,7 @@ impl ClientConnection {
         let Ok(_reconnecting) = self.reconnecting.clone().try_lock_owned() else { return false };
         if self.closed.load(Ordering::Acquire)
             || self.session_unavailable()
+            || self.recovery_ended()
             || self.session.read().await.generation() != generation
         {
             return false;

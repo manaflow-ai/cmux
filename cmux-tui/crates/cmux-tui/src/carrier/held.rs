@@ -77,6 +77,7 @@ impl Held {
         !self.retired()
             && !self.closed.load(Ordering::Acquire)
             && !self.connection.session_unavailable()
+            && !self.connection.recovery_ended()
             && !self.multiplexer.session_unavailable()
             && self.multiplexer.subscribe_fatal().borrow().is_none()
     }
@@ -294,8 +295,13 @@ async fn on_held(
             Err(None)
         }
         // The session is resuming (the relay or the machine is away) and did
-        // not come back before this connection's deadline.
+        // not come back before this connection's deadline. If the session's
+        // own recovery already gave up meanwhile, retire it so later
+        // connections dial a fresh session instead of riding it again.
         Err(_) => {
+            if !held.alive() {
+                held.retired.store(true, Ordering::Release);
+            }
             lease.end().await;
             Err(Some(Failure::deadline(Step::Relay)))
         }
