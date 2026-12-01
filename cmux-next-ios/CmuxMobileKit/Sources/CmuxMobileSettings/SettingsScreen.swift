@@ -46,6 +46,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
     @Bindable private var macTheme = CmuxMobileMacTheme.shared
+    @AppStorage(CmuxMobilePreferences.Key.tabCardMonograms) private var tabCardMonograms = CmuxMobilePreferences.defaultTabCardMonograms
+    @AppStorage(CmuxMobilePreferences.Key.keepSendsOffline) private var keepSendsOffline = CmuxMobilePreferences.defaultKeepSendsOffline
+    @State private var confirmsSignOut = false
     @State private var editingTeam: Team?
     /// One device list for the "Devices" count here and the Devices page.
     @State private var deviceList = SettingsDeviceList()
@@ -213,8 +216,20 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                     // Only in cmux INTERNAL, the team's own TestFlight build: one row to its own page.
                     if InternalSettings.isAvailable { InternalSettingsRow() }
+                    // Experiment (off by default): a tab card with no picture yet shows its site's letter.
+                    Toggle(isOn: $tabCardMonograms) {
+                        SettingsLabel("Site Monograms on Tab Cards", symbol: "textformat.alt")
+                    }
+                    .accessibilityIdentifier("settings.tabCardMonograms")
+                    // Experiment (off by default): sends wait for the Mac instead of coming back.
+                    Toggle(isOn: $keepSendsOffline) {
+                        SettingsLabel("Keep Sends While Offline", symbol: "tray.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("settings.keepSendsOffline")
                 } header: {
                     Text("Advanced")
+                } footer: {
+                    Text("Messages you send while your Mac is out of reach wait on this iPhone and go when it is back, even after cmux is closed.")
                 }
                 #if DEBUG
                 DeveloperSection(auth: auth, store: store, context: rowContext)

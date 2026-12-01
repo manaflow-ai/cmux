@@ -1557,7 +1557,48 @@ final class PendingAgentSource: AgentSessionSource {
         return stream
     }
 
-    /// Nothing to send to yet: the draft comes back with why.
+    /// How long a prompt waits for the chat's real source before it comes back to the composer:
+    /// `AcpmuxSessionSource.heldPromptWindow`, so a send while the chat loads rides out a blip
+    /// the way a send on a loaded chat does (Leo, 2026-11-14: "i also want all our connectivity
+    /// stuff to shut the fuck up and load faster").
+    var holdWindow: Duration = AcpmuxSessionSource.defaultHeldPromptWindow {
+        didSet {
+            #if canImport(CmuxMobileLinkFFI)
+            outbox.setHoldMs(holdMs: ChatPromptClock.milliseconds(holdWindow))
+            #endif
+        }
+    }
+    /// Each held prompt's intent, by its `promptId`.
+    private var intents: [String: AgentClientIntent] = [:]
+
+    #if canImport(CmuxMobileLinkFFI)
+    /// The prompts sent before the chat loaded (Rust, `cmux_composer_send::chat`, its link never
+    /// up): their order, their hold, and the ones given back past it.
+    /// With "Keep Sends While Offline" on, a send made while the chat loads waits for its real
+    /// source however long that takes.
+    private let outbox: ChatPromptOutbox = {
+        let outbox = ChatPromptOutbox(holdMs: chatPromptDefaultHoldMs(), seed: 0)
+        outbox.setWaitOffline(on: CmuxMobilePreferences.keepSendsOffline())
+        return outbox
+    }()
+    private var wake: Task<Void, Never>?
+
+    /// Prompts sent before the chat loaded, oldest first, with when each was sent.
+    var held: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] {
+        var held: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] = []
+        for id in outbox.unwritten() {
+            guard let intent = intents[id] else { continue }
+            held.append((intent: intent, at: tapped[id] ?? ContinuousClock.now))
+        }
+        return held
+    }
+    private var tapped: [String: ContinuousClock.Instant] = [:]
+    #else
+    private(set) var held: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] = []
+    #endif
+
+    /// A prompt is held for the chat's real source (``takeHeld()``); anything else has nothing
+    /// to act on yet and says why.
     func send(_ intent: AgentClientIntent) {
         let reason = "Connecting to \(summary.macName)… Send again once the chat loads."
         let event: AgentSessionEvent
