@@ -19,6 +19,41 @@ public nonisolated enum BrowserPermissionKind: Hashable, Sendable {
     case notifications
 }
 
+/// A macOS privacy grant cmux itself needs before a page's capture can work: Chromium and WebKit
+/// capture in cmux's own process, so a page's camera, microphone or screen share fails while
+/// macOS keeps the grant off (Privacy & Security), whatever the page was allowed.
+public nonisolated enum BrowserSystemCapture: Hashable, Sendable, CaseIterable {
+    case camera
+    case microphone
+    /// Screen & System Audio Recording (getDisplayMedia's screen and system audio).
+    case screenRecording
+
+    /// The Privacy & Security list in System Settings where the person turns cmux on.
+    public var settingsURL: URL? {
+        let anchor = switch self {
+        case .camera: "Privacy_Camera"
+        case .microphone: "Privacy_Microphone"
+        case .screenRecording: "Privacy_ScreenCapture"
+        }
+        return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")
+    }
+
+    /// Whether a change of the grant reaches cmux only after it quits and reopens (macOS reads
+    /// Screen Recording once per launch; camera and microphone apply at once).
+    public var needsRelaunch: Bool { self == .screenRecording }
+
+    /// The grants a page's request needs from macOS.
+    public static func needed(by kind: BrowserPermissionKind) -> [BrowserSystemCapture] {
+        switch kind {
+        case .camera: [.camera]
+        case .microphone: [.microphone]
+        case .cameraAndMicrophone: [.camera, .microphone]
+        case .screenShare: [.screenRecording]
+        case .automaticDownloads, .location, .clipboard, .notifications: []
+        }
+    }
+}
+
 /// What a prompt asks the user.
 public nonisolated enum BrowserPromptKind: Hashable, Sendable {
     case permission(BrowserPermissionKind)
@@ -37,6 +72,10 @@ public nonisolated enum BrowserPromptKind: Hashable, Sendable {
     /// it: told, not asked, so the flow never just stops (Safari's "can't open
     /// the page" alert). Answered `.accept` (OK).
     case noAppForScheme(scheme: String)
+    /// macOS keeps `capture` off for cmux, so the page's camera, microphone or screen share
+    /// cannot work (`BrowserSystemCaptureGate`): told, with the System Settings list one click
+    /// away. Answered `.accept` (Open System Settings) or `.cancel` (Not Now).
+    case systemCaptureOff(BrowserSystemCapture)
     /// Chromium's password manager asks to save (or, with `update`, to
     /// replace) the sign-in a person submitted (fork API 20). Answered
     /// `.accept` (Save / Update), `.deny` (never for the site) or `.cancel`

@@ -25,6 +25,9 @@ impl Peer {
         // or a full queue ahead of it) times out on the schedule of one the peer is slow to
         // answer, never later.
         let started = tokio::time::Instant::now();
+        if m == method::SESSION_PROMPT {
+            crate::gauges::prompt_leg(|l| &l.to_forward);
+        }
         let turn_wait = waits_on_turn(m)
             || (m == method::MUX_DISPATCH
                 && params.get("durable").and_then(Value::as_bool) == Some(true)
@@ -134,6 +137,9 @@ impl Peer {
             tell: self.lists(crate::request_cancel::FEATURE),
             peer: self.name.clone(),
         });
+        if m == method::SESSION_PROMPT {
+            crate::gauges::prompt_legs().queued(&self.name, &key);
+        }
         let frame = Outbound { epoch: tag, key: Some(key), line };
         let sending = async {
             if sent_early {
@@ -146,6 +152,7 @@ impl Peer {
             Ok(Ok(())) => {
                 forget.cancel = cancel;
                 if m == method::SESSION_PROMPT {
+                    crate::gauges::prompt_legs().link_in.record(started.elapsed());
                     let _ = PROMPT_ON_WIRE.try_with(|on_wire| on_wire.notify_one());
                 }
             }

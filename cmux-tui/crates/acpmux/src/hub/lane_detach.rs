@@ -23,6 +23,7 @@ impl Hub {
         let had = self.lane_links(|links| links.remove(lane).is_some());
         if had {
             self.lane_report_unlinked(lane);
+            self.lane_links_save();
         }
         had
     }
@@ -31,7 +32,7 @@ impl Hub {
     /// link.
     pub(crate) fn lane_detach(&self, session: &Session) -> Result<bool, RpcError> {
         let had = self.lane_unlink(&session.id);
-        if session.meta().tags.contains_key(TAG) {
+        if session.read_meta(|m| m.tags.clone()).contains_key(TAG) {
             self.set_tags_answered(session, None, &[TAG.to_owned()], None)?;
         }
         Ok(had)
@@ -50,7 +51,7 @@ impl Hub {
     /// link.
     pub(in crate::hub) fn lane_tags_changed(&self, session: &Session) {
         let Some(parent) = self.lane_report_parent(&session.id) else { return };
-        let tagged = session.meta().tags.get(TAG).map(|t| t.value.clone());
+        let tagged = session.read_meta(|m| m.tags.clone()).get(TAG).map(|t| t.value.clone());
         if tagged.as_deref() != Some(parent.as_str()) {
             self.lane_unlink(&session.id);
         }

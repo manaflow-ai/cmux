@@ -11,6 +11,8 @@ pub(super) use changes::CHANGES_PER_HOLD;
 pub(super) use resolve::{RemoteName, remote_closed, remote_match};
 #[cfg(test)]
 pub(super) use resolve::{names_remote, remote_segment};
+#[cfg(all(test, acpmux_tests_hub))]
+mod rewound_tests;
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
@@ -638,6 +640,8 @@ impl Hub {
         // Released before the rows are counted, so this read takes `peers` and
         // `remote_sessions` separately and never in the reverse nested order.
         let registry = super::agent_vm::registry_now();
+        // Indexed once for every row: a walk of the registry per row was most of this call.
+        let names = registry.as_deref().map(super::agent_vm::RegistryNames::new);
         let (listed, brokers): (Vec<(String, Value)>, std::collections::HashSet<String>) = {
             let peers = self.peers.load();
             let listed = peers
@@ -655,9 +659,9 @@ impl Hub {
                         set: p.group_override(),
                         vm_boundary: p.vm_boundary(),
                         leased: p.leased,
-                        registry_agent_vm: registry
+                        registry_agent_vm: names
                             .as_ref()
-                            .is_some_and(|r| super::agent_vm::agent_vm_in(r, &p.name, &p.url)),
+                            .is_some_and(|r| r.agent_vm(&p.name, &p.url)),
                     });
                     s.set("group", json!(group));
                     if let Some(n) = s.pointer("/health/liveSessions").and_then(Value::as_u64) {
@@ -698,9 +702,9 @@ impl Hub {
                 set: None,
                 vm_boundary: false,
                 leased: false,
-                registry_agent_vm: registry.as_ref().is_some_and(|r| {
-                    super::agent_vm::agent_vm_in(r, &host, &format!("ssh://{host}"))
-                }),
+                registry_agent_vm: names
+                    .as_ref()
+                    .is_some_and(|r| r.agent_vm(&host, &format!("ssh://{host}"))),
             });
             row.set("group", json!(group));
             row
@@ -1331,7 +1335,7 @@ impl Hub {
                             seq: 0,
                             at: now_ms(),
                             dir: "peer".into(),
-                            kind: PEER_REWOUND.into(),
+                            kind: crate::peer::PEER_REWOUND.into(),
                             msg: json!({"sessionId": id, "lastSeq": last}),
                             host_seq: None,
                         }),
@@ -1873,18 +1877,18 @@ pub(super) fn listed_remote_text(
     r.summary.listed(states.get(&r.peer).copied(), tools)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "peers_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "peer_changes_tests.rs"]
 mod peer_changes_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "restart_notice_tests.rs"]
 mod restart_notice_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "resolve_cost_bench.rs"]
 mod resolve_cost_bench;

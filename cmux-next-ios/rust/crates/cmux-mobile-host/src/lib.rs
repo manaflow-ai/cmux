@@ -52,6 +52,7 @@ pub mod pair_requests;
 pub mod pairing;
 pub mod path_probe;
 pub mod peer;
+pub mod personal_trim;
 pub mod phone_frames;
 pub mod phone_page;
 pub mod policy;
