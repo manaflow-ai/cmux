@@ -2,7 +2,7 @@
 //! request asks, at most once per `sample_seconds`, on a blocking thread and one
 //! sample at a time, and keeps the last verdict and the swap baseline. No timer.
 
-use super::{Budget, HostProbe, Probe, Verdict, evaluate, host_name, load_budget};
+use super::{Budget, HostProbe, Probe, Sample, Verdict, evaluate, host_name, load_budget};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -43,8 +43,12 @@ pub struct Meter {
 struct MeterState {
     /// When the last verdict was made, and it.
     cached: Option<(Instant, Verdict)>,
-    /// The swap-out counter at the last sample that had one.
-    swap: Option<(Instant, u64)>,
+    /// The swap reading at the last sample that had one: when, bytes, and whether it was swap
+    /// in use (true) or the swap-out counter (false). A rate is taken only between two of a kind.
+    swap: Option<(Instant, u64, bool)>,
+    /// The readings the last verdict was made from: RFD 0072's signals (CPU busy, thermal, HID
+    /// idle, timer lateness) are read into the sample but not into the verdict.
+    sample: Option<Sample>,
     /// When the probe was last read: the start of the interval its next `cpu_busy` covers.
     last_sample: Option<Instant>,
     /// Each CPU busy reading (percent) and the interval it covers, oldest first, over [`CPU_WINDOW`].
@@ -133,6 +137,11 @@ impl Meter {
         self.lock().cached.as_ref().map(|(_, v)| v.clone())
     }
 
+    /// The readings of the last sample, however old (RFD 0072's reserve rule reads them).
+    pub fn last_sample(&self) -> Option<Sample> {
+        self.lock().sample.clone()
+    }
+
     /// The last verdict and how long before `now` its sample was taken.
     pub fn last_with_age(&self, now: Instant) -> Option<(Duration, Verdict)> {
         let state = self.lock();
@@ -217,8 +226,15 @@ impl Meter {
         let budget = (self.budget)(&self.host);
         let sample = self.probe.sample();
         let mut state = self.lock();
-        let rate = match (sample.swapout_bytes, state.swap) {
-            (Some(bytes), Some((at, before))) => {
+        // Swap in use, where read: its rise is growth (floored at 0: swap freed is no growth).
+        // The swap-out counter counts traffic, so it is the fallback only.
+        let reading = match (sample.swap_used_bytes, sample.swapout_bytes) {
+            (Some(used), _) => Some((used, true)),
+            (None, Some(out)) => Some((out, false)),
+            (None, None) => None,
+        };
+        let rate = match (reading, state.swap) {
+            (Some((bytes, kind)), Some((at, before, was))) if kind == was => {
                 let elapsed = now.saturating_duration_since(at);
                 (elapsed.as_secs_f64() >= budget.formula.sample_seconds && elapsed <= SWAP_WINDOW)
                     .then(|| {
@@ -227,8 +243,8 @@ impl Meter {
             }
             _ => None,
         };
-        if let Some(bytes) = sample.swapout_bytes {
-            state.swap = Some((now, bytes));
+        if let Some((bytes, kind)) = reading {
+            state.swap = Some((now, bytes, kind));
         }
         let mut v = evaluate(&self.host, &sample, rate, &budget);
         if let (Some(at), Some(pct)) = (state.last_sample, v.cpu_busy_pct) {
@@ -249,6 +265,7 @@ impl Meter {
         }
         let was_ok = state.cached.as_ref().is_none_or(|(_, before)| before.ok);
         state.cached = Some((now, v.clone()));
+        state.sample = Some(sample);
         // Logged after the lock is released: a slow log writer never holds a turn.
         drop(state);
         if let Some(line) = v.warning.as_deref().filter(|_| was_ok) {

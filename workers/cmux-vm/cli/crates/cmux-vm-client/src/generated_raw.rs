@@ -2582,6 +2582,11 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub snapshot_id: ::std::option::Option<CreateVmRequestSnapshotId>,
+        #[serde(
+            rename = "ttlSeconds",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ttl_seconds: ::std::option::Option<i64>,
     }
     ///a string at most 100 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -2954,6 +2959,12 @@ pub mod types {
         pub resources: VmResources,
         ///starting: booting. running: up. pausing/paused: frozen with memory kept; resume continues it exactly. stopped: shut down, disk kept, memory gone; start boots it again. unknown: a state this API version does not name.
         pub state: ::std::string::String,
+        ///Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.
+        #[serde(
+            rename = "ttlSeconds",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        pub ttl_seconds: ::std::option::Option<f64>,
         #[serde(rename = "updatedAt")]
         pub updated_at: ::std::string::String,
     }
@@ -5695,6 +5706,11 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub max_run_seconds: ::std::option::Option<i64>,
+        #[serde(
+            rename = "ttlSeconds",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ttl_seconds: ::std::option::Option<i64>,
     }
     ///a string at most 100 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -13000,6 +13016,12 @@ pub mod types {
         pub resources: VmResources,
         ///starting: booting. running: up. pausing/paused: frozen with memory kept; resume continues it exactly. stopped: shut down, disk kept, memory gone; start boots it again. unknown: a state this API version does not name.
         pub state: ::std::string::String,
+        ///Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.
+        #[serde(
+            rename = "ttlSeconds",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        pub ttl_seconds: ::std::option::Option<f64>,
         #[serde(rename = "updatedAt")]
         pub updated_at: ::std::string::String,
     }
@@ -17205,7 +17227,7 @@ impl Client {
     }
     /**Issue an agent key
 
-    Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes.
+    Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes; a VM a client still holds a live client session for is kept up to 24 hours longer, then deleted.
 
     Sends a `POST` request to `/v1/agent-keys`
 
@@ -17253,7 +17275,7 @@ impl Client {
     }
     /**Revoke an agent key and delete its VMs
 
-    Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
+    Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). A VM a client still holds a live client session for is kept up to 24 hours, then deleted; revoke that session to free it sooner. Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
 
     Sends a `DELETE` request to `/v1/agent-keys/{keyId}`
 

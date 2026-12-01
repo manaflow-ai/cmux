@@ -93,7 +93,7 @@ fn machine_marks_need_two_computers_and_hide_this_mac_by_default() {
     assert_eq!(list_machines(&listed, true, true).marked, vec_ids(&["here", "c", "r"]));
     assert!(list_machines(&listed, true, false).status_labels.is_empty(), "headers show status");
     assert_eq!(list_machines(&listed, false, false).status_labels, vec_ids(&["c"]));
-    let mut held = listed.clone();
+    let mut held = listed;
     held[1].holds_status_label = true;
     assert!(list_machines(&held, false, false).status_labels.is_empty());
     // A machine listed twice is one mark.
@@ -119,11 +119,30 @@ fn the_json_rules_answer_as_the_functions_do() {
         ),
         (
             json!({"rule": "listMachines", "machines": [{"id": "a", "kind": "cloud"}, {"id": "b", "kind": "local"}]}),
-            json!({"cloud": ["a"], "marked": ["a"], "statusLabels": []}),
+            json!({"cloud": ["a"], "marked": ["a"], "statusLabels": [], "markedAt": [0], "statusLabelsAt": []}),
         ),
     ];
     for (request, expect) in cases {
         let parsed: Request = serde_json::from_value(request.clone()).expect("parses");
         assert_eq!(respond(parsed), expect, "{request}");
     }
+}
+
+#[test]
+fn machine_lists_match_the_app_on_ids_listed_twice() {
+    // This Mac first, then the same id as another kind: the mark keeps the later entry.
+    let mixed = vec![
+        machine("x", "local", false),
+        machine("x", "cloud", false),
+        machine("d", "ssh", false),
+    ];
+    let out = list_machines(&mixed, true, false);
+    assert_eq!(out.marked, vec_ids(&["x", "d"]));
+    assert_eq!(out.marked_at, vec![1, 2]);
+    // Every labelled entry, in order, so the last one of an id names its status.
+    let twice =
+        vec![machine("c", "cloud", true), machine("c", "cloud", true), machine("h", "local", true)];
+    let out = list_machines(&twice, false, false);
+    assert_eq!(out.status_labels, vec_ids(&["c"]));
+    assert_eq!(out.status_labels_at, vec![0, 1]);
 }

@@ -110,6 +110,26 @@ export function githubFolderRepo(folder: string | undefined): string | undefined
   return githubRepository(name) === name ? name : undefined;
 }
 
+/// An https Git URL picked for a new Cloud chat's folder (`git:URL`, Add project's Git URL with Cloud picked): the
+/// Cloud machine clones it, on any host (GitLab too), and nothing of this Mac is copied. The host reads the URL
+/// (AgentPaneGitHubFolder, Rust's `cloud_machine_repo_parse`); the page only carries it.
+export const GIT_URL_FOLDER_PREFIX = "git:";
+
+export function gitURLFolder(url: string): string {
+  return GIT_URL_FOLDER_PREFIX + url.trim();
+}
+
+export function isGitURLFolder(folder: string | undefined): boolean {
+  return (
+    folder !== undefined && folder.startsWith(GIT_URL_FOLDER_PREFIX) && folder.length > GIT_URL_FOLDER_PREFIX.length
+  );
+}
+
+/// A repository a Cloud machine clones (`github:owner/name` or `git:URL`): no folder of this Mac, nothing to grant or copy.
+export function isCloneFolder(folder: string | undefined): boolean {
+  return githubFolderRepo(folder) !== undefined || isGitURLFolder(folder);
+}
+
 export function githubStatusFromReply(reply: unknown): GitHubStatus {
   const raw = (reply ?? {}) as {
     state?: unknown;
@@ -185,6 +205,23 @@ export function matchingRepos(repos: readonly GitHubRepo[], query: string): GitH
     const name = repo.fullName.toLowerCase();
     return words.every((word) => name.includes(word));
   });
+}
+
+/// What the folder menu does with the Add project palette a Connect to GitHub closed (FolderPopover's reopen), at a
+/// render: `from` is the status GitHub had as it closed. `reopen`: GitHub is ready, the palette opens again on its
+/// GitHub page with the repositories. `wait`: no answer yet, or the app's own connect is still on GitHub's page or
+/// finishing its return (those steps re-read the status too, and say not connected: cmux#55104, the menu was gone after
+/// Connect). `drop`: any other answer (the person cancelled), so a later connect elsewhere never opens it unasked.
+export function reopenAfterConnect(
+  from: GitHubStatus | undefined,
+  state: Pick<GitHubPickerState, "status" | "connecting">,
+): "reopen" | "wait" | "drop" {
+  const status = state.status;
+  if (state.connecting === true || status === from) return "wait";
+  // Still on GitHub's page even with GitHub ready (Choose more repositories…, Add organization): not over yet.
+  if (status?.progress === "on_github" || status?.progress === "finishing") return "wait";
+  if (status?.state === "ready") return "reopen";
+  return "drop";
 }
 
 const statusKey = (status?: GitHubStatus) => `${status?.state}:${status?.reason ?? ""}`;

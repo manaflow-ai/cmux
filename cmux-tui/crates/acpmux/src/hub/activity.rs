@@ -142,6 +142,16 @@ impl TurnActivity {
             .map(|(id, c)| (id.clone(), c.clone()))
     }
 
+    /// [`TurnActivity::wchan`] as the row `turn.wchan` and the death record show.
+    pub(super) fn wchan_row(&self) -> Option<crate::protocol::session::Wchan> {
+        self.wchan().map(|(id, c)| crate::protocol::session::Wchan {
+            tool_call_id: id,
+            title: c.title,
+            started_at: c.started_at,
+            bound_ms: c.bound_ms,
+        })
+    }
+
     /// Since when a call in flight has been past the bound it declared, plus [`PAST_BOUND_GRACE_MS`],
     /// by `now`: the earliest such time at or before `now`; None while every call is within it.
     /// The harness should have ended such a call, so the turn waits on nothing that will answer.
@@ -171,8 +181,32 @@ pub(super) fn activity_of(update: &Value) -> Option<String> {
             .as_str()
             .map(|t| super::session::masked_preview(t, ACTIVITY_CHARS))
             .filter(|t| !t.is_empty()),
+        "session_info_update" => model_retry_of(update),
         _ => None,
     }
+}
+
+/// A harness retrying a refused model call (`_meta.acpmux.modelRetry`, Claude Code's `api_retry`,
+/// `claude_stdio/inbound.rs`), as the turn's activity: "Model retrying: 429 rate_limit (attempt 3
+/// of 10)". A turn that only retries otherwise reads as running with no activity at all.
+fn model_retry_of(update: &Value) -> Option<String> {
+    let retry = update.pointer("/_meta/acpmux/modelRetry")?;
+    let mut said = String::from("Model retrying:");
+    if let Some(status) = retry["errorStatus"].as_u64() {
+        said.push_str(&format!(" {status}"));
+    }
+    if let Some(error) = retry["error"].as_str().filter(|e| !e.is_empty()) {
+        said.push_str(&format!(" {error}"));
+    }
+    if said.ends_with(':') {
+        said.push_str(" refused");
+    }
+    match (retry["attempt"].as_u64(), retry["maxRetries"].as_u64()) {
+        (Some(a), Some(m)) => said.push_str(&format!(" (attempt {a} of {m})")),
+        (Some(a), None) => said.push_str(&format!(" (attempt {a})")),
+        _ => {}
+    }
+    Some(super::session::masked_preview(&said, ACTIVITY_CHARS))
 }
 
 /// How long past its declared bound a call in flight may run before it stalls its turn: the
@@ -206,7 +240,8 @@ impl Hub {
     /// runs: an update after the turn ended does not outlive it.
     pub(super) fn note_activity(&self, session: &Session, update: &Value) {
         let kind = update.get("sessionUpdate").and_then(Value::as_str);
-        if !matches!(kind, Some("tool_call" | "tool_call_update")) {
+        let retry = update.pointer("/_meta/acpmux/modelRetry").is_some();
+        if !matches!(kind, Some("tool_call" | "tool_call_update")) && !retry {
             return;
         }
         let mut turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
@@ -216,6 +251,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "activity_tests.rs"]
 mod tests;
