@@ -616,6 +616,12 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     !row.githubConnect
   )
     return null;
+  // The failed footer's always-shown line belongs to a failure still live: its card shows, or its
+  // Retry does. Once the card expired or closed and no Retry is left, the row is the turn's history,
+  // hover-only like any other (an expired one that gave no answer takes no line, turns.ts
+  // isEmptyFooter), so no Fork stands alone at rest where the error was (Leo, 2026-12-01,
+  // ask-0242614a7c: "these errant fork buttons need to go").
+  const liveFailure = failed && !waiting && (showsCard || Boolean(footerRetry) || Boolean(retryModels));
   // A failure reads as the turn's answer does: its own block above the footer row, never squeezed
   // into it (Codex, Claude desktop). The row is one quiet line under the answer's left edge; it
   // shows on hover or keyboard focus, and always for a failed turn (VirtualTranscript marks the
@@ -652,7 +658,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
       )}
       <div
         className={
-          failed && !waiting
+          liveFailure
             ? "cv-turn-actions cv-turn-actions--failed"
             : isEmptyFooter(row.resumable ? { ...row, resumable: undefined } : row)
               ? "cv-turn-actions cv-turn-actions--empty"
