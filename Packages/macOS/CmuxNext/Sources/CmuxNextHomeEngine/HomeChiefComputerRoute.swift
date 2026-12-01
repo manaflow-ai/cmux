@@ -19,24 +19,20 @@ public nonisolated struct HomeChiefComputerRoute: Sendable {
         self.send = send
     }
 
-    /// The key of a Chief of this Mac's own computer: `local:<id>` for its conversation `id`; nil for an id the route does not take.
+    /// The key of a Chief of this Mac's own computer: `local:<id>` for its conversation `id`; nil for an id the route
+    /// does not take (backend LOCAL_CHIEF_ID: 1 to 64 of A-Z a-z 0-9 _ -). Rust `chief_settings.computerLocalKey`.
     public static func localKey(_ id: String) -> String? {
-        isLocalID(id) ? "local:\(id)" : nil
+        nonisolated struct Request: Encodable { let id: String }
+        let key: String?? = try? ChiefHomeRules.rule("chief_settings.computerLocalKey", Request(id: id))
+        return key ?? nil
     }
 
-    /// A computer key's Worker path (`v1/chiefs/<agent>` or `v1/local-chiefs/<id>`); nil for anything else, which never reaches a path.
+    /// A computer key's Worker path (`v1/chiefs/<agent>` or `v1/local-chiefs/<id>`); nil for anything else, which
+    /// never reaches a path. Rust `chief_settings.computerRouteBase`.
     public static func base(of key: String) -> String? {
-        if key.hasPrefix("local:") {
-            let id = String(key.dropFirst("local:".count))
-            return isLocalID(id) ? "v1/local-chiefs/\(id)" : nil
-        }
-        let agentID = key.hasPrefix("agent_") && key.count <= 64 && key.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_") }
-        return agentID ? "v1/chiefs/\(key)" : nil
-    }
-
-    /// What the local route takes as a Chief id (backend LOCAL_CHIEF_ID): 1 to 64 of A-Z a-z 0-9 _ -.
-    static func isLocalID(_ id: String) -> Bool {
-        (1...64).contains(id.count) && id.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "-") }
+        nonisolated struct Request: Encodable { let key: String }
+        let base: String?? = try? ChiefHomeRules.rule("chief_settings.computerRouteBase", Request(key: key))
+        return base ?? nil
     }
 
     /// The computer's status; nil when signed out, not reached, or not the owner.

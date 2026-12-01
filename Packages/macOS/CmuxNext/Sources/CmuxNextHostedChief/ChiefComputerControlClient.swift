@@ -63,11 +63,11 @@ public struct ChiefComputerControlClient: Sendable {
     }
 
     /// The computer key whose status route `path` is (`v1/chiefs/<agent>/computer`, `v1/local-chiefs/<id>/computer`), else nil.
+    /// Rust `chief_settings.computerStatusAgent`.
     public static func agent(ofStatusPath path: String) -> String? {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
-        guard parts.count == 4, parts[0] == "v1", parts[3] == "computer" else { return nil }
-        let key = parts[1] == "chiefs" ? String(parts[2]) : parts[1] == "local-chiefs" ? "local:\(parts[2])" : ""
-        return isAgentID(key) ? key : nil
+        nonisolated struct Request: Encodable { let path: String }
+        let agent: String?? = try? ChiefHomeRules.rule("chief_settings.computerStatusAgent", Request(path: path))
+        return agent ?? nil
     }
 
     // MARK: Requests
@@ -141,51 +141,48 @@ public struct ChiefComputerControlClient: Sendable {
         (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
     }
 
-    /// The status route's reply body as a snapshot; nil for anything but `{ok: true, value}`.
+    /// The status route's reply body as a snapshot; nil for anything but `{ok: true, value}`, and without the rules.
+    /// Rust `chief_settings.computerSnapshotBody`.
     public static func statusSnapshot(_ body: Data) -> Snapshot? {
-        // main-actor-ok: the status route's fixed-shape object (a few flags and the control lease), no list or blob.
-        guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], root["ok"] as? Bool == true,
-              let value = root["value"] as? [String: Any] else { return nil }
-        return snapshot(value)
+        nonisolated struct Wire: Decodable {
+            let control: ControlWire?
+            let entitled: Bool?
+        }
+        let wire: Wire?? = try? ChiefHomeRules.rule("chief_settings.computerSnapshotBody", json: String(decoding: body, as: UTF8.self))
+        guard let wire = wire ?? nil else { return nil }
+        return Snapshot(control: wire.control?.state, entitled: wire.entitled)
     }
 
     static func snapshot(_ value: [String: Any]) -> Snapshot {
         Snapshot(control: controlState(value["control"]), entitled: value["entitled"] as? Bool)
     }
 
-    /// `{holder, since_ms, reason?}`; nil for an unknown holder or another shape.
+    /// `{holder, since_ms, reason?}`; nil for an unknown holder or another shape, and without the rules.
+    /// Rust `chief_settings.computerControlState`.
     static func controlState(_ json: Any?) -> HomeChiefComputerControlState? {
-        guard let object = json as? [String: Any], let holder = (object["holder"] as? String).flatMap(HomeChiefComputerHolder.init(rawValue:)) else { return nil }
-        let since = (object["since_ms"] as? NSNumber)?.int64Value ?? 0
-        let reason = (object["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        return HomeChiefComputerControlState(holder: holder, sinceMs: since, reason: reason)
+        guard let json, JSONSerialization.isValidJSONObject(["control": json]),
+              // main-actor-ok: one lease object (a holder, a time and a short reason).
+              let data = try? JSONSerialization.data(withJSONObject: ["control": json], options: [.withoutEscapingSlashes]) else { return nil }
+        let wire: ControlWire?? = try? ChiefHomeRules.rule("chief_settings.computerControlState", json: String(decoding: data, as: UTF8.self))
+        return (wire ?? nil)?.state
     }
 
-    /// A button number in xdotool's order (1 left, 2 middle, 3 right) as the route names it.
-    static func buttonName(_ button: Int) -> String {
-        switch button {
-        case 2: "middle"
-        case 3: "right"
-        default: "left"
+    /// A lease as the rules answer it (`{holder, sinceMs, reason?}`).
+    private nonisolated struct ControlWire: Decodable {
+        let holder: String
+        let sinceMs: Int64
+        let reason: String?
+
+        var state: HomeChiefComputerControlState? {
+            HomeChiefComputerHolder(rawValue: holder).map { HomeChiefComputerControlState(holder: $0, sinceMs: sinceMs, reason: reason) }
         }
     }
 
-    /// One input as the input route takes it.
+    /// One input as the input route takes it: Rust `chief_settings.computerInputBody`; without the rules, an empty
+    /// body (the route refuses it).
     public static func inputBody(_ input: HomeChiefComputerInput) -> [String: Any] {
-        switch input {
-        case .click(let x, let y, let button, let count):
-            ["op": "click", "x": x, "y": y, "button": buttonName(button), "count": count]
-        case .move(let x, let y):
-            ["op": "move", "x": x, "y": y]
-        case .drag(let fromX, let fromY, let toX, let toY):
-            ["op": "drag", "x": fromX, "y": fromY, "to_x": toX, "to_y": toY]
-        case .scroll(let x, let y, let direction, let amount):
-            ["op": "scroll", "x": x, "y": y, "direction": direction, "amount": amount]
-        case .type(let text):
-            ["op": "type", "text": text]
-        case .key(let keys):
-            ["op": "key", "keys": keys]
-        }
+        nonisolated struct Request: Encodable { let input: HomeChiefComputerInput }
+        return (try? ChiefHomeRules.ruleObject("chief_settings.computerInputBody", Request(input: input))) ?? [:]
     }
 
     /// `send`, with each status read's lease (`GET v1/chiefs/<agent>/computer`'s `control` and

@@ -17,6 +17,9 @@
 //!   (`ChiefAvatarUploads.swift`).
 //! - [`computer`]: the computer section's and control bar's decisions (`HomeChiefComputerSection.swift`,
 //!   `HomeChiefComputerControlBar.swift`).
+//! - [`computer_input`]: the computer's keys, input queue, routes, route replies, plans and act ops
+//!   (`HomeChiefComputerKeys.swift`, `HomeChiefComputerInputQueue.swift`, `HomeChiefComputerRoute*.swift`,
+//!   `HomeChiefComputer.swift`, `ChiefComputerControlClient*.swift`).
 //!
 //! Every text a person reads comes from the request's optional `strings` ([`Strings`]): the app passes
 //! its localized words, and a request without them reads in English.
@@ -25,6 +28,7 @@ pub mod avatar_uploads;
 pub mod card;
 pub mod chief_names;
 pub mod computer;
+pub mod computer_input;
 pub mod computer_lease;
 pub mod connections;
 pub mod engine;
@@ -157,6 +161,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "connectionsView" => connections::call(name, request),
         name if computer_lease::OPS.contains(&name) => computer_lease::call(name, request),
+        name if computer_input::OPS.contains(&name) => computer_input::call(name, request),
         "keepsHarness" | "harnessPick" | "modelPick" | "popupItems" | "modelMenuSelected"
         | "computerItems" | "nameCommit" | "primaryRow" | "profileGate" | "gateNote"
         | "profileControl" => card::call(name, request),
