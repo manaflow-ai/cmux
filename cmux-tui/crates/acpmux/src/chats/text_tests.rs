@@ -768,3 +768,38 @@ fn a_secret_said_in_a_chat_is_not_saved_in_clear() {
     assert!(text.search(&needle("zephyrine")).contains_key("codex:a"), "the chat is still found");
     let _ = std::fs::remove_file(&text.path);
 }
+
+/// A transcript that cannot be read is tried once: a pass after an unrelated index change does
+/// not read it again while its entry and file are unchanged, and does when either moves.
+#[test]
+fn an_unreadable_chat_is_not_read_again_until_it_changes() {
+    let text = index();
+    let dir = std::env::temp_dir().join(format!("acpmux-unreadable-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let file = dir.join("a.json");
+    std::fs::write(&file, b"{").expect("write");
+    let mut bad = chat("a", 1);
+    bad.entry.harness = AdapterKind::Gemini;
+    bad.entry.source_path = file.clone();
+    let reads = Cell::new(0);
+    let read = |_: &ChatEntry| {
+        reads.set(reads.get() + 1);
+        None
+    };
+    let chats = [bad.clone()];
+    text.follow(&chats, &read);
+    text.follow(&chats, &read);
+    text.follow(&chats, &read);
+    assert_eq!(reads.get(), 1);
+    // The entry moved: read again.
+    let mut moved = bad.clone();
+    moved.entry.updated_ms = 2;
+    text.follow(std::slice::from_ref(&moved), &read);
+    text.follow(std::slice::from_ref(&moved), &read);
+    assert_eq!(reads.get(), 2);
+    // The file moved: read again.
+    std::fs::write(&file, b"{ }").expect("write");
+    text.follow(&[moved], &read);
+    assert_eq!(reads.get(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+}
