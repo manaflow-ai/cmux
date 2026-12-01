@@ -387,6 +387,39 @@ pub fn gh_args(r: &GithubActionParams) -> Vec<String> {
     a
 }
 
+/// The REST form of a `read` (`gh api`, the core pool) that prints the same JSON fields as its
+/// `gh_args` (`--json` views spend the GraphQL pool): what `serve_owner` runs when the Mac's
+/// GraphQL pool is down to its reserve and core is not, so a read never waits on one pool while
+/// the other has calls. `None` for any other action.
+pub fn rest_read_args(r: &GithubActionParams) -> Option<Vec<String>> {
+    if r.action != GithubAction::Read {
+        return None;
+    }
+    let (path, jq) = match r.issue {
+        None => (
+            format!("repos/{}", r.repo),
+            "{nameWithOwner: .full_name, url: .html_url, defaultBranchRef: {name: .default_branch}, \
+             visibility: (.visibility | ascii_upcase)}",
+        ),
+        Some(n) => (
+            format!("repos/{}/pulls/{n}", r.repo),
+            "{number, title, state: (if .merged_at then \"MERGED\" else (.state | ascii_upcase) end), \
+             isDraft: .draft, url: .html_url, headRefName: .head.ref, baseRefName: .base.ref}",
+        ),
+    };
+    Some(vec!["api".into(), path, format!("--jq={jq}")])
+}
+
+/// Whether `e` is the read budget's refusal of a whole pool (`github_pool.rs` `over=pool` or
+/// `over=floor`), the one refusal another pool may answer.
+fn pool_refusal(e: &RpcError) -> bool {
+    e.data
+        .as_ref()
+        .and_then(|d| d.get("reason"))
+        .and_then(Value::as_str)
+        .is_some_and(|r| r == "github.budget.pool" || r == "github.budget.floor")
+}
+
 /// `gh`'s output as text: every GitHub token cut out (`redact_github_tokens`), then at most
 /// `OUTPUT_MAX` bytes.
 fn clean_output(bytes: &[u8]) -> String {
@@ -478,12 +511,12 @@ async fn read_bounded<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>) -> Vec<u
 /// keyring login, or an App token for this one action and no other, which starts only while the
 /// sign-in it was minted with is still lent (`while_lent`).
 async fn execute(
-    r: &GithubActionParams,
+    args: Vec<String>,
     login: &crate::github_app_token::Source,
     app: Option<&crate::github_app_token::AppLease>,
 ) -> Result<String, RpcError> {
     let mut gh = Command::new("gh");
-    gh.args(gh_args(r));
+    gh.args(args);
     login_env(gh.as_std_mut(), login.token());
     gh.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -594,16 +627,34 @@ pub async fn serve_owner(
         // starts only if it would end before the machine stops waiting, and an App token only
         // while the sign-in it was minted with is still lent.
         // A read is charged to its caller's budget first (`github_pool.rs`): the lane peer and
-        // the session that asked.
+        // the session that asked, against the pool its `gh` command spends (`pool_of`: the
+        // `--json` views are GraphQL).
         Ok(login) => match check_deadline(request.deadline_ms, crate::store::now_ms()) {
             Ok(()) if request.action == GithubAction::Read => {
                 let caller = format!("{peer}/{}", request.session_id.as_deref().unwrap_or("-"));
-                match crate::github_pool::admit(&caller, login).await {
-                    Ok(()) => execute(&request, login, app).await,
+                let args = gh_args(&request);
+                let pool = crate::github_pool::pool_of(&args);
+                // A single `gh pr view N` (a landing's read before it merges) runs under the
+                // floor; every other read stops there (`github_pool::Class`).
+                let class = crate::github_pool::class_of(&args);
+                match crate::github_pool::admit(&caller, pool, class, login).await {
+                    Ok(()) => execute(args, login, app).await,
+                    // GraphQL is down to its floor or reserve: the same fields over REST, if core
+                    // has calls. Core's own refusal is the answer then.
+                    Err(e) if pool_refusal(&e) => match rest_read_args(&request) {
+                        Some(rest) if crate::github_pool::pool_of(&rest) != pool => {
+                            let core = crate::github_pool::pool_of(&rest);
+                            match crate::github_pool::admit(&caller, core, class, login).await {
+                                Ok(()) => execute(rest, login, app).await,
+                                Err(e) => Err(e),
+                            }
+                        }
+                        _ => Err(e),
+                    },
                     Err(e) => Err(e),
                 }
             }
-            Ok(()) => execute(&request, login, app).await,
+            Ok(()) => execute(gh_args(&request), login, app).await,
             Err(e) => Err(e),
         },
         Err(e) => Err(e.clone()),
@@ -644,10 +695,10 @@ async fn serve_token(
 
 /// Whether `token` has the shape of a GitHub App installation token (`ghs_`), the only kind a
 /// `token` answer may carry.
+/// The rule is cmux-host's (`cloud::github::installation_token`, cmux#66109: GitHub's newer tokens
+/// are ~390 bytes with `-` and `.`).
 pub fn installation_token(token: &str) -> bool {
-    token.starts_with("ghs_")
-        && token.len() <= 255
-        && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    cmux_host::cloud::github::installation_token(token)
 }
 
 /// `e` says which login it ran with, whatever data it had (none, for a `gh` that failed to
@@ -661,6 +712,6 @@ fn with_source(mut e: RpcError, source: Option<&str>) -> RpcError {
     e
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "github_broker_tests.rs"]
 mod tests;

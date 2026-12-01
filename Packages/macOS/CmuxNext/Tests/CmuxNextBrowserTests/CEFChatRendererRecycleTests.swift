@@ -6,11 +6,11 @@ import Testing
 @Suite struct CEFChatRendererRecycleTests {
     private let mb = 1 << 20
 
-    @Test func onlyOneTurnsItOn() {
+    @Test func onUnlessZero() {
         #expect(CEFChatRendererRecycle.isEnabled([CEFChatRendererRecycle.environmentKey: "1"]))
         #expect(!CEFChatRendererRecycle.isEnabled([CEFChatRendererRecycle.environmentKey: "0"]))
-        #expect(!CEFChatRendererRecycle.isEnabled([CEFChatRendererRecycle.environmentKey: "true"]))
-        #expect(!CEFChatRendererRecycle.isEnabled([:]))
+        #expect(CEFChatRendererRecycle.isEnabled([CEFChatRendererRecycle.environmentKey: "true"]))
+        #expect(CEFChatRendererRecycle.isEnabled([:]))
     }
 
     @Test func boundIsTwiceTheBaselineAndAtLeastTheFloorMore() {
@@ -30,40 +30,40 @@ import Testing
         var state = CEFChatRendererRecycle()
         let now = ContinuousClock.now
         // Seen first at 675 MB: its baseline is a fresh renderer's 192 MB, so 675 >= 448 is due at once.
-        #expect(state.isDue(renderer: 7, resident: 675 * mb, now: now, live: [7]))
+        do { let due = state.isDue(renderer: 7, resident: 675 * mb, now: now, live: [7]); #expect(due) }
         // Seen first small: the baseline is what it holds.
-        #expect(!state.isDue(renderer: 8, resident: 120 * mb, now: now, live: [7, 8]))
-        #expect(!state.isDue(renderer: 8, resident: 375 * mb, now: now, live: [7, 8]))
-        #expect(state.isDue(renderer: 8, resident: 376 * mb, now: now, live: [7, 8]))
+        do { let due = state.isDue(renderer: 8, resident: 120 * mb, now: now, live: [7, 8]); #expect(!due) }
+        do { let due = state.isDue(renderer: 8, resident: 375 * mb, now: now, live: [7, 8]); #expect(!due) }
+        do { let due = state.isDue(renderer: 8, resident: 376 * mb, now: now, live: [7, 8]); #expect(due) }
     }
 
     @Test func oneRecycleInTenMinutesForEveryRenderer() {
         var state = CEFChatRendererRecycle()
         let start = ContinuousClock.now
-        #expect(state.isDue(renderer: 7, resident: 700 * mb, now: start, live: [7]))
+        do { let due = state.isDue(renderer: 7, resident: 700 * mb, now: start, live: [7]); #expect(due) }
         state.recycled(at: start)
         // The fresh renderer comes back under a new client id: the cooldown still holds.
-        #expect(!state.isDue(renderer: 9, resident: 700 * mb, now: start + .seconds(599), live: [9]))
-        #expect(state.isDue(renderer: 9, resident: 700 * mb, now: start + .seconds(600), live: [9]))
+        do { let due = state.isDue(renderer: 9, resident: 700 * mb, now: start + .seconds(599), live: [9]); #expect(!due) }
+        do { let due = state.isDue(renderer: 9, resident: 700 * mb, now: start + .seconds(600), live: [9]); #expect(due) }
     }
 
     @Test func anAbortedTryWaitsTwoMinutes() {
         var state = CEFChatRendererRecycle()
         let start = ContinuousClock.now
         state.aborted(at: start)
-        #expect(!state.isDue(renderer: 7, resident: 700 * mb, now: start + .seconds(119), live: [7]))
-        #expect(state.isDue(renderer: 7, resident: 700 * mb, now: start + .seconds(120), live: [7]))
+        do { let due = state.isDue(renderer: 7, resident: 700 * mb, now: start + .seconds(119), live: [7]); #expect(!due) }
+        do { let due = state.isDue(renderer: 7, resident: 700 * mb, now: start + .seconds(120), live: [7]); #expect(due) }
     }
 
     @Test func settledSizeIsTheNextBaselineAndDeadRenderersAreForgotten() {
         var state = CEFChatRendererRecycle()
         let now = ContinuousClock.now
         state.settled(renderer: 9, resident: 160 * mb)
-        #expect(!state.isDue(renderer: 9, resident: 400 * mb, now: now, live: [9]))
-        #expect(state.isDue(renderer: 9, resident: 416 * mb, now: now, live: [9]))
+        do { let due = state.isDue(renderer: 9, resident: 400 * mb, now: now, live: [9]); #expect(!due) }
+        do { let due = state.isDue(renderer: 9, resident: 416 * mb, now: now, live: [9]); #expect(due) }
         // Gone from the live set, then seen again: a new first sight.
         _ = state.isDue(renderer: 10, resident: 100 * mb, now: now, live: [10])
-        #expect(state.isDue(renderer: 9, resident: 448 * mb, now: now, live: [9, 10]))
+        do { let due = state.isDue(renderer: 9, resident: 448 * mb, now: now, live: [9, 10]); #expect(due) }
     }
 
     @Test func recyclesWhenEveryPageIsASpareOrAnIdleChat() {
@@ -92,5 +92,18 @@ import Testing
         #expect(CEFChatRendererRecycle.tabPage(key: "n", newTab: true, reservedUntouched: false, exemption: nil, shown: false) == .keeps("a New Tab page"))
         #expect(CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: "agentTurnsUnknown", shown: true) == .keeps("agentTurnsUnknown"))
         #expect(CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: nil, shown: true) == .idleChat(key: "c", shown: true))
+    }
+
+    /// Leo, 2026-11-29: "every now and then the entire chat re-renders". A chat he only reads (no input for 30 s)
+    /// is in sight: it keeps the renderer, so the recycle waits until it is out of sight and never rebuilds it.
+    @Test func aChatInSightDefersTheRecycle() {
+        let reading = CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: nil, shown: true, inSight: true)
+        #expect(reading == .keeps(CEFChatRendererRecycle.inSightReason))
+        let idleAway = CEFChatRendererRecycle.personIdle(secondsSinceInput: 120, appActive: false)
+        #expect(CEFChatRendererRecycle.decide([reading, .idleChat(key: "b", shown: false)], personIdle: idleAway, shuttingDown: false)
+            == .skip(CEFChatRendererRecycle.inSightReason))
+        // Out of sight (an occluded or miniaturized window): still recycled, and built again after.
+        let covered = CEFChatRendererRecycle.tabPage(key: "c", newTab: false, reservedUntouched: false, exemption: nil, shown: true, inSight: false)
+        #expect(CEFChatRendererRecycle.decide([covered], personIdle: true, shuttingDown: false) == .recycle(release: ["c"], show: ["c"]))
     }
 }

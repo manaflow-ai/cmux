@@ -108,9 +108,16 @@ public protocol BrowserStreamOpening: Sendable {
     /// Opens a Mac phone tab's simulator (`surface` service, `tab`: `s<surface>`):
     /// the same stream as a browser tab's, from the simulator's framebuffer.
     func openSurface(tab: String, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection
-    /// Opens one connection to `port` on the Mac's loopback (`localhost` service,
-    /// PROTOCOL.md): a native browser tab's request to `localhost:<port>`.
+    /// Opens one connection to `port` on the Mac (`localhost` service,
+    /// PROTOCOL.md). A non-nil host is a named private host advertised by
+    /// `localhost-hosts-v1`; nil keeps the original loopback behavior.
+    func openLocalhost(port: UInt16, host: String?) async throws -> any LinkChannel
+    /// Compatibility spelling for loopback-only callers.
     func openLocalhost(port: UInt16) async throws -> any LinkChannel
+    /// Opens the Mac's one-shot hand-off of a browser tab's cookies and local storage
+    /// for the tab's own site (`site-data` service, PROTOCOL.md): only from the
+    /// person's Open on iPhone, only when the Mac lists `site-data-handoff-v1`.
+    func openSiteData(tab: String, url: String) async throws -> any LinkChannel
 }
 
 extension BrowserStreamOpening {
@@ -120,7 +127,18 @@ extension BrowserStreamOpening {
         throw LinkError(code: "no_surface_host", message: "This Mac does not stream simulators")
     }
 
+    public func openLocalhost(port: UInt16, host: String?) async throws -> any LinkChannel {
+        guard host == nil else {
+            throw LinkError(code: "unknown_service", message: "This Mac does not forward named hosts")
+        }
+        return try await openLocalhost(port: port)
+    }
+
     public func openLocalhost(port: UInt16) async throws -> any LinkChannel {
         throw LinkError(code: "unknown_service", message: "This Mac does not forward localhost")
+    }
+
+    public func openSiteData(tab: String, url: String) async throws -> any LinkChannel {
+        throw LinkError(code: "unknown_service", message: "This Mac does not hand over sign-ins")
     }
 }

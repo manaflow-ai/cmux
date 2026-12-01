@@ -138,6 +138,18 @@ pub(crate) fn nested_claude_keys() -> Vec<std::ffi::OsString> {
         .collect()
 }
 
+/// Same, for cmux-process's builder (the daemon a command starts, `daemon/detached_spawn.rs`).
+pub fn scrub_nested_claude_env_process(cmd: &mut cmux_process::Command) {
+    for k in nested_claude_keys() {
+        cmd.env_remove(k);
+    }
+    cmd.envs(crate::login_env::nested_overrides(None));
+    cmd.env_remove(LAUNCH_CREDENTIAL_ENV);
+    for key in CHIEF_CREDENTIAL_ENV {
+        cmd.env_remove(key);
+    }
+}
+
 /// Same, for tokio's process builder.
 pub fn scrub_nested_claude_env_tokio(cmd: &mut tokio::process::Command) {
     scrub_nested_claude_env_tokio_for(cmd, None);
@@ -156,17 +168,6 @@ pub fn scrub_nested_claude_env_tokio_for(cmd: &mut tokio::process::Command, fami
     }
 }
 
-#[cfg(test)]
-mod tests {
-    /// A tool call's wait cap is that call's alone: neither the daemon a capped call starts nor
-    /// an agent or background task it runs keeps it (`TURN_SCOPED_ENV`), so a background
-    /// `cmux-gh wait --timeout 2400` waits its 2400 s and not the starter's 150.
-    #[test]
-    fn a_tool_calls_wait_cap_is_caller_scoped() {
-        for key in ["GLAEDA_WAIT_CACHE_WARM_S", "TASK_WAIT_MAX_S", "TASK_WAIT_DEADLINE"] {
-            assert!(super::is_caller_scoped_key(key), "{key} is one call's");
-        }
-        // The switch a person sets on purpose (GLAEDA_WAIT_CACHE_WARM=0) is not a call's cap.
-        assert!(!super::is_caller_scoped_key("GLAEDA_WAIT_CACHE_WARM"));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "nested_env_tests.rs"]
+mod tests;

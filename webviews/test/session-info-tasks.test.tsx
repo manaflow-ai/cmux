@@ -9,9 +9,16 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { SessionInfo } from "../src/agent-session/acpmux/session-info/SessionInfo";
-import { resetSessionInfoState } from "../src/agent-session/acpmux/session-info/sessionInfoState";
-import {
+import type { SessionInfoProcess, ProcessSource } from "../src/agent-session/acpmux/session-info/processes";
+import type { SummaryBackgroundTask } from "../src/agent-session/acpmux/summary/sessionSummary";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { SessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
+const { resetSessionInfoState } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+);
+const {
   backgroundCommands,
   mergeProcess,
   processesOf,
@@ -19,11 +26,7 @@ import {
   serverOf,
   splitServers,
   useSessionInfoProcesses,
-  type SessionInfoProcess,
-  type ProcessSource,
-} from "../src/agent-session/acpmux/session-info/processes";
-import type { SummaryBackgroundTask } from "../src/agent-session/acpmux/summary/sessionSummary";
-import { settleReact } from "./support/domTeardown";
+} = await importWithDom(() => import("../src/agent-session/acpmux/session-info/processes"));
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -463,6 +466,7 @@ test("once the registry has listed the chat, a stale transcript task it does not
 });
 
 test("a task row opens its terminal beside the chat, a running one and a finished one", async () => {
+  setSystemTime(new Date(100_000));
   const container = installDom();
   const posted = recordNative();
   await renderSessionInfo(container, {
@@ -486,6 +490,7 @@ test("a task row opens its terminal beside the chat, a running one and a finishe
 });
 
 test("Stop shows only on a running command the registry lists", async () => {
+  setSystemTime(new Date(100_000));
   const container = installDom();
   const posted = recordNative();
   const stopped: string[] = [];
@@ -544,4 +549,25 @@ test("a command that opens has no reason: no tooltip, no aria-description", asyn
   expect(row.hasAttribute("title")).toBe(false);
   expect(row.hasAttribute("data-closed")).toBe(false);
   expect(row.querySelector("button")!.hasAttribute("aria-description")).toBe(false);
+});
+
+test("a transcript task no registry confirms stops saying running past UNCONFIRMED_RUNNING_MS", () => {
+  // c-0b6dbbc429: a chat whose registry never listed showed "Wait for a new lane message" running 109h.
+  const now = 500 * 60 * 60 * 1000;
+  const transcript = [
+    task("call-old", "until grep -q done log; do sleep 5; done", "running", now - 109 * 60 * 60 * 1000),
+    task("call-new", "pytest -x", "running", now - 60 * 1000),
+    task("call-unknown", "make docs", "running"),
+  ];
+  expect(backgroundCommands([], transcript, false, now).map((command) => [command.id, command.state])).toEqual([
+    ["call-old", "stopped"],
+    ["call-new", "running"],
+    // No start time: nothing says how old it is.
+    ["call-unknown", "running"],
+  ]);
+  // The registry's own long runner keeps running and its clock.
+  const processes = processesOf({ processes: [wire("a", "bun run dev", "running", now - 200 * 60 * 60 * 1000)] }, "s1");
+  expect(splitCommands(backgroundCommands(processes, [], true, now)).running.map((command) => command.id)).toEqual([
+    "s1/a",
+  ]);
 });
