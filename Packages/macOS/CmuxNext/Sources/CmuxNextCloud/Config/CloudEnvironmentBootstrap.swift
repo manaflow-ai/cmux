@@ -124,6 +124,7 @@ public struct CloudEnvironmentBootstrap: Sendable {
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
+            OpenDescriptors.noteBudgetSoon(launching: process)
             try process.run()
             return process.processIdentifier
         }
