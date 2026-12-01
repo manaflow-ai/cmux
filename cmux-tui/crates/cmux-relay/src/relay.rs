@@ -300,6 +300,7 @@ enum ConnectionEnd {
 type ConnectionResult<T = ()> = Result<T, ConnectionEnd>;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub struct HealthSnapshot {
     pub status: &'static str,
     pub daemon_slots: usize,

@@ -292,8 +292,7 @@ async fn websocket_circuit_registers_pairs_and_forwards_opaque_binary() {
             daemon_slots: 1,
             pending_circuits: 0,
             ready_circuits: 1,
-            mux_sockets: 0,
-            mux_streams: 0,
+            ..Default::default()
         }
     );
 

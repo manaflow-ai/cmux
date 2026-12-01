@@ -37,6 +37,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -47,7 +48,13 @@ use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 
-use super::{Relay, UpgradedConnectionPermit, WRITER_SHUTDOWN_TIMEOUT};
+use cmux_scope::Scope;
+
+use super::{Relay, UpgradedConnectionPermit};
+
+/// How long a closing mux socket waits for its streams and its writer to end before aborting
+/// them: a stream's own close takes at most two writer timeouts.
+const MUX_CLOSE_TIMEOUT: Duration = Duration::from_secs(4);
 
 pub(super) const MUX_PATH: &str = "/v1/relay/mux";
 
@@ -63,7 +70,7 @@ pub const MAX_STREAMS_PER_SOCKET: usize = 4096;
 
 /// One frame on a mux socket.
 fn frame(kind: u8, stream: u32, payload: &[u8]) -> Message {
-    let mut bytes = Vec::with_capacity(HEADER_BYTES + payload.len());
+    let mut bytes = Vec::with_capacity(HEADER_BYTES.saturating_add(payload.len()));
     bytes.push(kind);
     bytes.extend_from_slice(&stream.to_be_bytes());
     bytes.extend_from_slice(payload);
@@ -71,7 +78,7 @@ fn frame(kind: u8, stream: u32, payload: &[u8]) -> Message {
 }
 
 fn close_frame(stream: u32, code: u16, reason: &str) -> Message {
-    let mut payload = Vec::with_capacity(2 + reason.len());
+    let mut payload = Vec::with_capacity(reason.len().saturating_add(2));
     payload.extend_from_slice(&code.to_be_bytes());
     payload.extend_from_slice(reason.as_bytes());
     frame(KIND_CLOSE, stream, &payload)
@@ -132,8 +139,12 @@ impl Relay {
             response.headers_mut().insert(RETRY_AFTER, HeaderValue::from_static("1"));
             return response;
         };
-        let maximum = relay.inner.config.max_control_bytes.max(relay.inner.config.max_frame_bytes)
-            + HEADER_BYTES;
+        let maximum = relay
+            .inner
+            .config
+            .max_control_bytes
+            .max(relay.inner.config.max_frame_bytes)
+            .saturating_add(HEADER_BYTES);
         upgrade
             .max_message_size(maximum)
             .max_frame_size(maximum)
@@ -150,11 +161,19 @@ impl Relay {
 
     async fn handle_mux(&self, socket: WebSocket, _permit: UpgradedConnectionPermit) {
         let _counted = Counted::new(&self.inner.mux_sockets);
+        // The socket owns its writer and its streams: closing it joins them, so no stream's
+        // circuit outlives the socket that carried it.
+        let scope = Scope::new("relay mux socket");
+        self.demux(&scope, socket).await;
+        let _ = scope.close(MUX_CLOSE_TIMEOUT).await;
+    }
+
+    async fn demux(&self, scope: &Scope, socket: WebSocket) {
         let window = self.mux_window();
         let (mut socket_writer, mut socket_reader) = socket.split();
         let (outbound, mut outbound_receiver) =
             mpsc::channel::<Message>(self.inner.config.max_queue_frames);
-        let mut writer = tokio::spawn(async move {
+        scope.spawn_named("relay mux writer", async move {
             while let Some(message) = outbound_receiver.recv().await {
                 if socket_writer.send(message).await.is_err() {
                     return;
@@ -226,7 +245,7 @@ impl Relay {
                                     continue; // a late frame for a stream that already ended
                                 }
                                 newest_opened = stream;
-                                match self.open_stream(stream, window, &outbound, &done_sender, streams.len()) {
+                                match self.open_stream(scope, stream, window, &outbound, &done_sender, streams.len()) {
                                     Some(opened) => {
                                         streams.insert(stream, opened);
                                     }
@@ -234,7 +253,8 @@ impl Relay {
                                 }
                             }
                             let Some(open) = streams.get(&stream) else { continue };
-                            let unread = open.unread.fetch_add(payload.len(), Ordering::AcqRel) + payload.len();
+                            let unread =
+                                open.unread.fetch_add(payload.len(), Ordering::AcqRel).saturating_add(payload.len());
                             if unread > window || open.sender.send(message).is_err() {
                                 streams.remove(&stream);
                                 if unread > window {
@@ -256,16 +276,13 @@ impl Relay {
         streams.clear();
         drop(outbound);
         drop(done_sender);
-        if tokio::time::timeout(WRITER_SHUTDOWN_TIMEOUT * 2, &mut writer).await.is_err() {
-            writer.abort();
-            let _ = tokio::time::timeout(WRITER_SHUTDOWN_TIMEOUT, writer).await;
-        }
     }
 
     /// Starts stream `stream` as a relay connection of its own, or answers its open with a
     /// close when the socket or the relay is full.
     fn open_stream(
         &self,
+        scope: &Scope,
         stream: u32,
         window: usize,
         outbound: &mpsc::Sender<Message>,
@@ -299,7 +316,7 @@ impl Relay {
                     _ => 0,
                 };
                 unread.fetch_sub(size, Ordering::AcqRel);
-                read += size;
+                read = read.saturating_add(size);
                 if read >= window / 2 {
                     let granted = u32::try_from(read).unwrap_or(u32::MAX);
                     let _ =
@@ -319,7 +336,7 @@ impl Relay {
             },
         ));
         let done = done.clone();
-        tokio::spawn(async move {
+        scope.spawn_named("relay mux stream", async move {
             let _counted = Counted::new(&relay.inner.mux_streams);
             let mut reader = reader;
             relay.serve(writer, &mut reader).await;
