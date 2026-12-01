@@ -216,19 +216,17 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         replan()
     }
 
-    /// Seconds a hidden idle chat keeps its page: ``idleRelease``, ``idleReleaseUnderWarning`` under warning
-    /// pressure, at once under critical (floored at ``minimumHidden`` by the caller).
-    private var idleThreshold: Double {
-        switch pressure {
-        case .normal: return idleWait
-        case .warning: return min(idleWait, Self.idleReleaseUnderWarning)
-        case .critical: return 0
-        }
-    }
-
-    /// The browser setting's own wait for a chat that it lets go on its own (auto discard), nil when it does not.
+    /// Seconds a hidden idle chat keeps its page and the setting's own wait for a chat that it lets go on its
+    /// own (auto discard; nil when it does not), from `chat_pages.hidden_chat_threshold`: the idle wait is
+    /// ``idleRelease``, ``idleReleaseUnderWarning`` under warning pressure, at once under critical.
     private var settingThreshold: Double? {
         setting.isEnabled && setting.discardsAutomatically ? HibernationPlanner.threshold(setting, pressure: pressure) : nil
+    }
+
+    private var thresholds: ChatPagesRules.Threshold {
+        ChatPagesRules.threshold(.init(idleWait: idleWait, idleReleaseUnderWarning: Self.idleReleaseUnderWarning,
+                                       minimumHidden: Self.minimumHidden, pressure: pressure.rawValue,
+                                       settingThreshold: settingThreshold))
     }
 
     /// Tab `key` is a hidden untouched New Tab beyond the warm-page cap (it follows `browser.hibernation` alone).
@@ -301,44 +299,22 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         pairedFaces = paired
         replanFreeze()
         // A hidden idle chat's wait: its own, or the setting's when that lets chats go sooner on its own.
-        let chatThreshold = max(min(settingThreshold ?? idleThreshold, idleThreshold), Self.minimumHidden)
+        let chatThreshold = thresholds.chat
         let current = host.pageClock()
         retryAt = retryAt.filter { hiddenAt[$0.key] != nil }
-        var next: Double?
-        // The least recently seen first: under pressure the oldest hidden chat goes before the others.
-        let due = hiddenAt.sorted(by: { $0.value < $1.value })
-            .filter { !releasing.contains($0.key) && keepsPage($0.key, onScreen: false) == nil }
-        // The warm set (``warmHidden``): a chat its release kept, one due at once and an excess New Tab take no place.
-        let warm = Set(due.map(\.key).filter { key in retryAt[key] == nil && !workspaceDue.contains(key) && !host.pageArchived(key)
-            && !(excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)) }.suffix(Self.warmHidden))
-        for (key, at) in due {
-            // Its release kept it a moment ago: it is asked again once its recheck comes.
-            if let retry = retryAt[key] {
-                let wait = (retry - current).seconds
-                if wait > 0 {
-                    next = min(next ?? wait, wait)
-                    continue
-                }
-                retryAt[key] = nil
-            }
-            let newTab = excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)
-            let threshold = newTab || !warm.contains(key) ? Self.minimumHidden : chatThreshold
-            // Its workspace hibernates, or the chat is archived: due now.
-            let dueNow = workspaceDue.contains(key) || (!newTab && host.pageArchived(key))
-            let remaining = dueNow ? 0 : threshold - (current - at).seconds
-            if remaining > 0 {
-                next = min(next ?? remaining, remaining)
-            } else if keepsPage(key) == nil {
-                host.releasePage(key)
-            } else {
-                // Still in its window: a hide comes before the pane swaps its content, and
-                // the swap sends no event of its own. Look again, backing off the longer it
-                // stays (as long as it is overdue), so a page kept in a window wakes rarely.
-                let again = max(Self.onScreenRecheck, -remaining)
-                next = min(next ?? again, again)
-            }
+        // The pages nothing keeps and no release runs for; Rust orders them (the least recently seen first), keeps the
+        // warm set (``warmHidden``) and says which go now, which retry comes due and when to look again.
+        let due = hiddenAt.filter { !releasing.contains($0.key) && keepsPage($0.key, onScreen: false) == nil }.map { key, at in
+            ChatPagesRules.ReleasePage(key: key, hiddenFor: (current - at).seconds, retryIn: retryAt[key].map { ($0 - current).seconds },
+                                       workspaceDue: workspaceDue.contains(key), archived: host.pageArchived(key),
+                                       excessNewTab: excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key),
+                                       keptOnScreen: keepsPage(key) != nil)
         }
-        if let next {
+        let plan = ChatPagesRules.planRelease(.init(pages: due, chatThreshold: chatThreshold, minimumHidden: Self.minimumHidden,
+                                                    warmHidden: Self.warmHidden, onScreenRecheck: Self.onScreenRecheck))
+        for key in plan.clearRetry { retryAt[key] = nil }
+        for key in plan.release { host.releasePage(key) }
+        if let next = plan.next {
             deadline.schedule(after: .milliseconds(Int64(next * 1000) + 50)) { @MainActor [weak self] in self?.replan() }
         } else {
             deadline.cancel()
@@ -349,16 +325,16 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     /// whether its view is still in a window (planning a deadline: the pane takes it out after the hide).
     package func keepsPage(_ key: String, onScreen: Bool = true) -> HibernationPlanner.Exemption? {
         // Chats always go once hidden and idle; an untouched New Tab beyond the cap follows `browser.hibernation`.
-        if !setting.isEnabled, isExcessNewTab(key) { return .disabled }
-        if heldAwake { return .keepsState }
-        guard let host, host.pageMayRelease(key, onScreen: onScreen) else { return .unsupported }
-        if pairedFace(key) { return .pairedFace }
-        if host.pagePinned(key), !setting.includesPinnedTabs { return .pinned }
-        // No watch, no known turn: a chat that looks idle may be working.
-        if !host.pageTurnsKnown() { return .agentTurnsUnknown }
-        // Working (its turn, a permission or question, a subagent or background command): it keeps its page.
-        if host.pageTurnBusy(key) { return .agentBusy }
-        return nil
+        // (Rust `chat_pages.hidden_keeps_page`: the facts, read now, in the order it asks them.)
+        var facts = ChatPagesRules.Keeps(settingEnabled: setting.isEnabled, excessNewTab: isExcessNewTab(key), heldAwake: heldAwake,
+                                         includesPinned: setting.includesPinnedTabs)
+        guard let host else { return .unsupported }
+        facts.may = host.pageMayRelease(key, onScreen: onScreen)
+        facts.pairedFace = pairedFace(key)
+        facts.pinned = host.pagePinned(key)
+        facts.turnsKnown = host.pageTurnsKnown()
+        facts.busy = host.pageTurnBusy(key)
+        return ChatPagesRules.keepsPage(facts)
     }
 
     /// A release of tab `key`'s page starts (``HiddenChatPagesHost/releasePage(_:)``): nil when one already
@@ -369,17 +345,14 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         guard let host, releasing.insert(key).inserted else { return nil }
         thaw(key)
         let hidden = hiddenAt[key].map { (host.pageClock() - $0).seconds } ?? 0
-        let hiddenFor = Int(hidden)
         let forWorkspace = workspaceDue.contains(key)
         let newTab = isExcessNewTab(key)
-        let archived = !newTab && host.pageArchived(key)
-        let bySetting = settingThreshold.map { hidden >= max($0, Self.minimumHidden) } ?? false
-        // The idle release (or the archive) made it due, not `browser.hibernation`: no first frame is needed.
-        let byIdle = !forWorkspace && !bySetting && !newTab
-        let requiresFrame = !forWorkspace && !byIdle && !setting.discardsAutomatically
-        var cause = forWorkspace ? "workspace-idle hidden=\(hiddenFor)s" : pressure == .normal ? "timeout hidden=\(hiddenFor)s" : "memory-pressure=\(pressure.rawValue) hidden=\(hiddenFor)s"
-        if byIdle { cause = (archived ? "archived-chat " : "idle-chat ") + cause }
-        return (hiddenFor, forWorkspace, cause, requiresFrame)
+        // The cause for the log and whether it needs a first frame: Rust `chat_pages.hidden_begin_release`.
+        let begun = ChatPagesRules.beginRelease(.init(hidden: hidden, forWorkspace: forWorkspace, newTab: newTab,
+                                                      archived: host.pageArchived(key), settingThreshold: settingThreshold,
+                                                      minimumHidden: Self.minimumHidden,
+                                                      discardsAutomatically: setting.discardsAutomatically, pressure: pressure.rawValue))
+        return (begun.hiddenFor, forWorkspace, begun.cause, begun.requiresFrame)
     }
 
     /// The release of tab `key` asked the page what it holds; it no longer counts as running.
@@ -468,7 +441,6 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         }
         guard let host, host.hibernationPages() != nil else { return freezeDeadline.cancel() }
         let current = host.pageClock()
-        var next: Double?
         // Pages, not keys: a page can be under two keys (a provisional tab's alias resolves until the
         // tree drops it). Each page is planned once, from the latest hide of any of its keys, and one
         // being released or already frozen under any key is left alone.
@@ -481,22 +453,18 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
             if let seen = pages[id], seen.at >= at { continue }
             pages[id] = (key, at)
         }
-        for (page, hidden) in pages where !releasingPages.contains(page) && !frozenNow.contains(page)
-            && keepsAwake(hidden.key, onScreen: false) == nil {
-            let key = hidden.key
-            var remaining = threshold - (current - hidden.at).seconds
-            if let awake = awakeSince[page] { remaining = max(remaining, threshold - (current - awake).seconds) }
-            if remaining > 0 {
-                next = min(next ?? remaining, remaining)
-            } else if keepsAwake(key) != nil || host.hibernationPage(key).map({ host.freezeControl(of: $0) == nil }) ?? false {
-                // Still in its window (the hide comes before the pane swaps its content), or its
-                // Chromium browser is still being made: look again, backing off while it stays so.
-                let again = max(Self.onScreenRecheck, -remaining)
-                next = min(next ?? again, again)
-            } else if !freeze(key) {
-                next = min(next ?? threshold, threshold)
-            }
-        }
+        // Rust `chat_pages.hidden_plan_freeze` says which of these freeze now and when to look at the rest again.
+        let candidates = pages.filter { !releasingPages.contains($0.key) && !frozenNow.contains($0.key)
+            && keepsAwake($0.value.key, onScreen: false) == nil }
+        let plan = ChatPagesRules.planFreeze(.init(pages: candidates.values.map { hidden in
+            let key = hidden.key, page = host.hibernationPage(key)
+            return ChatPagesRules.FreezePage(
+                id: key, hiddenFor: (current - hidden.at).seconds,
+                awakeFor: page.flatMap { awakeSince[ObjectIdentifier($0)] }.map { (current - $0).seconds },
+                keptOnScreen: keepsAwake(key) != nil, controlMissing: page.map { host.freezeControl(of: $0) == nil } ?? false)
+        }, threshold: threshold, onScreenRecheck: Self.onScreenRecheck))
+        var next = plan.next
+        for key in plan.freeze where !freeze(key) { next = min(next ?? threshold, threshold) }
         if let next {
             freezeDeadline.schedule(after: .milliseconds(Int64(next * 1000) + 50)) { @MainActor [weak self] in self?.replan() }
         } else {
@@ -509,14 +477,16 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     /// command run in it or another machine's chat does not keep it awake. `onScreen: false` leaves
     /// out whether its view is still in a window (planning: the pane takes it out after the hide).
     package func keepsAwake(_ key: String, onScreen: Bool = true) -> HibernationPlanner.Exemption? {
-        guard setting.isEnabled, setting.freezeSeconds != nil, !heldAwake else { return .disabled }
-        guard let host, host.pageMayFreeze(key, onScreen: onScreen) else { return .unsupported }
-        if pairedFace(key) { return .pairedFace }
-        if host.pagePinned(key), !setting.includesPinnedTabs { return .pinned }
-        // No watch, no known turn: a chat that looks idle may be working.
-        if !host.pageTurnsKnown() { return .agentTurnsUnknown }
-        if host.pageTurnBusy(key) { return .agentBusy }
-        return nil
+        // Rust `chat_pages.hidden_keeps_awake`.
+        var facts = ChatPagesRules.Keeps(settingEnabled: setting.isEnabled && setting.freezeSeconds != nil, heldAwake: heldAwake,
+                                         includesPinned: setting.includesPinnedTabs)
+        guard let host else { return .unsupported }
+        facts.may = host.pageMayFreeze(key, onScreen: onScreen)
+        facts.pairedFace = pairedFace(key)
+        facts.pinned = host.pagePinned(key)
+        facts.turnsKnown = host.pageTurnsKnown()
+        facts.busy = host.pageTurnBusy(key)
+        return ChatPagesRules.keepsAwake(facts)
     }
 
     /// Freezes the page; false when the engine refused (it is asked again `freezeSeconds` later).
