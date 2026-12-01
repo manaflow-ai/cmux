@@ -13,7 +13,7 @@ const root = join(import.meta.dir, "../src/agent-session/acpmux");
 const read = (file: string) => readFileSync(join(root, file), "utf8");
 const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
 
-const SITES = ["composer/attachmentIntake.tsx", "composer/inlineAttachments.tsx", "QueuedImages.tsx"];
+const SITES = ["composer/attachmentIntake.tsx", "composer/InlineChip.tsx", "QueuedImages.tsx"];
 
 /** The declarations of every rule whose selector is exactly `selector`. */
 function rules(css: string, selector: string): string[] {
