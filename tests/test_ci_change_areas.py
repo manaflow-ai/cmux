@@ -6270,10 +6270,16 @@ def test_trusted_router_reads_new_guard_tests_from_the_pr_head() -> None:
 def _run_named_test(name: str) -> tuple[str, str | None]:
     import traceback
 
+    import time as _t
+    _s = _t.monotonic()
     try:
         globals()[name]()
     except BaseException:
         return name, traceback.format_exc()
+    finally:
+        if os.environ.get("VGAP_TIMES"):
+            with open(os.environ["VGAP_TIMES"], "a") as _f:
+                _f.write(f"{_t.monotonic() - _s:.1f} {name}\n")
     return name, None
 
 
