@@ -115,7 +115,7 @@ final class SidebarBottomAvatarButton: SidebarBottomControl {
         // A circle: half the side of a square that is pixel-aligned, so the fill is round and crisp.
         // `.circular`: a continuous curve at half the side draws a squircle, not a circle.
         layer?.cornerCurve = .circular
-        layer?.cornerRadius = bounds.width / 2
+        layer?.cornerRadius = bounds.width / 2 // radius-allow: the avatar is a circle, not a button corner
     }
 
     /// The drawn circle: 4 pt inside the hit square, on whole points.
@@ -134,7 +134,7 @@ final class SidebarBottomAvatarButton: SidebarBottomControl {
 /// glass on the leading column and "Search" in the tertiary text color.
 final class SidebarBottomSearchField: SidebarBottomControl {
     init() {
-        super.init(cornerRadius: Metrics.itemCornerRadius)
+        super.init(cornerRadius: Metrics.buttonCornerRadius)
         setAccessibilityRole(.button)
         setAccessibilityLabel(Strings.searchButton)
     }
@@ -143,7 +143,7 @@ final class SidebarBottomSearchField: SidebarBottomControl {
         performWithTheme {
             // The field's own well under the hover fill, a hairline inside its edge.
             let well = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
-                                    xRadius: Metrics.itemCornerRadius, yRadius: Metrics.itemCornerRadius)
+                                    xRadius: Metrics.buttonCornerRadius, yRadius: Metrics.buttonCornerRadius)
             Palette.hoverFill.setFill()
             well.fill()
             Palette.separator.setStroke()
@@ -175,7 +175,7 @@ final class SidebarBottomAccountRow: SidebarBottomControl {
     }
 
     init() {
-        super.init(cornerRadius: Metrics.itemCornerRadius)
+        super.init(cornerRadius: Metrics.buttonCornerRadius)
         setAccessibilityRole(.menuButton)
     }
 
