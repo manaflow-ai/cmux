@@ -60,9 +60,19 @@ export function seedLastPicks(value: unknown): void {
   changed();
 }
 
+/// Another page's pick (the chat the person is on, selectedChatPick.ts) reaches an open New Tab page
+/// through the window's `storage` event, so its chips draw it before the next render asks.
+function onStorage(event: StorageEvent): void {
+  if (event.key === STORAGE_KEY || event.key === null) changed();
+}
+
 const subscribe = (listener: () => void) => {
+  if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage);
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
+  };
 };
 
 /// `lastPick(folder)`, drawn again when a pick is remembered or the app's copy arrives.
@@ -153,6 +163,14 @@ export function rememberPick(
   const direct = post ? undefined : window.cmuxAcpmuxActions?.["newTab.remember"];
   const send = post ?? ((method: string, body: typeof params) => (direct ? direct(body) : postNative(method, body)));
   void send("newTab.remember", params).catch(() => undefined);
+}
+
+/// Whether `pick` is already the last pick anywhere and, given `folder`, in it: remembering it again
+/// would change nothing but the count of picks.
+export function isLastPick(pick: LastPick, folder?: string): boolean {
+  const stored = read();
+  const same = (kept: LastPick | undefined) => kept?.harness === pick.harness && kept.model === pick.model;
+  return same(stored.global) && (!folder || same(stored.folders?.[folder]));
 }
 
 /// The last pick in `folder`, else the last pick anywhere.

@@ -68,6 +68,7 @@ import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
 import { rememberPick } from "./lastPick";
+import { selectedChatPlace, useSelectedChatPick } from "./selectedChatPick";
 import {
   cloudPickerEntries,
   cloudServedEntries,
@@ -540,6 +541,21 @@ export function ComposerPickers({
   // A pick in a chat on another machine names that machine's models: this one's new chats keep theirs. A Cloud machine's pick is the machine's (cloudAgentPick.ts), never this Mac's remembered pick.
   // Only a New Tab's pick is New Tab's (lastPick.ts): a started chat's pick is that chat's, which acpmux saves as the next chat's start (Leo 2026-11-27: "it should purely just be new tab"). A New Tab's chips and its pre-start chat name no session (newTabStart).
   const remembers = !summary?.host && summary?.hostKind !== "cloud" && !onCloud && (onNewTab || !summary?.sessionId);
+  // The chat the person is on is what Cmd+N, Cmd+D and Cmd+Shift+D start as (selectedChatPick.ts): a
+  // started chat notes its agent, model and place while it has the keyboard. A harness still switching
+  // reports nothing it runs yet.
+  const selectedPlace = sessionId && !onNewTab && !startsChat ? selectedChatPlace(snapshot) : undefined;
+  useSelectedChatPick(
+    selectedPlace && harness && current && !switching
+      ? {
+          harness,
+          model: current,
+          ...(currentEffort ? { effort: currentEffort } : {}),
+          ...((folder ?? summary?.cwd) ? { folder: folder ?? summary?.cwd } : {}),
+          place: selectedPlace,
+        }
+      : undefined,
+  );
   // Before the chat has a session (a New Tab's deferred chat, a harness still starting) the switch
   // holds every pick and applies it before the first prompt (harnessSwitch.ts), so a combo's effort
   // and Fast go with it. An option with no row yet is held under its kind's id; the switch maps it
