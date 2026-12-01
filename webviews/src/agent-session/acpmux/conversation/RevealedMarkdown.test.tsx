@@ -402,9 +402,13 @@ test("turning Reduce Motion on mid-reply shows the whole reply and stops the rev
   expect(container.querySelectorAll(".cv-fresh").length).toBe(0);
   expect(pending.size).toBe(0);
 
+  // Unmounted, the row's own Reduce Motion listener goes. The page's one stays: the motion tokens'
+  // document watcher (ui/motion/motionTokens.ts epochOf, #52080), one per document for its life.
+  const mounted = motion.listeners.size;
   act(() => root!.unmount());
   root = undefined;
-  expect(motion.listeners.size).toBe(0);
+  expect(motion.listeners.size).toBe(mounted - 1);
+  expect(motion.listeners.size).toBeLessThanOrEqual(1);
 });
 
 // Text can render and have its pending frame cancelled before the reveal reads it. Turning Reduce
@@ -464,6 +468,44 @@ test("a reply's stream end shows all of it in that commit, with nothing left to 
   expect(container.querySelector(".cv-md")?.textContent).toBe(text);
   // No frame after it changes what shows.
   expect(frames(48, 30).every((seen) => seen === text)).toBe(true);
+});
+
+// Many replies revealing at once run on one display-frame callback (revealedMarkdownModel.ts
+// revealClock), not one loop each, and it stops once nothing reveals: a page streaming into ten
+// chats asked for ten frame callbacks a frame, each with its own commit (chat-instant-under-load.md
+// piece 4).
+test("every revealing reply shares one frame callback, which stops when all are shown", () => {
+  const { pending, frame } = cancellableFrames();
+  let requests = 0;
+  const request = revealFrames.request;
+  revealFrames.request = (callback) => {
+    requests += 1;
+    return request(callback);
+  };
+  root = createRoot(container);
+  const replies = (texts: string[]) =>
+    act(() => {
+      root!.render(
+        <>
+          {texts.map((text, index) => (
+            <RevealedMarkdown key={index} text={text} streaming artifactIdentity={`reply-${index}`} />
+          ))}
+        </>,
+      );
+    });
+  replies(["", "", "", "", ""]);
+  const words = "Each of these replies streams the same long sentence at the same time as the others do.";
+  replies([words, words, words, words, words]);
+  expect(pending.size).toBe(1);
+  for (let index = 0; index < 10; index++) {
+    requests = 0;
+    frame(index * 16);
+    expect(pending.size).toBeLessThanOrEqual(1);
+    expect(requests).toBeLessThanOrEqual(1);
+  }
+  for (let index = 10; index < 200 && pending.size; index++) frame(index * 16);
+  expect(pending.size).toBe(0);
+  for (const node of container.querySelectorAll(".cv-md")) expect(node.textContent).toBe(words);
 });
 
 // agentPane.display.streaming (streamingStyle.ts): `words` is the reveal above; `instant` shows text as

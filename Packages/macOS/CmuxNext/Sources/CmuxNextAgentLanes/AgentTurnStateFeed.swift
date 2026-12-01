@@ -68,6 +68,10 @@ public final class AgentTurnStateFeed {
     private var pageBackoff = Backoff(initial: .milliseconds(500), maximum: .seconds(30))
     /// A list read again on the open connection after dropped lines (``resync()``) and not yet whole.
     private var resyncing = false
+    /// The store holds this connection's whole list (a whole page or a follow applied since it
+    /// opened): a follow then lays only the rows it changed (``applyPage(_:keeping:keepingPeers:only:)``).
+    /// A closed watch clears the live states (``lost(_:)``), so its first follow lays every row.
+    private var storeWhole = false
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-turn-states")
 
     /// - Parameters:
@@ -135,7 +139,9 @@ public final class AgentTurnStateFeed {
         // Lines decode on the socket queue; one main-actor batch at a time, never a Task per
         // line (MainActorLineBatch), and a chat's pushes while one waits are its newest alone
         // (`Message.key`). The main actor only sets the states that changed.
-        // A reconnect with a cursor follows it: the rows changed while the watch was down.
+        // A reconnect with a cursor follows it: the rows changed while the watch was down. The rows'
+        // positions were the last connection's (maybe another daemon run's): this one's replies place them.
+        listFollow.reconnected()
         resyncing = listFollow.canFollow
         connection.start(send: Self.watchRequest(listFollow.watchParams), key: Message.key, decode: Message.init(line:)) { [weak self, weak connection] drain in
             guard let self, let connection, subscription === connection else { return }
@@ -304,13 +310,21 @@ public final class AgentTurnStateFeed {
 
     /// Lays a whole watch result over the store: every session of this watch is the result's, but the
     /// `keeping` ones, which a push changed while its later pages were read.
-    private func applyPage(_ page: AgentWatchPage, keeping: Set<String>, keepingPeers: [String: Set<String>]) {
+    /// `only`: a follow's changed sessions, laid alone over a store that holds the rest.
+    private func applyPage(_ page: AgentWatchPage, keeping: Set<String>, keepingPeers: [String: Set<String>],
+                           only: Set<String>? = nil) {
         backoff.reset()
         if !isMirror, !turns.watching { turns.watching = true }
         turns.replace(states: page.states, lastMessages: page.lastMessages, muted: page.muted, titles: page.titles,
                       generatedTitles: page.generatedTitles, sessionNames: page.sessionNames, identities: page.identities,
-                      details: page.details, source: source, peers: page.peers, keeping: keeping, keepingPeers: keepingPeers)
-        turns.replaceStartedBy(page.startedBy, source: source, keeping: keeping)
+                      details: page.details, source: source, peers: page.peers, keeping: keeping, keepingPeers: keepingPeers,
+                      only: only)
+        turns.replaceStartedBy(page.startedBy, source: source, keeping: keeping, only: only)
+        storeWhole = true
+        if let only {
+            for id in only where lanes.lanes[id] != page.lanes[id] { lanes.set(id, page.lanes[id]) }
+            return
+        }
         // A session's lane is one per id, whichever row pushed it last: a push of this Mac's
         // session or of a peer's row is newer than the page, a purge's missing lane included.
         var lanes = page.lanes
@@ -364,7 +378,8 @@ public final class AgentTurnStateFeed {
             whole.lay(reply)
             held = whole
             listFollow.followed(reply)
-            applyPage(whole, keeping: [], keepingPeers: [:])
+            let changed = storeWhole ? Set(reply.rows.map(\.session)).union(reply.gone.map(\.session)) : nil
+            applyPage(whole, keeping: [], keepingPeers: [:], only: changed)
             if reply.more {
                 // Cut at a page's size: the rest from where it stopped.
                 subscription?.send(Self.watchOnlyRequest(listFollow.watchParams))
@@ -460,6 +475,7 @@ public final class AgentTurnStateFeed {
         if !isMirror { turns.watching = false }
         // Titles stay: a tab keeps reading as its chat while the watch reconnects.
         turns.clearLive(source: source)
+        storeWhole = false
         lanes.live = false // first: the store keeps the sessions it listed for the gap (`AgentLaneStore.beforeGap`)
         lanes.lanes = [:]
         logger.info("agent turn states: watch closed")

@@ -22,6 +22,21 @@
 //! served after the cloud journey pointed `config.toml` at its stub ran on the old route: "Missing
 //! environment variable: `OPENAI_API_KEY`." or the team gateway, never the stub (cloud-journey-prod
 //! Codex stub leg, runs 45907662413, 45904569663, 2026-11-26).
+//!
+//! So is the image's machine kind (`/etc/cmux/vm-kind`): the image launcher (`agent-auth.sh`) runs
+//! every agent in team mode while it reads anything but `owner`, and a cloned machine's boot resets
+//! it to `team` until the control plane's sync says `owner`. A Claude warmed in that window started
+//! on the team's route and, served after the flip, answered the cloud journey's stub chat with the
+//! team route's "No cmux inference gateway is online" (run 45952559474, 2026-11-27).
+//!
+//! So are the person's user-wide instructions the harness reads once at start: Claude's
+//! `CLAUDE.md`, `skills/`, `agents/` and `commands/` under its config folder, Codex's `AGENTS.md`,
+//! Gemini's `GEMINI.md`. A Cloud spare warms its agents (`warm-home`) before the person claims it,
+//! and the person's carried files land only after the claim, when `agent-session-start` pulls the
+//! agent home (cmux-tui-core `agent_session_home_pull.rs`) and then sends `session/new`. A pooled
+//! Claude warmed before that pull started without the person's `CLAUDE.md` and skills and, served
+//! after it, would answer the whole chat without them. With those files in the fingerprint, the
+//! pull moves the key and the chat starts on a harness that read them.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -29,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "auth_tests.rs"]
 mod tests;
 
@@ -117,7 +132,23 @@ enum Reader {
     Stat,
     /// The agent's file in `codex_cloud_auth::CHOICE_DIR`: `own` or `team`. A route, not an account.
     Choice,
+    /// The image's machine kind ([`KIND_FILE`]): `owner` lets the image launcher run an agent on
+    /// its own login; any other kind runs it on the team's route. A route, not an account.
+    Kind,
+    /// A user-wide instructions file the harness reads once at start (`CLAUDE.md`, `AGENTS.md`,
+    /// `GEMINI.md`): its bytes, so any edit counts. Not an account.
+    Instructions,
+    /// A folder of user-wide instructions the harness reads at start (Claude's `skills/`, `agents/`,
+    /// `commands/`): each entry's path, size and modification time, at most [`TREE_MAX`] entries.
+    /// Not an account.
+    Tree,
 }
+
+/// Most entries one [`Reader::Tree`] folder hashes; past it the count stands for the rest.
+const TREE_MAX: usize = 2048;
+
+/// The image's machine kind, under the root (`/` outside tests).
+const KIND_FILE: &str = "etc/cmux/vm-kind";
 
 impl Reader {
     /// Whether the file names the account the session runs under (the fingerprint's account
@@ -125,7 +156,13 @@ impl Reader {
     fn names_account(self) -> bool {
         !matches!(
             self,
-            Reader::Stat | Reader::ClaudeSettings | Reader::CodexConfig | Reader::Choice
+            Reader::Stat
+                | Reader::ClaudeSettings
+                | Reader::CodexConfig
+                | Reader::Choice
+                | Reader::Kind
+                | Reader::Instructions
+                | Reader::Tree
         )
     }
 }
@@ -134,6 +171,7 @@ fn files(
     family: &str,
     env: &dyn Fn(&str) -> Option<String>,
     home: &Path,
+    root: &Path,
 ) -> Vec<(PathBuf, Reader)> {
     let home = env("HOME")
         .filter(|value| !value.is_empty())
@@ -143,6 +181,8 @@ fn files(
     if !files.is_empty() {
         // The image's own-or-team choice (`agent_login.rs` `choose_own`, `cr use`).
         files.push((home.join(crate::codex_cloud_auth::CHOICE_DIR).join(family), Reader::Choice));
+        // The image launcher's own-or-team gate, read at each launch.
+        files.push((root.join(KIND_FILE), Reader::Kind));
     }
     files
 }
@@ -165,6 +205,10 @@ fn login_files(
                 (account, Reader::ClaudeAccount),
                 (dir.join(".credentials.json"), Reader::Stat),
                 (dir.join("settings.json"), Reader::ClaudeSettings),
+                (dir.join("CLAUDE.md"), Reader::Instructions),
+                (dir.join("skills"), Reader::Tree),
+                (dir.join("agents"), Reader::Tree),
+                (dir.join("commands"), Reader::Tree),
             ]
         }
         "codex" => {
@@ -175,6 +219,7 @@ fn login_files(
             vec![
                 (dir.join("auth.json"), Reader::CodexAuth),
                 (dir.join("config.toml"), Reader::CodexConfig),
+                (dir.join("AGENTS.md"), Reader::Instructions),
             ]
         }
         "opencode" | "opencode-v2" => {
@@ -195,6 +240,7 @@ fn login_files(
             vec![
                 (dir.join("google_accounts.json"), Reader::GeminiAccounts),
                 (dir.join("oauth_creds.json"), Reader::Stat),
+                (dir.join("GEMINI.md"), Reader::Instructions),
             ]
         }
         "grok" => {
@@ -245,6 +291,17 @@ impl AuthCache {
         env: &dyn Fn(&str) -> Option<String>,
         home: &Path,
     ) -> (String, Option<String>) {
+        self.fingerprint_in(family, env, home, Path::new("/"))
+    }
+
+    /// [`Self::fingerprint_with`] with the machine's files ([`KIND_FILE`]) under `root`.
+    fn fingerprint_in(
+        &self,
+        family: &str,
+        env: &dyn Fn(&str) -> Option<String>,
+        home: &Path,
+        root: &Path,
+    ) -> (String, Option<String>) {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let mut account = std::collections::hash_map::DefaultHasher::new();
         let mut named = false;
@@ -252,7 +309,7 @@ impl AuthCache {
         for k in AUTH_ENV.iter().chain(ROUTE_ENV) {
             (k, env(k)).hash(&mut h);
         }
-        for (path, reader) in files(family, env, home) {
+        for (path, reader) in files(family, env, home, root) {
             path.hash(&mut h);
             let part = self.file_part(&path, reader);
             part.hash(&mut h);
@@ -265,6 +322,9 @@ impl AuthCache {
     }
 
     fn file_part(&self, path: &Path, reader: Reader) -> u64 {
+        if reader == Reader::Tree {
+            return tree_part(path);
+        }
         let Ok(md) = std::fs::metadata(path) else { return 0 };
         let (len, mtime) = (md.len(), md.modified().ok());
         if reader == Reader::Stat {
@@ -297,12 +357,16 @@ impl AuthCache {
 
 fn account_part(reader: Reader, bytes: &[u8]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    if reader == Reader::Choice {
+    if matches!(reader, Reader::Choice | Reader::Kind) {
         String::from_utf8_lossy(bytes).trim().hash(&mut h);
         return h.finish() | 1;
     }
     if reader == Reader::CodexConfig {
         codex_config_route(bytes).hash(&mut h);
+        return h.finish() | 1;
+    }
+    if reader == Reader::Instructions {
+        bytes.hash(&mut h);
         return h.finish() | 1;
     }
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(bytes) else {
@@ -371,9 +435,46 @@ fn account_part(reader: Reader, bytes: &[u8]) -> u64 {
             }
             ids.hash(&mut h);
         }
-        // Never parsed (`file_part` counts presence only); a choice and a Codex config are read above.
-        Reader::Stat | Reader::Choice | Reader::CodexConfig => {}
+        // Never parsed here (`file_part` counts presence or walks a tree); a choice, a kind, a Codex
+        // config and an instructions file are read above.
+        Reader::Stat
+        | Reader::Choice
+        | Reader::Kind
+        | Reader::CodexConfig
+        | Reader::Instructions
+        | Reader::Tree => {}
     }
+    h.finish() | 1
+}
+
+/// A [`Reader::Tree`] folder: 0 when it is absent, else every entry under it (links not followed)
+/// by relative path, size and modification time, sorted, at most [`TREE_MAX`] of them.
+fn tree_part(root: &Path) -> u64 {
+    if !std::fs::symlink_metadata(root).is_ok_and(|md| md.is_dir()) {
+        return 0;
+    }
+    let mut entries = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(dir) = pending.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        for entry in read.flatten() {
+            seen += 1;
+            if entries.len() >= TREE_MAX {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(md) = entry.metadata() else { continue };
+            if md.is_dir() {
+                pending.push(path.clone());
+            }
+            let rel = path.strip_prefix(root).map(Path::to_path_buf).unwrap_or(path);
+            entries.push((rel, md.is_dir(), md.len(), md.modified().ok()));
+        }
+    }
+    entries.sort();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (entries, seen).hash(&mut h);
     h.finish() | 1
 }
 

@@ -33,7 +33,7 @@ fn ref_name(session_id: &str) -> Option<String> {
 }
 
 /// Runs git in `dir`; its trimmed stdout when it succeeds.
-fn git(dir: &Path, index: Option<&Path>, args: &[&str]) -> Option<String> {
+pub(super) fn git(dir: &Path, index: Option<&Path>, args: &[&str]) -> Option<String> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -147,6 +147,6 @@ impl Session {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "wip_ref_tests.rs"]
 mod tests;

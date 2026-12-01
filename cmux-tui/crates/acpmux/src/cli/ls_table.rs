@@ -90,13 +90,17 @@ pub struct View {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hidden {
     Closed,
+    /// Archived (`acpmux archive`, the inactive archive, the lifecycle pass): off the lists,
+    /// counted, as the app's list leaves them out; `ls --archived` lists them.
+    Archived,
     Reviewer,
     SubSession,
     Unnamed,
 }
 
-const HIDDEN_ORDER: [(Hidden, &str); 4] = [
+const HIDDEN_ORDER: [(Hidden, &str); 5] = [
     (Hidden::Closed, "closed"),
+    (Hidden::Archived, "archived"),
     (Hidden::Reviewer, "reviewers"),
     (Hidden::SubSession, "sub-sessions"),
     (Hidden::Unnamed, "unnamed"),
@@ -105,6 +109,9 @@ const HIDDEN_ORDER: [(Hidden, &str); 4] = [
 fn hidden(row: &Value) -> Option<Hidden> {
     if row.get_str("status").unwrap_or("") == "closed" {
         return Some(Hidden::Closed);
+    }
+    if crate::cli::run::ls_archived::archived(row) {
+        return Some(Hidden::Archived);
     }
     let tags = row
         .get("tags")
@@ -180,10 +187,9 @@ fn pending(row: &Value) -> u64 {
 /// whose sandbox refuses every command.
 fn stuck(row: &Value, now: u64, pauses: &BTreeMap<String, String>) -> String {
     if unreadable(row) {
-        if let Some(why) = host(row).and_then(|h| paused(pauses, h)) {
-            return format!("host {why}");
-        }
-        // Never the link's own word (reconnecting, offline): what the row waits on, or why it errored.
+        // Never the link's own word (reconnecting, offline): what the row waits on, or why it
+        // errored. A host the fleet registry pauses names itself and why ("<host> idle-stopped"),
+        // as one that is not answering does ("<host> answering").
         let pauses_for = host(row).and_then(|h| paused(pauses, h));
         return crate::hub::session_state::of_row(row, now, pauses_for).on;
     }
@@ -530,7 +536,7 @@ pub fn render_counted(
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "ls_table_tests.rs"]
 mod tests;
 

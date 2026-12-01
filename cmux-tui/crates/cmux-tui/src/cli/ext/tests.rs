@@ -179,6 +179,90 @@ fn the_scaffold_is_a_valid_package_with_its_export_built() {
     assert!(scaffold::scaffold(&dir, "my-prs", "section").is_err(), "a folder with files stays");
 }
 
+#[test]
+fn headless_loads_catalog_exports_without_invoking_commands() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("hello");
+    scaffold::scaffold(&dir, "hello", "command").unwrap();
+    std::fs::write(
+        dir.join("dist/main.js"),
+        r#"function hello() { throw new Error("command invoked"); }
+globalThis.__cmuxAppExports = Object.freeze({ hello });"#,
+    )
+    .unwrap();
+    let mut options = dev_options(&dir);
+    options.headless = true;
+    let outcome = dev::once(&global(&root.path().join("no-daemon.sock")), &options, false);
+    assert_eq!(outcome.phase, Phase::Done, "{:?}", outcome.errors);
+    assert!(
+        outcome.next.as_deref().is_some_and(|next| next.contains("loaded catalog command exports")),
+        "{:?}",
+        outcome.next
+    );
+}
+
+#[test]
+fn headless_rejects_catalog_commands_that_cannot_load() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("hello");
+    scaffold::scaffold(&dir, "hello", "command").unwrap();
+    let mut options = dev_options(&dir);
+    options.headless = true;
+    let args = global(&root.path().join("no-daemon.sock"));
+    for (script, expected) in [
+        ("throw new Error('broken init')", "broken init"),
+        ("globalThis.__cmuxAppExports = {}", "missing catalog command function: hello"),
+        ("globalThis.__cmuxAppExports = { hello: 42 }", "missing catalog command function: hello"),
+        (
+            "globalThis.__cmuxAppExports = Object.create({ hello() {} })",
+            "missing catalog command function: hello",
+        ),
+    ] {
+        std::fs::write(dir.join("dist/main.js"), script).unwrap();
+        let outcome = dev::once(&args, &options, false);
+        assert_eq!(outcome.phase, Phase::Load, "{:?}", outcome.errors);
+        assert!(
+            outcome.errors.iter().any(|e| e.message.contains(expected)),
+            "{:?}",
+            outcome.errors
+        );
+    }
+}
+
+#[test]
+fn headless_keeps_manifest_only_composer_extensions_load_free() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("composer");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("cmux-app.json"),
+        r#"{
+          "manifestVersion": 2,
+          "id": "local/composer",
+          "name": "Composer",
+          "version": "1.0.0",
+          "description": "A manifest-only composer extension.",
+          "engines": { "cmux": "^2.0" },
+          "implements": {
+            "cmux.composer.command/1": {
+              "title": "Composer",
+              "options": {
+                "commands": [
+                  { "name": "hello", "insert": "Say hello." }
+                ]
+              }
+            }
+          }
+        }"#,
+    )
+    .unwrap();
+    let mut options = dev_options(&dir);
+    options.headless = true;
+    let outcome = dev::once(&global(&root.path().join("no-daemon.sock")), &options, false);
+    assert_eq!(outcome.phase, Phase::Done, "{:?}", outcome.errors);
+    assert!(outcome.probe.is_none());
+}
+
 /// A folder outside a cmux checkout (a sample copied out, one a person
 /// installs) has no copy of `cmux-extension-sdk`: the packer gets the SDK the
 /// CLI carries, whole, so it builds with no install.
@@ -1226,6 +1310,19 @@ fn sources_name_folders_repositories_and_folders_inside_them() {
             None
         )
     );
+    // The community registry's ref form (its `ref` and `install_app`): a URL with no scheme.
+    assert_eq!(
+        git("github.com/acme/widgets@045033d72611844e7d5fc421140cea4be4cf7a50"),
+        (
+            "https://github.com/acme/widgets.git".into(),
+            vec!["045033d72611844e7d5fc421140cea4be4cf7a50".into()],
+            None
+        )
+    );
+    assert_eq!(
+        git("github.com/acme/widgets"),
+        ("https://github.com/acme/widgets.git".into(), vec![], None)
+    );
     assert_eq!(
         git("https://gitlab.example.com/g/sub/widgets#clock"),
         ("https://gitlab.example.com/g/sub/widgets.git".into(), vec![], Some("clock".into()))
@@ -1238,6 +1335,8 @@ fn sources_name_folders_repositories_and_folders_inside_them() {
         "https://github.com/acme/widgets/tree/main/../x",
         "https://github.com/acme/widgets/tree/--upload-pack=x/y",
         "not a source",
+        "user:token@github.com/acme/widgets",
+        "file.example/../etc/x",
     ] {
         assert!(source::parse(bad, cwd).is_err(), "{bad}");
     }
@@ -1438,6 +1537,7 @@ fn share_prints_a_pinned_link_only_for_a_pushed_commit_with_its_script() {
     git_in(&work, &["commit", "--quiet", "-m", "drop the build"]);
     let check = share::check_share(&dir).unwrap();
     assert!(check.blocking.iter().any(|b| b.contains("not pushed")), "{check:?}");
+    assert_eq!(check.link, None, "a refused share prints no link: {check:?}");
     assert!(
         check.blocking.iter().any(|b| b.contains("dist/main.js is not committed")),
         "{check:?}"
@@ -1719,4 +1819,25 @@ fn the_new_tab_pick_reads_the_settings_file() {
     assert_eq!(pick, dev::NewTabPick { app: Some("local/customize".into()), native: true });
     assert_eq!(dev::NewTabPick::of("{}"), dev::NewTabPick::default());
     assert_eq!(dev::NewTabPick::of("not json"), dev::NewTabPick::default());
+}
+
+/// Seeded secrets on the wire (cmux_egress::capture): `ext search` sends a GitHub token only in
+/// `Authorization` and the person's search words only in the query.
+/// tests/egress_seeded.json names this test for `cmux_tui::cli::ext::share`.
+#[test]
+fn search_sends_the_github_token_only_in_authorization() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    cmux_egress::capture::install().unwrap();
+    let token = "SEEDextSearchToken-4b9e";
+    let words = "SEEDextSearchWords-c07a";
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let _ = runtime.block_on(share::search_with(Some(words), Some(token)));
+    let sent = cmux_egress::capture::requests_to("api.github.com");
+    assert!(sent.iter().any(|r| r.target.starts_with("/search/repositories?")), "{sent:?}");
+    let places = cmux_egress::capture::leaks(token);
+    assert_eq!(places.len(), 1, "{places:?}");
+    assert!(places[0].ends_with(": header authorization"), "{places:?}");
+    let places = cmux_egress::capture::leaks(words);
+    assert!(!places.is_empty(), "{sent:?}");
+    assert!(places.iter().all(|p| p.ends_with(": target")), "{places:?}");
 }
