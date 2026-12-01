@@ -16,6 +16,7 @@ cmux-gcp-secret-jit-x64
 cmux-has-netem
 cmux-linux
 cmux-mac
+cmux-owned-build-x64
 glaeda-nightly-only-m4pro
 glaeda-trusted-next-compile-guest
 glaeda-trusted-next-signing

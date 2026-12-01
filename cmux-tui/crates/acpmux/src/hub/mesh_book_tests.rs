@@ -699,6 +699,63 @@ async fn a_resolve_while_the_hub_fails_retries_and_names_the_hub() {
     assert_eq!(began.elapsed(), std::time::Duration::ZERO);
 }
 
+/// A miss in the last read of the hub book is not a verdict while a relay runs: the gates and
+/// `resolve` ask for a heartbeat and look again in the next read (session-move-gcp 2026-12-01
+/// 04:48Z: a rollout restarted both VMs, each first read lacked the other, and the move was
+/// refused "not in team hub list" from a read seconds old). With no relay the miss stays at once.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_book_miss_asks_for_a_fresh_read_before_refusing() {
+    let hub = hub();
+    hub.apply_mesh_book(
+        AddressBook { daemons: vec![daemon("d-a", "machine-a", "person-1")], ..book() },
+        "person-1",
+        Some("d-a"),
+    );
+
+    // No relay: no read is coming, so the gate and resolve answer the miss at once.
+    let began = tokio::time::Instant::now();
+    assert!(hub.mesh_book_machine_fresh("d-b").await.is_none());
+    let err = hub.transfer_hub(&json!({"resolve": "machine-b"})).await.expect_err("unlisted");
+    assert!(err.message.contains("not one of your machines"), "{}", err.message);
+    assert_eq!(began.elapsed(), std::time::Duration::ZERO);
+
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+
+    // A gate's miss asks for a heartbeat and admits the machine the next read lists.
+    let gate = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_fresh("d-b").await })
+    };
+    let resolve = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.transfer_hub(&json!({"resolve": "machine-b"})).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!gate.is_finished() && !resolve.is_finished(), "a read is asked for, not refused");
+    assert!(beat.covers() >= 1, "it asked for a heartbeat, which a book read follows");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(gate.await.expect("join").as_deref(), Some("machine-b"));
+    assert_eq!(resolve.await.expect("join").expect("listed by the next read")["host"], "machine-b");
+
+    // A read that still lacks it, landing before the asked heartbeat is taken, may be an older
+    // one: no verdict from it. With no heartbeat taken the gate refuses at its bound, inside the
+    // dialer's 10 s answer wait.
+    let began = tokio::time::Instant::now();
+    let gate = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_fresh("d-z").await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!gate.is_finished(), "a read before the heartbeat is taken is not the verdict");
+    assert!(gate.await.expect("join").is_none());
+    assert_eq!(began.elapsed(), super::mesh_book::GATE_RELIST_WAIT);
+    assert!(began.elapsed() < std::time::Duration::from_secs(10));
+}
+
 /// A hub row's `updatedAt` is when the chat last changed on its machine, as its heartbeat says,
 /// not when this daemon first saw it: a restarted reader lists the same time, so a fleet's rows do
 /// not all move to the restart's millisecond (2026-11-26: 1,675 of 1,866 rows read 22:59-23:00Z
