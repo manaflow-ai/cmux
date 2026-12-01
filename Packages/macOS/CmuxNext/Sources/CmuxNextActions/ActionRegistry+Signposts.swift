@@ -48,8 +48,11 @@ extension ActionRegistry {
     /// being dispatched.
     private func input(of invocation: ActionInvocation) -> ActionRunInput {
         let event = invocation.origin == .user ? dispatchingInputEvent() : nil
-        let age = Self.inputAgeMilliseconds(origin: invocation.origin, event: event,
-                                            carried: invocation.inputTimestamp, now: ProcessInfo.processInfo.systemUptime)
+        // `now` on the event's own clock (`CLOCK_UPTIME_RAW`, ``ActionBudgetMonitor/now()``), not
+        // `ProcessInfo.systemUptime`: on a Mac that has slept the two part by the sleep (a fleet Mac's
+        // tab_close bench saw every input age ~49 h, so no run matched its press).
+        let age = Self.inputAgeMilliseconds(origin: invocation.origin, event: event, carried: invocation.inputTimestamp,
+                                            now: Double(ActionBudgetMonitor.now()) / 1_000_000_000)
         return ActionRunInput(ageMilliseconds: age, entrypoint: Self.entrypoint(origin: invocation.origin, event: event))
     }
 
