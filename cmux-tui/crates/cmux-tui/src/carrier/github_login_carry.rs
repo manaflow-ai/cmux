@@ -240,6 +240,26 @@ pub(super) fn prepare_here(
     )
 }
 
+/// The step once the dial has named this person's role on the machine.
+///
+/// The carrier grant's `vmk` is the platform's word, not the app's guess: `team`
+/// means a teammate's machine, so it is team-shared whatever `shared` said
+/// (RFD 0241: "a team machine never gets a person's login, and loses one it
+/// holds"). A planned carry becomes a forget, so the token is never sealed
+/// there, and the machine drops any login it holds (a fork, or one carried
+/// before it was shared). A forget stays a forget. `owner`, or no claim (an
+/// older platform), keeps the step.
+pub(super) fn for_role(prepared: Prepared, vmk: Option<super::contract::Vmk>) -> Prepared {
+    if vmk != Some(super::contract::Vmk::Team) || prepared.step.state == State::SharedMachine {
+        return prepared;
+    }
+    let mut step = prepared.step;
+    step.action = Action::Forget;
+    step.state = State::SharedMachine;
+    // `prepared.token` drops here: zeroized, never sealed.
+    Prepared { step, token: None, login: None, carried: None }
+}
+
 /// After the machine answered: record what it now holds, and add the step.
 pub(super) fn finish(
     dir: Option<&Path>,
