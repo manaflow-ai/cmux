@@ -14,7 +14,7 @@ import { questionPreviewLayout } from "../question/previewLayout.experiment";
 import { previewText, shownPreview } from "../question/questionCardModel";
 import { experimentArm } from "../../../experiments/experiment";
 import type { NextStepAsk } from "../conversation/nextStepAsk";
-import { gridLength } from "../transcriptGrid";
+import { gridLength, gridScale } from "../transcriptGrid";
 import {
   alwaysAllowScope,
   commandPreview,
@@ -312,7 +312,7 @@ function previewHeight(option: QuestionOption, width: number): number {
 /// label's lines when it wraps beside the number and the arrow; then the last row's 36 px under its 8 px
 /// gap. Answered or superseded: 12 px over and under, the recap and 8 + 8 px under it, the question
 /// and, 2 px under it, the answer, in 16 px of side padding. A recap alone: its box, 12 px over and
-/// under, 16 px and the hairline at the sides.
+/// under, 16 px at the sides, its hairline drawn inside.
 export function nextStepCardHeight(
   ask: NextStepAsk,
   width: number,
@@ -326,8 +326,9 @@ export function nextStepCardHeight(
   const bodyLine = body.lineHeight * textScale;
   const room = Math.max(1, width - 32);
   const prose = (value: string, available = room) => textHeight(plainText(value), available, bodySize, bodyLine);
-  // The recap box's hairline, a device line at any size.
-  if (!ask.question) return ask.recap ? 24 + 1 + prose(ask.recap, room - 1) : 0;
+  // The recap box's hairline is an inset shadow (NextStepCard.css), so it takes no room: an engine
+  // that draws a 0.5 px border a whole px (Chromium) and one that keeps it half (WebKit) lay it out alike.
+  if (!ask.question) return ask.recap ? 24 + prose(ask.recap) : 0;
   if (settled && (settled.answer !== undefined || settled.superseded)) {
     const made = ask.options.find((option) => option.key && option.label === settled.answer)?.key;
     return (
@@ -347,12 +348,16 @@ export function nextStepCardHeight(
   // Show more: its caption line, 4 px tucked under the text and 8 px over the answers.
   if (question > 8 * titleLine + 0.5 || detailLines > 4 * bodyLine + 0.5)
     height += -4 + 8 + caption.lineHeight * textScale;
-  // A row's label: the row's 8 px padding each side, the 20 px number, the 12 px arrow, 10 px apart
-  // (a read-only row keeps the arrow's room, hidden, so its label wraps where a live row's does).
-  const labelRoom = Math.max(1, width - (16 + 16 + 20 + 12 + 2 * 10));
+  // A row's label: the row's 8 px padding each side, the number square, the 12 px arrow, 10 px apart
+  // (a read-only row keeps the arrow's room, hidden, so its label wraps where a live row's does). The
+  // square and the arrow grow with the Interface Size (questionCard.css --acpmux-question-tile), so
+  // a row is never shorter than its square in its padding: 36 px at 1, 40 at 1.2.
+  const interfaceScale = gridScale();
+  const tile = 20 * interfaceScale;
+  const labelRoom = Math.max(1, width - (16 + 16 + tile + 12 * interfaceScale + 2 * 10));
   ask.options.forEach((option, index) => {
     const label = option.key ? translate(option.key) : plainText(option.label);
-    height += (index ? ROW_GAP : 0) + Math.max(36, 16 + textHeight(label, labelRoom, bodySize, bodyLine));
+    height += (index ? ROW_GAP : 0) + Math.max(16 + tile, 36, 16 + textHeight(label, labelRoom, bodySize, bodyLine));
   });
   return height + (ask.options.length ? 8 + 36 : 0);
 }
