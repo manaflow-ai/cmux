@@ -226,8 +226,15 @@ public nonisolated struct SidebarBridgeRules: Sendable {
         object.map { .int(Int(bitPattern: UInt(bitPattern: ObjectIdentifier($0)))) } ?? .null
     }
 
+    /// The header rules' replies: pure in their fields, and the sidebar pass asks one per machine per pass, so each distinct
+    /// header crosses once (RFD 0226 "derived"; 14 of 303 main-thread samples in Leo's NIGHTLY 1e406d1, ask-c57a1d836e).
+    static let headers = RustReplyCache<RuleJSON, HeaderReply>()
+
     private func header(_ rule: String, _ fields: [String: RuleJSON]) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
-        guard let reply = ask(rule, fields, as: HeaderReply.self), let status = SidebarMachine.Status(rawValue: reply.status) else { return nil }
+        var key = fields
+        key["rule"] = .string(rule)
+        guard let reply = Self.headers.reply(.object(key), call: { ask(rule, fields, as: HeaderReply.self) }),
+              let status = SidebarMachine.Status(rawValue: reply.status) else { return nil }
         return (status, reply.compatibilityDetail)
     }
 
@@ -239,7 +246,7 @@ public nonisolated struct SidebarBridgeRules: Sendable {
 }
 
 /// A JSON value for a rule's request; nil optionals encode as null.
-nonisolated enum RuleJSON: Encodable, ExpressibleByDictionaryLiteral, ExpressibleByStringLiteral {
+nonisolated enum RuleJSON: Encodable, Hashable, Sendable, ExpressibleByDictionaryLiteral, ExpressibleByStringLiteral {
     case null, bool(Bool), int(Int), string(String), array([RuleJSON]), object([String: RuleJSON])
 
     init(_ value: Bool?) { self = value.map(RuleJSON.bool) ?? .null }
@@ -296,7 +303,7 @@ private nonisolated struct PlacementReply: Decodable {
     let moving: [Int], places: [Place], regroups: [Regroup]
 }
 
-private nonisolated struct HeaderReply: Decodable {
+nonisolated struct HeaderReply: Decodable, Sendable {
     let status: String, compatibilityDetail: Bool
 
     enum CodingKeys: String, CodingKey { case status, compatibilityDetail = "compatibility_detail" }
