@@ -11336,7 +11336,7 @@ not advertise the capability and the app asks to update that machine.
 ### agent-session-proxy-bind, agent-session-of
 
 A shared chat (`cmux host share`, chat multiplayer) reaches a teammate through
-the owner's own host proxy, never by a teammate's own connection to this
+the owner's host proxy, never by a teammate's own connection to this
 daemon. `{id, cmd:"agent-session-proxy-bind", author:{login, node}}` makes a
 same-user Unix connection that proxy's link for one teammate: `login` (at most
 320 bytes, lower-cased) and `node` (at most 255) are the tailnet identity the
@@ -11845,8 +11845,8 @@ most 4 MiB of data (base64).
 
 `{id, cmd:"agent-transfer-receive", manifest, cwd}` starts taking a chat:
 `manifest` is the source's `agent-transfer-begin` manifest, `cwd` the
-absolute folder the chat runs in here. The daemon builds the guard from its
-own host: on a cmux Cloud host (the `fs-v1` test) `{control:"peer",
+absolute folder the chat runs in here. The daemon builds the guard from the
+host it runs on: on a cmux Cloud host (the `fs-v1` test) `{control:"peer",
 roots:[$HOME/work]}`; on any other host (a Mac taking a chat back)
 `{control:"web", roots:[cwd]}`, where `cwd` must be an existing folder
 strictly under `$HOME` and not in a dot folder of `$HOME`. Paths are
