@@ -223,9 +223,9 @@ pub(crate) fn read_daemon_socket(etc: &CloudEtc) -> Option<PathBuf> {
 fn default_cloud_socket_path() -> PathBuf {
     // SAFETY: geteuid has no preconditions and cannot fail.
     let uid = unsafe { libc::geteuid() };
-    // Matches `cmux-host` `daemon_spec::session_socket` (`/tmp/cmux-tui-<uid>/cloud.sock`),
-    // independent of any per-session `TMPDIR` or `XDG_RUNTIME_DIR` acpmux sets for agents.
-    PathBuf::from(format!("/tmp/cmux-tui-{uid}/cloud.sock"))
+    // The session host's own socket, independent of any per-session `TMPDIR` or
+    // `XDG_RUNTIME_DIR` acpmux sets for agents.
+    cmux_host::daemon_spec::session_socket(uid)
 }
 
 #[cfg(any(target_os = "linux", test))]
