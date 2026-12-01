@@ -37,7 +37,8 @@ jobs:
     # here. Guard status counts the skip as fine only on such a pull request. The base is matched exactly: a pull
     # request into a stacked feat-cmux-next-* branch starts no pr-pipeline.yml run, so the job runs there.
     if: ${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -488,6 +489,10 @@ jobs:
       - name: Validate the fast gates static checks route and judge against the base
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_gate_static_checks.py
+
+      - name: Validate the fast gates verify-local route and its base comparison
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_fast_gate_verify_local.py
 
       - name: Validate motion frames dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2113,6 +2118,8 @@ jobs:
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
+          python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
+          python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
           python3 tests/test_cmux_linux_archive.py
           python3 tests/test_cmux_machine_channel_roll_request.py
@@ -2202,6 +2209,10 @@ jobs:
       - name: Validate the API call log names its blind spots and leaves scripts' PATH alone
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_api_call_log_blind_spots.py
+
+      - name: Validate one pace for every GITHUB_TOKEN spender
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_github_token_pace.py
 
       - name: Validate the API call log loads in a sparse checkout and switches off cleanly
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2420,6 +2431,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_accounts_nightly_transport.py
 
+      - name: Validate cmux sign-in walk probe (accounts flow=cmux-sign-in)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_accounts_cmux_signin_probe.py
+
       - name: Validate upload-artifact retention and large artifacts on R2
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_upload_artifact_retention.py
@@ -2562,6 +2577,10 @@ jobs:
       - name: Validate kit simulator tests reuse the pool build
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_kit_sim_test_without_building.py
+
+      - name: Validate the dev loop and benches split build-for-testing from test-without-building
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_sim_kit_build_test_split.py
 
       - name: Validate iOS live lease ownership
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
@@ -2801,6 +2820,9 @@ jobs:
       - name: Validate a tree request re-runs a failed run's failed jobs only and stops at 3 attempts
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_rerun.py
+      - name: Validate a tree request re-checks the published tree after its API waits, before any re-run
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_tree_request_rechecks_after_wait.py
       - name: Validate a tree request for a commit with no run of its own takes a same-key neighbour's run
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_same_key_neighbour.py
@@ -3483,6 +3505,12 @@ jobs:
           python3 tests/test_lint_errno_in_test_assertions.py
           python3 scripts/lint-errno-in-test-assertions.py
 
+      # select.select() raises on an fd at or above 1024 (#41473). No step ran this lint, so a stale ALLOWED entry
+      # went unnoticed and the CI helper walk failed open for every helper its table names.
+      - name: Validate no Python waits with select.select
+        if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
+        run: python3 tests/test_lint_no_select_select.py
+
       # Leo, 2026-11-27: "Hidden-error changes keep Retry tested." The terminal page's hidden-words states
       # keep a test that a long outage shows Retry (skills/cmux-ios/SKILL.md, "Quiet-state rules keep the way out").
       - name: Validate hidden connection words keep a Retry test
@@ -3523,7 +3551,8 @@ jobs:
     # The lockfile policy compares the candidate with the exact base parent of
     # GitHub's synthetic PR/merge-group commit. Depth 2 contains HEAD and that
     # parent; the policy does not need the rest of repository history.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -3628,7 +3657,8 @@ jobs:
         group: [dispatch-ownership]
     # These source-policy scans are independent and each dominates wall time;
     # run them concurrently and aggregate through the reusable-workflow job.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -3667,7 +3697,8 @@ jobs:
     # Preserve the guard verdict after a failure, but do not start a rollup
     # after GitHub has cancelled the run.
     if: ${{ always() && !cancelled() }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md (python-only guard: an owned box's warm lane-host runner takes it first; GCP JIT after 120 s queued)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
     timeout-minutes: 5
     steps:
       - name: Check routed guard jobs

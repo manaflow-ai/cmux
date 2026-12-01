@@ -2627,7 +2627,7 @@ impl Hub {
             book_hint: Arc::new(AtomicU64::new(meta.last_seq)),
             found_at_start: meta.last_seq,
             book_opened: Arc::default(),
-            meta: StdMutex::new(meta),
+            meta: meta.into(),
             child: Mutex::new(None),
             spawn_lock: Arc::new(Mutex::new(())),
             fork_lock: Mutex::new(()),
