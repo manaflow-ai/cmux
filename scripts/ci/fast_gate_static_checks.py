@@ -58,6 +58,17 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
     ("Instrument tokens",
      ["python3", "-I", S + "gen-instrument-tokens.py", "--check"],
      (PKG, "webviews/", "schemas/", S + "gen-instrument-tokens")),
+    # The nightly's static capability check, in seconds and with no app build: a capability identify_capabilities adds
+    # at runtime that the app lists and RUNTIME_ONLY misses fails every nightly at "Bundle the cmux-tui client". #70486
+    # added agent-session-fork-live-v1 that way (capabilities.rs, agent_session_attach.rs, daemon-capabilities.json);
+    # its pull request never ran this test (the step-table copy did not start for it), and nightly runs 46544406204,
+    # 46548440788 and 46555108368 failed until #70744. Inputs: any crate source (the consts live outside
+    # capabilities.rs), the app's list, the RUNTIME_ONLY script, the static check and the test. Its name is
+    # cmux-next-guards.yml's step.
+    ("Every runtime-added app capability is skipped by the static check",
+     ["python3", "-I", "tests/test_cmux_next_static_capability_runtime_only.py"],
+     ("cmux-tui/crates/", "plans/cmux-next/daemon-capabilities.json", S + "daemon_capability_needs.py",
+      S + "check-daemon-capabilities.sh", "tests/test_cmux_next_static_capability_runtime_only.py")),
     # 2026-12-01: red on base tier run 46553278668, each landed by a pull request no check judged (#68375 added a
     # SwiftUI import). 7 to 27 s each on the tip; check-no-process-scan.py is not here (over 140 s on a checkout).
     ("UI text says only what you can act on",
