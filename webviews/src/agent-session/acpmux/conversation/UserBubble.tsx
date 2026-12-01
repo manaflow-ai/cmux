@@ -56,6 +56,7 @@ import { ForkButton, MessageCopy, MessageTime, PinButton, RewindButton } from ".
 import { RowSlots } from "./RowSlots";
 import { forkWithFeedback, ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions } from "./turnActions";
+import { useEditTurn, useIsForkSeq, usePromptTurn } from "./turnSeqsStore";
 import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SkillCatalog } from "../slashCommands";
 import { SkillWordsContext } from "./skillWords";
 import { tourBubbleText } from "../repoTour/tourModel";
@@ -96,15 +97,16 @@ export function UserBubble({
     [givenText, given, skills],
   );
   const t = useT();
-  const { edit, branches, fork, forkSeq, forkAny, promptTurns } = useContext(TurnActionsContext);
+  const { edit, branches, fork, forkAny } = useContext(TurnActionsContext);
   const branch = branches?.of.get(row.id);
   const [editing, setEditing] = useState(false);
   // A prompt still on its way says so in its footer's time slot only (PromptDelivery.tsx).
   const pendingShown = usePendingShown(row.delivery, Boolean(row.steer || row.delivery?.queued));
-  const through = edit?.seqs.get(row.id);
+  const through = useEditTurn(row.id);
   // Fork goes through the prompt's own turn, as right-click Fork does, so the new chat keeps it.
-  const own = promptTurns?.get(row.id);
-  const forkThrough = fork && own !== undefined && (forkAny || own === forkSeq) ? own : undefined;
+  const own = usePromptTurn(row.id);
+  const ownIsForkSeq = useIsForkSeq(own);
+  const forkThrough = fork && own !== undefined && (forkAny || ownIsForkSeq) ? own : undefined;
   // Only a recorded companion relation or an exact retained original path ties a file to an image; an unrelated file after an image stays visible on replay. The ordered bubble skips them by the same rule.
   const originals = imageOriginals(row);
   const recorded = recordedFiles(row.inlineParts, originals);

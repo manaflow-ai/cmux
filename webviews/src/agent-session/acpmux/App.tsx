@@ -441,6 +441,7 @@ import {
   answerThrough,
   type TurnActions,
 } from "./conversation/turnActions";
+import { TurnSeqsContext, TurnSeqsStore, type TurnSeqs } from "./conversation/turnSeqsStore";
 import {
   RunInBackgroundContext,
   backgroundsWork,
@@ -4054,6 +4055,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// (reload copy) until the first frame, then the last one.
   const [chrome] = useState(() => shownChrome());
   const firstShown = useRef<AcpmuxSnapshot | undefined>(clientSnapshot);
+  // The latest completed turn and each prompt's own and edit turns reach the rows through their own store
+  // (turnSeqsStore.ts), not TurnActions: they move on every turn end, and in the context they re-rendered
+  // every prompt bubble, turn footer and Rewind button in the chat. Set before paint, so a row whose
+  // number moved draws it in the same frame.
+  const turnSeqs: TurnSeqs = {
+    forkSeq,
+    promptTurns: turnForkable ? stablePromptSeqs : undefined,
+    editSeqs: stableEditSeqs.size > 0 ? stableEditSeqs : undefined,
+  };
+  const [turnSeqsStore] = useState(() => new TurnSeqsStore(turnSeqs));
+  useLayoutEffect(() => turnSeqsStore.set(turnSeqs));
+  const editsOn = stableEditSeqs.size > 0;
   const turnActions = useMemo<TurnActions>(
     () =>
       turnActionsFrom({
@@ -4066,8 +4079,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         runningBranchSessions,
         turnForkable,
         forkAny,
-        stablePromptSeqs,
-        forkSeq,
         cloudMachineID,
         cloudTurnRewind,
         rewindReady,
@@ -4076,7 +4087,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         snapshotRef,
         setCloudTurnRewind,
         directClient,
-        stableEditSeqs,
+        editsOn,
         connected,
         sessionIdRef,
         queueRunsNext,
@@ -4114,10 +4125,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       stableBranches,
       runningBranchSessions,
       turnForkable,
-      forkSeq,
       forkAny,
-      stablePromptSeqs,
-      stableEditSeqs,
+      editsOn,
       connected,
       hunkReview,
       loginCommand,
@@ -10313,6 +10322,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           <ImageViewerContext.Provider value={openImage}>
             <ShellActionsContext.Provider value={shellActions}>
               <TurnActionsContext.Provider value={turnActions}>
+                <TurnSeqsContext.Provider value={turnSeqsStore}>
                 <SkillWordsContext.Provider value={skillWords}>
                   <NewestSteerContext.Provider value={snapshot.newestOwnSteer}>
                     <RunInBackgroundContext.Provider value={backgroundHint}>
@@ -10600,6 +10610,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                     </RunInBackgroundContext.Provider>
                   </NewestSteerContext.Provider>
                 </SkillWordsContext.Provider>
+                </TurnSeqsContext.Provider>
               </TurnActionsContext.Provider>
             </ShellActionsContext.Provider>
           </ImageViewerContext.Provider>

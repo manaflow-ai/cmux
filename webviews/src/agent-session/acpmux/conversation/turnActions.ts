@@ -30,7 +30,9 @@ export type TurnActions = {
   rewind?: { ready: ReadonlySet<string>; before(rowId: string): Promise<{ seconds: number }> };
   /// Fork through the turn whose summary event is `throughSeq`; absent when acpmux serves no forks.
   fork?: (throughSeq: number) => void;
-  /// The latest completed turn (`latestForkSeq`), the only fork target unless `forkAny`.
+  /// The latest completed turn (`latestForkSeq`), the only fork target unless `forkAny`. The pane passes
+  /// this, `promptTurns` and `edit.seqs` through TurnSeqsContext instead (turnSeqsStore.ts): they move on
+  /// every turn end. Read them with its hooks, which fall back to these.
   forkSeq?: number;
   /// Each answered prompt's own turn (`promptTurns`): its bubble's Fork goes through it.
   promptTurns?: ReadonlyMap<string, number>;
@@ -39,7 +41,7 @@ export type TurnActions = {
   /// Edit and resend (cx-ncc.60): editable prompts with the turn each edit forks through
   /// (`editableTurns`), and the send that forks there with the edited text.
   edit?: {
-    seqs: ReadonlyMap<string, number>;
+    seqs?: ReadonlyMap<string, number>;
     send: (rowId: string, throughSeq: number, text: string) => Promise<boolean>;
   };
   /// Prompt versions (cx-ncc.61): prompts an edit replaced or made, with sibling chats, and the open
