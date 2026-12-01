@@ -73,7 +73,7 @@ pub enum SecondRoute {
     /// The probe ran and the machine did not answer it: every route is silent, a dead machine.
     Silent,
     /// No probe ran, it timed out, or it had no data. Never read as `Silent`
-    /// (leo-workspace docs/findings: "an absent collector look[s] like a valid zero").
+    /// (a probe with no data must not read as a valid zero).
     Unknown,
 }
 
