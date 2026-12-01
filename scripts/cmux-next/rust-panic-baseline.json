@@ -26,17 +26,17 @@
  ],
  "crates": {
   "acpmux": {
-   "unwrap_used": 109,
-   "expect_used": 16,
+   "unwrap_used": 127,
+   "expect_used": 18,
    "panic": 1,
    "unreachable": 2,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 788,
-   "string_slice": 100,
+   "indexing_slicing": 818,
+   "string_slice": 102,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2612,
-   "cast_possible_truncation": 344
+   "arithmetic_side_effects": 1430,
+   "cast_possible_truncation": 215
   },
   "acpmux-book": {
    "unwrap_used": 0,
@@ -45,11 +45,11 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 1,
-   "string_slice": 1,
+   "indexing_slicing": 0,
+   "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 213,
-   "cast_possible_truncation": 43
+   "arithmetic_side_effects": 188,
+   "cast_possible_truncation": 42
   },
   "acpmux-build-id": {
    "unwrap_used": 0,
@@ -87,7 +87,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 197,
+   "arithmetic_side_effects": 195,
    "cast_possible_truncation": 8
   },
   "acpmux-hot": {
@@ -110,10 +110,10 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 2,
+   "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
+   "arithmetic_side_effects": 1,
    "cast_possible_truncation": 0
   },
   "acpmux-standalone": {
@@ -129,32 +129,6 @@
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
-  "acpmux-team-space": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "acpmux-tui": {
-   "unwrap_used": 5,
-   "expect_used": 2,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 110,
-   "string_slice": 6,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 498,
-   "cast_possible_truncation": 83
-  },
   "bindings-rust": {
    "unwrap_used": 0,
    "expect_used": 3,
@@ -165,8 +139,8 @@
    "indexing_slicing": 4,
    "string_slice": 1,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 10,
-   "cast_possible_truncation": 6
+   "arithmetic_side_effects": 7,
+   "cast_possible_truncation": 5
   },
   "bindings-rust-daemon-client": {
    "unwrap_used": 0,
@@ -207,19 +181,6 @@
    "arithmetic_side_effects": 75,
    "cast_possible_truncation": 9
   },
-  "cmux-acpmux-remote-wire": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 2
-  },
   "cmux-action-catalog": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -230,8 +191,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 19,
-   "cast_possible_truncation": 1
+   "arithmetic_side_effects": 0,
+   "cast_possible_truncation": 0
   },
   "cmux-agent-cli-render": {
    "unwrap_used": 0,
@@ -243,7 +204,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 68,
+   "arithmetic_side_effects": 62,
    "cast_possible_truncation": 2
   },
   "cmux-agent-customize": {
@@ -256,7 +217,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 30,
+   "arithmetic_side_effects": 25,
    "cast_possible_truncation": 3
   },
   "cmux-agent-pane-policy": {
@@ -279,7 +240,7 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 30,
+   "indexing_slicing": 31,
    "string_slice": 2,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 30,
@@ -295,8 +256,8 @@
    "indexing_slicing": 3,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 18,
-   "cast_possible_truncation": 22
+   "arithmetic_side_effects": 15,
+   "cast_possible_truncation": 17
   },
   "cmux-app-manifest": {
    "unwrap_used": 0,
@@ -308,7 +269,7 @@
    "indexing_slicing": 3,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-apps": {
@@ -318,10 +279,10 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 11,
+   "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 5,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 1
   },
   "cmux-auth-coordinator": {
@@ -337,32 +298,6 @@
    "arithmetic_side_effects": 4,
    "cast_possible_truncation": 1
   },
-  "cmux-auto-session": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
-  "cmux-autocloud": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
   "cmux-automations": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -373,21 +308,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 46,
-   "cast_possible_truncation": 11
-  },
-  "cmux-backdrop-gen": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 17,
-   "cast_possible_truncation": 32
+   "arithmetic_side_effects": 37,
+   "cast_possible_truncation": 10
   },
   "cmux-bookmarks-core": {
    "unwrap_used": 0,
@@ -415,71 +337,6 @@
    "arithmetic_side_effects": 29,
    "cast_possible_truncation": 1
   },
-  "cmux-bounded": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-braid-carrier": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
-  "cmux-braid-class": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 5,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 9,
-   "cast_possible_truncation": 0
-  },
-  "cmux-braid-path": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 18,
-   "cast_possible_truncation": 0
-  },
-  "cmux-braid-session": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
   "cmux-browser-host": {
    "unwrap_used": 0,
    "expect_used": 1,
@@ -490,8 +347,8 @@
    "indexing_slicing": 139,
    "string_slice": 14,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 152,
-   "cast_possible_truncation": 36
+   "arithmetic_side_effects": 158,
+   "cast_possible_truncation": 38
   },
   "cmux-browser-import": {
    "unwrap_used": 0,
@@ -504,32 +361,6 @@
    "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 2,
-   "cast_possible_truncation": 0
-  },
-  "cmux-browser-rules": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-browser-sync": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
    "cast_possible_truncation": 0
   },
   "cmux-build-identity": {
@@ -558,32 +389,6 @@
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
-  "cmux-bundle": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 14,
-   "cast_possible_truncation": 3
-  },
-  "cmux-cas": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 23,
-   "string_slice": 1,
-   "panic_in_result_fn": 1,
-   "arithmetic_side_effects": 55,
-   "cast_possible_truncation": 1
-  },
   "cmux-chat-index": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -596,19 +401,6 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 65,
    "cast_possible_truncation": 6
-  },
-  "cmux-chat-markdown": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
   },
   "cmux-chief": {
    "unwrap_used": 0,
@@ -633,7 +425,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 68,
+   "arithmetic_side_effects": 40,
    "cast_possible_truncation": 2
   },
   "cmux-cloud-api": {
@@ -646,8 +438,8 @@
    "indexing_slicing": 1,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 29,
-   "cast_possible_truncation": 1
+   "arithmetic_side_effects": 0,
+   "cast_possible_truncation": 0
   },
   "cmux-cloud-cli": {
    "unwrap_used": 0,
@@ -672,7 +464,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-cloud-codex-holder": {
@@ -698,21 +490,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 7,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
-  },
-  "cmux-cloud-disk": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 8,
-   "string_slice": 2,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 13,
-   "cast_possible_truncation": 4
   },
   "cmux-cloud-environment": {
    "unwrap_used": 0,
@@ -737,7 +516,7 @@
    "indexing_slicing": 1,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-cloud-machine": {
@@ -750,7 +529,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-cloud-start-core": {
@@ -760,11 +539,11 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 5,
+   "indexing_slicing": 26,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 34,
-   "cast_possible_truncation": 5
+   "arithmetic_side_effects": 0,
+   "cast_possible_truncation": 1
   },
   "cmux-cloud-tasks": {
    "unwrap_used": 0,
@@ -818,7 +597,7 @@
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
-  "cmux-composer-send": {
+  "cmux-computer-use": {
    "unwrap_used": 0,
    "expect_used": 0,
    "panic": 0,
@@ -828,20 +607,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 9,
-   "cast_possible_truncation": 0
-  },
-  "cmux-computer-use": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 1,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 214,
+   "arithmetic_side_effects": 213,
    "cast_possible_truncation": 131
   },
   "cmux-computer-use-ffi": {
@@ -880,8 +646,8 @@
    "indexing_slicing": 41,
    "string_slice": 4,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 103,
-   "cast_possible_truncation": 7
+   "arithmetic_side_effects": 89,
+   "cast_possible_truncation": 3
   },
   "cmux-conversation": {
    "unwrap_used": 0,
@@ -893,7 +659,7 @@
    "indexing_slicing": 10,
    "string_slice": 2,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 33,
+   "arithmetic_side_effects": 29,
    "cast_possible_truncation": 1
   },
   "cmux-cookie-sync": {
@@ -909,7 +675,7 @@
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
-  "cmux-critpath": {
+  "cmux-customize": {
    "unwrap_used": 0,
    "expect_used": 0,
    "panic": 0,
@@ -919,21 +685,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 49,
-   "cast_possible_truncation": 5
-  },
-  "cmux-customize": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 6,
-   "string_slice": 1,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 75,
-   "cast_possible_truncation": 13
+   "arithmetic_side_effects": 58,
+   "cast_possible_truncation": 9
   },
   "cmux-customize-recipes": {
    "unwrap_used": 0,
@@ -971,7 +724,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-deadline": {
@@ -984,7 +737,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2,
+   "arithmetic_side_effects": 1,
    "cast_possible_truncation": 0
   },
   "cmux-device-kind": {
@@ -998,32 +751,6 @@
    "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-duress": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 73,
-   "cast_possible_truncation": 22
-  },
-  "cmux-egress": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
    "cast_possible_truncation": 0
   },
   "cmux-embed": {
@@ -1062,8 +789,8 @@
    "indexing_slicing": 14,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 79,
-   "cast_possible_truncation": 18
+   "arithmetic_side_effects": 25,
+   "cast_possible_truncation": 3
   },
   "cmux-extension-sdk": {
    "unwrap_used": 0,
@@ -1088,7 +815,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 44,
+   "arithmetic_side_effects": 42,
    "cast_possible_truncation": 4
   },
   "cmux-feed-core": {
@@ -1099,19 +826,6 @@
    "todo": 0,
    "unimplemented": 0,
    "indexing_slicing": 2,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
-  "cmux-felt": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 1,
@@ -1153,8 +867,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 11,
-   "cast_possible_truncation": 4
+   "arithmetic_side_effects": 9,
+   "cast_possible_truncation": 2
   },
   "cmux-focus-core": {
    "unwrap_used": 0,
@@ -1166,7 +880,7 @@
    "indexing_slicing": 3,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 6,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-follow-cam": {
@@ -1182,19 +896,6 @@
    "arithmetic_side_effects": 49,
    "cast_possible_truncation": 7
   },
-  "cmux-forum-hosted": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
   "cmux-git": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -1205,20 +906,7 @@
    "indexing_slicing": 8,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 14,
-   "cast_possible_truncation": 0
-  },
-  "cmux-git-cache": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 7,
-   "string_slice": 2,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 18,
+   "arithmetic_side_effects": 10,
    "cast_possible_truncation": 0
   },
   "cmux-health-core": {
@@ -1231,7 +919,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 30,
+   "arithmetic_side_effects": 28,
    "cast_possible_truncation": 3
   },
   "cmux-history": {
@@ -1244,7 +932,7 @@
    "indexing_slicing": 1,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 28,
+   "arithmetic_side_effects": 16,
    "cast_possible_truncation": 1
   },
   "cmux-holder": {
@@ -1260,32 +948,6 @@
    "arithmetic_side_effects": 70,
    "cast_possible_truncation": 16
   },
-  "cmux-home-rules": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 154,
-   "cast_possible_truncation": 28
-  },
-  "cmux-hop-relay": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 68,
-   "cast_possible_truncation": 2
-  },
   "cmux-host": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -1294,10 +956,10 @@
    "todo": 0,
    "unimplemented": 0,
    "indexing_slicing": 7,
-   "string_slice": 1,
+   "string_slice": 2,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 129,
-   "cast_possible_truncation": 24
+   "arithmetic_side_effects": 53,
+   "cast_possible_truncation": 16
   },
   "cmux-host-budget": {
    "unwrap_used": 0,
@@ -1309,8 +971,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 5,
-   "cast_possible_truncation": 4
+   "arithmetic_side_effects": 0,
+   "cast_possible_truncation": 0
   },
   "cmux-hub-host": {
    "unwrap_used": 0,
@@ -1319,7 +981,7 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 1,
+   "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 23,
@@ -1351,45 +1013,6 @@
    "arithmetic_side_effects": 10,
    "cast_possible_truncation": 0
   },
-  "cmux-install-check": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-intent": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 35,
-   "cast_possible_truncation": 0
-  },
-  "cmux-interactivity": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
-   "cast_possible_truncation": 1
-  },
   "cmux-journal": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -1400,23 +1023,10 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
-  "cmux-json": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
-  "cmux-keymap": {
+  "cmux-json": {
    "unwrap_used": 0,
    "expect_used": 0,
    "panic": 0,
@@ -1442,32 +1052,6 @@
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
-  "cmux-launch-image": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
-  "cmux-launch-preread": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
   "cmux-layout-reducer": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -1475,24 +1059,11 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 78,
+   "indexing_slicing": 69,
    "string_slice": 7,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 159,
-   "cast_possible_truncation": 15
-  },
-  "cmux-lifeline": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
+   "arithmetic_side_effects": 58,
+   "cast_possible_truncation": 5
   },
   "cmux-link": {
    "unwrap_used": 0,
@@ -1504,8 +1075,8 @@
    "indexing_slicing": 4,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 7,
-   "cast_possible_truncation": 4
+   "arithmetic_side_effects": 4,
+   "cast_possible_truncation": 2
   },
   "cmux-local-auth": {
    "unwrap_used": 0,
@@ -1530,7 +1101,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
+   "arithmetic_side_effects": 2,
    "cast_possible_truncation": 0
   },
   "cmux-mcp-connect": {
@@ -1556,20 +1127,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 34,
-   "cast_possible_truncation": 0
-  },
-  "cmux-migrate": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-mobile-core": {
@@ -1582,7 +1140,7 @@
    "indexing_slicing": 1,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-mobile-ffi": {
@@ -1598,32 +1156,6 @@
    "arithmetic_side_effects": 2,
    "cast_possible_truncation": 0
   },
-  "cmux-mobile-host-core": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 5,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 5,
-   "cast_possible_truncation": 0
-  },
-  "cmux-mobile-last-place": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
   "cmux-motion": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -1634,8 +1166,8 @@
    "indexing_slicing": 8,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 18,
-   "cast_possible_truncation": 12
+   "arithmetic_side_effects": 3,
+   "cast_possible_truncation": 11
   },
   "cmux-netwatch": {
    "unwrap_used": 0,
@@ -1649,32 +1181,6 @@
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 3
-  },
-  "cmux-no-checkout": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 19,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 8,
-   "cast_possible_truncation": 0
-  },
-  "cmux-output-paint": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 4,
-   "cast_possible_truncation": 2
   },
   "cmux-palette-eval": {
    "unwrap_used": 0,
@@ -1699,21 +1205,8 @@
    "indexing_slicing": 54,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 56,
+   "arithmetic_side_effects": 46,
    "cast_possible_truncation": 1
-  },
-  "cmux-pane-pictures": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
   },
   "cmux-pane-protocol": {
    "unwrap_used": 0,
@@ -1741,32 +1234,6 @@
    "arithmetic_side_effects": 1,
    "cast_possible_truncation": 0
   },
-  "cmux-pool-pod": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 2,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2,
-   "cast_possible_truncation": 0
-  },
-  "cmux-presence": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
   "cmux-process": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -1777,7 +1244,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 5,
+   "arithmetic_side_effects": 2,
    "cast_possible_truncation": 2
   },
   "cmux-projection": {
@@ -1787,24 +1254,11 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 3,
+   "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 222,
-   "cast_possible_truncation": 25
-  },
-  "cmux-proxy": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 2,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 6,
-   "cast_possible_truncation": 4
+   "arithmetic_side_effects": 49,
+   "cast_possible_truncation": 13
   },
   "cmux-pty": {
    "unwrap_used": 0,
@@ -1816,7 +1270,7 @@
    "indexing_slicing": 5,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 5,
+   "arithmetic_side_effects": 4,
    "cast_possible_truncation": 1
   },
   "cmux-rd-core": {
@@ -1829,8 +1283,8 @@
    "indexing_slicing": 34,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 119,
-   "cast_possible_truncation": 53
+   "arithmetic_side_effects": 51,
+   "cast_possible_truncation": 17
   },
   "cmux-rd-engine": {
    "unwrap_used": 0,
@@ -1842,8 +1296,8 @@
    "indexing_slicing": 1,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 13,
-   "cast_possible_truncation": 5
+   "arithmetic_side_effects": 7,
+   "cast_possible_truncation": 2
   },
   "cmux-rd-link": {
    "unwrap_used": 0,
@@ -1855,8 +1309,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 56,
-   "cast_possible_truncation": 3
+   "arithmetic_side_effects": 42,
+   "cast_possible_truncation": 2
   },
   "cmux-rd-proto": {
    "unwrap_used": 0,
@@ -1868,47 +1322,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 30,
-   "cast_possible_truncation": 13
-  },
-  "cmux-rd-screen": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 6,
-   "string_slice": 1,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 11,
-   "cast_possible_truncation": 2
-  },
-  "cmux-rd-screen-ffi": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-redact": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
+   "arithmetic_side_effects": 7,
+   "cast_possible_truncation": 6
   },
   "cmux-relay": {
    "unwrap_used": 0,
@@ -1923,19 +1338,6 @@
    "arithmetic_side_effects": 10,
    "cast_possible_truncation": 1
   },
-  "cmux-relay-snapshot": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 12,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 14,
-   "cast_possible_truncation": 0
-  },
   "cmux-remote": {
    "unwrap_used": 4,
    "expect_used": 39,
@@ -1946,8 +1348,8 @@
    "indexing_slicing": 90,
    "string_slice": 7,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 176,
-   "cast_possible_truncation": 13
+   "arithmetic_side_effects": 107,
+   "cast_possible_truncation": 12
   },
   "cmux-remote-browser": {
    "unwrap_used": 0,
@@ -1972,33 +1374,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 13,
-   "cast_possible_truncation": 1
-  },
-  "cmux-remote-web": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-repro": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 5,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 12,
+   "arithmetic_side_effects": 4,
    "cast_possible_truncation": 1
   },
   "cmux-scope": {
@@ -2014,19 +1390,6 @@
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
-  "cmux-screenshots": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 5,
-   "string_slice": 2,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 9,
-   "cast_possible_truncation": 0
-  },
   "cmux-server": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -2034,10 +1397,10 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 55,
+   "indexing_slicing": 58,
    "string_slice": 2,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 48,
+   "arithmetic_side_effects": 41,
    "cast_possible_truncation": 2
   },
   "cmux-server-core": {
@@ -2050,73 +1413,8 @@
    "indexing_slicing": 25,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 30,
+   "arithmetic_side_effects": 29,
    "cast_possible_truncation": 5
-  },
-  "cmux-session-cloud": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 5,
-   "string_slice": 3,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 23,
-   "cast_possible_truncation": 5
-  },
-  "cmux-session-pack": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 103,
-   "cast_possible_truncation": 15
-  },
-  "cmux-share-approval": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-shotdiff": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 61,
-   "cast_possible_truncation": 10
-  },
-  "cmux-sign-clone-sweep": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
   },
   "cmux-signed-bundle": {
    "unwrap_used": 0,
@@ -2183,19 +1481,6 @@
    "arithmetic_side_effects": 5,
    "cast_possible_truncation": 1
   },
-  "cmux-sync": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 7,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 9,
-   "cast_possible_truncation": 0
-  },
   "cmux-tab-discard": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -2209,72 +1494,7 @@
    "arithmetic_side_effects": 1,
    "cast_possible_truncation": 0
   },
-  "cmux-tab-snapshots": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 6,
-   "cast_possible_truncation": 0
-  },
-  "cmux-tag-cache": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
   "cmux-tailnet": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
-   "cast_possible_truncation": 0
-  },
-  "cmux-tailnet-front": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2,
-   "cast_possible_truncation": 0
-  },
-  "cmux-tailnet-join": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 9,
-   "cast_possible_truncation": 0
-  },
-  "cmux-tailnet-local": {
    "unwrap_used": 0,
    "expect_used": 0,
    "panic": 0,
@@ -2313,19 +1533,6 @@
    "arithmetic_side_effects": 27,
    "cast_possible_truncation": 0
   },
-  "cmux-team-messaging": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
-   "cast_possible_truncation": 2
-  },
   "cmux-terminal-client": {
    "unwrap_used": 30,
    "expect_used": 1,
@@ -2336,34 +1543,8 @@
    "indexing_slicing": 17,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
+   "arithmetic_side_effects": 2,
    "cast_possible_truncation": 0
-  },
-  "cmux-terminal-find": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 3,
-   "string_slice": 5,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 13,
-   "cast_possible_truncation": 0
-  },
-  "cmux-terminal-host-protocol": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 7,
-   "cast_possible_truncation": 1
   },
   "cmux-terminal-iface": {
    "unwrap_used": 0,
@@ -2388,21 +1569,8 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 61,
+   "arithmetic_side_effects": 23,
    "cast_possible_truncation": 0
-  },
-  "cmux-terminal-projection": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 408,
-   "cast_possible_truncation": 37
   },
   "cmux-terminal-sizing": {
    "unwrap_used": 0,
@@ -2412,19 +1580,6 @@
    "todo": 0,
    "unimplemented": 0,
    "indexing_slicing": 6,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 4,
-   "cast_possible_truncation": 0
-  },
-  "cmux-theme-pack": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
    "arithmetic_side_effects": 3,
@@ -2440,7 +1595,7 @@
    "indexing_slicing": 31,
    "string_slice": 1,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 29,
+   "arithmetic_side_effects": 21,
    "cast_possible_truncation": 2
   },
   "cmux-transport": {
@@ -2453,20 +1608,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 79,
-   "cast_possible_truncation": 11
-  },
-  "cmux-transport-rewrite": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 0,
+   "arithmetic_side_effects": 3,
    "cast_possible_truncation": 0
   },
   "cmux-tui": {
@@ -2476,11 +1618,11 @@
    "unreachable": 30,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 875,
-   "string_slice": 96,
+   "indexing_slicing": 902,
+   "string_slice": 99,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1999,
-   "cast_possible_truncation": 234
+   "arithmetic_side_effects": 1188,
+   "cast_possible_truncation": 138
   },
   "cmux-tui-cdp": {
    "unwrap_used": 0,
@@ -2492,7 +1634,7 @@
    "indexing_slicing": 3,
    "string_slice": 1,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 5,
+   "arithmetic_side_effects": 8,
    "cast_possible_truncation": 1
   },
   "cmux-tui-cloud-conversations": {
@@ -2505,21 +1647,21 @@
    "indexing_slicing": 25,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 29,
+   "arithmetic_side_effects": 20,
    "cast_possible_truncation": 1
   },
   "cmux-tui-core": {
-   "unwrap_used": 986,
+   "unwrap_used": 1002,
    "expect_used": 167,
    "panic": 2,
    "unreachable": 21,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 860,
+   "indexing_slicing": 865,
    "string_slice": 52,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1408,
-   "cast_possible_truncation": 126
+   "arithmetic_side_effects": 875,
+   "cast_possible_truncation": 92
   },
   "cmux-tui-hooks": {
    "unwrap_used": 0,
@@ -2570,7 +1712,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 2,
+   "arithmetic_side_effects": 1,
    "cast_possible_truncation": 0
   },
   "cmux-tui-platform": {
@@ -2583,7 +1725,7 @@
    "indexing_slicing": 4,
    "string_slice": 1,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 16,
+   "arithmetic_side_effects": 10,
    "cast_possible_truncation": 4
   },
   "cmux-tui-remote-access": {
@@ -2622,19 +1764,6 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
-   "cast_possible_truncation": 2
-  },
-  "cmux-update-prewarm-core": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
    "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
@@ -2661,20 +1790,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 1,
-   "cast_possible_truncation": 0
-  },
-  "cmux-usage-share": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 7,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-vault-egress": {
@@ -2687,7 +1803,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 3,
+   "arithmetic_side_effects": 2,
    "cast_possible_truncation": 2
   },
   "cmux-view-rows": {
@@ -2742,19 +1858,6 @@
    "arithmetic_side_effects": 31,
    "cast_possible_truncation": 5
   },
-  "cmux-vmd": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
-   "indexing_slicing": 0,
-   "string_slice": 0,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 8,
-   "cast_possible_truncation": 5
-  },
   "cmux-vnc": {
    "unwrap_used": 0,
    "expect_used": 0,
@@ -2762,24 +1865,11 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 21,
-   "string_slice": 4,
-   "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 120,
-   "cast_possible_truncation": 24
-  },
-  "cmux-wallpaper": {
-   "unwrap_used": 0,
-   "expect_used": 0,
-   "panic": 0,
-   "unreachable": 0,
-   "todo": 0,
-   "unimplemented": 0,
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 45,
-   "cast_possible_truncation": 13
+   "arithmetic_side_effects": 88,
+   "cast_possible_truncation": 16
   },
   "cmux-web-pieces": {
    "unwrap_used": 0,
@@ -2802,9 +1892,9 @@
    "todo": 0,
    "unimplemented": 0,
    "indexing_slicing": 3,
-   "string_slice": 0,
+   "string_slice": 1,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 4,
+   "arithmetic_side_effects": 9,
    "cast_possible_truncation": 2
   },
   "cmux-wg": {
@@ -2817,8 +1907,8 @@
    "indexing_slicing": 21,
    "string_slice": 2,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 174,
-   "cast_possible_truncation": 41
+   "arithmetic_side_effects": 65,
+   "cast_possible_truncation": 9
   },
   "cmux-wg-tun": {
    "unwrap_used": 0,
@@ -2843,7 +1933,7 @@
    "indexing_slicing": 0,
    "string_slice": 0,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 11,
+   "arithmetic_side_effects": 0,
    "cast_possible_truncation": 0
   },
   "cmux-worktree-care": {
@@ -2856,7 +1946,7 @@
    "indexing_slicing": 5,
    "string_slice": 2,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 23,
+   "arithmetic_side_effects": 15,
    "cast_possible_truncation": 0
   },
   "desktop-lease": {
@@ -2879,10 +1969,10 @@
    "unreachable": 0,
    "todo": 0,
    "unimplemented": 0,
-   "indexing_slicing": 102,
+   "indexing_slicing": 103,
    "string_slice": 1,
    "panic_in_result_fn": 0,
-   "arithmetic_side_effects": 147,
+   "arithmetic_side_effects": 115,
    "cast_possible_truncation": 15
   },
   "ghostty-vt-sys": {

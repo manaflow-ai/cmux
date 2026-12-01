@@ -176,30 +176,21 @@ public struct TerminalTabPage: View {
                                             drewLiveOutput: model.drewLiveOutput, heldFrame: model.coldFrame != nil)
                 let stage = cover ? TerminalLoadWatch.stage(model.connectionState, waited: coverOverdue ? TerminalLoadWatch.bound : .zero)
                     : .loading
-                // A saved copy (the Mac's screen text or the page's last still) stays up past the
-                // bound; the title pill says the Mac is offline and how old it is.
-                let hasSavedCopy = model.cardScreenText?.isEmpty == false || model.coldFrame != nil
                 Group {
                     if cover {
                         // Once attached the cover stays until the live rows are drawn, then
                         // goes in one frame: a cut, never a fade over live rows (R3-4). Its
                         // rows are laid out for the page as it is now (keyboard up or down).
-                        // The saved copy as rows is the surface itself (seeded); this draws the
-                        // Mac's screen text, else the page's last still, and keeps drawing it past
-                        // the bound (Leo, 2026-11-25: "be able to still like interact with the rest
-                        // of the app with that saved copy"). Only with no saved copy at all does
-                        // the page, past its bound, draw no gray bars: words and Retry instead.
-                        TerminalConnectingView(topInset: insets.top,
-                                               lastFrame: model.cardScreenText == nil ? model.coldFrame : nil,
-                                               showsPlaceholder: stage == .loading || hasSavedCopy,
+                        // Past its bound it draws no gray bars: words and Retry instead.
+                        TerminalConnectingView(topInset: insets.top, showsPlaceholder: stage == .loading,
                                                screenText: model.cardScreenText,
                                                rowsLift: rowsLift, rows: model.coldFrameRows, rowsMeasured: model.coldFrameMeasured)
                             .ignoresSafeArea()
                             .padding(.bottom, insets.bottom)
                             .transition(.identity)
                             .placeholderBound("terminal.page.connecting", .milliseconds(2000))
-                        if stage == .stalled, !hasSavedCopy {
-                            TerminalLoadStalledPanel(state: model.connectionState, linkStatus: model.linkStatus?()) { retryAttach() }
+                        if stage == .stalled {
+                            TerminalLoadStalledPanel(state: model.connectionState) { retryAttach() }
                                 .padding(.top, insets.top)
                                 .padding(.bottom, insets.bottom + rowsLift)
                         }

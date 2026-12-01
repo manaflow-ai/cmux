@@ -28,8 +28,13 @@ public nonisolated enum AgentPaneShareOp: Equatable, Sendable {
     /// A link or an invite shows the chat to someone new: only the person's click makes one.
     public var needsGesture: Bool {
         switch self {
-        case .link, .invite, .team, .approve: true
+<<<<<<< HEAD
+        case .link, .invite, .team: true
+        case .state, .uninvite, .revoke, .manage: false
+=======
+        case .link, .invite, .approve: true
         case .state, .uninvite, .decline, .revoke, .manage: false
+>>>>>>> origin/feat-cmux-next
         }
     }
 

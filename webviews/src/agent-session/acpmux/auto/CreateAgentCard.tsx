@@ -4,7 +4,6 @@
 import "./computerAuto.css";
 import type { ReactNode } from "react";
 import { useT } from "../i18n";
-import { Button } from "../../../ui/Button";
 
 export function CreateAgentCard({
   task,
@@ -44,21 +43,21 @@ export function CreateAgentCard({
         />
       </label>
       <div className="acpmux-create-foot">
-        <Button bare type="button" className="acpmux-create-field" onClick={onProject}>
+        <button type="button" className="acpmux-create-field" onClick={onProject}>
           <span className="acpmux-create-field-label">{t("computer.create.project")}</span>
           <span className="acpmux-create-field-value">{project}</span>
           <span aria-hidden="true">▾</span>
-        </Button>
-        <Button bare type="button" className="acpmux-create-field" onClick={onAgent}>
+        </button>
+        <button type="button" className="acpmux-create-field" onClick={onAgent}>
           <span className="acpmux-create-field-label">{t("computer.create.agent")}</span>
           <span className="acpmux-create-field-value">{agent}</span>
           <span aria-hidden="true">▾</span>
-        </Button>
+        </button>
         <span className="acpmux-create-spacer" />
         {placeButton}
-        <Button bare type="button" className="acpmux-create-start" disabled={!task.trim()} onClick={onStart}>
+        <button type="button" className="acpmux-create-start" disabled={!task.trim()} onClick={onStart}>
           {t("computer.create.start")} <span aria-hidden="true">⏎</span>
-        </Button>
+        </button>
       </div>
     </section>
   );

@@ -1,7 +1,6 @@
 import { usePaneLanguage, useT } from "../i18n";
 import { autoSizeRowView, type AutoSizeRow as Row } from "./autosizeModel";
 import "./autosize.css";
-import { Button } from "../../../ui/Button";
 
 /** How a row is drawn in the transcript; the gallery shows each so one can be picked. */
 export type AutoSizeLook = "line" | "chip" | "card";
@@ -24,13 +23,13 @@ export function AutoSizeRow({
   const plan = row.offer?.plan;
   const button =
     view.upgrade && plan && onUpgrade ? (
-      <Button bare type="button" className="autosize-row-upgrade" onClick={() => onUpgrade(plan)}>
+      <button type="button" className="autosize-row-upgrade" onClick={() => onUpgrade(plan)}>
         {view.upgrade}
-      </Button>
+      </button>
     ) : view.upgrade && plan ? (
-      <Button bare type="button" className="autosize-row-upgrade" disabled>
+      <button type="button" className="autosize-row-upgrade" disabled>
         {view.upgrade}
-      </Button>
+      </button>
     ) : null;
   return (
     <div

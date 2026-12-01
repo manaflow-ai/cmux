@@ -9,7 +9,6 @@ import type { QueuedPrompt } from "../acpmux/model";
 import { AuthorChip } from "../acpmux/multiplayer/Faces";
 import type { Participant } from "../acpmux/multiplayer/participants";
 import { type GuestPrompt, isOpen, PROMPT_MAX_BYTES, promptBytes } from "./guestPrompts";
-import { Button } from "../../ui/Button";
 
 /** Decided messages shown under the waiting ones; older ones are in the transcript. */
 const DECIDED_SHOWN = 3;
@@ -57,9 +56,9 @@ export function GuestMessages({
           {/* retry-prompt-ok: the daemon refused this message with a reason (not a dropped connection, which
               resends by itself as `sending`); sending it again unchanged is the guest's call. */}
           {prompt.state === "refused" && onRetry && (
-            <Button bare className="guest-mine__retry" type="button" onClick={() => onRetry(prompt.clientId)}>
+            <button className="guest-mine__retry" type="button" onClick={() => onRetry(prompt.clientId)}>
               {t("guest.prompt.tryAgain")}
-            </Button>
+            </button>
           )}
         </p>
       ))}
@@ -167,19 +166,13 @@ export function GuestComposer({
         onKeyDown={keyDown}
       />
       {onStop && (
-        <Button bare className="guest-join__button" type="button" onClick={onStop}>
+        <button className="guest-join__button" type="button" onClick={onStop}>
           {t("composer.stop")}
-        </Button>
+        </button>
       )}
-      <Button
-        bare
-        className="guest-join__button"
-        type="submit"
-        disabled={!canSend}
-        aria-label={t("guest.composer.send")}
-      >
+      <button className="guest-join__button" type="submit" disabled={!canSend} aria-label={t("guest.composer.send")}>
         {sendIcon ?? t("guest.composer.send")}
-      </Button>
+      </button>
       {tooLong && (
         <p className="guest-composer__note" role="alert">
           {t("guest.composer.tooLong")}

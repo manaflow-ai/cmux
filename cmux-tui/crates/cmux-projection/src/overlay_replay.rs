@@ -259,16 +259,15 @@ impl Overlay {
         batch.sort_unstable();
         report.batches += 1;
         report.asked += batch.len() as u64;
-        let generations: Vec<u64> = batch.iter().map(|index| self.generation_of(*index)).collect();
         let answers = self.fetch.batch(&batch);
         let mut away = !answers.is_empty();
-        for ((index, answer), generation) in batch.iter().zip(answers).zip(generations) {
-            let expected = self.stat_of(*index).map_or(0, |(stat, _)| stat.size);
+        for (index, answer) in batch.iter().zip(answers) {
+            let expected = self.manifest.entry(*index).map_or(0, |entry| entry.size);
             match answer {
                 Ok(bytes) if bytes.len() as u64 == expected => {
                     away = false;
                     self.count(expected);
-                    self.store((*index, WHOLE), &bytes, generation);
+                    self.store((*index, WHOLE), &bytes);
                     report.fetched += 1;
                     report.bytes += expected;
                 }

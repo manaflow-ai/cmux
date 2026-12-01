@@ -369,18 +369,14 @@ impl Hub {
     pub(super) async fn ensure_checked_child(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        launch: (
-            &crate::config::HarnessProfile,
-            String,
-            &std::collections::BTreeMap<String, String>,
-        ),
+        spawn: &super::spawn::Spawn,
         checked: Option<&CheckedFolder>,
         stops: u64,
     ) -> Result<Arc<ChildAgent>, RpcError> {
-        let Some(checked) = checked else { return self.ensure_child(session, launch, stops).await };
+        let Some(checked) = checked else { return self.ensure_child(session, spawn, stops).await };
         let cwd = session.meta().cwd;
         checked.still_at(&cwd)?;
-        let pinned = self.ensure_child(session, launch, stops);
+        let pinned = self.ensure_child(session, spawn, stops);
         let started = Box::pin(crate::cwd_pin::CwdPin::scope(checked.pin, pinned)).await;
         // A spawn its harness's own check failed (the folder moved since) says why.
         started.map_err(|e| checked.still_at(&cwd).err().unwrap_or(e))

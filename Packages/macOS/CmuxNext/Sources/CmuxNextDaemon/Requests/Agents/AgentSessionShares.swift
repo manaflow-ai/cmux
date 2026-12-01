@@ -304,9 +304,12 @@ public struct AgentSessionShare: Decodable, Sendable, Equatable, Identifiable {
     public var invitees: [AgentSessionShareInvitee]
     /// The link's role (`view` or `talk`); nil from a daemon older than link roles.
     public var role: String?
+<<<<<<< HEAD
     public var teamId: String?
+=======
     /// The accounts asking for access, pending only; empty from a daemon older than requests.
     public var requests: [AgentSessionShareAccessRequest]
+>>>>>>> origin/feat-cmux-next
 
     public var id: String { shareId }
     public var isLive: Bool { state == "active" || state == "provisioning" }
@@ -325,8 +328,12 @@ public struct AgentSessionShare: Decodable, Sendable, Equatable, Identifiable {
 
     public init(shareId: String, state: String, session: String, surface: UInt64, createdAt: UInt64 = 0, createId: String? = nil,
                 expiresAt: UInt64 = 0, expiresInSecs: UInt64 = 0, usesLeft: UInt32 = 0, room: String? = nil, inviteUrl: String? = nil,
-                guests: [AgentSessionShareGuest] = [], invitees: [AgentSessionShareInvitee] = [], role: String? = nil, teamId: String? = nil,
+<<<<<<< HEAD
+                guests: [AgentSessionShareGuest] = [], invitees: [AgentSessionShareInvitee] = [], role: String? = nil, teamId: String? = nil) {
+=======
+                guests: [AgentSessionShareGuest] = [], invitees: [AgentSessionShareInvitee] = [], role: String? = nil,
                 requests: [AgentSessionShareAccessRequest] = []) {
+>>>>>>> origin/feat-cmux-next
         self.shareId = shareId
         self.state = state
         self.session = session
@@ -361,7 +368,9 @@ public struct AgentSessionShare: Decodable, Sendable, Equatable, Identifiable {
         guests = try c.decode([AgentSessionShareGuest].self, forKey: .guests)
         invitees = try c.decodeIfPresent([AgentSessionShareInvitee].self, forKey: .invitees) ?? []
         role = try c.decodeIfPresent(String.self, forKey: .role)
+<<<<<<< HEAD
         teamId = try c.decodeIfPresent(String.self, forKey: .teamId)
+=======
         requests = try c.decodeIfPresent([AgentSessionShareAccessRequest].self, forKey: .requests) ?? []
     }
 }
@@ -390,6 +399,7 @@ public struct AgentSessionShareAccessRequest: Decodable, Sendable, Equatable, Id
         self.avatarUrl = avatarUrl
         self.requestedAt = requestedAt
         self.state = state
+>>>>>>> origin/feat-cmux-next
     }
 }
 

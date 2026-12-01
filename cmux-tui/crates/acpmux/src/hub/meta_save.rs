@@ -509,7 +509,6 @@ fn hold_seam(session_id: &str) {
 #[path = "meta_save_tests.rs"]
 mod tests;
 
-// Times CPU with getrusage, which windows-gnu libc lacks.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "meta_save_bench.rs"]
 mod bench;

@@ -68,6 +68,7 @@ export function HarnessHealthNotice({
   onSignInVisible?: (visible: boolean) => void;
 }) {
   const t = useT();
+  const actionsRef = useRef<HTMLDivElement>(null);
   const [dismissed, setDismissed] = useState<string>();
   const [progress, setProgress] = useState<Progress>();
   const signedOut = health && needsLogin(health.auth) && health.login ? health.login : undefined;
@@ -196,7 +197,7 @@ export function HarnessHealthNotice({
     // Names whose sign-in it is and the one fix, as the composer's notice does (sessionAuth.ts).
     text = t(health.auth === "expired" ? "auth.login.expired" : "auth.login.signedOut", { agent: name });
     buttons = signIn ? (
-      <CloudSignIn signIn={signIn} rowId={undefined} prompt={undefined} />
+      <CloudSignIn signIn={signIn} rowId={undefined} prompt={undefined} actionsRef={actionsRef} />
     ) : (
       <button type="button" data-notice-action="login" onClick={() => run(signedOut!)}>
         {t("auth.fix.signInTo", { name })}
@@ -258,7 +259,7 @@ export function HarnessHealthNotice({
           {busy && <WaitSpinner size={12} className="acpmux-harness-spinner" loading />}
         </p>
         {/* Not Now leads, so Restart Chat or Try Again appearing or going never moves it. */}
-        <div className="acpmux-host-error-actions">
+        <div className="acpmux-host-error-actions" ref={actionsRef}>
           {notNow}
           {buttons}
         </div>

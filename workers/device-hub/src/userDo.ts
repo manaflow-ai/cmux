@@ -1325,14 +1325,7 @@ export class UserDO extends DurableObject<Env> {
       this.send(hostId, await this.sessionRequest(id, me, scope));
     }
     const s = this.session(id)!;
-    return json({
-      session: {
-        id: s.id,
-        state: s.state,
-        scope: s.scope,
-        hubApproval: rank(perm) >= rank(scope) ? "permission" : "requested",
-      },
-    });
+    return json({ session: { id: s.id, state: s.state, scope: s.scope } });
   }
 
   private async sessionRequest(id: string, viewer: DeviceRow, scope: Scope) {

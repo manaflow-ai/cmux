@@ -58,9 +58,6 @@ import json, os, pathlib, signal, socket as net, sys, threading
 home = {home}
 socket = {socket}
 args = sys.argv[1:]
-# session_move.rs PLAIN_SCRIPT, the folder a move makes on the target, by its exact text:
-# other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
-PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
 if '-W' in args:
     host, port = args[args.index('-W') + 1].rsplit(':', 1)
     s = net.create_connection((host, int(port)))
@@ -89,7 +86,7 @@ if 'acpmux daemon status --json' in command:
     print(home)
     print(json.dumps({{'socket': socket}}))
     print(500000000)
-elif PLAIN in command:
+elif 'mkdir -p' in command and 'read -r d' in command:
     folder = pathlib.Path(sys.stdin.readline().strip())
     assert str(folder).startswith(home + '/')
     folder.mkdir(parents=True, exist_ok=True)
