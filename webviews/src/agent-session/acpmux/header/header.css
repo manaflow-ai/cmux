@@ -18,7 +18,7 @@
    HEADER_GLYPH icon centred with equal padding on every side, the hover pill that same square with the controls'
    radius, and one even gap between tools. A density sets --acpmux-header-tool-size and --acpmux-header-tool-gap
    (gallery agent-pane.header-tools/density-*); test/chat-header-more-spacing.test.ts keeps it so. */
-.acpmux-header-tool{flex:none;display:inline-flex;align-items:center;justify-content:center;width:var(--acpmux-header-tool-size,var(--grid-pill,24px));height:var(--acpmux-header-tool-size,var(--grid-pill,24px));padding:0;border:0;border-radius:var(--ds-radius-md,6px);background:none;color:inherit;font:inherit;transition:background-color var(--acpmux-motion-hover,80ms) var(--acpmux-motion-ease,ease-out)}
+.acpmux-header-tool{flex:none;display:inline-flex;align-items:center;justify-content:center;width:var(--acpmux-header-tool-size,var(--grid-pill,24px));height:var(--acpmux-header-tool-size,var(--grid-pill,24px));padding:0;border:0;border-radius:var(--ds-radius-control);background:none;color:inherit;font:inherit;position:relative;transition:background-color var(--acpmux-motion-hover,80ms) var(--acpmux-motion-ease,ease-out)}
 .acpmux-header-tool:disabled{color:var(--agent-muted)}
 /* A narrowing pane's fold (headerOverflow.ts useHeaderFold): the next tool to fold shrinks by the overflow the row has
    left, its glyph scaling and fading with it, and once its square is gone it eats its gap too, so the row loses exactly
@@ -481,9 +481,9 @@
    Transparency. A held button changes only its fill (design/pressed-state.md). */
 /* chat-surface-allow: the default-off glass toolbar groups experiment (#47172), kept as tried until it ships */
 [data-glass-toolbar]{--acpmux-glass-size:calc(var(--grid-pill,24px) + 2px);--acpmux-glass-fill:var(--glass-tint,color-mix(in srgb,var(--agent-text) 6%,transparent));gap:var(--grid-step,8px)}
-[data-glass-toolbar] .acpmux-header-tool{width:auto;min-width:var(--acpmux-glass-size);height:var(--acpmux-glass-size);border-radius:999px}
+[data-glass-toolbar] .acpmux-header-tool{width:auto;min-width:var(--acpmux-glass-size);height:var(--acpmux-glass-size);border-radius:var(--ds-radius-full, 999px)}
 /* The capsule is one glass surface; its buttons are glyphs on it, each with the hover and on fills of the plain row. */
-[data-glass-toolbar] .acpmux-glass-capsule{gap:0;padding:0 var(--grid-half-step);height:var(--acpmux-glass-size);border-radius:999px}
+[data-glass-toolbar] .acpmux-glass-capsule{gap:0;padding:0 var(--grid-half-step);height:var(--acpmux-glass-size);border-radius:var(--ds-radius-full, 999px)}
 [data-glass-toolbar] .acpmux-glass-capsule .acpmux-header-tool{min-width:var(--grid-pill,24px);height:var(--grid-pill,24px);background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none}
 /* Hover and on: the plain row's fills, over the glass (as specific as the rules above, after them). */
 /* chat-surface-allow: the default-off glass toolbar groups experiment (#47172), kept as tried until it ships */
@@ -519,13 +519,11 @@
   display: none;
 }
 /* The connection warning is an accessory too (ChatHeaderStatus.tsx): with no room for it, the "..." carries it as a
-   dot, so a disconnected chat in a narrow pane still says so without moving a button. */
-.acpmux-handoff-header-tools[data-tab-row-accessories="hidden"]:has(.acpmux-status--inline) .acpmux-header-more {
+   dot, so a disconnected chat in a narrow pane still says so without moving a button. The dot is placed against the
+   tool square (.acpmux-header-tool is position:relative), so no rule gives the "..." a box of its own. */
+.acpmux-handoff-header-tools[data-tab-row-accessories="hidden"]:has(.acpmux-status--inline) .acpmux-header-more::after {
   --acpmux-header-more-dot-inset: 3px;
   --acpmux-status-dot: 6px;
-  position: relative;
-}
-.acpmux-handoff-header-tools[data-tab-row-accessories="hidden"]:has(.acpmux-status--inline) .acpmux-header-more::after {
   content: "";
   position: absolute;
   top: var(--acpmux-header-more-dot-inset);

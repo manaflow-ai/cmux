@@ -122,6 +122,11 @@ final class AppHealthPageFeed: PageHealthFeed {
         health.event(page.healthPartID, .crashed)
     }
 
+    func pageBusy(_ page: PageWebView) {
+        guard shown[ObjectIdentifier(page)] == true else { return }
+        health.event(page.healthPartID, .busy)
+    }
+
     func pageRenderer(_ page: PageWebView, unresponsive: Bool) {
         let key = ObjectIdentifier(page), id = Self.rendererID(page)
         if unresponsive, renderers.insert(key).inserted {

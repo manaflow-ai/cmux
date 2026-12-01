@@ -258,7 +258,7 @@ button.pcd-header {
   margin-inline-start: -8px;
   padding: 0 8px;
   line-height: 20px;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
 }
 .pcd-project[data-sticky="label"][data-stuck] .pcd-header-text {
   background: var(--pcd-veil);

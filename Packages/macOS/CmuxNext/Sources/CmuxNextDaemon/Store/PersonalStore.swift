@@ -64,6 +64,9 @@ public final class PersonalStore {
                     : $0.index < $1.index
             }
             workspaceOrderBySession = Dictionary(grouping: workspaceOrder, by: \.sessionID)
+            var positions: [String: [Int]] = [:]
+            for (position, row) in workspaceOrder.enumerated() { positions[row.sessionID, default: []].append(position) }
+            workspacePositionsBySession = positions
             orderMemos = [:]
         }
     }
@@ -88,6 +91,9 @@ public final class PersonalStore {
     /// `workspaceOrder` split by session (each keeps its personal order), built with it: a machine's sidebar order walks its own
     /// rows, not every row of every machine (580 machines x every row was Leo's NIGHTLY main thread, 2026-11-29).
     @ObservationIgnored private var workspaceOrderBySession: [String: [PersonalWorkspace]] = [:]
+    /// Each session's rows' positions in `workspaceOrder`, parallel to `workspaceOrderBySession`: the mixed sidebar
+    /// places groups by those positions without walking every session's rows once per machine.
+    @ObservationIgnored private var workspacePositionsBySession: [String: [Int]] = [:]
     /// Each session's last ``ordered(_:session:)`` answer, cleared when the list is set (PersonalStore+Order.swift).
     @ObservationIgnored var orderMemos: [String: PersonalOrderMemo] = [:]
     /// How many times ``ordered(_:session:)`` walked a list instead of answering from its memo (tests read it).
@@ -209,6 +215,26 @@ public final class PersonalStore {
     public func workspacesInOrder(session: String) -> [PersonalWorkspace] {
         _ = workspaces
         return workspaceOrderBySession[session] ?? []
+    }
+
+    /// Walks `session`'s rows in personal order with group anchors (each a ``workspacesInOrder`` index, as a
+    /// group's `top_index`) placed among them: `group(i)` for every in-range anchor at or before a row's position, in
+    /// `anchors` order, then `row`. Costs the session's rows plus the anchors, not every session's rows: the sidebar pass
+    /// runs this once per machine (583 machines on Leo's NIGHTLY, cmux#67633's class). Out-of-range anchors are skipped.
+    public func walkRows(session: String, anchors: [Int?], group: (Int) -> Void, row: (PersonalWorkspace) -> Void) {
+        _ = workspaces
+        let count = workspaceOrder.count
+        var placed: [(Int, Int)] = []
+        for (offset, anchor) in anchors.enumerated() {
+            if let anchor, anchor >= 0, anchor < count { placed.append((offset, anchor)) }
+        }
+        placed.sort { (lhs: (Int, Int), rhs: (Int, Int)) -> Bool in lhs.1 == rhs.1 ? lhs.0 < rhs.0 : lhs.1 < rhs.1 }
+        var pending = placed.makeIterator(), upcoming = pending.next()
+        for (position, own) in zip(workspacePositionsBySession[session] ?? [], workspaceOrderBySession[session] ?? []) {
+            while let anchor = upcoming, anchor.1 <= position { group(anchor.0); upcoming = pending.next() }
+            row(own)
+        }
+        while let anchor = upcoming { group(anchor.0); upcoming = pending.next() }
     }
 
     /// The final personal index (`workspace.place`) that puts the row of `key` on `session` right after the last row of
