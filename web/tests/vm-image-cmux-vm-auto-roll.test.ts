@@ -11,6 +11,7 @@ import {
   MAX_ROLLS_BEHIND,
   ROLLBACK_DEPLOYS,
   approve,
+  bakedCmuxTui,
   binarySkew,
   bootDrift,
   channelCommit,
@@ -20,6 +21,8 @@ import {
   bootedImage,
   locate,
   modeOf,
+  outcomeOf,
+  pinError,
   platformPins,
   replaceList,
   rollback,
@@ -1086,7 +1089,40 @@ describe("auto-roll scripts", () => {
       expect(await planNewest([served, newest])).toMatchObject({ roll: false, pin: "" });
       serve(older);
       expect(await planNewest([older, newest])).toMatchObject({ roll: true, pin: newest });
+
+      // A replaced push roll (2026-12-01 04:30Z: tick dispatch 46576213112 replaced push roll 46576095314 in the shared
+      // concurrency group, then planned "cmux-tui stays"): the tick rebakes image inputs no promoted roll baked.
+      serve(pinned);
+      const source = (await git(full, "rev-parse", "HEAD")).stdout.trim();
+      const roll = async (subject: string, src?: string) => {
+        writeFileSync(path.join(full, "images/cmux-vm/inputs.lock.json"), `${subject}\n`);
+        await git(full, "add", "images/cmux-vm/inputs.lock.json");
+        await git(full, "commit", "-q", "-m", subject, ...(src ? ["-m", `Image-Roll-Run: 1\nImage-Roll-Source: ${src}`] : []));
+      };
+      // An image change merged while the roll baked (after its source, before its commit) is still unbaked.
+      const during = await commitOf("image change during the bake", "images/cmux-vm/during.txt");
+      await roll("cmux-vm: image roll cloud-native-auto-aaaaaaaa-1-1 (cmux-tui aaaaaaaa) first in production", source);
+      const midBake = await planNewest([served, newest]);
+      expect(midBake).toMatchObject({ roll: true, pin: "", cmuxTui: pinned });
+      expect((midBake.fixes as Array<{ sha: string }>).map((f) => f.sha)).toEqual([during]);
+      // A roll whose source is the tip: nothing unbaked, and the roll's own lock commit does not count.
+      await roll("cmux-vm: image roll cloud-native-auto-bbbbbbbb-2-1 (cmux-tui bbbbbbbb) first in production", (await git(full, "rev-parse", "HEAD")).stdout.trim());
+      expect(await planNewest([served, newest])).toMatchObject({ roll: false, pin: "" });
+      // #70928's smoke fix after that roll: the tick bakes it on the pinned cmux-tui.
+      const fix = await commitOf("smoke: a late listener is late, not never", "web/scripts/cmux-vm-image/smoke.ts");
+      const unbaked = await planNewest([served, newest]);
+      expect(unbaked).toMatchObject({ roll: true, pin: "", cmuxTui: pinned });
+      expect(unbaked.reason).toContain("not baked yet");
+      expect((unbaked.fixes as Array<{ sha: string }>).map((f) => f.sha)).toEqual([fix]);
+      // A roll commit from before the trailer is its own source.
+      await roll("cmux-vm: image roll cloud-native-auto-cccccccc-3-1 (cmux-tui cccccccc) first in production");
+      expect(await planNewest([served, newest])).toMatchObject({ roll: false, pin: "" });
     }), 60_000);
+
+  test("the roll commit records the commit its bake checked out", () => {
+    const workflow = readFileSync(path.join(repoRoot, ".github/workflows/cloud-vm-image-roll.yml"), "utf8");
+    expect(workflow).toContain('echo "Image-Roll-Source: ${GITHUB_SHA}"');
+  });
 
   // Roll 44191283358's re-run (attempt 2) promoted cmux-tui 6c776483 at 2026-11-18 04:53Z over roll 44224051230's
   // newer ecd5f536 (04:30Z): plan() refused an older build only against the pin at plan time.
@@ -1226,7 +1262,7 @@ describe("auto-roll scripts", () => {
     expect(steps[fetch]!.run).toContain("for try in 1 2 3");
     expect(steps[fetch]!.run).not.toContain("refs/heads/*");
     const run = steps.find((s) => s.id === "plan")!.run!;
-    expect(run).toContain('git fetch -q --filter=blob:none origin "$pinned"; fi');
+    expect(run).toContain('git fetch --no-recurse-submodules -q --filter=blob:none origin "$pinned"; fi');
     expect(run).not.toMatch(/--depth 1/);
   });
 });
@@ -1261,5 +1297,49 @@ describe("auto-roll bake secrets", () => {
     });
     expect(r.status).toBe(1);
     expect(r.stdout).toContain("dev_snapshot must be the dev image's snapshot id");
+  });
+});
+
+describe("auto-roll no-op outcome", () => {
+  // Run 46211767997 (2026-11-29 01:40Z): the pin threw, the reason kept Bun's banner, and the run read green.
+  const crash = "error: fetch failed\n      at fetch (native)\n      at pin (pin-cmux-tui.ts:88:3)\n\nBun v1.4.4 (Linux x64)\n";
+  test("pinError keeps the error, never Bun's banner", () => {
+    expect(pinError(crash)).toBe("error: fetch failed");
+    expect(pinError("TypeError: x is undefined\nBun v1.4.4 (Linux x64)")).toBe("TypeError: x is undefined");
+    expect(pinError("no machine build for 25866b36\nBun v1.4.4 (Linux x64)\n")).toBe("no machine build for 25866b36");
+    expect(pinError("")).toBe("no stderr");
+  });
+  test("outcomeOf tells a stuck no-op from a routine one and a roll", () => {
+    expect(outcomeOf({ roll: true, reason: "anything" })).toBe("rolled");
+    expect(outcomeOf({ roll: false, reason: "cmux-tui 25866b365996 could not be pinned (pin-cmux-tui.ts exit 1): error: fetch failed" })).toBe("stuck");
+    expect(outcomeOf({ roll: false, reason: "cmux-tui stays a41b4e66 (no commit list after the pin: fatal)" })).toBe("stuck");
+    expect(outcomeOf({ roll: false, reason: "cmux-tui stays a41b4e66 (none of the 40 newest commits after the pin has a published build)" })).toBe("stuck");
+    for (const reason of ["cmux-tui 25866b365996 is already pinned", "images/cmux-vm/auto-roll.json says off", "cmux-tui stays a41b4e66 (the Cloud machine channel serves it)", "no commit in a..b changes the image inputs"]) {
+      expect(outcomeOf({ roll: false, reason })).toBe("not-rolled");
+    }
+  });
+});
+
+describe("auto-roll approve: the lock moved during the bake", () => {
+  const lockOf = (commit: string) => JSON.stringify({ programs: [{ name: "cmux-tui", version: commit }] });
+  const baked = "b".repeat(40);
+  const tipLock = lockOf("c".repeat(40));
+  const bakedLock = lockOf(baked);
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+  test("the same lock names the lock's cmux-tui", () => {
+    expect(bakedCmuxTui({ ...candidate, lock_sha256: sha(bakedLock) }, bakedLock)).toEqual({ cmuxTui: baked, moved: "" });
+  });
+
+  test("a moved lock promotes the candidate under the cmux-tui it was baked with", () => {
+    const got = bakedCmuxTui({ ...candidate, lock_sha256: sha(bakedLock), cmux_tui: { commit: baked } }, tipLock);
+    expect(got.cmuxTui).toBe(baked);
+    expect(got.moved).toMatch(/promoting the baked image/);
+  });
+
+  test("a moved lock with no recorded cmux-tui still refuses", () => {
+    const got = bakedCmuxTui({ ...candidate, lock_sha256: sha(bakedLock) }, tipLock);
+    expect(got.cmuxTui).toBe("");
+    expect(got.moved).toMatch(/records no cmux-tui commit/);
   });
 });

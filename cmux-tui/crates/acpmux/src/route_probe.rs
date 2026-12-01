@@ -125,6 +125,14 @@ async fn probe_once(route: &Route, home: &Path) -> Value {
     probe_once_with_timeout(route, home, PROBE_TIMEOUT).await
 }
 
+/// The person named these hosts (a route's base or health URL); a redirect off one is still
+/// checked.
+fn allow_route_hosts(file: &RouteFile) {
+    for url in [&file.anthropic_base_url, &file.openai_base_url, &file.health_url] {
+        url.as_deref().into_iter().for_each(cmux_egress::allow_named);
+    }
+}
+
 async fn probe_once_with_timeout(route: &Route, _home: &Path, timeout: Duration) -> Value {
     let started = Instant::now();
     let answer = |status: ProbeStatus, message: String| {
@@ -137,15 +145,17 @@ async fn probe_once_with_timeout(route: &Route, _home: &Path, timeout: Duration)
     };
     if matches!(
         route.file.kind,
-        RouteKind::ChatgptPlan
-            | RouteKind::ClaudeToken
-            | RouteKind::GrokPlan
-            | RouteKind::CopilotPlan
-            | RouteKind::KimiPlan
+        RouteKind::ChatgptPlan | RouteKind::GrokPlan | RouteKind::CopilotPlan | RouteKind::KimiPlan
     ) {
         return answer(
             ProbeStatus::Unknown,
             "the selected subscription is checked when its agent starts".into(),
+        );
+    }
+    if route.file.kind == RouteKind::ClaudeToken {
+        return answer(
+            ProbeStatus::Unknown,
+            "a Claude setup token: Claude Code checks it when a chat starts on it".into(),
         );
     }
     if route.file.kind == RouteKind::DirectSubscription && route.file.health_url.is_none() {
@@ -156,6 +166,7 @@ async fn probe_once_with_timeout(route: &Route, _home: &Path, timeout: Duration)
         );
     }
     let family = probed_family(route);
+    allow_route_hosts(&route.file);
     let base = route.file.anthropic_base_url.clone().or_else(|| route.file.openai_base_url.clone());
     let secret = match route.file.secret.as_deref().map(resolve_reference) {
         Some(Ok(v)) => Some(v),
@@ -227,6 +238,6 @@ pub fn auto_probe_allowed(route: &str) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "route_probe_tests.rs"]
 mod tests;

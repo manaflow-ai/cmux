@@ -192,21 +192,16 @@ notes = "The work account"
     local
         .err("_acpmux/route/edit", json!({"id": "claude-token", "secret": "keychain:different"}))
         .await;
+    // cmux#59852: a setup token serves chats on this Mac too, so it can be Claude's default here.
     let state = root.join("home");
-    let bindings_before = acpmux::routes::bindings(&state);
-    for (method, params) in [
-        ("_acpmux/account/switch", json!({"account": "claude-token"})),
-        ("_acpmux/route/default.set", json!({"scope": "family:claude", "routeId": "claude-token"})),
-    ] {
-        local.err(method, params).await;
-        let after = acpmux::routes::bindings(&state);
-        assert_eq!(after.families, bindings_before.families);
-        assert_eq!(after.global, bindings_before.global);
-    }
-    // A default saved by an older build does not block local Claude starts.
-    acpmux::routes::set_binding(&state, "family:claude", Some("claude-token")).unwrap();
-    let started = local.ok("session/new", json!({"cwd": root, "mcpServers": []})).await;
-    assert!(started["sessionId"].is_string());
+    local
+        .ok(
+            "_acpmux/route/default.set",
+            json!({"scope": "family:claude", "routeId": "claude-token"}),
+        )
+        .await;
+    let bound = acpmux::routes::bindings(&state);
+    assert_eq!(bound.families.get("claude").map(String::as_str), Some("claude-token"));
     acpmux::routes::set_binding(&state, "family:claude", None).unwrap();
     std::fs::remove_file(&managed).unwrap();
 
@@ -429,12 +424,20 @@ notes = "The work account"
         "the first prompt after fallback must run on the replacement child",
     );
 
-    // A route that cannot start here (a Cloud connection, whose credential only a Cloud
-    // machine's agent takes) is refused before the binding changes: the chat stays on proxy B.
-    local.ok("_acpmux/route/add", json!({"id": "local", "kind": "claude-token"})).await;
-    let down =
-        local.err("_acpmux/chat/route.set", json!({"sessionId": id, "routeId": "local"})).await;
-    assert_eq!(reason(&down), "route.unavailable", "{down}");
+    // A route that cannot start this chat (one of another family) is refused before the binding
+    // changes: the chat stays on proxy B. (A Claude setup token is no such route: it serves chats
+    // on this Mac too, cmux#59852.)
+    local
+        .ok(
+            "_acpmux/route/add",
+            json!({"id": "codex-only", "kind": "direct-api-key", "families": ["codex"],
+                   "secret": "keychain:codex-only-key"}),
+        )
+        .await;
+    let down = local
+        .err("_acpmux/chat/route.set", json!({"sessionId": id, "routeId": "codex-only"}))
+        .await;
+    assert_eq!(reason(&down), "route.invalid", "{down}");
     let active = local.ok("_acpmux/route/list", json!({"sessionId": id})).await;
     assert_eq!(active["active"], json!({"routeId": "proxy-b", "scope": "chat"}), "{active}");
 

@@ -34,8 +34,11 @@ import { allowVmPublicEgress, getVmPublicEgress, revokeVmPublicEgress } from "./
 import { VmImageList } from "../api/images.ts";
 import { visibleVmImages, vmImageAllowed, vmImageEvidenceOf, type VmImageAllowed } from "../proofs/vm-image.ts";
 import { CmuxVmApi, CreatedVm, Vm, VmList, type CreateVmRequest, type ForkVmRequest, type VmState } from "../api.ts";
-import { OwnershipStore } from "../db/stores.ts";
+import { OwnershipStore, ownershipConflictOf } from "../db/stores.ts";
+import { StoreError } from "../db/sql.ts";
 import { MeshStore } from "../db/mesh.ts";
+import { MeshConfig } from "../mesh/config.ts";
+import { UpstreamMesh } from "../upstream/mesh.ts";
 import { agentBudgetAllows, agentSlotOwner, agentStartAllows, ciSizeAllowed, revokeVmClientSessions, withAgentLabels, withRunCap } from "./agent-sandboxes.ts";
 import { actorRef, carriesRequiredLabels, CurrentPrincipal, type Principal } from "../domain/principal.ts";
 import {
@@ -54,7 +57,7 @@ import {
   Conflict,
   type ServiceUnavailable,
 } from "../errors.ts";
-import { newSnapshotId, newVmId, parseMeshId, parseSnapshotId, parseVmId, TenantId, type MeshId, type SnapshotId } from "../lib/ids.ts";
+import { newSnapshotId, newVmId, parseMeshId, parseSnapshotId, parseVmId, TenantId, type MeshId, type SnapshotId, type VmId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
 import { UpstreamTime } from "../upstream/timing.ts";
 import { TenantLimits } from "../limits/service.ts";
@@ -63,7 +66,7 @@ import { keyHasScope, type KeyHasScope } from "../proofs/key-has-scope.ts";
 import { vmNetworkAllowed, vmNetworkEvidenceOf, type VmNetworkAllowed } from "../proofs/vm-network.ts";
 import { tenantMayCreate, type TenantMayCreate } from "../proofs/tenant-may-create.ts";
 import { tenantDeletedVm, tenantOwnsMesh, tenantOwnsSnapshot, tenantOwnsVm, visitOwnedVms, type TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
-import { CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
+import { CREATE_EDGE_RULE_MISSING, CREATE_EDGE_RULE_PENDING, CREATE_PAST_DEADLINE, CREATE_QUEUE_FULL, UpstreamClient, UpstreamError, type SizeRequest } from "../upstream/client.ts";
 import { ORPHAN_MIN_AGE_MS } from "../upstream/orphan-sweep.ts";
 import { audited, auditableVmId, dependencyDown, withCaller, withOwnedVm } from "./common.ts";
 import { meshEnabledFor } from "./mesh.ts";
@@ -77,6 +80,9 @@ const onVm =
 /** Provider failures reading a VM: 404 means it is gone; anything else is ours. */
 const onRead = (error: UpstreamError): NotFound | ServiceUnavailable => (error.status === 404 ? vmNotFound() : unavailable(error));
 
+/** The 503's dependency name for a create the provider refused for room; read by the platform, so it never changes. */
+export const CAPACITY_FULL_DEPENDENCY = "vm-provider.capacityFull";
+
 /** Provider failures on a create. */
 const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | QuotaExceeded | ServiceUnavailable => {
   // The key's ledger refused the create intent for good: a 503 here was retried by the platform until create_overdue
@@ -87,11 +93,24 @@ const onCreate = (error: UpstreamError): BadRequest | Conflict | NotFound | Quot
   // The provider create queue had no slot within the create's budget (limits/create-admission.ts): nothing was sent,
   // and the same key's retry is welcome. Named, so the platform's line says why instead of "(no response)".
   if (error.operation === CREATE_QUEUE_FULL) return unavailable(`vm-provider.${CREATE_QUEUE_FULL}`);
+  // The create's own deadline (x-cmux-create-deadline, less the margin) has passed: nothing was sent, and no retry under
+  // that deadline can finish. Its own name, so the platform fails the create at once instead of retrying it
+  // (cmux-platform vmapi/CloudProvider.ts createPastDeadline). Still a 503: a platform from before the name retries it
+  // as it did createQueueFull.
+  if (error.operation === CREATE_PAST_DEADLINE) return unavailable(`vm-provider.${CREATE_PAST_DEADLINE}`);
+  // The VM this key's create took over had none of its TLS edge rule and was deleted (upstream/live-create.ts
+  // CREATE_EDGE_RULE_MISSING). Named, so the platform sends the create once more under a fresh key, never this one.
+  if (error.operation === CREATE_EDGE_RULE_MISSING) return unavailable(`vm-provider.${CREATE_EDGE_RULE_MISSING}`);
+  // The VM it took over has no rule yet but its create may still be finishing (CREATE_EDGE_RULE_PENDING): kept, and the
+  // same key's retry is welcome; it reads the rule again and deletes the VM only once that create is past its time.
+  if (error.operation === CREATE_EDGE_RULE_PENDING) return unavailable(`vm-provider.${CREATE_EDGE_RULE_PENDING}`);
+  // The provider had no room (its start queue, its hosts or the team's network full) and made nothing: named in fixed
+  // words, so the platform can place the machine on another provider at once (src/server/cloud/vmapi/CloudProvider.ts).
+  if (error.kind === "capacity_overloaded") return unavailable(CAPACITY_FULL_DEPENDENCY);
   // The source snapshot expired upstream after it was recorded.
   if (error.status === 404) return snapshotNotFound();
   if (error.status === 400) return badRequest("The VM could not be created as asked (check its snapshot and sizes)");
   if (error.status === 409) return conflict("No capacity is available for a new VM right now; retry later");
-  if (error.kind === "capacity_overloaded") return unavailable(error);
   if (error.status === 429) return new QuotaExceeded({ message: "VM capacity is exhausted for now; retry later", retryAfterSeconds: 60, budget: "capacity" });
   return unavailable(error);
 };
@@ -232,8 +251,15 @@ const createFailureOf = (exit: Exit.Exit<unknown, unknown>, provider: UpstreamEr
   const error = failure.value;
   if (error instanceof UpstreamError) return { step: error.operation, status: error.status };
   const tag = typeof error === "object" && error !== null ? Reflect.get(error, "_tag") : undefined;
+  // A 503 after the provider call (the grow, the journal fence or the ownership write of a found VM) carries its
+  // dependency's name in its message (errors.ts unavailable). Staging 2026-11-29 06:25-06:28Z: 9 retries that found
+  // their cut create's VM failed in 0.4-17 s with failedStep "ServiceUnavailable" only, so no line said which step.
+  const dependency = tag === "ServiceUnavailable" ? FAILED_DEPENDENCY.exec(String(Reflect.get(Object(error), "message")))?.slice(1) : undefined;
+  if (dependency?.[0] !== undefined) return { step: dependency[0], status: dependency[1] === undefined ? null : Number(dependency[1]) };
   return { step: typeof tag === "string" ? tag : "unknown", status: null };
 };
+/** The dependency name and its HTTP status at the end of a ServiceUnavailable message (errors.ts dependencyOf). */
+const FAILED_DEPENDENCY = /\(([A-Za-z][A-Za-z0-9._-]{0,63})(?: \((?:HTTP (\d{3})|no response)\))?\)$/;
 
 /**
  * The vm_create line: one per create that reached the provider. A phase that made no provider call is null
@@ -247,7 +273,9 @@ const createFailureOf = (exit: Exit.Exit<unknown, unknown>, provider: UpstreamEr
  * Why a sent create failed, numbers and fixed tokens only: `failStatus` the provider's HTTP status ("none": no answer),
  * `failKind` its classification (capacity_overloaded), `createCut` given up unanswered at CREATE_SEND_TIMEOUT_MS, and
  * `send` what the provider answered the POST (live-http.ts CallTrail: first status and ms, a cut's timeout or network
- * error, a 202's polls). A recovered create keeps the failure it recovered from.
+ * error, a 202's polls). A recovered create keeps the failure it recovered from. `growStartReads`: the reads a VM found
+ * at its slug took to run before its disk grow, `growFoundState` the state it was found in when not running and
+ * `growStarted` whether the grow started it (live-create.ts grow).
  * A failed create also names the step that failed: `failedStep` (createSendUncertain, createQueueFull, createVm, ...)
  * and `failedStatus`, including a failure before any provider call.
  */
@@ -271,7 +299,10 @@ const vmCreateLine = (phases: TimedPhases, request: { readonly ok: boolean; read
   ...("failStatus" in phases ? { failStatus: phases["failStatus"], ...(phases["failKind"] === undefined ? {} : { failKind: phases["failKind"] }), createCut: phases["createCut"] ?? false } : {}),
   recoverAfterMs: phases["recoverAfterMs"] ?? null,
   resizeMs: phases["resizeMs"] ?? null,
+  ...("growStartReads" in phases ? { growStartReads: phases["growStartReads"] } : {}),
+  ...("growFoundState" in phases ? { growFoundState: phases["growFoundState"], growStarted: phases["growStarted"] ?? false } : {}),
   recordMs: phases["recordMs"] ?? null,
+  ...("recordConflict" in phases ? { recordConflict: phases["recordConflict"] } : {}),
   meshAtCreate: request.meshId !== null,
   ...(request.meshId === null ? {} : { meshId: request.meshId, meshJoined: phases["meshJoined"] ?? false, memberMs: phases["memberMs"] ?? null }),
   providerTotalMs: phases["providerTotalMs"] ?? null,
@@ -353,6 +384,7 @@ const createRecordedTimed = <C, S, M>(
       minted: attempt.prior?.phase !== "creating" && attempt.prior?.phase !== "capturing",
       source: attempt.prior?.phase === "creating" ? attempt.prior.intent?.probe.source ?? null : null,
       request: attempt.prior?.phase === "creating" ? attempt.prior.intent?.probe.request ?? null : null,
+      sentAt: attempt.prior?.phase === "creating" && attempt.prior.dispatch?.state === "sent" ? attempt.prior.dispatch.at ?? null : null,
       beforeSend: (context: string, probe: VmCreationProbe) => {
         intent ??= { receipt: attempt.prior?.phase === "capturing" ? attempt.prior.receipt : { id: cmuxId, displayName: spec.displayName, labels: spec.labels, idleTimeoutSeconds: spec.idleTimeoutSeconds,
           ...(proofs.image === undefined ? {} : { bootImage: vmImageEvidenceOf(proofs.image).receipt }),
@@ -422,15 +454,30 @@ const createRecordedTimed = <C, S, M>(
       labels: spec.labels,
       ...(committed ? {} : { committed: false }),
     })));
+    // A record that wrote nothing because the id is already recorded otherwise (stores.ts OwnershipConflict) can never
+    // pass on a retry of this key: the row is fixed. It is named on the vm_create line (`recordConflict`, column names
+    // only) and answered as the key's final refusal (409 creation.intent_refused, which the platform stops retrying at
+    // once), or as a deleted VM for a tombstoned row. Any other store failure stays a retryable 503.
+    const noteConflict = (error: StoreError) => Effect.gen(function* () {
+      const fields = ownershipConflictOf(error);
+      if (fields === undefined) return undefined;
+      phases["recordConflict"] = fields.join(",");
+      yield* Effect.logWarning("ownership_record_conflict", { vmId: cmuxId, fields: fields.join(","), resumed: attempt.prior?.phase === "creating" });
+      return fields;
+    });
+    const recordRefusal = (error: StoreError) => Effect.map(noteConflict(error), (fields) =>
+      fields === undefined ? unavailable(error)
+        : fields.includes("deleted") ? vmNotFound()
+        : new Conflict({ message: "This VM creation's record refuses this attempt (recorded allocation differs); retrying this Idempotency-Key never creates it", code: "creation.intent_refused" }));
     if (Either.isLeft(grown)) {
       // Recorded but uncommitted: the owner can list and delete it while the intent keeps its quota slot;
       // only a same-key retry or reconcile that reaches the floors commits it. A failed write leaves the intent.
-      yield* timedPhase(phases, "recordMs", record(false)).pipe(Effect.ignore);
+      yield* timedPhase(phases, "recordMs", record(false)).pipe(Effect.tapError((error) => error instanceof StoreError ? noteConflict(error) : Effect.void), Effect.ignore);
       return yield* Effect.fail(grown.left.status === 429
         ? new QuotaExceeded({ message: "VM capacity is exhausted for now; retry later", retryAfterSeconds: 60, budget: "capacity" })
         : unavailable(grown.left));
     }
-    yield* timedPhase(phases, "recordMs", record(true)).pipe(Effect.mapError(unavailable));
+    yield* timedPhase(phases, "recordMs", record(true)).pipe(Effect.catchAll((error) => error instanceof StoreError ? Effect.flatMap(recordRefusal(error), Effect.fail) : Effect.fail(unavailable(error))));
     // A VM the provider created on the mesh's network is recorded as that mesh's member, as attachMeshVm records one
     // after its provider attach: the platform's attach then finds the row, makes no provider attach call and only
     // applies the mesh's rules. Written only for a committed VM whose provider answer showed it on exactly this
@@ -578,7 +625,7 @@ const createDeadlineOf = (raw: string | undefined): number | undefined =>
   raw !== undefined && /^[0-9]{13}$/u.test(raw.trim()) ? Number(raw.trim()) : undefined;
 
 const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined, background = false, deadlineAt?: number) =>
-  withCaller("vm:write", "write", (caller, scope) =>
+  withCaller("vm:write", "create", (caller, scope) =>
     Effect.flatMap(Clock.currentTimeMillis, (entered) =>
     Effect.gen(function* () {
       const principal = caller.value;
@@ -693,7 +740,8 @@ const createVm = (requested: CreateVmRequest, idempotencyKey: string | undefined
  * Records ownMs: the time from the handler's entry to proven ownership, once the route is inside withOwnedVm. Its two
  * halves, which withOwnedVm runs at once, go on the line too: rateMs the tenant limits object's rate spend, ownReadMs
  * the Postgres ownership read (the request's `rate` and `read` steps). Staging 2026-11-28 18:51-19:10Z: ownMs was
- * ~0.1 s in 12 of 19 starts and 0.9-1.7 s in 7, and the line could not say which read held it.
+ * ~0.1 s in 12 of 19 starts and 0.9-1.7 s in 7, and the line could not say which read held it. dbConnectMs is the
+ * request's Postgres handshake up to then, which the ownership read waits for when it is the request's first query.
  */
 const ownedAt = (phases: TimedPhases) =>
   Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.flatMap(FiberRef.get(UpstreamTime), (tally) => Effect.sync(() => {
@@ -701,17 +749,58 @@ const ownedAt = (phases: TimedPhases) =>
     const steps = tally?.steps;
     if (steps?.["rate"] !== undefined) phases["rateMs"] = Math.round(steps["rate"]);
     if (steps?.["read"] !== undefined) phases["ownReadMs"] = Math.round(steps["read"]);
+    if (steps?.["connect"] !== undefined) phases["dbConnectMs"] = Math.round(steps["connect"]);
   })));
+
+/**
+ * admitMs is the start's wait for a provider slot (the request's `admit` step, upstream/live.ts startVm), which startMs
+ * includes, so startMs - admitMs is the provider's own start call. Staging 2026-11-29 04:14-04:22Z: startMs was p50
+ * 2.0 s and 15-36 s in 4 of 23 starts, while the creates beside them waited 0.8-53 s for a slot in 29 of 54; the line
+ * could not say whether a start's time was that queue or the provider. Absent when the environment has no queue.
+ */
+const admitOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.steps?.["admit"]);
+
+/**
+ * RFD 0250, paused-VM address release (cmux-platform#2854): the cron detaches a long-paused mesh VM from its private
+ * network so it holds no address, and the live mesh member row keeps its network and address. Before a start or resume
+ * this puts the VM back on that network, at the recorded address when it is still free (a fresh one otherwise, which
+ * the member row then records). A no-op unless CMUX_VM_ADDRESS_RELEASE turns re-attach on, for a VM in no mesh, or for
+ * one already attached. A failed re-attach fails the start: a VM that boots off its mesh is unreachable to its peers.
+ */
+const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmId>,
+  proofs: { readonly owns: TenantOwnsResource<C, V>; readonly scope: KeyHasScope<C, "vm:write"> }) =>
+  Effect.gen(function* () {
+    if (!(yield* MeshConfig).reattachAddresses) return;
+    const tenant = caller.value.tenantId, store = yield* MeshStore;
+    const member = yield* store.memberOf(tenant, vm.value).pipe(Effect.catchAll(dependencyDown("mesh.memberOf")));
+    if (Option.isNone(member)) return;
+    const parsed = parseMeshId(member.value.meshId);
+    if (Option.isNone(parsed)) return;
+    yield* name(parsed.value, (mesh) => Effect.gen(function* () {
+      const ownsMesh = yield* tenantOwnsMesh(caller, mesh).pipe(Effect.catchAll(dependencyDown("ownership.find")));
+      if (ownsMesh === null) return;
+      const upstream = yield* UpstreamMesh;
+      const { ipv4, sent } = yield* upstream.reattachVm(mesh, vm, { ownsMesh, ownsVm: proofs.owns, vmScope: proofs.scope }, member.value.ipv4)
+        .pipe(Effect.mapError(unavailable));
+      if (sent) yield* logTimedEvent("cmux_vm_address_reattached", { vmId: vm.value, meshId: mesh.value, renumbered: ipv4 !== member.value.ipv4 });
+      if (ipv4 !== member.value.ipv4) {
+        yield* store.updateMemberAddress(tenant, member.value, ipv4).pipe(Effect.catchAll(dependencyDown("mesh.updateMemberAddress")));
+      }
+    }));
+  });
 
 const timedStart = <A, E, R>(route: "start" | "resume", run: (phases: TimedPhases) => Effect.Effect<A, E, R>) =>
   Effect.flatMap(Clock.currentTimeMillis, (entered) => {
     const phases: TimedPhases = { enteredAt: entered };
     return run(phases).pipe(Effect.onExit((exit) => "startMs" in phases
-      ? Effect.flatMap(Clock.currentTimeMillis, (at) => logTimedEvent("vm_start", {
+      ? Effect.flatMap(Effect.zip(Clock.currentTimeMillis, admitOf), ([at, admit]) => logTimedEvent("vm_start", {
           vmId: phases["vmId"] ?? null, route, ok: Exit.isSuccess(exit), stateBefore: phases["stateBefore"] ?? null, stateAfter: phases["stateAfter"] ?? null,
           ...("readMs" in phases ? { readMs: phases["readMs"] } : {}),
+          ...("reattachMs" in phases ? { reattachMs: phases["reattachMs"] } : {}),
           ...("ownMs" in phases ? { ownMs: phases["ownMs"] } : {}), ...("gateMs" in phases ? { gateMs: phases["gateMs"] } : {}),
           ...("rateMs" in phases ? { rateMs: phases["rateMs"] } : {}), ...("ownReadMs" in phases ? { ownReadMs: phases["ownReadMs"] } : {}),
+          ...("dbConnectMs" in phases ? { dbConnectMs: phases["dbConnectMs"] } : {}),
+          ...(admit === undefined ? {} : { admitMs: Math.round(admit) }),
           startMs: phases["startMs"], totalMs: at - entered,
         }))
       : Effect.void));
@@ -732,7 +821,7 @@ const FORK_INCOMPLETE_MESSAGE =
  *   leaves it to expire.
  */
 const forkVm = (rawVmId: string, payload: ForkVmRequest, idempotencyKey: string | undefined) =>
-  withCaller("vm:write", "write", (caller, scope) =>
+  withCaller("vm:write", "create", (caller, scope) =>
     Effect.gen(function* () {
       const parsedSource = parseVmId(rawVmId);
       if (Option.isNone(parsedSource)) return yield* Effect.fail(vmNotFound());
@@ -1064,6 +1153,7 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             phases["vmId"] = vm.value;
             // A team key's running and spend caps (RFD 0016): read the VM only when the key sets one.
             yield* timedPhase(phases, "gateMs", agentStartAllows(caller, proofs.scope, upstream.getVmForWrite(vm, proofs).pipe(Effect.mapError(onRead))));
+            yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
             const started = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
               tenant: caller.value.tenantId,
               background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,
@@ -1090,6 +1180,7 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             phases["vmId"] = vm.value;
             phases["stateBefore"] = current.state;
             yield* timedPhase(phases, "gateMs", agentStartAllows(caller, proofs.scope, Effect.succeed(current)));
+            yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
             const resumed = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
               tenant: caller.value.tenantId,
               background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,

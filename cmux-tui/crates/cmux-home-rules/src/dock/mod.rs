@@ -1,15 +1,18 @@
 //! The `dock` area: what the Home dock holds, keeps and moves, as plans computed from state
 //! (CmuxNextHomeEngine's HomeDock, HomeChiefTabKey, HomeChiefActionPlan, HomeSidebarLaunchCache,
-//! HomePinMigration, HomeSidebarSource's pin rules, ChiefTeleport and HomeChiefDirectMessages).
+//! HomePinMigration, HomeSidebarSource's pin rules, ChiefTeleport, HomeChiefDirectMessages and
+//! CmuxNextAgentLanes' ChiefSidebar).
 //! The app keeps the I/O; each op reads the state it sends.
 
 pub mod action_plan;
 pub mod chief_move;
+pub mod chief_sidebar;
 pub mod chief_tab_key;
 pub mod direct_messages;
 pub mod home_dock;
 pub mod launch_cache;
 pub mod pins;
+pub mod teleport_chip;
 pub mod tree;
 
 use crate::ops::{self, OpError};
@@ -32,6 +35,11 @@ pub const OPS: &[&str] = &[
     "placeholder_plan",
     "reveal_when_docked",
     "opens_link",
+    // ChiefSidebar.swift
+    "chief_sidebar_menu_removals",
+    "chief_sidebar_is_unread",
+    "chief_sidebar_home_dot",
+    "chief_sidebar_link_plan",
     "chief_tab_open",
     "chief_tab_key_step",
     "chief_action_plan",
@@ -52,6 +60,7 @@ pub const OPS: &[&str] = &[
     "move_plan",
     "move_rollback",
     "move_target_home",
+    "teleport_chip",
     "chief_dm_key",
     "chief_dm_request",
     "chief_dm_records",
@@ -119,22 +128,6 @@ struct PageTabReply<'a> {
     #[serde(rename = "screenResourceID")]
     screen_resource_id: Option<&'a String>,
     docked: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ChiefOpenReq {
-    chief: String,
-    #[serde(default)]
-    workspaces: Vec<Workspace>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct KeyStepReq {
-    #[serde(default)]
-    state: chief_tab_key::KeyState,
-    event: chief_tab_key::KeyEvent,
 }
 
 #[derive(Deserialize)]
@@ -326,9 +319,46 @@ struct DmMissingReq {
     listed: Vec<String>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct MenuRemovalsReq {
+    is_app: bool,
+    is_chief: bool,
+    is_tile: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct ChiefUnreadReq {
+    chief: Option<String>,
+    unread: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct HomeDotReq {
+    home_unread: i64,
+}
+
 /// Runs the dock op `name` on `request`.
 pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
     match name {
+        "chief_sidebar_menu_removals" => {
+            let req: MenuRemovalsReq = ops::parse(request)?;
+            ops::reply(&chief_sidebar::menu_removals(req.is_app, req.is_chief, req.is_tile))
+        }
+        "chief_sidebar_is_unread" => {
+            let req: ChiefUnreadReq = ops::parse(request)?;
+            ops::reply(&chief_sidebar::is_unread(req.chief.as_deref(), &req.unread))
+        }
+        "chief_sidebar_home_dot" => {
+            let req: HomeDotReq = ops::parse(request)?;
+            ops::reply(&chief_sidebar::home_unread_dot(req.home_unread))
+        }
+        "chief_sidebar_link_plan" => {
+            let req: chief_sidebar::LinkRequest = ops::parse(request)?;
+            ops::reply(&chief_sidebar::subagent_link_plan(&req))
+        }
         "page_tab" => {
             let req: HomeReq = ops::parse(request)?;
             let placed = req.workspace.as_ref().and_then(home_dock::page_tab);
@@ -402,11 +432,11 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             ops::reply(&home_dock::opens_link(req.scheme.as_deref()))
         }
         "chief_tab_open" => {
-            let req: ChiefOpenReq = ops::parse(request)?;
+            let req: chief_tab_key::OpenRequest = ops::parse(request)?;
             ops::reply(&chief_tab_key::is_open(&req.chief, &req.workspaces))
         }
         "chief_tab_key_step" => {
-            let req: KeyStepReq = ops::parse(request)?;
+            let req: chief_tab_key::StepRequest = ops::parse(request)?;
             ops::reply(&chief_tab_key::step(req.state, req.event))
         }
         "chief_action_plan" => {
@@ -511,6 +541,10 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "move_target_home" => {
             let req: TargetHomeReq = ops::parse(request)?;
             ops::reply(&chief_move::target_home(&req.home, &req.user_home))
+        }
+        "teleport_chip" => {
+            let req: teleport_chip::ChipInputs = ops::parse(request)?;
+            ops::reply(&teleport_chip::chip(&req))
         }
         "chief_dm_key" => {
             let req: DmKeyReq = ops::parse(request)?;

@@ -1492,7 +1492,10 @@ impl ChildAgent {
                             }
                         };
                         // Keep the raw claude line in the log under its own kind.
-                        tap(Direction::In, &crate::claude_stdio::logged_line(&raw), None);
+                        // A hook run's report is counted (hook_bytes.rs), not logged.
+                        if !crate::claude_stdio::hook_line_unlogged(&raw) {
+                            tap(Direction::In, &crate::claude_stdio::logged_line(&raw), None);
+                        }
                         let translated = tr.inbound(&raw).await;
                         // Answers the translator owes claude itself.
                         for l in tr.take_stdin_replies().await {
@@ -1806,7 +1809,18 @@ impl ChildAgent {
         let after = *h.logged.borrow();
         let link: Arc<crate::agent_host::link::Link> = match connect(record, after).await? {
             Connect::Ready(link, _) => Arc::from(link),
-            Connect::Incompatible { .. } => return Err(anyhow!("agent host refused this build")),
+            Connect::Incompatible { min, max, host_build } => {
+                let (message, data) = crate::protocol::range::agent_host_incompatible(
+                    (crate::agent_host::PROTOCOL_MIN, crate::agent_host::PROTOCOL_MAX),
+                    (min, max),
+                    &host_build,
+                );
+                let recovery = data.get("recovery").and_then(Value::as_str).unwrap_or_default();
+                return Err(anyhow!(
+                    "{message} ({}): {recovery}",
+                    crate::recovery::kind::VERSION_INCOMPATIBLE
+                ));
+            }
         };
         {
             // Under the requests' lock: `fail_pending_if_unheard` sees the link whole or not, and

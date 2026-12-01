@@ -32,5 +32,18 @@
     "ms": 180,
     "for": "a fold, a Show more or a panel that grows or shrinks to its new height: a strong ease-out that starts at full speed and decelerates into its end on a long soft tail, never past it (Leo 2026-11-07: \"they dont overshoot but they decelerate at the end. i think that might be the key\"). Measured on the reference panel's folds (split-motion-sweep, 4 events): a first-order exponential, 1 - e^(-t/38 ms), about 53% of the way in the first frame and within 0.5 pt of rest by about 225 ms, fold and unfold alike; this cubic-bezier over 265 ms was within 1.1% of it at every point. It runs the standard step's 180 ms instead, the same curve compressed, so a fold is at rest 85 ms sooner (Leo 2026-11-09: \"there's some sort of 'settling' and like ok maybe but the animations end to end need to just resolve faster\"); no house move outlasts the large step. The exact curve as linear(0, .393, .632, .778, .866, .920, .952, .972, .984, .991, .996, .998, 1) over 230 ms is not the value because WebKit before Safari 17.2 (macOS 14.0 and 14.1) has no linear() easing. Native: the same CAMediaTimingFunction(0.16, 1, 0.3, 1) over 0.18 s, or, where a spring must take an interruption, an overdamped one with mass 1, stiffness 45100 and damping 1216",
     "bezier": [0.16, 1, 0.3, 1]
+  },
+  "springs": {
+    "for": "RFD 0216 adoption 7 (M3 Expressive motion theming; SwiftUI .spring(duration:bounce:)): a spring is a perceptual duration plus a bounce, and gen-motion-scale.py writes SwiftUI's pair and a CSS linear() sampled from the same physics (natural frequency 2π/duration, damping ratio 1 - bounce). Spatial springs move a thing through space; effects springs change colour, opacity or blur and never overshoot (bounce 0, asserted). Three speeds each, on the scale's steps. Every spatial bounce is 0 (Lawrence: no bounce in any motion); a component names one of these instead of a number as its family moves over",
+    "spatial": {
+      "fast": {"ms": 120, "bounce": 0},
+      "default": {"ms": 180, "bounce": 0},
+      "slow": {"ms": 240, "bounce": 0}
+    },
+    "effects": {
+      "fast": {"ms": 80, "bounce": 0},
+      "default": {"ms": 120, "bounce": 0},
+      "slow": {"ms": 180, "bounce": 0}
+    }
   }
 }
