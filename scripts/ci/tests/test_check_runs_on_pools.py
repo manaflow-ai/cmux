@@ -103,7 +103,7 @@ class WorkflowTests(unittest.TestCase):
                 runs-on: ubuntu-latest # frozen-label: a frozen reason does not admit hosted
                 steps: []
               one-job:
-                runs-on: ubuntu-24.04 # ephemeral-required: boots Firecracker as root (#69303: hosted is the one-job label)
+                runs-on: ubuntu-24.04 # ephemeral-required: boots a microVM as root (#69303: hosted is the one-job label)
                 steps: []
             """)
         self.assertEqual(found, [("w.yml", "plain", ["blacksmith-4vcpu-ubuntu-2404"]),
