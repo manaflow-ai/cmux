@@ -379,3 +379,46 @@ fn a_401_without_header_auth_is_final_and_sends_no_token_subprotocol() {
     assert!(first.contains("sec-websocket-protocol: cmux.wire.v1\r\n"), "{first}");
     assert!(seen.recv_timeout(Duration::from_millis(500)).is_err(), "the client must not retry");
 }
+
+/// A Cloud API connect sent before the network attaches at 12 s hangs
+/// until its connect timeout; one sent after answers. The call answers at
+/// 12 s: it failed at the fixed 10 s connect bound. Paused clock.
+#[tokio::test(start_paused = true)]
+async fn a_call_whose_network_attaches_after_10_s_answers() {
+    const ATTACH: Duration = Duration::from_secs(12);
+    let started = tokio::time::Instant::now();
+    let mut attempts = 0;
+    let answer = reconnecting(REQUEST_TIMEOUT, |_left| {
+        attempts += 1;
+        async move {
+            if started.elapsed() < ATTACH {
+                tokio::time::sleep(CONNECT_TIMEOUT).await;
+                Attempt::ConnectTimedOut
+            } else {
+                Attempt::Done(Ok(200))
+            }
+        }
+    })
+    .await;
+    assert_eq!(answer.unwrap(), 200);
+    assert_eq!(started.elapsed(), ATTACH);
+    assert_eq!(attempts, 7);
+}
+
+/// A peer that takes the call and never answers, and one whose connect
+/// never completes, both still end at the call's bound.
+#[tokio::test(start_paused = true)]
+async fn a_hung_peer_still_ends_at_the_call_bound() {
+    let started = tokio::time::Instant::now();
+    let hung = reconnecting(REQUEST_TIMEOUT, |_left| std::future::pending::<Attempt<u16>>());
+    assert_eq!(hung.await.unwrap_err().0, "timed out");
+    assert_eq!(started.elapsed(), REQUEST_TIMEOUT);
+
+    let started = tokio::time::Instant::now();
+    let never_connects = reconnecting(REQUEST_TIMEOUT, |_left| async {
+        tokio::time::sleep(CONNECT_TIMEOUT).await;
+        Attempt::<u16>::ConnectTimedOut
+    });
+    assert_eq!(never_connects.await.unwrap_err().0, "timed out");
+    assert_eq!(started.elapsed(), REQUEST_TIMEOUT);
+}
