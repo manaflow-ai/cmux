@@ -179,6 +179,7 @@ pub const ALL: &[Capability] = &[
     host(
         LOCALHOST_HOSTS,
         "(2026-11-24) The host also forwards a phone browser tab to a private, tailnet or loopback host named by the phone; public and link-local addresses are refused.",
+        &["param:localhost#host"],
     ),
     host(
         CLOUD_DIRECTORY,
