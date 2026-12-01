@@ -1291,7 +1291,7 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
         # clippy-changed steps in 3.8 h (17.6 job-h), each after ~580 s, though the verdict recorded it. A red
         # whose own files are unchanged at the base still stands there: the files that fail are the same, and a
         # fix that leaves them alone (a revert of what they call) is caught by the next seed, which replaces this
-        # verdict at most SEED_INTERVAL_MINUTES (30) later.
+        # verdict one seed run later (cmux-tui-clippy-seed.yml, SEED_INTERVAL_MINUTES).
         files = row.get("file_oids")
         if isinstance(files, dict) and files and all(files.values()):
             try:
