@@ -308,6 +308,25 @@ public final class BrowserTabModel: BrowserTabState {
         proxyWebView?.configuration.websiteDataStore.proxyConfigurations = []
     }
 
+    /// Releases delegates, KVO observations, in-flight tasks, and auxiliary web views before dropping this model.
+    func tearDown() {
+        pause()
+        forwardingLoad = nil
+        macFileRead?.cancel()
+        macFileRead = nil
+        observations.removeAll()
+        historySync?.cancel()
+        historySync = nil
+        for view in [ordinaryWebView, proxyWebView].compactMap({ $0 }) {
+            view.navigationDelegate = nil
+            view.stopLoading()
+            view.removeFromSuperview()
+        }
+        proxyWebView = nil
+        pageHistory.removeAll()
+        nativeHistoryItems.removeAll()
+    }
+
     func hasPrivateRoute(_ target: URL) -> Bool {
         PhoneReach.forwardingTarget(target).map { privateProxyRoutes[$0] != nil } ?? false
     }

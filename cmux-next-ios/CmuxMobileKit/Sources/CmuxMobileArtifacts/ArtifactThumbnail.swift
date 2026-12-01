@@ -127,7 +127,12 @@ final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
     /// (the tiles on screen).
     private static var paused = false
 
+    /// Pooled off-screen web views reused across HTML thumbnails (capped at `limit`).
+    private static var idleWebViews: [SnapshotWebView] = []
+    private static var memoryObserverInstalled = false
+
     private var finished: CheckedContinuation<Bool, Never>?
+    private var processTerminated = false
     /// Ends a load that never finishes (a stalled external resource), so its slot comes back.
     private var timeout: Task<Void, Never>?
     static let loadTimeout: Duration = .seconds(5)
@@ -186,13 +191,56 @@ final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
         }
     }
 
-    private func snapshot(html: String, displayScale: CGFloat) async -> UIImage? {
+    private static func ensureMemoryObserver() {
+        guard !memoryObserverInstalled else { return }
+        memoryObserverInstalled = true
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { trimIdleWebViews() }
+        }
+    }
+
+    static func trimIdleWebViews() {
+        idleWebViews.removeAll()
+    }
+
+    private static let viewport = CGRect(origin: .zero, size: ArtifactThumbnail.pixelSize)
+
+    private static func checkoutWebView() -> SnapshotWebView {
+        ensureMemoryObserver()
+        if let web = idleWebViews.popLast() {
+            web.frame = viewport
+            return web
+        }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         // No scripts in a thumbnail: a static first paint is enough.
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        let web = SnapshotWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 390), configuration: configuration)
+        return SnapshotWebView(frame: viewport, configuration: configuration)
+    }
+
+    private static func returnWebView(_ web: SnapshotWebView) {
+        web.stopLoading()
+        web.navigationDelegate = nil
+        if idleWebViews.count < limit {
+            idleWebViews.append(web)
+        }
+    }
+
+    private func snapshot(html: String, displayScale: CGFloat) async -> UIImage? {
+        let web = Self.checkoutWebView()
         web.navigationDelegate = self
+        defer {
+            if processTerminated {
+                web.stopLoading()
+                web.navigationDelegate = nil
+            } else {
+                Self.returnWebView(web)
+            }
+        }
         let loaded = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
                 finished = continuation
@@ -231,6 +279,13 @@ final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
 
     nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         MainActor.assumeIsolated { resume(false) }
+    }
+
+    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        MainActor.assumeIsolated {
+            processTerminated = true
+            resume(false)
+        }
     }
 
     private func resume(_ ok: Bool) {
@@ -273,6 +328,17 @@ extension ArtifactMemo where Value == ArtifactThumbnail {
 public enum ArtifactThumbnailCacheLifecycle {
     public static func clearForSignOut() {
         ArtifactThumbnail.cache.clear()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                HTMLSnapshotter.trimIdleWebViews()
+                WebPreviewPool.shared.trim()
+            }
+        } else {
+            Task { @MainActor in
+                HTMLSnapshotter.trimIdleWebViews()
+                WebPreviewPool.shared.trim()
+            }
+        }
     }
 }
 
