@@ -8,14 +8,29 @@ use super::*;
 use crate::store::{LocalStore, META_SCHEMA, SessionMeta};
 use std::sync::atomic::Ordering::Relaxed;
 
+/// A temporary root that is 0700 whatever the umask (a lane VM's 002 makes it group-writable,
+/// and the store refuses a writable ancestor of its state folder).
+fn private_tempdir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    root
+}
+
 fn hub(sessions: &Path) -> Arc<Hub> {
+    hub_in(sessions, crate::config::StoreMode::Memory)
+}
+
+/// A hub on the store at `sessions`; `Local` writes the log through, so a second hub on the
+/// same folder (a relaunched daemon) reads the first one's records.
+fn hub_in(sessions: &Path, mode: crate::config::StoreMode) -> Arc<Hub> {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
-    cfg.store.mode = crate::config::StoreMode::Memory;
+    cfg.store.mode = mode;
     Hub::new(cfg, Box::new(LocalStore::new(sessions.to_owned(), 8 << 20).unwrap()))
 }
 
@@ -75,7 +90,7 @@ fn a_line_writes_back_exactly_when_writing_its_record_does() {
         assert_eq!(got, want, "{}", String::from_utf8_lossy(line));
     }
     // The fast check is the whole one on a real log's lines too.
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let hub = hub(&root.path().join("sessions"));
     let session = chat(&hub, "reuse-lines");
     append(&hub, &session, 0, 50);
@@ -97,7 +112,7 @@ fn a_line_writes_back_exactly_when_writing_its_record_does() {
 /// tail, keeping every sealed segment; and the pack is the same pack a whole pack makes.
 #[test]
 fn an_unchanged_pack_does_nothing_and_an_append_packs_only_the_tail() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let hub = hub(&root.path().join("sessions"));
     let id = "reuse-unchanged";
     let session = chat(&hub, id);
@@ -143,7 +158,7 @@ fn an_unchanged_pack_does_nothing_and_an_append_packs_only_the_tail() {
 /// of other line rules (or a build before the rules were kept).
 #[test]
 fn a_kept_trust_holds_across_builds_of_the_same_line_rules() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let hub = hub(&root.path().join("sessions"));
     let id = "reuse-builds";
     let session = chat(&hub, id);
@@ -176,7 +191,7 @@ fn a_kept_trust_holds_across_builds_of_the_same_line_rules() {
 /// of lines written by other rules) before this pin is updated to the new hash.
 #[test]
 fn the_pack_lines_are_pinned_to_their_rules() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let hub = hub(&root.path().join("sessions"));
     let session = chat(&hub, "reuse-rules");
     let records = [
@@ -242,22 +257,23 @@ fn bench_repeated_packs() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(20_000);
     let rounds = 10u64;
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let sessions = root.path().join("sessions");
     let id = "bench-packs";
     {
-        let first = hub(&sessions);
+        let first = hub_in(&sessions, crate::config::StoreMode::Local);
         let session = chat(&first, id);
         append(&first, &session, 0, records);
         first.seal_pack(id).unwrap().unwrap();
         first.store.flush_session(id).unwrap();
     }
     // A fresh daemon of another build: only a kept trust can spare it the whole log.
-    let hub = hub(&sessions);
+    let hub = hub_in(&sessions, crate::config::StoreMode::Local);
     let meta = hub.store.load(id).unwrap().unwrap();
     let session = hub.make_session(meta);
     hub.sessions.lock().unwrap().insert(id.to_owned(), session.clone());
     let store = hub.pack_store(id).unwrap();
+    let unchanged_before = pack_counters::PACKS_UNCHANGED.load(Relaxed);
     let measure = |label: &str, rounds: u64, grow: bool| {
         let (cpu0, bytes0) =
             (pack_counters::thread_cpu_us(), pack_counters::RENDERED_BYTES.load(Relaxed));
@@ -265,6 +281,11 @@ fn bench_repeated_packs() {
         for round in 0..rounds {
             if grow {
                 append(&hub, &session, records + 1_000 + round, 1);
+            }
+            if label.starts_with("seal") {
+                // The pack-grow thread's wake: seal what the chat holds.
+                hub.seal_pack(id).unwrap();
+                continue;
             }
             let through = session.read_meta(|m| m.last_seq);
             let work = root.path().join(format!("{label}-{round}"));
@@ -281,7 +302,17 @@ fn bench_repeated_packs() {
     // A first pack in this daemon: the kept trust, or the whole log.
     measure("first", 1, false);
     measure("unchanged", rounds, false);
+    measure("seal-unchanged", rounds, false);
     measure("append-one", rounds, true);
+    measure("seal-after-append", 1, false);
     let raw = pack::Manifest::load(&store, id).unwrap().unwrap().raw_bytes;
     println!("BENCH log {raw} bytes, {records} records; counters {}", pack_counters::read());
+    // The bench measures the whole log and the reuse it is about, or it measures nothing.
+    assert!(raw > records * 1_000, "the relaunched hub packed {raw} bytes of {records} records");
+    let unchanged = pack_counters::PACKS_UNCHANGED.load(Relaxed) - unchanged_before;
+    if pack_reuse() {
+        assert!(unchanged >= 2 * rounds, "{unchanged} unchanged packs of {}", 2 * rounds);
+    } else {
+        assert_eq!(unchanged, 0);
+    }
 }
