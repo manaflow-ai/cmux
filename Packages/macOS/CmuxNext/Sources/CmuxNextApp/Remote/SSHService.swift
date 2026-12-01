@@ -28,6 +28,7 @@ final class SSHService {
     @ObservationIgnored private let binary: URL?
     @ObservationIgnored private let installer: RemoteInstaller
     @ObservationIgnored private var observers: [Task<Void, Never>] = []
+    @ObservationIgnored private var returns: ReturnSignalsToken?
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.ssh")
     /// Runs `remote.install` through the registry's confirmation (set by the handlers).
     @ObservationIgnored var offerInstall: ((SSHMachineSession) -> Void)?
@@ -89,7 +90,7 @@ final class SSHService {
     // MARK: Lifecycle
 
     func start() {
-        observers += ReturnSignal.observe { [weak self] in self?.wakeAll($0 == .systemWake ? .systemWake : .appActivated) }
+        returns = ReturnSignals.shared.subscribe { [weak self] in self?.wakeAll($0 == .systemWake ? .systemWake : .appActivated) }
         let machines = machines
         observers.append(Task { [weak self] in
             // Live state only: restoring connects and prunes saved hosts,
@@ -107,6 +108,7 @@ final class SSHService {
     func stop() {
         for observer in observers { observer.cancel() }
         observers.removeAll()
+        returns?.cancel()
         for session in machines.ssh { session.close() }
     }
 
