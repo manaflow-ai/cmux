@@ -837,6 +837,19 @@ impl Hub {
         found.next().is_none().then_some(row)
     }
 
+    /// Machine `host`'s newest health reading through the hub, however old, and when it was taken
+    /// (ms): its heartbeat's or a pulled one, whichever is newer. A lane death says what a silent
+    /// machine last read (`lane_death_watch::overloaded_why`), where placement drops a stale one.
+    pub(crate) fn mesh_book_last_health(&self, host: &str) -> Option<(u64, Value)> {
+        let pushed =
+            self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).pushed.get(host).cloned();
+        let pulled = self.hub_health.lock().unwrap_or_else(|e| e.into_inner()).reading(host);
+        match (pushed, pulled) {
+            (Some(a), Some(b)) => Some(if b.0 > a.0 { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// Machine `host`'s newest hub heartbeat (ms), an ssh peer's too; `None` when the hub has not
     /// listed it.
     pub(crate) fn mesh_book_beat(&self, host: &str) -> Option<u64> {

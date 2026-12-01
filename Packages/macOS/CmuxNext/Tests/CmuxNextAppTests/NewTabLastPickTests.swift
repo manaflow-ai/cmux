@@ -44,6 +44,37 @@ struct NewTabLastPickTests {
         ])
     }
 
+    /// Leaving a harness and coming back starts on the model it last ran: Claude Code on Opus, then
+    /// OpenCode, then Claude Code again (an agent pick naming no model) is Opus, also after a relaunch.
+    @Test func comingBackToAHarnessKeepsItsModel() async throws {
+        let suite = "NewTabLastPickTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let memory = NewTabChoiceMemory(defaults: defaults)
+        let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
+        model.onRememberNewTab = { memory.remember($0) }
+        _ = await Self.remember(model, ["agent": "claude", "model": "claude-opus-5-5", "folder": "/work/a"])
+        _ = await Self.remember(model, ["agent": "opencode", "model": "openrouter/kimi-k3", "folder": "/work/a"])
+        _ = await Self.remember(model, ["agent": "claude", "folder": "/work/a"])
+
+        let relaunched = NewTabChoiceMemory(defaults: defaults)
+        let picks = try #require(relaunched.picks)
+        #expect(picks.global == .init(harness: "claude", model: "claude-opus-5-5"))
+        #expect(picks.lastModel(harness: "opencode", folder: "/work/a") == "openrouter/kimi-k3")
+        #expect(picks.harnesses == [
+            .init(harness: "opencode", model: "openrouter/kimi-k3"),
+            .init(harness: "claude", model: "claude-opus-5-5"),
+        ])
+    }
+
+    /// A copy saved before per-harness models existed still decodes.
+    @Test func anOlderCopyWithoutHarnessesDecodes() throws {
+        let json = #"{"global":{"harness":"codex","model":"gpt-6-astra"},"folders":[]}"#
+        let picks = try JSONDecoder().decode(AgentPaneLastPicks.self, from: Data(json.utf8))
+        #expect(picks.global == .init(harness: "codex", model: "gpt-6-astra"))
+        #expect(picks.harnesses.isEmpty)
+    }
+
     /// Cloud keeps its own last pick, apart from this Mac's (Austin, 2026-11-27: "We should store a state for
     /// the local models and a different state for the cloud+autocloud"): a pick sent with `place: "cloud"`
     /// changes neither this Mac's last agent nor its picks, outlives a relaunch, and rides in `lastPicks.cloud`.
