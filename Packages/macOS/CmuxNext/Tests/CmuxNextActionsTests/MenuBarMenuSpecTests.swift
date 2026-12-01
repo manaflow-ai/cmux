@@ -318,12 +318,12 @@ struct MenuBarChatRowTests {
     @Test func chatFieldsReachRust() throws {
         let at = Date(timeIntervalSince1970: 1_700_000_000)
         let chat = MenuBarMenuState.Chat(id: "c1", title: "fix-login", harness: "claude", harnessName: "Claude Code",
-                                         workspace: "leo-workspace", project: "cmux", state: "input", machine: "studio", cloud: true, at: at)
+                                         workspace: "acme-web", project: "cmux", state: "input", machine: "studio", cloud: true, at: at)
         let json = MenuBarMenuState(running: .init([chat])).json
         let running = try #require(json["running"] as? [String: Any])
         let sent = try #require((running["shown"] as? [[String: Any]])?.first)
         #expect(sent["title"] as? String == "fix-login")
-        #expect(sent["workspace"] as? String == "leo-workspace")
+        #expect(sent["workspace"] as? String == "acme-web")
         #expect(sent["harnessName"] as? String == "Claude Code")
         #expect(sent["project"] as? String == "cmux")
         #expect(sent["state"] as? String == "input")
@@ -340,19 +340,19 @@ struct MenuBarChatRowTests {
     @Test func rowShowsItsSecondLineAndWholeName() {
         let row = NSMenuItem()
         let today = Date()
-        MenuBarMenuBuilder.show(.init(id: "c1", title: "fix-the-login-r…-retry · leo-workspace", at: today,
+        MenuBarMenuBuilder.show(.init(id: "c1", title: "fix-the-login-r…-retry · acme-web", at: today,
                                       detail: "Claude Code · Waiting on you · This Mac", name: "fix-the-login-redirect-loop-retry"),
                                 on: row, image: nil)
         let time = MenuBarMenuBuilder.time(today)
-        #expect(row.title == "fix-the-login-r…-retry · leo-workspace")
+        #expect(row.title == "fix-the-login-r…-retry · acme-web")
         #expect(row.identifier == MenuBarMenuBuilder.chatRowIdentifier("c1"))
         if #available(macOS 14.4, *) { #expect(row.subtitle == "Claude Code · Waiting on you · This Mac · \(time)") }
         #expect(row.toolTip == "fix-the-login-redirect-loop-retry\nClaude Code · Waiting on you · This Mac · \(time)")
 
         let plain = NSMenuItem()
-        MenuBarMenuBuilder.show(.init(id: "c2", title: "leo-workspace"), on: plain, image: nil)
+        MenuBarMenuBuilder.show(.init(id: "c2", title: "acme-web"), on: plain, image: nil)
         if #available(macOS 14.4, *) { #expect(plain.subtitle == nil) }
-        #expect(plain.toolTip == "leo-workspace")
+        #expect(plain.toolTip == "acme-web")
     }
 
     /// A chat renamed while the menu is open: its row is reworded in place and no other row moves;
