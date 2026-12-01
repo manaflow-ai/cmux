@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46616368742",
+  "recorded_at": "2026-12-01T10:06:53Z",
+  "reason": "cmux-tui 73e50e22065c changes the image's cmux-tui (pinned 4c95b06196e5)",
+  "dry_run": false,
+  "cmux_tui": "73e50e22065ccec91abb16a5e6cb5e337c8864b6",
+  "fixes": [
+    {
+      "sha": "c7592a453f29584400167f7310b25378ae7474fc",
+      "mergedAt": "2026-12-01T08:50:21Z",
+      "subject": "remote links negotiate the CMXR version they frame at (#69438)"
+    },
+    {
+      "sha": "2199ffdd002e17b26bb414c8ae9cbb71aa2b0b36",
+      "mergedAt": "2026-12-01T08:45:40Z",
+      "subject": "acpmux: save the model stub's made-up Claude login without asking Anthropic, so the nightly Cloud chat proof adds its connection (#70726)"
+    },
+    {
+      "sha": "6728def38a27c36f7dc00cbd02bd85920be3135f",
+      "mergedAt": "2026-12-01T08:45:34Z",
+      "subject": "cmux-host: the pre-pause hook closes every idle Cloud pool (wire cloud_http::pausing_now) (#71383)"
+    },
+    {
+      "sha": "74f4c9084260486747aba2a1ee141c2168830de5",
+      "mergedAt": "2026-12-01T08:39:03Z",
+      "subject": "app FFI: line envelope scan for the daemon reader (routing fields only) (#70638)"
+    },
+    {
+      "sha": "d07cae1bc6b4156fb20c9ceedbcc2e05b95ba590",
+      "mergedAt": "2026-12-01T08:38:15Z",
+      "subject": "cmux-tui: read history ranges by page runs, about two lookups a page (RFD 0199 s10) (#71365)"
+    },
+    {
+      "sha": "82229857db5cb614f7def2a6f90d06b02477feb7",
+      "mergedAt": "2026-12-01T08:25:56Z",
+      "subject": "cmux-tui: delete the cmux-vm-pool crate (it lives in the private platform repo) (#71337)"
+    },
+    {
+      "sha": "00de300e1c1fac23f8f2380d17e1e7dea40f6676",
+      "mergedAt": "2026-12-01T08:22:32Z",
+      "subject": "acpmux: a silent machine whose last reading was overloaded is told overloaded, not dead (#70994)"
+    },
+    {
+      "sha": "999608ffba631220a90c76e8dcbffe2a56834b75",
+      "mergedAt": "2026-12-01T08:22:01Z",
+      "subject": "acpmux: a capacity retry (429/529) restarts the stalled-turn count (#71183)"
+    },
+    {
+      "sha": "01e284ae4dec4e590379f6a5720f0777dd42b792",
+      "mergedAt": "2026-12-01T08:20:18Z",
+      "subject": "acpmux: refuse one text from a script to the whole fleet (#70546)"
+    },
+    {
+      "sha": "bcd55d0304d8aa63201bb6d18e239d8aa2ecb9d9",
+      "mergedAt": "2026-12-01T00:19:51-08:00",
+      "subject": "acpmux: cut newer GitHub installation tokens out of brokered gh output whole (#71526)"
+    },
+    {
+      "sha": "a4d523a58de54050f452a29c9f1c44885d05270d",
+      "mergedAt": "2026-12-01T08:18:28Z",
+      "subject": "acpmux: a row build shares the chat's metadata instead of cloning it (#70571)"
+    },
+    {
+      "sha": "9246d369d105c9a19c1bc61f95c3bed9ded78748",
+      "mergedAt": "2026-12-01T08:17:16Z",
+      "subject": "Sidebar layout: fold pending intents and multi-pins in one Rust call (RFD 0226 row 2) (#70913)"
+    },
+    {
+      "sha": "4a53073ac602e77725dbe9a087009b2de2265ae0",
+      "mergedAt": "2026-12-01T08:16:32Z",
+      "subject": "acpmux: ACPMUX_SESSION_TMP_BASE moves session tmp folders off /tmp (#71079)"
+    },
+    {
+      "sha": "307b564c8b47ff172a3809ee7281f582b6f3b6c5",
+      "mergedAt": "2026-12-01T08:15:19Z",
+      "subject": "perf(acpmux): move precopy rides a warmed return circuit; listing told over the move's circuit (#70864)"
+    },
+    {
+      "sha": "88637be22bbbb646c8c3ea28d49c38aa5ac54f12",
+      "mergedAt": "2026-12-01T08:14:51Z",
+      "subject": "cmux-tui: build-id scripts stop watching .git/logs/HEAD (#46307)"
+    },
+    {
+      "sha": "0cc220a1d8c5ff423096d793f0cace2d1f429319",
+      "mergedAt": "2026-12-01T08:13:42Z",
+      "subject": "fix(screen-share): a dev build's Linux host registers in its build space (#70993)"
+    },
+    {
+      "sha": "99b174a4447cdb36425db4044f13ddae7073ecd6",
+      "mergedAt": "2026-12-01T08:12:19Z",
+      "subject": "cmux-next: move the Sparkle appcast parse and select to Rust (#70029)"
+    },
+    {
+      "sha": "67b8484108c97b7b60c84d9a5d299611f715a7f5",
+      "mergedAt": "2026-12-01T08:11:17Z",
+      "subject": "cmux-tui: a Cloud call outlasts a late network attach, and a client's relay ticket command gets the daemon's 35 s (#41622)"
+    },
+    {
+      "sha": "93fae2494ab56d323cbc7713e9ff256bf17f5bca",
+      "mergedAt": "2026-12-01T07:58:11Z",
+      "subject": "CmuxNextDaemon: generate workspace, chief, conversation and attachment requests (#71004)"
+    },
+    {
+      "sha": "07d07c532b25501a441599006765ea691dc075ee",
+      "mergedAt": "2026-12-01T07:54:58Z",
+      "subject": "HomeDirectory owner calls to one Rust reducer (compose.directory.step) (#71279)"
+    },
+    {
+      "sha": "b8ce4f0602e8762794f98450479ad4db9f8a3fb2",
+      "mergedAt": "2026-11-30T23:54:19-08:00",
+      "subject": "acpmux: clear the 4 lib reds of run 46590645161"
+    },
+    {
+      "sha": "680deac01a24721b749907cc7d4b317586a6e010",
+      "mergedAt": "2026-11-30T23:54:19-08:00",
+      "subject": "cmux-tui: rustfmt perf_doctor.rs after 7094672ad4e0"
+    },
+    {
+      "sha": "af949c4e0d06991fd7efe476b175dae3cd137437",
+      "mergedAt": "2026-12-01T07:52:28Z",
+      "subject": "acpmux: a send to a moved chat's old holder answers where it went, not \"closing\" (super-highway prev loss) (#70599)"
+    },
+    {
+      "sha": "94d8708afefb3cafed14a3f4fc61226a3d4f0ae6",
+      "mergedAt": "2026-12-01T07:44:29Z",
+      "subject": "rust-live: prewarm a new build's first exec; keep cmux-build-identity built across live edits (#70921)"
+    },
+    {
+      "sha": "8551a504073c5521346923e31fb6e5875ecee773",
+      "mergedAt": "2026-12-01T07:33:04Z",
+      "subject": "Cloud VM journey test; a create the provider did not answer names its retry key (lifecycle p4, R5) (#70629)"
+    },
+    {
+      "sha": "3eb8c8fa8fccda1d6c9715d60b0f5c88e86e0ba9",
+      "mergedAt": "2026-12-01T07:32:57Z",
+      "subject": "rd host mac: half-size capture from ScreenCaptureKit (CMUX_RD_CAPTURE_HALF=1, default off) (#69406)"
+    },
+    {
+      "sha": "c89cf3fd183f4cfc12777b3b0ac4fe38d0d5cd85",
+      "mergedAt": "2026-11-30T23:28:25-08:00",
+      "subject": "Agents drive the browser in their own workspace, never the task beside it (#70794)"
+    },
+    {
+      "sha": "40ea56cb1a9a58fe74a6b7ea2b91a760965ac9ec",
+      "mergedAt": "2026-12-01T07:16:29Z",
+      "subject": "cli: one present/not-listed/unknown lookup; a degraded list never says gone (#70190)"
+    },
+    {
+      "sha": "f678ee86c661a429905660b8b50faa13c5f68d11",
+      "mergedAt": "2026-12-01T07:15:37Z",
+      "subject": "acpmux: share context_breakdown copy-on-write in session meta (#70772)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-01T10:06:53Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
