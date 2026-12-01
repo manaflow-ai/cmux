@@ -22,15 +22,25 @@ mod capture_platform;
 mod capture_tests;
 #[path = "computer_use_lifecycle.rs"]
 mod computer_use_lifecycle;
+#[path = "computer_use_preview_place.rs"]
+mod computer_use_preview_place;
 
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[path = "linux_screen.rs"]
+mod linux_screen;
+#[cfg(test)]
+#[path = "linux_screen_tests.rs"]
+mod linux_screen_tests;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 mod platform;
 
 /// Advertised by `identify` once `remote-host-status` and `remote-host-call` exist.
-/// The supervisor protocol range this daemon speaks (the host picks one in it).
-const PROTOCOL_MIN: u64 = 1;
-const PROTOCOL_MAX: u64 = 1;
+#[path = "hello.rs"]
+mod hello;
+use hello::{PROTOCOL_MAX, PROTOCOL_MIN, SUPERVISOR_CAPS, hello_answer};
+
 /// How long a starting host may take to report that it serves.
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long one request to the host may take (a permission prompt answers at once).
@@ -133,7 +143,7 @@ pub(crate) fn paths_for(daemon_socket: &Path, state_root: &Path) -> Paths {
     let leaf = format!("rh-{}", &socket_digest[..12]);
     let mut runtime = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(&leaf);
     #[cfg(unix)]
-    if !crate::server::unix_socket_path_fits(&runtime.join("w-screen.sock")) {
+    if !crate::socket_path::unix_socket_path_fits(&runtime.join("w-screen.sock")) {
         runtime = crate::platform::fallback_runtime_dir().join(leaf);
     }
     // The name from before NEXT's folder move: the build keeps its Keychain items, so its device.
@@ -170,6 +180,9 @@ struct Inner {
     unavailable: Mutex<Option<String>>,
     /// A newer embedded build waits for the running host to become idle.
     upgrade_pending: Mutex<bool>,
+    /// Told whether a viewer is connected (the host's `busy`) on each status, and false when
+    /// the host goes away: the agent share's auto-off timer (`agent_share.rs`).
+    viewer_observer: std::sync::OnceLock<Box<dyn Fn(bool) + Send + Sync>>,
     /// The Computer Use worker's activity the host reported last
     /// (`workers["computer-use"].activity`), and where a change goes (the
     /// mux's `computer-use-activity` event, set by `configure_remote_host`).
@@ -178,6 +191,9 @@ struct Inner {
     /// Set while the daemon's `preview/watch` connection to the worker is
     /// open (computer_use_lifecycle.rs).
     preview_watching: std::sync::atomic::AtomicBool,
+    /// Where each session's preview card sits and whether it shows
+    /// (computer_use_preview_place.rs).
+    preview_places: Mutex<computer_use_preview_place::PreviewPlaces>,
     /// The verified app's own grants (memory only; the app reports them again on connect).
     app_permissions: Mutex<Option<super::AppPermissions>>,
 }
@@ -314,6 +330,11 @@ impl RemoteHostSupervisor {
             Inner::ensure_locked(&self.inner, None)?
         };
         connection.call(method, params)
+    }
+
+    /// Calls `observer` with whether a viewer is connected, on each host status (set once).
+    pub(crate) fn observe_viewer(&self, observer: Box<dyn Fn(bool) + Send + Sync>) {
+        let _ = self.inner.viewer_observer.set(observer);
     }
 
     /// The host's state for `remote-host-status` (never starts one).
@@ -606,7 +627,10 @@ impl Inner {
             return Err("the supervisor socket's peer is not the recorded host".into());
         }
         let mut writer = stream.try_clone().map_err(|error| format!("{error}"))?;
-        let hello = json!({"type": "hello", "secret": record.secret, "min": PROTOCOL_MIN, "max": PROTOCOL_MAX});
+        let hello = json!({
+            "type": "hello", "secret": record.secret,
+            "min": PROTOCOL_MIN, "max": PROTOCOL_MAX, "caps": SUPERVISOR_CAPS,
+        });
         writeln!(writer, "{hello}").map_err(|error| format!("hello: {error}"))?;
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
@@ -615,11 +639,7 @@ impl Inner {
         stream_timeout(reader.get_ref(), None);
         let answer: Value =
             serde_json::from_str(&line).map_err(|_| "the host's hello is not JSON".to_string())?;
-        if answer.get("type").and_then(Value::as_str) != Some("hello") {
-            let message =
-                answer.pointer("/error/message").and_then(Value::as_str).unwrap_or("refused");
-            return Err(format!("the host refused this daemon: {message}"));
-        }
+        hello_answer(&answer)?;
         let weak = Arc::downgrade(this);
         let pid = record.pid;
         let connection = Arc::new(Connection {
@@ -680,6 +700,12 @@ impl Inner {
                 }
                 *lock(&connection.status) = status.clone();
                 Self::update_screen_device_id(this, connection, &status);
+                if let Some(inner) = this.upgrade()
+                    && let Some(observer) = inner.viewer_observer.get()
+                {
+                    // The timer only records the change; it never calls the host from here.
+                    observer(!idle);
+                }
                 if idle
                     && this.upgrade().is_some_and(|inner| {
                         *lock(&inner.upgrade_pending) && capture::require_open(&inner).is_ok()
@@ -694,6 +720,9 @@ impl Inner {
         *lock(&connection.closed.0) = true;
         connection.closed.1.notify_all();
         let Some(inner) = this.upgrade() else { return };
+        if let Some(observer) = inner.viewer_observer.get() {
+            observer(false);
+        }
         Self::host_gone(&inner, connection);
     }
 
@@ -1061,7 +1090,7 @@ impl crate::mux::Mux {
             return;
         };
         let mux = Arc::downgrade(self);
-        self.control_clients.remote_host.on_activity(Arc::new(move |payload| {
+        self.remote_host.on_activity(Arc::new(move |payload| {
             if let Some(mux) = mux.upgrade() {
                 // An agent acts: its live preview reaches the app from the worker.
                 let acting = payload
@@ -1074,9 +1103,19 @@ impl crate::mux::Mux {
                 }
             }
         }));
-        self.control_clients
-            .remote_host
-            .configure(paths_for(daemon_socket, &state_root), Arc::downgrade(self));
+        self.remote_host.configure(paths_for(daemon_socket, &state_root), Arc::downgrade(self));
+        // No cmux Remote on Linux: the machine's screen is its cmux-rd host's device.
+        #[cfg(target_os = "linux")]
+        linux_screen::watch(&self.remote_host.inner);
+        // An agent's share turns itself off with no viewer: the host's status says who views,
+        // and the host's own session may turn sharing off (the hub allows it that much).
+        let agents = Arc::clone(&self.remote_agents);
+        self.remote_host.observe_viewer(Box::new(move |viewer| agents.viewer(viewer)));
+        let mux = Arc::downgrade(self);
+        self.remote_agents.set_turn_off(Box::new(move || {
+            let mux = mux.upgrade().ok_or("the daemon is stopping")?;
+            mux.remote_host.call("screen.share", json!({"on": false})).map(|_| ())
+        }));
     }
 }
 
