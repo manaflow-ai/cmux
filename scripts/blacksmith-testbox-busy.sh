@@ -3,7 +3,8 @@
 # Exits 0 when a process other than <exclude-pid>, its children and its
 # ancestors has its working directory inside <checkout>: a command the agent
 # runs on the Testbox (cargo test, a build), even after the SSH session that
-# started it is gone. The keepalive passes its own pid. Linux /proc only; with
+# started it is gone. The keepalive passes its own pid. On a match it prints
+# the holder ("pid N (comm) in DIR") on stdout. Linux /proc only; with
 # no /proc it reports not busy.
 set -euo pipefail
 checkout="$(cd "${1:?checkout}" && pwd -P)"
@@ -27,6 +28,8 @@ for dir in /proc/[0-9]*; do
   [[ "$(ppid_of "$pid")" == "$exclude" ]] && continue   # the keepalive's sleep
   cwd="$(readlink "$dir/cwd" 2>/dev/null)" || continue
   if [[ "$cwd" == "$checkout" || "$cwd" == "$checkout"/* ]]; then
+    # Name the holder, so the keepalive's log shows what kept the box.
+    printf 'pid %s (%s) in %s\n' "$pid" "$(cat "$dir/comm" 2>/dev/null || echo '?')" "$cwd"
     exit 0
   fi
 done

@@ -5,7 +5,7 @@
 //! `CMUX_RD_TEST_LOSS_SEED` picks the drop sequence (default 1). Control,
 //! feedback, input acks and cursor datagrams are never dropped.
 
-use crate::carrier::{Carrier, Incoming};
+use crate::carrier::{Carrier, DatagramDeparture, Incoming};
 use crate::wire::Control;
 use cmux_rd_proto::{DatagramHeader, DatagramKind};
 use std::io;
@@ -103,53 +103,28 @@ impl Carrier for LossyCarrier<'_> {
         self.inner.send_datagram(datagram)
     }
 
+    fn send_datagram_frame(&mut self, datagrams: Vec<Vec<u8>>, droppable: bool) -> io::Result<()> {
+        // The frame path loses media as send_datagram does, one datagram at a time; what is left goes out as one frame.
+        let kept: Vec<Vec<u8>> = datagrams.into_iter().filter(|d| !self.loss.drops(d)).collect();
+        if kept.is_empty() {
+            return Ok(());
+        }
+        self.inner.send_datagram_frame(kept, droppable)
+    }
+
     fn send_control(&mut self, control: &Control) -> io::Result<()> {
         self.inner.send_control(control)
+    }
+
+    fn drain_departures(&mut self, out: &mut Vec<DatagramDeparture>) {
+        self.inner.drain_departures(out);
+    }
+
+    fn departure_overflows(&self) -> u64 {
+        self.inner.departure_overflows()
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::TestLoss;
-    use cmux_rd_proto::{DatagramHeader, DatagramKind};
-
-    fn datagram(kind: DatagramKind) -> Vec<u8> {
-        let mut d = DatagramHeader {
-            flags: 0,
-            kind,
-            stream: 0,
-            frame: 1,
-            index: 0,
-            count: 1,
-            fec_count: 0,
-            transport_seq: 0,
-        }
-        .encode()
-        .to_vec();
-        d.extend_from_slice(&[0; 32]);
-        d
-    }
-
-    #[test]
-    fn off_unless_above_zero() {
-        assert!(TestLoss::new(0.0, 1).is_none());
-        assert!(TestLoss::new(-1.0, 1).is_none());
-        assert!(TestLoss::new(f64::NAN, 1).is_none());
-    }
-
-    #[test]
-    fn drops_about_the_rate_of_media_from_a_seed_and_never_feedback() {
-        let video = datagram(DatagramKind::Video);
-        let feedback = datagram(DatagramKind::Feedback);
-        let mut a = TestLoss::new(3.0, 7).expect("on");
-        let mut b = TestLoss::new(3.0, 7).expect("on");
-        let drops_a: Vec<bool> = (0..20_000).map(|_| a.drops(&video)).collect();
-        let drops_b: Vec<bool> = (0..20_000).map(|_| b.drops(&video)).collect();
-        assert_eq!(drops_a, drops_b, "one seed, one sequence");
-        let rate = a.dropped as f64 / 20_000.0;
-        assert!((0.025..0.035).contains(&rate), "about 3 %: {rate}");
-        assert!((0..1_000).all(|_| !a.drops(&feedback)));
-        let mut all = TestLoss::new(100.0, 1).expect("on");
-        assert!((0..1_000).all(|_| all.drops(&video)));
-    }
-}
+#[path = "test_loss_tests.rs"]
+mod tests;

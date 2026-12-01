@@ -209,6 +209,7 @@ impl Hub {
                     triage_prompt(&text),
                     TRIAGE_MAX_TOKENS,
                     TRIAGE_TIMEOUT,
+                    super::complete::ModelFallback::HarnessDefault,
                 );
                 match tokio::time::timeout(TRIAGE_TIMEOUT + Duration::from_secs(1), call).await {
                     Ok(Ok(answer)) => answer,
@@ -226,6 +227,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "person_hold_tests.rs"]
 mod tests;
