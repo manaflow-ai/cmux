@@ -84,74 +84,14 @@ const settle = () => act(async () => await new Promise((resolve) => setTimeout(r
 
 // Idea 3 of the speed work (Leo: "would next's ideas make sense for our app? since we're already
 // using react..."): a list that can pass ~100 rows draws only the rows in view. A harness that
-// lists a whole provider's catalog put 1,000 rows in the full picker's More models fold and its
-// search, every one a DOM row on each key; test/latency/actions.ts "chat flows 1000 models" times it.
+// lists a whole provider's catalog put 1,000 rows in the menu the chip opens (QuickModelColumns),
+// every one a DOM row on each key; test/latency/actions.ts "chat flows 1000 models" times it. The full
+// picker's own windowing (#53391) has its tests beside it.
 const lab = Array.from({ length: 1000 }, (_, index) => ({
   id: `lab-model-${String(index + 1).padStart(4, "0")}`,
   name: `Lab Model ${String(index + 1).padStart(4, "0")}`,
 }));
 const opus = { id: "claude-opus-5-5", name: "Opus 5.5" };
-
-async function open(models: { id: string; name: string }[]) {
-  const { createRoot } = await import("react-dom/client");
-  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
-  root = createRoot(host);
-  await act(async () =>
-    root!.render(
-      <ModelPicker
-        catalog={[{ id: "claude", name: "Claude Code", models, pickable: true }]}
-        harness="claude"
-        model={opus.id}
-        label={opus.name}
-        efforts={[]}
-        recents={[]}
-        onLand={() => {}}
-        onCombo={() => {}}
-        onHarness={() => {}}
-        onEffort={() => {}}
-      />,
-    ),
-  );
-  await act(async () => host.querySelector<HTMLButtonElement>(".acpmux-picker-button")!.click());
-  await settle();
-  const doc = dom.window.document;
-  const more = doc.querySelector<HTMLButtonElement>(".acpmux-mp-older");
-  if (more) await act(async () => more.click());
-  await settle();
-  return doc;
-}
-
-const rows = (doc: Document) => [...doc.querySelectorAll<HTMLElement>('.acpmux-mp-models [role="option"]')];
-
-describe("the full model picker with 1,000 models", () => {
-  test("More models draws only the rows in view, and the highlighted row is always drawn", async () => {
-    const doc = await open([opus, ...lab]);
-    expect(doc.querySelector(".acpmux-mp-older")?.getAttribute("aria-expanded")).toBe("true");
-    const drawn = rows(doc).length;
-    expect(drawn).toBeGreaterThan(0);
-    expect(drawn).toBeLessThan(100);
-    // Each key moves the highlight through the 1,001 rows: the row it lands on is drawn, and the
-    // search names it, though the list draws only the rows in view.
-    const search = doc.querySelector<HTMLInputElement>(".acpmux-mp-search input")!;
-    const names: string[] = [];
-    for (let press = 0; press < 3; press++) {
-      await act(async () =>
-        search.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })),
-      );
-      await settle();
-      const active = search.getAttribute("aria-activedescendant");
-      names.push(doc.getElementById(active ?? "")?.textContent ?? "(not drawn)");
-    }
-    expect(new Set(names).size).toBe(3);
-    expect(names).not.toContain("(not drawn)");
-    expect(rows(doc).length).toBeLessThan(100);
-  });
-
-  test("a short list still draws every row", async () => {
-    const doc = await open([opus, ...lab.slice(0, 20)]);
-    expect(rows(doc).length).toBe(21);
-  });
-});
 
 describe("the model menu the chip opens, with 1,000 models", () => {
   async function openMenu(models: { id: string; name: string }[]) {

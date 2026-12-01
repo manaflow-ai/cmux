@@ -36,8 +36,10 @@ public nonisolated enum WorkspaceRowElement: String, CaseIterable, Hashable, Sen
     /// `sidebar.showNotificationMessage`); nothing once it is read.
     case notification
 
-    /// The elements that make up the second line, in their default order.
-    public static let secondLine: [Self] = [.notification, .directory, .branch, .process, .agentStatus, .ports, .lastActivity]
+    /// The elements that make up the second line, in their default order: Rust's list
+    /// (cmux-design-core `tokens.layout_row_second_line`), read once.
+    public static let secondLine: [Self] = DesignCore.value("tokens.layout_row_second_line", as: [String].self, else: [])
+        .compactMap(Self.init(rawValue:))
 
     public var isSecondLine: Bool { Self.secondLine.contains(self) }
 }
@@ -52,4 +54,14 @@ public nonisolated enum WorkspaceRowKind: String, CaseIterable, Hashable, Sendab
     case browser
     /// Tabs of more than one kind.
     case mixed
+}
+
+/// Where a workspace row draws its status mark (`sidebar.workspaceRow.statusPlacement`): the
+/// spinner, the blocked, done and error glyphs, or the agent mark standing in for them.
+public nonisolated enum WorkspaceRowStatusPlacement: String, CaseIterable, Hashable, Sendable {
+    /// On the trailing column, as every row draws it by default.
+    case trailing
+    /// In the leading icon slot, before the title: a minimal session list. The slot is kept while
+    /// the row is idle (its icon, or nothing), so the title never moves as work starts or stops.
+    case leading
 }
