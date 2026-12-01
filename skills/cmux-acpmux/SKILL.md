@@ -10,6 +10,13 @@ door and delegates to the acpmux engine. Read `acpmux guide` or `cmux acp skill`
 command, flag, or exit code is uncertain. This skill adds ownership, trust, and handoff policy; it
 does not replace the binary guide.
 
+Every acpmux command runs as `cmux agent COMMAND` (the same parser, flags and output);
+[cmux-tui/crates/acpmux/docs/cmux-commands.md](../../cmux-tui/crates/acpmux/docs/cmux-commands.md)
+lists each with its `cmux` spelling, or why it has none. Adding an acpmux command: give it a row
+there (the `cmux_commands_table` test fails the pull request without one, and prints the row to
+start from), and name a top-level or `session` command in
+`cmux-tui/crates/acpmux/skills/agents/SKILL.md`, the guide every agent session loads.
+
 ## Establish the runtime
 
 Check whether this process is already an cmux agent session before creating another one:
