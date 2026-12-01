@@ -75,6 +75,16 @@ class Test(unittest.TestCase):
         self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
                          ["y.xcstrings: key missing fr"])
 
+    def test_the_catalog_tally_is_no_finding(self):
+        # 2026-12-01 cmux#71776: a pull request adding one complete catalog failed on localization_catalog.py's tally.
+        base_out = ("x.xcstrings:k:fr: : identical to English\n"
+                    "4683 catalogs, 9 locales: 64653 parity errors, over the debt baseline\n")
+        merge_out = ("x.xcstrings:k:fr: : identical to English\n"
+                     "4684 catalogs, 9 locales: 64653 parity errors, over the debt baseline\n")
+        self.assertEqual(mod.added_findings(merge_out, base_out), [])
+        self.assertEqual(mod.added_findings(merge_out + "y.xcstrings:k:de: : identical to English\n", base_out),
+                         ["y.xcstrings:k:de: : identical to English"])
+
     def test_info_matches_the_prepush_gates(self):
         spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
         prepush = importlib.util.module_from_spec(spec)
