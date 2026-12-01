@@ -153,18 +153,35 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 # more than the pace line allows, sleeps until it is on pace: the same line as github_token_pace.py, 4% at the open,
 # then an even share of the rest each minute, plus 0-30 s of jitter. Bounded: at most one read per token every 30 s
 # or 25 calls, at most 120 s a call and 600 s a job. A read that fails is on pace. API_CALL_LOG_PACE=off skips it.
+# Only a bulk caller is paced: a job's first API_CALL_LOG_PACE_FROM (40) core calls never read or sleep. A sleep
+# bills the runner for every second of it and only moves a few calls later in the same hour, so it buys nothing for
+# a job that makes a handful; a loop of hundreds is what drains the hour, and it is still paced from its 41st call.
+# Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814, #70872; cmuxterm-hq
+# docs/handbook/billed-runner-sleeps-for-pace.md).
+# A wait that cannot reach the line inside that bound is not slept either: the call goes ahead after the bound
+# whatever it does, so the sleep paced nothing and only held the runner. On 2026-12-01 the hour was dry most of each
+# hour (used=5000, the reset about 25 min off), and the routing jobs (cmux-next path routing, pr router, resolve head
+# and base) slept the full 120 s for it before the same call: jobs 142676597554, 142676772805 and 142675661811 took
+# 2.3 min for about 20 s of work. Such a call logs `unreached=S` (seconds to the line) with waited=0. Leo: "de facto,
+# im asking for 99% fewer minutes of ci time, period."
 # It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
 if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
   [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
   {
     st="$API_CALL_LOG_DIR/pace-$fp"
     now=$(date +%s)
-    last=0 calls=0 spent=0
-    [ -f "$st" ] && read -r last calls spent <"$st"
+    last=0 calls=0 spent=0 total=0
+    [ -f "$st" ] && read -r last calls spent total <"$st"
     case "$last$calls$spent" in *[!0-9]* | "") last=0 calls=0 spent=0 ;; esac
-    calls=$((calls + 1))
-    if [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
-      printf '%s %s %s\n' "$last" "$calls" "$spent" >"$st"
+    case $total in "" | *[!0-9]*) total=0 ;; esac
+    calls=$((calls + 1)) total=$((total + 1))
+    from=${API_CALL_LOG_PACE_FROM:-40}
+    case $from in "" | *[!0-9]*) from=40 ;; esac
+    if [ "$total" -le "$from" ]; then
+      # Not a bulk caller yet: no read, no sleep (see the note above).
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
+    elif [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
     else
       left=$((600 - spent))
       [ "$left" -gt 120 ] && left=120
@@ -183,22 +200,24 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
               allowed = int(l * (0.04 + 0.96 * share)); a = u - allowed
               if (a <= 0 || l <= 0) { print 0; exit }
               s = a / (l * 0.96 / 60) * 60; if (s > r - n) s = r - n; if (s <= 0) { print 0; exit }
+              if (s > left) { print -int(s + 0.999); exit }
               s += rand() * 30; if (s > left) s = left; print int(s + 0.999) }')
-            case $due in *[!0-9]* | "") due=0 ;; esac
-            if [ "$due" -gt 0 ]; then
-              ${API_CALL_LOG_PACE_SLEEP:-sleep} "$due" && waited=$due
+            unreached=""
+            case $due in -[0-9]*) unreached=${due#-} due=0 ;; *[!0-9]* | "") due=0 ;; esac
+            if [ "$due" -gt 0 ] || [ -n "$unreached" ]; then
+              [ "$due" -gt 0 ] && ${API_CALL_LOG_PACE_SLEEP:-sleep} "$due" && waited=$due
               allowed=$(awk -v l="$limit" -v r="$reset" -v n="$now" 'BEGIN { s = (n - (r - 3600)) / 3600
                 if (s < 0) s = 0; if (s > 1) s = 1; print int(l * (0.04 + 0.96 * s)) }')
               out=$(printf 'job-token-pace: gh-shim at=%s used=%s allowed=%s ahead=%s waited=%s workflow=%s job=%s tok=%s' \
                 "$now" "$used" "$allowed" "$((used - allowed))" "$waited" "$(clean "${GITHUB_WORKFLOW:-}")" \
-                "$(clean "${GITHUB_JOB:-}")" "$fp")
+                "$(clean "${GITHUB_JOB:-}")" "$fp")${unreached:+ unreached=$unreached}
               printf '%s\n' "$out" >>"${sink:-/nonexistent}" 2>/dev/null ||
                 printf '%s\n' "$out" >>"$API_CALL_LOG_DIR/pending.log" 2>/dev/null
             fi
             ;;
         esac
       fi
-      printf '%s 0 %s\n' "$(date +%s)" "$((spent + waited))" >"$st"
+      printf '%s 0 %s %s\n' "$(date +%s)" "$((spent + waited))" "$total" >"$st"
     fi
   } >/dev/null 2>&1 </dev/null
 fi
