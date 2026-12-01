@@ -18,6 +18,8 @@ use crate::SurfaceId;
 use crate::SurfaceKind;
 use crate::browser::BrowserPointerOwner;
 use crate::panic_free::JsonFields;
+use crate::server::feed_client_ops::MuxFeedClientOpsExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::sizing_policy::TerminalDetachActor;
 use crate::sizing_policy::TerminalSizingState;
 use crate::sizing_policy::detach_reason;

@@ -1,7 +1,8 @@
 import { useContext, useEffect, useState } from "react";
-import { Menu, MenuButton, MenuPopup, MenuSeparator } from "../../../ui/Menu";
+import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { useCloudPlan, useCloudTeams } from "../cloudMachines";
-import type { CloudPlanId } from "../cloudPlans";
+import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, type CloudPlanId } from "../cloudPlans";
+import { LockIcon } from "../GitHubIcons";
 import { ChevronIcon } from "../ComposerPickers";
 import { useT } from "../i18n";
 import { postNative } from "../native";
@@ -14,6 +15,7 @@ import { setMcpSettingsOpener } from "./mcpSettingsOpener";
 import { SnapshotSection } from "./SnapshotSection";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick } from "./types";
+import "./cloudOptionsLock.css";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -36,7 +38,12 @@ export function CloudOptionsMenu({
   const label = t("cloudOptions.label");
   const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
   const face = cloudOptionsFace(value, teams, snapshotName) ?? label;
-  const section = { value, onChange, disabled };
+  // No Cloud plan (`plan.state` `none`; `unknown` never locks): Cloud itself is locked, so the chip shows a lock,
+  // machine/snapshot/env/MCP sections are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays
+  // pickable so someone with a paid team can switch to it directly.
+  const locked = cloudPlanHoldsSend(plan);
+  const entryPlan = CLOUD_PLAN_IDS[0];
+  const section = { value, onChange, disabled: disabled || locked };
   // The MCP section's "Manage" row: Settings > Integrations > Connections, through the host's cmux link path.
   useEffect(() => {
     setMcpSettingsOpener(() => {
@@ -52,7 +59,12 @@ export function CloudOptionsMenu({
     void call("cloud.plan.subscribe", { plan: planId }).catch(() => undefined);
   };
   return (
-    <span className="acpmux-picker acpmux-cloud-options" data-fit-title={face} data-fit-title-unit="cloudOptions">
+    <span
+      className="acpmux-picker acpmux-cloud-options"
+      data-fit-title={face}
+      data-fit-title-unit="cloudOptions"
+      data-plan-locked={locked || undefined}
+    >
       <Menu open={open} onOpenChange={setOpen}>
         <MenuButton
           className="acpmux-picker-button acpmux-cloud-options-trigger"
@@ -60,6 +72,11 @@ export function CloudOptionsMenu({
           aria-haspopup="menu"
           data-menu="cloudOptions"
         >
+          {locked && (
+            <span className="acpmux-cloud-options-lock" data-plan-lock={entryPlan}>
+              <LockIcon />
+            </span>
+          )}
           <span className="acpmux-options-text">{face}</span>
           <ChevronIcon />
         </MenuButton>
@@ -69,7 +86,17 @@ export function CloudOptionsMenu({
           label={label}
           className="acpmux-access-menu acpmux-cloud-options-menu"
         >
-          <TeamSection {...section} teams={teams} />
+          {locked && (
+            <>
+              <MenuGroup label={t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[entryPlan].name })}>
+                <MenuItem data-value="cloudOptions.subscribe" disabled={disabled} onSelect={() => upgrade(entryPlan)}>
+                  {t("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[entryPlan].name })}
+                </MenuItem>
+              </MenuGroup>
+              <MenuSeparator />
+            </>
+          )}
+          <TeamSection value={value} onChange={onChange} disabled={disabled} teams={teams} />
           {teams.length > 1 ? <MenuSeparator /> : null}
           <MachineSizeSection {...section} plan={plan} onUpgrade={upgrade} />
           <MenuSeparator />

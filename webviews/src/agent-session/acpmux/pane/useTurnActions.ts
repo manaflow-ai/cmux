@@ -3,6 +3,7 @@
 import type { AnswerBlock } from "../subagents/restart";
 import type { RefObject } from "react";
 import type { AccessOffer } from "../accessOffer";
+import { agentName } from "../agents";
 import { callNative } from "../callNative";
 import type { HarnessCatalog } from "../catalog";
 import type { HunkReview } from "../changes/hunkReview";
@@ -670,6 +671,7 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
       ...(cloudMachineID && cloudTeamMachine && { teamMachine: true }),
       ...(terminalLogin.onCloud && { terminalSignIn: true }),
     },
+    harnessName: (harness: string) => agentName(harness, catalog.find((entry) => entry.id === harness)?.name),
     switchModel: () => void openPicker(translate(PICKER_LABELS.model)),
     access,
   };

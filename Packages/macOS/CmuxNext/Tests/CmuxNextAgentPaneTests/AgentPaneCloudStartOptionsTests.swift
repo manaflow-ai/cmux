@@ -34,6 +34,19 @@ struct AgentPaneCloudStartOptionsTests {
         #expect(start.requestedSizeRefusal == nil)
         #expect(start.envVars[1].planEntry["secret_ref"] as? String == "env:env_1")
         #expect(start.envVars[1].planEntry["value"] == nil)
+        #expect(start.seed(cwd: "/w").hostedMcpServers == ["mcp_github", "mcp_linear"]) // the chat's agent gets the pick
+    }
+
+    /// No MCP pick keeps every hosted server; an empty pick is "none", carried to the chat's start as empty.
+    @Test func anEmptyMcpPickIsNoneAndNoPickIsEvery() throws {
+        let unset = try #require(AgentPaneCloudStart(params: Self.params([:])))
+        #expect(unset.mcpServers == nil)
+        #expect(!unset.hasCloudOptions)
+        #expect(unset.seed(cwd: "/w").hostedMcpServers == nil)
+        let none = try #require(AgentPaneCloudStart(params: Self.params(["mcpServers": [String]()])))
+        #expect(none.mcpServers == [])
+        #expect(none.hasCloudOptions)
+        #expect(none.seed(cwd: "/w").hostedMcpServers == [])
     }
 
     @Test func malformedOptionsRefuseTheStart() {
