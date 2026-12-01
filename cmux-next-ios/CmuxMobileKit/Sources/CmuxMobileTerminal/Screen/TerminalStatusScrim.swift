@@ -27,10 +27,14 @@ enum TerminalStatusScrim {
     ///   - contentYAtInset: the document's y at the top inset (rows start at multiples of `rowHeight`).
     ///   - rowHeight: one row's height.
     ///   - resting: the page sits on its bottom offset (a shell at rest).
-    static func shape(topInset: CGFloat, contentYAtInset: CGFloat, rowHeight: CGFloat, resting: Bool) -> Shape {
+    ///   - wholeRows: the page holds whole rows (`TerminalWholeRows`): no row
+    ///     is cut at the inset, so at rest the scrim stays at the inset, solid,
+    ///     and never reaches over a row.
+    static func shape(topInset: CGFloat, contentYAtInset: CGFloat, rowHeight: CGFloat, resting: Bool,
+                      wholeRows: Bool = false) -> Shape {
         guard resting else { return Shape(height: topInset, locations: faded(height: topInset)) }
         var height = topInset
-        if rowHeight > 0, contentYAtInset > 0 {
+        if !wholeRows, rowHeight > 0, contentYAtInset > 0 {
             let into = contentYAtInset.truncatingRemainder(dividingBy: rowHeight)
             if into > 0.5, into < rowHeight - 0.5 { height += rowHeight - into }
         }
