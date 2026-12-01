@@ -11,7 +11,10 @@ use crate::ERR_INVALID;
 
 /// Whether `operation` is one of this module's.
 pub(crate) fn handles(operation: &[u8]) -> bool {
+    // `onboarding_first_run_*` and `onboarding_steps_*` are their narrower modules'.
     operation.starts_with(b"onboarding_")
+        && !operation.starts_with(b"onboarding_first_run_")
+        && !operation.starts_with(b"onboarding_steps_")
 }
 
 fn read<'a, T: Deserialize<'a>>(request: &'a [u8]) -> Result<T, i32> {
@@ -47,6 +50,12 @@ struct WalkEnd {
     ending: walk_split::Ending,
     #[serde(default)]
     screen: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WalkLog {
+    jsonl: String,
 }
 
 pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> {
@@ -93,6 +102,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 request.screen,
             ))
             .map_err(|_| ERR_INVALID)?
+        }
+        // Per-arm counts over a walk log's text (`outcomes.jsonl`): what a split is read on.
+        b"onboarding_walk_readback" => {
+            let request: WalkLog = read(request)?;
+            serde_json::to_value(walk_split::readback(&walk_split::parse_records(&request.jsonl)))
+                .map_err(|_| ERR_INVALID)?
         }
         _ => return Err(ERR_INVALID),
     };

@@ -17,9 +17,16 @@ import CmuxNextDesign
 /// `terminal.probe_window_not_key` (active, no key window), so the reading names the focus as the probe's.
 ///
 /// The chat probe (`CMUX_NEXT_LAUNCH_TYPE_PROBE_CHAT=1`, scripts/ci/launch_tti_check.py's in_app chat rounds) types
-/// the same two keys once more when the front chat first painted (`agent_pane.painted`): a key at the first frame
+/// the same two keys once more when the live chat first painted (`agent_pane.page_painted`): a key at the first frame
 /// lands before any chat page is up, so the composer's echo mark `agent_pane.input_echoed` never came and every chat
 /// round read no number. Its marks are `chat.probe_key_typed` and `chat.probe_no_key_window`.
+///
+/// The chat probe types its Delete only after the composer echoed the space (`agent_pane.input_echoed`): at the
+/// chat's first paint the composer has not taken focus yet, so the key router queues the keys for it
+/// (KeyRouter `typesAhead`), and a Delete typed behind a queued space removes it from the queue, as it should for a
+/// person; the composer never changed and no chat round read an echo (6 of 6, job 141017485635). It also marks the
+/// window the space went to, `chat.probe_window.page` (a page's own child window, which Chromium takes keys in) or
+/// `chat.probe_window.shell` (the main window, whose key router hands the key on), so a round with no echo names it.
 @MainActor
 public final class LaunchTypeProbe {
     nonisolated static let variable = "CMUX_NEXT_LAUNCH_TYPE_PROBE"
@@ -36,7 +43,7 @@ public final class LaunchTypeProbe {
         scope = "terminal"
     }
 
-    /// The chat probe: nil unless `environment` turns it on. Call ``type()`` when the front chat first painted.
+    /// The chat probe: nil unless `environment` turns it on. Call ``type()`` when the live chat first painted.
     public init?(chatEnvironment environment: [String: String], mark: @escaping (String) -> Void) {
         guard environment[Self.chatVariable] == "1" else { return nil }
         self.mark = mark
@@ -44,23 +51,53 @@ public final class LaunchTypeProbe {
     }
 
     /// Arms the chat probe when `environment` turns it on: it types once, on the main actor, when `listen` first tells
-    /// of `agent_pane.painted` (AgentPaneLaunchTimings' mark listener). Call it before any chat page loads.
+    /// of `agent_pane.page_painted` (AgentPaneLaunchTimings' mark listener). The saved snapshot also emits
+    /// `agent_pane.painted`, before the live page installs its composer input watch; typing then loses the probe.
+    /// Call it before any chat page loads.
     public static func armChat(environment: [String: String],
                                listen: (@escaping @Sendable (String) -> Void) -> Void,
                                mark: @escaping (String) -> Void) {
         guard let probe = LaunchTypeProbe(chatEnvironment: environment, mark: mark) else { return }
         listen { name in
-            guard name == "agent_pane.painted" else { return }
-            Task { @MainActor in probe.type() }
+            guard name == "agent_pane.page_painted" || name == "agent_pane.input_echoed" else { return }
+            Task { @MainActor in probe.heard(name) }
         }
     }
 
-    /// Types into the key window now (call it at the first window frame, the chat probe at the chat's first paint).
+    /// The chat probe heard `name`: the live chat's first paint types the space, the composer's echo of it the Delete.
+    func heard(_ name: String) {
+        if name == "agent_pane.page_painted" { type() } else { typeDelete() }
+    }
+
+    /// Types into the key window now (call it at the first window frame, the chat probe at the live chat's first paint).
     public func type() {
         guard !typed else { return }
         typed = true
         guard let window = NSApp.keyWindow ?? takeFront() else { return mark("\(scope).probe_no_key_window") }
-        for (characters, keyCode) in [(" ", UInt16(49)), ("\u{7f}", UInt16(51))] {
+        if scope == "chat" {
+            mark(window.parent == nil ? "chat.probe_window.shell" : "chat.probe_window.page")
+            post(Self.space, to: window)
+            pendingDelete = true
+        } else {
+            post(Self.space + Self.delete, to: window)
+        }
+        mark("\(scope).probe_key_typed")
+    }
+
+    /// The chat probe's Delete, once the composer echoed its space: the composer is left as it was.
+    public func typeDelete() {
+        guard pendingDelete else { return }
+        pendingDelete = false
+        guard let window = NSApp.keyWindow else { return }
+        post(Self.delete, to: window)
+    }
+
+    private var pendingDelete = false
+    private static let space = [(" ", UInt16(49))]
+    private static let delete = [("\u{7f}", UInt16(51))]
+
+    private func post(_ keys: [(String, UInt16)], to window: NSWindow) {
+        for (characters, keyCode) in keys {
             for kind in [NSEvent.EventType.keyDown, .keyUp] {
                 guard let event = NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [],
                                                    timestamp: ProcessInfo.processInfo.systemUptime,
@@ -70,7 +107,6 @@ public final class LaunchTypeProbe {
                 NSApp.postEvent(event, atStart: false)
             }
         }
-        mark("\(scope).probe_key_typed")
     }
 
     /// The front window that can take keys, made key with the app activated, as a Dock launch leaves it; nil when
