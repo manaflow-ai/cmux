@@ -605,3 +605,7 @@ turn was denied · 6 `session stop --if-idle` refused (`busy` or
   `cmux agent send NAME --no-wait "…" --attach /abs/shot.png`, or `attach` in the MCP
   `send` tool. It shows as a preview. Never pass a provider's own file id
   (ChatGPT's `libfile_…`, an upload id): nobody here can open one.
+
+## Cloud previews
+
+After starting a server on a cmux Cloud machine, run `cmux cloud preview url --port N` and give the person that plain address (they sign in when opening it). Keep `--bootstrap` / `--open` owner-token URLs out of chat. When they ask to share, run `cmux cloud preview share --port N --link` (or `--team` / `--user ID` for restricted access) and give them the returned URL. On the Mac, add `--target machine:ID`.
