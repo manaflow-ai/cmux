@@ -131,12 +131,14 @@ public final class LiveFeed: FeedActions {
     /// The Feed id of the Needs you row of a waiting chat whose open asks could not be read.
     static func unreadAsksID(_ sessionID: String) -> String { "asks-unread-\(sessionID)" }
 
-    /// What that row says: why the ask could not be read, and what comes next.
+    /// What that row says: why the ask could not be read, and its one action, opening the chat
+    /// (where the ask can be answered). The reads go on by themselves up to their bound; the row
+    /// asks the person to do nothing about them.
     static func unreadAsksText(reason: String, retrying: Bool) -> String {
         var reason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         while reason.hasSuffix(".") { reason.removeLast() }
         if reason.isEmpty { reason = "the Mac didn't send it" }
-        return "Couldn't load the question: \(reason). " + (retrying ? "Retrying." : "Pull to refresh to try again.")
+        return "Couldn't load the question: \(reason). " + (retrying ? "Loading it again; open the chat to answer it." : "Open the chat to answer it.")
     }
 
     /// A waiting chat whose open asks could not be read keeps a Needs you row that says so, in

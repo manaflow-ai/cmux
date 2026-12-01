@@ -126,20 +126,20 @@ import Testing
         let row = try #require(store.item(id: LiveFeed.unreadAsksID("s1")))
         #expect(row.needsYou)
         #expect(row.markdown.hasPrefix("Couldn't load the question: "))
-        #expect(row.markdown.hasSuffix(". Retrying."))
+        #expect(row.markdown.hasSuffix(". Loading it again; open the chat to answer it."))
         #expect(row.markdown.localizedCaseInsensitiveContains("event log busy"))
         #expect(store.needsYouIDs == [LiveFeed.unreadAsksID("s1")])
     }
 
-    /// Retries are bounded: after the last one the row says how to get it, and reads stop.
+    /// Retries are bounded: after the last one the row says to open the chat, and reads stop.
     @Test func retriesAreBounded() async throws {
         let failures = Failures(100)
         let (hub, store, telemetry, journal) = try await Self.wired(failures, delays: [.milliseconds(5), .milliseconds(5)])
         defer { withExtendedLifetime(hub) {} }
-        await Self.settle { store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("Retrying.") == false }
+        await Self.settle { store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("Loading it again; open the chat to answer it.") == false }
         try? await Task.sleep(for: .milliseconds(100)) // test: no read after the last retry
         #expect(failures.reads == 3)
-        #expect(store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("Pull to refresh to try again.") == true)
+        #expect(store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix(". Open the chat to answer it.") == true)
         await telemetry.flush()
         #expect(journal.records().filter { $0.name == "seed_pending_failed" }.count == 3)
     }
@@ -148,7 +148,7 @@ import Testing
     @Test func aReconnectReadsTheAsksAgain() async throws {
         let failures = Failures(1)
         let (hub, store, _, _) = try await Self.wired(failures, delays: [])
-        await Self.settle { store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("Pull to refresh to try again.") == true }
+        await Self.settle { store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix(". Open the chat to answer it.") == true }
         #expect(store.item(id: "ask-perm") == nil)
         await hub.bind(try await Self.mac(failing: failures).openChannel(service: "acpmux", args: [:]))
         await Self.settle { store.item(id: "ask-perm") != nil }
