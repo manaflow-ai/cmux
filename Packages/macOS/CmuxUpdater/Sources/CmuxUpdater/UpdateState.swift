@@ -33,27 +33,27 @@ public enum UpdateState: Equatable {
     /// The update is installing (and may relaunch the app).
     case installing(Installing)
 
+    /// The phase shared by the install coordinator, watchdog and lifecycle diagnostics.
+    var lifecyclePhase: UpdateLifecyclePhase {
+        switch self {
+        case .idle: .idle
+        case .permissionRequest: .permissionRequest
+        case .preparingCheck: .preparingCheck
+        case .checking: .checking
+        case .updateAvailable: .updateAvailable
+        case .notFound: .notFound
+        case .error: .error
+        case .startingDownload: .startingDownload
+        case .downloading: .downloading
+        case .extracting: .extracting
+        case .installing: .installing
+        }
+    }
+
     /// Whether this is the ``idle`` case.
     public var isIdle: Bool {
         if case .idle = self { return true }
         return false
-    }
-
-    /// Whether the flow is in a phase that the "force install" path can drive to completion
-    /// by repeatedly confirming (checking through installing).
-    public var isInstallable: Bool {
-        switch self {
-        case .preparingCheck,
-                .checking,
-                .updateAvailable,
-                .startingDownload,
-                .downloading,
-                .extracting,
-                .installing:
-            return true
-        default:
-            return false
-        }
     }
 
     /// Invokes the phase-appropriate cancellation/acknowledgement callback.

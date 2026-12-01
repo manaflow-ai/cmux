@@ -7,7 +7,7 @@ public import Foundation
 /// owner_session splice to a paired server's daemon).
 public struct ChiefEngineReport: Decodable, Sendable, Equatable {
     /// The engine fields; nil is the brain's default.
-    public struct Engine: Decodable, Sendable, Equatable {
+    public struct Engine: Codable, Sendable, Equatable {
         public var harness: String?
         public var model: String?
         public var effort: String?
@@ -21,6 +21,9 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
         public var classifierModel: String?
         public var classifierPrompt: String?
         public var reactionsCanWake: Bool?
+        /// The Cloud machine this Chief does computer use on (`machine:<id>`); nil: this Mac. In
+        /// `choice` only (cmux issue 36047). Nil from an older brain.
+        public var computer: String?
 
         public init(harness: String? = nil, model: String? = nil, effort: String? = nil, speed: String? = nil) {
             self.harness = harness
@@ -33,6 +36,7 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
             case harness, model, effort, speed
             case classifierHarness = "classifier_harness", classifierModel = "classifier_model"
             case classifierPrompt = "classifier_prompt", reactionsCanWake = "reactions_can_wake"
+            case computer
         }
 
         public init(from decoder: any Decoder) throws {
@@ -44,6 +48,7 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
             classifierHarness = try c.decodeIfPresent(String.self, forKey: .classifierHarness)
             classifierModel = try c.decodeIfPresent(String.self, forKey: .classifierModel)
             classifierPrompt = try c.decodeIfPresent(String.self, forKey: .classifierPrompt)
+            computer = try c.decodeIfPresent(String.self, forKey: .computer)
             // engine.json may keep it as the string a set sent ("true"/"false").
             if let on = try? c.decodeIfPresent(Bool.self, forKey: .reactionsCanWake) {
                 reactionsCanWake = on
@@ -95,7 +100,7 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
 
     /// A model acpmux offers for the engine's harness, with the catalog metadata acpmux attached
     /// (nil from an older brain, or for a model the catalog does not describe).
-    public struct Model: Decodable, Sendable, Equatable {
+    public struct Model: Codable, Sendable, Equatable {
         public var id: String
         public var name: String
         /// The catalog family ("Opus", "Sol"), or the provider for a gateway's models.
@@ -204,33 +209,42 @@ public enum ChiefControlError: Error, Sendable, Equatable {
     case refused(reason: String, message: String)
     case other(String)
 
+    /// Rust's `chief_brain.control_error` names the case.
     public init(_ error: any Error) {
-        switch error as? DaemonError {
-        case .notConnected?, .connectionClosed?, .daemonShutdown?, .connectFailed?, .timedOut?, .endpointBlocked?:
-            self = .unreachable
-        case .command(_, let message, let code, let details, _)?:
-            switch code {
-            case "origin.forbidden": self = .forbidden
-            case "validation.invalid": self = .unsupported
-            case "operation.failed":
-                let reason = details?["reason"]?.stringValue ?? ""
-                let text = details?["extra"]?["message"]?.stringValue ?? message
-                switch reason {
-                case "not_configured": self = .notConfigured
-                case "unavailable": self = .unreachable
-                default: self = .refused(reason: reason, message: text)
-                }
-            default: self = .other(message)
-            }
-        default:
-            self = .other(String(describing: error))
+        let wire: ChiefControlRules.ErrorWire = ChiefControlRules.call(
+            "control_error", ChiefControlRules.DaemonErrorWire(error),
+            fallback: .init(kind: "other", message: String(describing: error)))
+        self.init(kind: wire.kind, reason: wire.reason, message: wire.message)
+    }
+
+    /// The case a rules error wire (`{kind, reason?, message?}`) names; an unknown kind is `other`.
+    public init(kind: String, reason: String?, message: String?) {
+        switch kind {
+        case "unreachable": self = .unreachable
+        case "forbidden": self = .forbidden
+        case "notConfigured": self = .notConfigured
+        case "unsupported": self = .unsupported
+        case "refused": self = .refused(reason: reason ?? "", message: message ?? "")
+        default: self = .other(message ?? "")
+        }
+    }
+
+    /// The error as the rules name it: `kind`, and `reason` / `message` where the case has them.
+    public var wire: (kind: String, reason: String?, message: String?) {
+        switch self {
+        case .unreachable: ("unreachable", nil, nil)
+        case .forbidden: ("forbidden", nil, nil)
+        case .notConfigured: ("notConfigured", nil, nil)
+        case .unsupported: ("unsupported", nil, nil)
+        case .refused(let reason, let message): ("refused", reason, message)
+        case .other(let message): ("other", nil, message)
         }
     }
 }
 
-/// `chief.engine.get` / `chief.engine.set` / `chief.stop` on one daemon
-/// connection. Its own type, not a `DaemonConnection` extension (that
-/// type's line budget is frozen).
+/// `chief.engine.get` / `chief.engine.set` / `chief.stop` /
+/// `chief.automation.list|update` on one daemon connection. Its own type,
+/// not a `DaemonConnection` extension (that type's line budget is frozen).
 public struct ChiefControlClient: Sendable {
     public let connection: DaemonConnection
 
@@ -259,12 +273,21 @@ public struct ChiefControlClient: Sendable {
     }
 
     /// The fields `chief.engine.set` takes: the turns' engine, and the reaction classifier (a416).
-    public static let engineSetKeys: Set<String> = ["harness", "model", "effort", "speed", "classifier_harness",
-                                                    "classifier_model", "classifier_prompt", "reactions_can_wake"]
+    /// `computer` is the Cloud machine the Chief does computer use on (`machine:<id>`, cmux issue 36047).
+    /// Rust's `chief_brain.engine_set_keys`.
+    public static let engineSetKeys: Set<String> = {
+        struct Reply: Decodable { var keys: [String] }
+        let empty: [String: String] = [:]
+        return Set(ChiefControlRules.call("engine_set_keys", empty, fallback: Reply(keys: [])).keys)
+    }()
 
-    /// `params` of a `chief.engine.set` of `fields` (only ``engineSetKeys``; "default" clears one).
+    /// `params` of a `chief.engine.set` of `fields` (only ``engineSetKeys``; "default" clears one):
+    /// Rust's `chief_brain.engine_set_params`.
     static func engineSetParams(_ fields: [String: String], chief: String?) -> [String: JSONValue] {
-        naming(chief, fields.filter { engineSetKeys.contains($0.key) }.mapValues(JSONValue.string))
+        struct Request: Encodable { var fields: [String: String]; var chief: String? }
+        struct Reply: Decodable { var params: [String: JSONValue] }
+        return ChiefControlRules.call("engine_set_params", Request(fields: fields, chief: chief),
+                                      fallback: Reply(params: naming(chief, [:]))).params
     }
 
     /// `chief.engine.set` of any ``engineSetKeys`` fields: absent ones stay, "default" clears one.
@@ -347,6 +370,33 @@ public struct ChiefControlClient: Sendable {
             return try await connection.resourceRequest({ id in
                 ResourceRequestEnvelope(id: id, operation: "chief.stop", params: params, idempotencyKey: key)
             }, as: ResourceMutationResult<ChiefRestart>.self).value
+        } catch {
+            throw ChiefControlError(error)
+        }
+    }
+
+    /// `chief.automation.list`: the Chief's automations, oldest first (issue 25573). `chief` as
+    /// in `chiefEngine(chief:)`.
+    public func chiefAutomations(chief: String? = nil) async throws(ChiefControlError) -> [ChiefAutomation] {
+        do {
+            return try await connection.resourceRequest({ id in
+                ResourceRequestEnvelope(id: id, operation: "chief.automation.list", params: Self.naming(chief, [:]))
+            }, as: ChiefAutomationList.self).automations
+        } catch {
+            throw ChiefControlError(error)
+        }
+    }
+
+    /// `chief.automation.update`: pauses, resumes, deletes or runs automation `id` now; the
+    /// list after the change. `chief` as in `chiefEngine(chief:)`.
+    public func updateChiefAutomation(_ id: String, _ action: ChiefAutomationAction,
+                                      chief: String? = nil) async throws(ChiefControlError) -> [ChiefAutomation] {
+        let key = "cmux-next-chief-automation-" + UUID().uuidString.lowercased()
+        let params = Self.naming(chief, ["automation": .string(id), "action": .string(action.rawValue)])
+        do {
+            return try await connection.resourceRequest({ id in
+                ResourceRequestEnvelope(id: id, operation: "chief.automation.update", params: params, idempotencyKey: key)
+            }, as: ResourceMutationResult<ChiefAutomationList>.self).value.automations
         } catch {
             throw ChiefControlError(error)
         }
