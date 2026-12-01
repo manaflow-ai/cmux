@@ -373,6 +373,22 @@ struct AgentLaunchSanitizerTests {
         )
     }
 
+    // The reporter's other value flags (#69923 comment): a bare trailing flag makes agy exit with
+    // "flag needs an argument", so each keeps its value, and the value is never replayed as a prompt.
+    @Test(
+        "Keeps the value of every Antigravity value flag",
+        arguments: ["--effort", "--mode", "--agent", "--project", "--settings"]
+    )
+    func keepsAntigravityValueFlag(_ flag: String) {
+        #expect(
+            AgentLaunchSanitizer.sanitizedLaunchArguments(
+                ["agy", flag, "some-value", "--conversation", "old-conversation", "initial prompt should not replay"],
+                launcher: "antigravity",
+                fallbackKind: "antigravity"
+            ) == ["agy", flag, "some-value"]
+        )
+    }
+
     @Test("Drops OMP session selectors without replaying prompts")
     func dropsOmpSessionSelectorsWithoutReplayingPrompts() {
         #expect(
