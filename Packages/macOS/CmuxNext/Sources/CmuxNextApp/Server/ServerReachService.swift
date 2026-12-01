@@ -50,6 +50,7 @@ final class ServerReachService {
     private var watchedLinkFiles: [String] = []
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.server-reach")
     private var observers: [Task<Void, Never>] = []
+    private var returns: ReturnSignalsToken?
     private var reading: Task<Void, Never>?
     /// Another read was asked for while one ran: run once more after it.
     private var readAgain = false
@@ -96,7 +97,7 @@ final class ServerReachService {
             }
         })
         // Activation and system wake: a Mac asleep with cmux frontmost wakes with no activation.
-        observers += ReturnSignal.observe { [weak self] _ in
+        returns = ReturnSignals.shared.subscribe { [weak self] _ in
             self?.refresh()
             guard let self, !self.policyDisabled else { return }
             for server in self.machines.servers where server.autoConnect { server.wake() }
@@ -139,6 +140,7 @@ final class ServerReachService {
         watchLink([])
         for observer in observers { observer.cancel() }
         observers.removeAll()
+        returns?.cancel()
         reading?.cancel()
         for server in machines.servers { server.close() }
     }
