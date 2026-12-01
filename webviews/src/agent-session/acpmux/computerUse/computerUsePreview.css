@@ -10,12 +10,17 @@
    in just after it, neither past its size (Lawrence: no bounce in any motion); it leaves with a short
    fade and scale down (cardMotion.ts unmounts it when that ends). Motion off or reduced, each state
    shows at once. */
+/* The small card's width follows the pane: 28% of it, at least 180px and at most 320px
+   (computerUsePreview.ts COMPUTER_USE_PREVIEW_WIDTH; one chat a page, so vw is the pane's width). */
+:root {
+  --cu-preview-small: clamp(180px, 28vw, 320px);
+}
 /* The column's end while the card shows beside it (App.tsx sets data-cu-preview on .acpmux-main, only
-   in a pane wide enough and with Session Info closed): the card's 180px, 12px from the edge and a 12px
+   in a pane wide enough and with Session Info closed): the card's width, 12px from the edge and a 12px
    gap, or the column's own inset when that is wider. The transcript's rows, the composer and the dock's
-   bands read it; model.ts transcriptColumn mirrors it (COMPUTER_USE_PREVIEW_RESERVE). */
+   bands read it; model.ts transcriptColumn mirrors it (computerUsePreviewReserve). */
 .acpmux-main[data-cu-preview] {
-  --cv-inset-end: max(var(--cv-inset), 204px);
+  --cv-inset-end: max(var(--cv-inset), calc(var(--cu-preview-small) + 24px));
 }
 .acpmux-main[data-cu-preview] .acpmux-composer {
   padding-right: var(--cv-inset-end);
@@ -37,9 +42,9 @@
   top: calc(var(--acpmux-header-height, 44px) + 8px);
   right: var(--ds-space-3, 12px);
   z-index: var(--layer-sticky);
-  /* As wide as the frame, at most 180px (the column's reserve): a tall window gets a narrow card. */
+  /* As wide as the frame, at most the small width (the column's reserve): a tall window gets a narrow card. */
   width: fit-content;
-  max-width: 180px;
+  max-width: var(--cu-preview-small);
   color: var(--agent-text);
   transform-origin: top right;
 }
@@ -109,34 +114,6 @@
   max-height: 100%;
   object-fit: contain;
 }
-/* Hidden: a small chip at the card's place brings it back ("Show Preview"). */
-.acpmux-cu-preview__chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-1, 4px);
-  height: 24px;
-  padding: 0 var(--ds-space-2, 8px);
-  border: 0;
-  border-radius: var(--ds-radius-control);
-  background: var(--cu-preview-close-fill);
-  color: white;
-  font: inherit;
-  font-size: var(--text-caption);
-  white-space: nowrap;
-  cursor: default;
-  filter: var(--cu-preview-shadow);
-}
-.acpmux-cu-preview__chip:hover {
-  background: var(--cu-preview-close-hover);
-}
-.acpmux-cu-preview__chip:active {
-  background: var(--cu-preview-close-press);
-}
-.acpmux-cu-preview__chip:focus-visible {
-  outline: 1.5px solid white;
-  box-shadow: 0 0 0 3px var(--cu-preview-close-press);
-}
-
 .acpmux-cu-preview__open {
   display: flex;
   flex-direction: column;
@@ -166,20 +143,20 @@
   display: block;
   width: auto;
   max-width: 100%;
-  max-height: 180px;
+  max-height: min(var(--cu-preview-small), 40vh);
   filter: var(--cu-preview-shadow);
 }
 .acpmux-cu-preview[data-done] .acpmux-cu-preview__frame > img {
   opacity: 0.4;
 }
-/* Enlarged (a click on the card, as the Codex app enlarges its preview): up to 560px wide or 60% of
-   the pane, over the chat's top right (a choice the person made; the column keeps only the small
-   card's room). A second click shrinks it back. */
+/* Enlarged (a click on the card, as the Codex app enlarges its preview): 60% of the pane's width and
+   height, over the chat's top right (a choice the person made; the column keeps only the small card's
+   room). Relative only, so a wide pane gets a large preview. A second click shrinks it back. */
 .acpmux-cu-preview[data-expanded] {
-  max-width: min(560px, 60vw);
+  max-width: 60vw;
 }
 .acpmux-cu-preview[data-expanded] .acpmux-cu-preview__frame > img {
-  max-height: min(420px, 60vh);
+  max-height: 60vh;
 }
 .acpmux-cu-preview[data-expanded] .acpmux-cu-preview__open {
   cursor: zoom-out;
@@ -258,7 +235,7 @@
   paint-order: stroke;
 }
 .acpmux-cu-preview__person-label {
-  margin-top: 8px;
+  margin-top: var(--ds-space-fixed-2);
   padding: 0 var(--ds-space-2, 8px);
   /* Small-radius rects, not capsules (agent-pane-no-capsules.test.ts). */
   border-radius: var(--ds-radius-control);

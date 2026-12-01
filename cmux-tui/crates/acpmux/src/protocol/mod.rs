@@ -24,7 +24,7 @@ pub mod range;
 pub mod session;
 pub mod signature;
 pub mod sync;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -44,7 +44,7 @@ pub const IR_VERSION: &str = "1";
 /// Additive changes are announced by `features` and `capabilities` instead. A peer that sends no
 /// `abi` is read as 0 ([`peer_abi`]): an older build that degrades, never an error.
 /// `protocol::tests::abi_is_the_compat_files_newest_revision` keeps the two equal.
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 3;
 
 /// The ABI a peer's initialize reply or hello names in `_meta.acpmux.abi`; 0 when it names none
 /// (a build from before the field), so callers degrade instead of failing.
@@ -675,7 +675,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/peer_status", Request),
         untyped("_acpmux/host_health", Request),
         untyped("_acpmux/wireguard_admit", Request),
-        untyped("_acpmux/host_overload", Request),
         untyped("_acpmux/vm_host", Request),
         untyped("_acpmux/autocloud_enroll", Request),
         untyped("_acpmux/host_notice", Request),
@@ -765,6 +764,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_CANCEL_REFUSED, Notification),
         untyped(method::MUX_UNSENT, Notification),
         untyped("_acpmux/lagged", Notification),
+        untyped(method::MUX_REWOUND, Notification),
         untyped(method::MUX_MACHINE_JOIN_PROGRESS, Notification),
         untyped(method::MUX_ADMISSION_WAITING, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
@@ -850,9 +850,9 @@ pub(crate) fn merge_mux_meta(v: &mut Value, fields: Value) {
     if !mux.is_object() {
         *mux = json!({});
     }
-    if let (Some(dst), Some(src)) = (mux.as_object_mut(), fields.as_object()) {
-        for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
-        }
+    // Moved, not cloned: `fields` is ours, and a clone of each value (a record's subagent events) was
+    // 310 MB of a 1 GB chat's load-time churn (dhat, `annotate_live`), freed at once.
+    if let (Some(dst), Value::Object(src)) = (mux.as_object_mut(), fields) {
+        dst.extend(src);
     }
 }

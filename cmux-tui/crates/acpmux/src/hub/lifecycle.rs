@@ -397,8 +397,17 @@ impl Hub {
         // that same credential (`_acpmux/prewarm` `credentials`, cmux#45953): the key's auth
         // fingerprint hashes the credentialed spawn env, so another credential, or none, misses.
         let mut asked = None;
+        let mut missed = None;
         let pooled = if shaped {
-            self.pool_claim(&meta, &profile, &defaults.env, credential.as_ref(), &mut asked).await
+            self.pool_claim(
+                &meta,
+                &profile,
+                &defaults.env,
+                credential.as_ref(),
+                &mut asked,
+                &mut missed,
+            )
+            .await
         } else {
             None
         };
@@ -414,7 +423,9 @@ impl Hub {
             (true, false) => "cold",
             (false, false) => "unshaped",
         });
-        meta.start_pool_why = (!failed.is_empty()).then(|| failed.join(","));
+        // An unshaped start names the rules it failed; a cold one, which way its claim missed.
+        meta.start_pool_why =
+            if failed.is_empty() { missed.filter(|_| !warm) } else { Some(failed.join(",")) };
         let id =
             fixed_id.unwrap_or_else(|| pooled.unwrap_or_else(|| uuid::Uuid::now_v7().to_string()));
         meta.id = id.clone();
@@ -497,6 +508,7 @@ impl Hub {
             };
             meta.wait_start = wait_start;
             meta.throwaway = throwaway;
+            // A flag only: after a restart its agent waits for the owner's Mac (`credentials.rs`).
             meta.owner_credential = credential.is_some();
             meta.create_key = create_key;
             meta.placed_by = placed_by;
@@ -508,6 +520,11 @@ impl Hub {
                 meta.tags.insert(crate::subrouter_priority::TAG.to_owned(), tag);
             }
             let session = self.make_session(meta);
+            if adopt.is_none()
+                && let Some(effort) = effort.as_ref()
+            {
+                let _ = session.pending_start_effort.set(effort.clone());
+            }
             *session.codex_answer_asked.lock().unwrap_or_else(|e| e.into_inner()) = asked;
             session.person.store(person, Ordering::SeqCst);
             // A chat that records no creator (an adopt, a move's target) is the person's only
@@ -518,6 +535,9 @@ impl Hub {
             }
             // Before the session is published, so its first spawn already has it; memory only.
             *session.credential.lock().unwrap_or_else(|e| e.into_inner()) = credential;
+            // Kept from now on (`kept_credential.rs`): a daemon that ends before the first start
+            // carries it (cmux#57418).
+            self.keep_held_credential(&session);
             *session.fork_from.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 fork_from.clone();
             // In its meta too, written below: a restart before its first start forks it still.
@@ -1102,7 +1122,7 @@ impl Hub {
         }
         let current = self.opencode_ask_now(session, profile).await;
         let profile = current.as_ref().unwrap_or(profile);
-        self.record_spawn_inputs(session, profile).await;
+        self.record_spawn_inputs_if_peer_serves(session, profile).await?;
         // What the agent runs is this argv, not the creation's (`FullAccessView::of_session`). On
         // disk before the agent starts: a daemon that dies while it starts leaves a host the next
         // one judges by this argv (review 44 of #23322). Not left to the folder check's save, which
@@ -1410,6 +1430,9 @@ impl Hub {
         // then what any agent start needs; never every other chat's adoption (`startup.rs`).
         self.wait_adopted(session).await;
         self.wait_spawn_ready().await;
+        // A chat on the owner's Cloud credential this daemon no longer holds (it restarted)
+        // waits for the owner's Mac to send it again, and never starts on the machine's route.
+        self.owner_credential_ready(session).await?;
         let meta = session.meta();
         let agent = meta.harness.clone();
         let (profile, defaults) = {
@@ -1459,19 +1482,19 @@ fn refuse_stored_fixed_id(store: &dyn crate::store::Store, id: &str) -> Result<(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "fixed_id_tests.rs"]
 mod fixed_id_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "stop_fence_tests.rs"]
 mod stop_fence_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "probe_off_tests.rs"]
 mod probe_off_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "taken_name_tests.rs"]
 mod taken_name_tests;
 

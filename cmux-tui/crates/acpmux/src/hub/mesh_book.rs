@@ -39,10 +39,18 @@ pub(crate) struct MeshBook {
     /// (`mesh_book_route_machines`).
     #[cfg(feature = "hub-carrier")]
     machines: BTreeMap<String, String>,
+    /// Each of this person's machines the hub lists, ssh peers too, with its newest heartbeat
+    /// (ms since the epoch). `hosts` leaves ssh peers out; this is the second signal a watch
+    /// needs before it calls an ssh peer offline (`peer_link::offline_verdict`).
+    beats: BTreeMap<String, u64>,
     /// Whether a hub read has filled `machines` since this daemon started: before it, an empty
     /// list means "not read yet", not "the hub lists none" (`mesh_book_machines_once_read`).
     #[cfg(feature = "hub-carrier")]
     machines_read: bool,
+    /// The reads of `machines` so far: a lookup that missed waits for one past it
+    /// (`mesh_book_find_fresh`).
+    #[cfg(feature = "hub-carrier")]
+    machines_reads: u64,
     /// Why the hub's last heartbeat or book read failed with a failure that passes (a 503
     /// `mesh.unavailable`, no answer); None once a read succeeds. While set, `machines` is the
     /// last list read, not the hub's current one: a name it lacks is "not known", not "not listed".
@@ -231,6 +239,20 @@ pub(crate) fn mine(
     (hosts, sessions)
 }
 
+/// Each of this person's machines the book lists, ssh peers included, with its newest heartbeat.
+pub(crate) fn beats(
+    book: &AddressBook,
+    own_user: &str,
+    own_daemon: Option<&str>,
+) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    for d in book.daemons.iter().filter(|d| is_mine(d, own_user, own_daemon, &|_| false)) {
+        let seen = out.entry(d.host.clone()).or_insert(0);
+        *seen = (*seen).max(d.last_seen_at);
+    }
+    out
+}
+
 /// How old a pushed reading may be and still stand in for a pull: a few heartbeats.
 pub(crate) const PUSHED_FRESH_MS: u64 = 2 * 60_000;
 
@@ -361,6 +383,8 @@ impl Hub {
             book.hub_failure = None;
             book.machines_changed.notify_waiters();
         }
+        let beats = beats(&book, own_user, own_daemon);
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).beats = beats;
         let pushed = pushed_health(&book, own_user, own_daemon, &skip);
         let (hosts, sessions) = mine(book, own_user, own_daemon, &skip);
         self.set_mesh_book_with_health(hosts, sessions, pushed);
@@ -374,6 +398,7 @@ impl Hub {
         book.machines = machines;
         // A set book is a read one: a move that resolves a name must not wait for a heartbeat.
         book.machines_read = true;
+        book.machines_reads = book.machines_reads.wrapping_add(1);
         book.machines_changed.notify_waiters();
     }
 
@@ -440,6 +465,68 @@ impl Hub {
                 return None;
             }
         }
+    }
+
+    /// `find` over the machines the book lists; on a miss while a mesh relay runs, a heartbeat
+    /// asked for (a book read follows each one the hub takes) and `find` again over each read
+    /// that lands after it, within `within`. A miss in the last read is not a verdict: a machine
+    /// that restarted or joined after it is listed by the next. A rollout restarts every lane VM
+    /// within a minute; each one's first read misses the others that had left the hub, and moves
+    /// both ways were refused "the hub book does not list" for up to a heartbeat
+    /// (session-move-gcp, 2026-12-01 04:48Z, 47 s after the source's daemon started).
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_find_fresh<T>(
+        &self,
+        within: std::time::Duration,
+        find: impl Fn(&BTreeMap<String, String>) -> Option<T>,
+    ) -> Option<T> {
+        let deadline = tokio::time::Instant::now() + within;
+        let (mut seen, changed) = {
+            let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(found) = find(&book.machines) {
+                return Some(found);
+            }
+            (book.machines_reads, book.machines_changed.clone())
+        };
+        let beat = self.mesh_beat.lock().unwrap_or_else(|e| e.into_inner()).upgrade()?;
+        let notified = changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        // The beat is a nudge; only a read answers. A read landing before the heartbeat is taken
+        // may be an older one, so the verdict is the first read after it, or the bound.
+        let nudge = beat.now(within);
+        tokio::pin!(nudge);
+        let mut taken = None;
+        loop {
+            {
+                let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+                if book.machines_reads != seen {
+                    seen = book.machines_reads;
+                    if let Some(found) = find(&book.machines) {
+                        return Some(found);
+                    }
+                    if taken.is_some_and(|at| seen != at) {
+                        return None;
+                    }
+                }
+            }
+            tokio::select! {
+                () = &mut notified => {
+                    notified.set(changed.notified());
+                    notified.as_mut().enable();
+                }
+                () = &mut nudge, if taken.is_none() => taken = Some(seen),
+                () = tokio::time::sleep_until(deadline) => return None,
+            }
+        }
+    }
+
+    /// The host of the machine whose hub `daemonId` is `key` ([`Self::mesh_book_machine`]),
+    /// asking for a fresh read on a miss ([`Self::mesh_book_find_fresh`]): what a gate that
+    /// admits another machine's circuit checks, within [`GATE_RELIST_WAIT`].
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_machine_fresh(&self, key: &str) -> Option<String> {
+        self.mesh_book_find_fresh(GATE_RELIST_WAIT, |machines| machines.get(key).cloned()).await
     }
 
     /// The machines of [`Self::mesh_book_machines`] no ssh peer of this daemon already names:
@@ -750,6 +837,25 @@ impl Hub {
         found.next().is_none().then_some(row)
     }
 
+    /// Machine `host`'s newest health reading through the hub, however old, and when it was taken
+    /// (ms): its heartbeat's or a pulled one, whichever is newer. A lane death says what a silent
+    /// machine last read (`lane_death_watch::overloaded_why`), where placement drops a stale one.
+    pub(crate) fn mesh_book_last_health(&self, host: &str) -> Option<(u64, Value)> {
+        let pushed =
+            self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).pushed.get(host).cloned();
+        let pulled = self.hub_health.lock().unwrap_or_else(|e| e.into_inner()).reading(host);
+        match (pushed, pulled) {
+            (Some(a), Some(b)) => Some(if b.0 > a.0 { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Machine `host`'s newest hub heartbeat (ms), an ssh peer's too; `None` when the hub has not
+    /// listed it.
+    pub(crate) fn mesh_book_beat(&self, host: &str) -> Option<u64> {
+        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).beats.get(host).copied()
+    }
+
     /// Whether the hub lists machine `host` for this person.
     pub(crate) fn mesh_book_has_host(&self, host: &str) -> bool {
         self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).hosts.contains_key(host)
@@ -781,6 +887,12 @@ fn names_by_handle(r: &RemoteSession, key: &str) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "mesh_book_tests.rs"]
 mod tests;
+
+/// How long a gate admitting another machine's circuit waits for a fresh book read that lists
+/// the dialer: inside the dialer's 10 s wait for the service answer (`HubCarrierTimings::handshake`).
+#[cfg(feature = "hub-carrier")]
+// timeout: a bound on one re-read of the hub book, not a retry loop; past it the gate refuses.
+pub(crate) const GATE_RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(7);
