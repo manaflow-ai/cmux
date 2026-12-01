@@ -71,6 +71,7 @@ GATE_SCRIPTS = {
     "measure bash 3.2 arrays": "scripts/measure/tests/empty-array-bash32.test.py",
     "palette coverage": "scripts/ci/palette_coverage_gate.py",
     "static checks": "scripts/ci/fast_gate_static_checks.py",
+    "static capabilities": "tests/test_cmux_next_static_capability_runtime_only.py",
 }
 # Every gate starts in the first batch except webviews checks, which waits behind web lint; derived so a new gate
 # does not leave the parallel barrier one marker short.
