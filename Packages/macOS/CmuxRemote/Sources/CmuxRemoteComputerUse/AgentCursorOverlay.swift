@@ -270,7 +270,7 @@ final class AgentCursorOverlay {
                         } else if case .drag = step {
                             live[c].glide = Glide(from: from, plan: nil, start: t, end: to, linear: 0.35 / max(speed, 0.25))
                         } else {
-                            let plan = GlideMotion().plan(fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, endHeading: 0)
+                            let plan = GlideMotion().codexPlan(fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, endHeading: 0)
                             live[c].glide = Glide(from: from, plan: plan, start: t, end: to, linear: 0)
                         }
                         cursor.noteTailEvent(.move)
@@ -380,6 +380,11 @@ private final class SessionCursor {
     private let shadow = CAShapeLayer()
     private let pointer = CAShapeLayer()
     private let shine = CAGradientLayer()
+    /// The Codex-style lavender fill, masked to the kite.
+    private let brandFill = CAGradientLayer()
+    private let brandMask = CAShapeLayer()
+    /// Codex's soft lavender halo behind the pointer (about 4x its size), breathing while idle.
+    private let glow = CAGradientLayer()
     private let shineMask = CAShapeLayer()
     private let nameTag = CALayer()
     private let dot = CALayer()
@@ -469,15 +474,32 @@ private final class SessionCursor {
         tailEdge.shadowOffset = CGSize(width: 0, height: -1)
         tailEdge.shadowPath = AgentCursorTail.edgeOutline(rest)
         tailEdge.actions = ["path": NSNull(), "shadowPath": NSNull()]
-        shadow.fillColor = NSColor.black.withAlphaComponent(0.001).cgColor
-        shadow.shadowColor = NSColor.black.cgColor
-        shadow.shadowOpacity = 0.32
-        shadow.shadowRadius = 3
-        shadow.shadowOffset = CGSize(width: 0, height: -1.5)
+        shadow.fillColor = NSColor(srgbRed: 0x30 / 255, green: 0x60 / 255, blue: 0xF6 / 255, alpha: 1).cgColor
+        shadow.shadowColor = NSColor(srgbRed: 0, green: 0.05, blue: 0.2, alpha: 1).cgColor
+        shadow.shadowOpacity = 0.45
+        shadow.shadowRadius = 1.5
+        shadow.shadowOffset = CGSize(width: 0, height: -0.5)
         shadow.shadowPath = path
-        pointer.fillColor = AgentCursorOverlay.blue.cgColor
-        pointer.strokeColor = NSColor.white.cgColor
-        pointer.lineWidth = 2
+        // cmux NEXT Computer Use cursor: the rounded blue kite of computerUseTile.png
+        // (matching cmux-computer-use's macOS overlay.rs: no white rim, no tail, no lavender halo).
+        rim.isHidden = true
+        pointer.fillColor = NSColor.clear.cgColor
+        pointer.strokeColor = nil
+        pointer.lineWidth = 0
+        brandMask.path = path
+        brandFill.frame = CGRect(origin: .zero, size: Self.pointerSize)
+        brandFill.colors = [NSColor(srgbRed: 0x62 / 255, green: 0xD8 / 255, blue: 0xFB / 255, alpha: 1).cgColor,
+                            NSColor(srgbRed: 0x26 / 255, green: 0x91 / 255, blue: 0xFC / 255, alpha: 1).cgColor,
+                            NSColor(srgbRed: 0x30 / 255, green: 0x60 / 255, blue: 0xF6 / 255, alpha: 1).cgColor]
+        brandFill.locations = [0, 0.45, 1]
+        let gradStart = Self.kitePoint(x: 38.4, y: 45.9)
+        let gradEnd = Self.kitePoint(x: 115.0, y: 145.0)
+        brandFill.startPoint = CGPoint(x: gradStart.x / Self.pointerSize.width, y: gradStart.y / Self.pointerSize.height)
+        brandFill.endPoint = CGPoint(x: gradEnd.x / Self.pointerSize.width, y: gradEnd.y / Self.pointerSize.height)
+        brandFill.mask = brandMask
+        // The logo kite has no stem: no tail.
+        tailEdge.isHidden = true
+        tail.isHidden = true
         // A soft light along the pointer's top edge: a gradient masked to the pointer's shape.
         shineMask.path = path
         shine.frame = CGRect(origin: .zero, size: Self.pointerSize)
@@ -486,6 +508,8 @@ private final class SessionCursor {
         shine.endPoint = CGPoint(x: 0.6, y: 0.4)
         shine.mask = shineMask
         pointer.addSublayer(shine)
+        shine.isHidden = true
+        pointer.addSublayer(brandFill)
 
         nameTag.backgroundColor = AgentCursorOverlay.blue.cgColor
         nameTag.borderColor = NSColor.white.withAlphaComponent(0.85).cgColor
@@ -513,6 +537,7 @@ private final class SessionCursor {
         chipLayer.shadowRadius = 4
         chipLayer.shadowOffset = CGSize(width: 0, height: -1)
 
+        glow.isHidden = true
         figure.addSublayer(tailEdge)
         figure.addSublayer(tail)
         figure.addSublayer(shadow)
@@ -533,19 +558,33 @@ private final class SessionCursor {
         text.truncationMode = .end
     }
 
-    /// The cursor's pointer: a chubby arrow with soft, rounded corners, tip at (2.5, 26) (y up).
+    /// A point of `computerUseTile.png`'s 192-pixel grid (y down) in `pointerSize` (y up),
+    /// matching `cmux-computer-use`'s macOS `overlay.rs` (`KITE_APEX`, `KITE_SCALE = 0.15`).
+    static func kitePoint(x: CGFloat, y: CGFloat) -> CGPoint {
+        let scale: CGFloat = 0.15
+        return CGPoint(x: tipPoint.x + (x - 38.4) * scale, y: tipPoint.y - (y - 45.9) * scale)
+    }
+
+    /// The cursor's pointer: cmux NEXT Computer Use's logo without its midnight tile
+    /// (`computerUseTile.png`, matching `cmux-computer-use/src/platform/macos/overlay.rs`).
+    /// Its rounded tip lands on `tipPoint`.
     static func pointerPath() -> CGPath {
-        let points = AgentCursorTail.pointerOutline
-        let radii: [CGFloat] = [2.0, 2.4, 1.4, 1.6, 1.6, 1.4, 2.4]
+        let scale: CGFloat = 0.15
+        let corners: [(x: CGFloat, y: CGFloat, radius: CGFloat)] = [
+            (21.0, 28.0, 16.0), (168.0, 91.0, 8.0), (112.0, 124.0, 6.0), (84.5, 190.0, 15.0),
+        ]
         let path = CGMutablePath()
-        let first = points[0], last = points[points.count - 1]
-        path.move(to: CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2))
-        for i in points.indices {
-            path.addArc(tangent1End: points[i], tangent2End: points[(i + 1) % points.count], radius: radii[i])
+        let first = corners[0], last = corners[corners.count - 1]
+        path.move(to: kitePoint(x: (last.x + first.x) / 2, y: (last.y + first.y) / 2))
+        for i in corners.indices {
+            let corner = corners[i]
+            let next = corners[(i + 1) % corners.count]
+            path.addArc(tangent1End: kitePoint(x: corner.x, y: corner.y),
+                        tangent2End: kitePoint(x: next.x, y: next.y),
+                        radius: corner.radius * scale)
         }
         path.closeSubpath()
-        var grid = CGAffineTransform(scaleX: k, y: k)
-        return path.copy(using: &grid) ?? path
+        return path
     }
 
     /// How the tail lies when it is drawn still (no animation, and the offscreen stills).
@@ -595,10 +634,11 @@ private final class SessionCursor {
 
     /// The tail and pointer follow the alert color (amber, red), else cmux blue.
     private func tint(_ color: NSColor?) {
-        pointer.fillColor = (color ?? AgentCursorOverlay.blue).cgColor
+        // Alerts (amber, red) fill the kite solid; else the classic brand gradient.
+        pointer.fillColor = (color ?? .clear).cgColor
+        brandFill.isHidden = color != nil
         let deep = color?.blended(withFraction: 0.25, of: .black) ?? AgentCursorOverlay.deepBlue
         tail.strokeColor = deep.cgColor
-        rim.strokeColor = deep.withAlphaComponent(0.55).cgColor
         // Paused or refused: the tail droops until the next step.
         let drooping = color != nil
         if tailMotion.drooping != drooping { stirTail { $0.drooping = drooping } }
@@ -726,7 +766,7 @@ private final class SessionCursor {
         body.opacity = 1
         CATransaction.commit()
         if animated, let from, hypot(from.x - to.x, from.y - to.y) >= 1 {
-            let plan = GlideMotion().plan(fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, endHeading: 0)
+            let plan = GlideMotion().codexPlan(fromX: from.x, fromY: from.y, toX: to.x, toY: to.y, endHeading: 0)
             // motion: allow the worker's own gate: `animated` is the app's cursor switches and Reduce Motion (CursorMotionSettings), speed is ui.animationSpeed.
             let move = plan.positionAnimation(from: from)
             move.duration /= max(speed, 0.25)

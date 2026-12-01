@@ -89,11 +89,13 @@
   letter-spacing: var(--text-body--letter-spacing);
 }
 .acpmux-bg__head {
-  flex: 0 0 calc(var(--ds-control-row) + var(--ds-space-4));
+  flex: 0 0 var(--ds-control-primary);
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
-  padding: 0 var(--ds-space-2) 0 var(--ds-space-4);
+  /* On the list's grid: Back centres in the rows' gutter (on their glyphs), the title starts on their
+     title's column; without Back the title starts where the rows' words do. */
+  padding: 0 var(--acpmux-bg-pad, var(--ds-space-2));
   box-sizing: border-box;
   /* No rule under the header. It drew `inset 0 -1px 0 var(--cmux-hairline)`, and --cmux-hairline is
      a length (desktop.css), not a colour: a 1px spread in currentColor, the white line Leo saw. */
@@ -125,8 +127,28 @@
 .acpmux-bg__icon.ui-btn:active:not(:disabled) {
   background: var(--ds-color-pressed);
 }
+.acpmux-bg__head > .acpmux-bg__title:first-child {
+  margin-left: var(--ds-space-2);
+}
 .acpmux-bg__head > .acpmux-bg__icon:first-child {
-  margin-left: calc((var(--ds-icon-12) - var(--ds-control-compact)) / 2);
+  margin-left: calc(var(--ds-space-2) + var(--ds-icon-14) / 2 - var(--ds-control-compact) / 2);
+  margin-right: calc(
+    var(--acpmux-bg-gutter) - var(--ds-space-2) - var(--ds-icon-14) / 2 - var(--ds-control-compact) / 2 - var(--ds-space-2)
+  );
+}
+.acpmux-bg__facts {
+  flex: none;
+  color: var(--agent-muted);
+  font-size: var(--text-detail);
+  letter-spacing: var(--text-detail--letter-spacing);
+  font-variant-numeric: tabular-nums;
+}
+.acpmux-bg__head > .acpmux-bg__facts + .acpmux-bg__tools,
+.acpmux-bg__head > .acpmux-bg__title {
+  flex: 0 1 auto;
+}
+.acpmux-bg__tools {
+  margin-left: auto;
 }
 .acpmux-bg__title {
   flex: 1 1 auto;
@@ -154,40 +176,69 @@
 /* The list's first heading ("Running 5") stands clear of the header's tools rather than against
    them (Leo, 2026-11-05: "we have a lot of work to do regarding spacing"). */
 .acpmux-bg__list {
-  padding-top: var(--ds-space-4);
+  padding-top: var(--ds-space-2);
+}
+/* As its own tab there is no head (Leo, 2026-11-24: the title was "spaced so far down"): the list
+   starts under the tab row. */
+.acpmux-bg[data-headless] .acpmux-bg__list {
+  padding-top: var(--ds-space-3);
 }
 .acpmux-bg__empty {
   margin: var(--ds-space-4) var(--ds-space-2);
   color: var(--agent-muted);
 }
 
-/* An agent's block: its line, then its counts line, then its tasks. */
-.acpmux-bg__group {
-  border-radius: var(--grid-cards-radius);
-  background: color-mix(in srgb, var(--ds-color-hover) 50%, transparent);
-  padding: var(--ds-space-1);
+/* ---------- The list's grid (Lucas, 2026-11-28, outputs/2026-11-28-background-tasks-page) ---------- */
+/* Every row, an opened command and a transcript share one grid: the gutter (the row's left padding, the
+   14 glyph and the gap after it), the title's column, and the time's edge (the row's right padding, the
+   same as its left). Under Running a slot after the time holds Stop, so the time's edge moves in by it.
+   The page's column is the chat's (760 at most, centered) when the panel is a tab of its own. */
+.acpmux-bg {
+  --acpmux-bg-gutter: calc(var(--ds-space-2) + var(--ds-icon-14) + var(--ds-space-2));
+  --acpmux-bg-edge: var(--ds-space-2);
+  --acpmux-bg-pad: var(--ds-space-2);
 }
-.acpmux-bg__group + .acpmux-bg__group {
-  margin-top: var(--ds-space-2);
+.acpmux-shell[data-background-pane] > .acpmux-bg {
+  --acpmux-bg-pad: max(var(--ds-space-4), calc((100% - 760px) / 2));
 }
-.acpmux-bg__agent,
-.acpmux-bg__task {
+.acpmux-bg__list {
+  padding-inline: var(--acpmux-bg-pad);
+}
+.acpmux-bg__section[data-section="running"] {
+  --acpmux-bg-edge: calc(var(--ds-space-2) + var(--ds-control-compact) + var(--ds-space-2));
+}
+/* Rows stand 4 apart (Lucas, 2026-11-28: "way too close"). An opened command takes no extra margin:
+   opening or closing one moves only what sits under it, never the rows above. */
+.acpmux-bg__rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  margin-top: var(--ds-space-1);
+}
+
+/* One row: the open button (glyph, title, chevron, counts) takes the room; the actions, the time and
+   under Running the Stop slot follow it. The hover lights the whole row, Stop included. */
+.acpmux-bg__row {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
   min-height: var(--ds-control-row);
-  padding-right: var(--ds-space-1);
-  border-radius: var(--ds-radius-popup);
+  padding-right: var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  -webkit-user-select: none;
+  user-select: none;
 }
-.acpmux-bg__agent {
-  min-height: var(--ds-control-primary);
+/* Only a row that opens something lights (a workflow agent with Labs off, or a chat row with nowhere
+   to open, stays still). */
+.acpmux-bg__row:has(> .acpmux-bg__row-open:not(:disabled)):hover {
+  background: var(--ds-color-hover);
+  transition-duration: 0s;
 }
-.acpmux-bg__name.ui-btn,
-.acpmux-bg__task-open.ui-btn,
-.acpmux-bg__fold.ui-btn,
-.acpmux-bg__counts.ui-btn,
-.acpmux-bg__more.ui-btn,
-.acpmux-bg__line--fold.ui-btn {
+/* Under .acpmux-bg so these outrank controls.css's `.ui-button.ui-btn` (`flex: none`, centred), whichever
+   sheet loads last: an open button that will not shrink pushes the row's time and Stop off its edge. */
+.acpmux-bg .acpmux-bg__row-open.ui-btn,
+.acpmux-bg .acpmux-bg__fold.ui-btn,
+.acpmux-bg .acpmux-bg__more.ui-btn {
   appearance: none;
   border: none;
   background: none;
@@ -198,8 +249,7 @@
   text-align: left;
   cursor: default;
 }
-.acpmux-bg__name.ui-btn,
-.acpmux-bg__task-open.ui-btn {
+.acpmux-bg .acpmux-bg__row-open.ui-btn {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
@@ -207,37 +257,17 @@
   gap: var(--ds-space-2);
   align-self: stretch;
   height: auto;
-  justify-content: flex-start;
   padding: 0 0 0 var(--ds-space-2);
   border-radius: var(--ds-radius-control);
 }
-.acpmux-bg__name.ui-btn:disabled,
-.acpmux-bg__task-open.ui-btn:disabled {
-  cursor: default;
+.acpmux-bg__row-open.ui-btn:hover:not(:disabled) {
+  background: none;
 }
-/* A hover lights only the control it belongs to (rulebook), on the frame the pointer reaches it
-   (no fill fade trailing the pointer down the list while the tasks update), and fades out on the
-   button's quick step when it leaves, as a list row's hover does (pages/shared/desktop.css "Hover
-   intent"; conversation.css HOVER FOLLOWS THE POINTER; test/agent-pane-hover-follows-row.test.ts). */
-.acpmux-bg__name.ui-btn:hover:not(:disabled),
-.acpmux-bg__task-open.ui-btn:hover:not(:disabled),
-.acpmux-bg__fold.ui-btn:hover:not(:disabled),
-.acpmux-bg__counts.ui-btn:hover:not(:disabled),
-.acpmux-bg__more.ui-btn:hover:not(:disabled),
-.acpmux-bg__line--fold.ui-btn:hover:not(:disabled) {
-  background: var(--ds-color-hover);
-  transition-duration: 0s;
+.acpmux-bg__row-open.ui-btn[data-disabled] {
+  opacity: 1;
 }
-.acpmux-bg__icon.ui-btn:focus-visible,
-.acpmux-bg__name.ui-btn:focus-visible,
-.acpmux-bg__task-open.ui-btn:focus-visible,
-.acpmux-bg__fold.ui-btn:focus-visible,
-.acpmux-bg__counts.ui-btn:focus-visible,
-.acpmux-bg__more.ui-btn:focus-visible,
-.acpmux-bg__line--fold.ui-btn:focus-visible,
-.acpmux-bg__stop.ui-btn:focus-visible {
-  outline: var(--cmux-focus-ring-width) solid var(--ds-color-focus);
-  outline-offset: calc(-1 * var(--cmux-focus-ring-width));
+.acpmux-bg__spacer {
+  flex: 1 1 auto;
 }
 .acpmux-bg__label {
   min-width: 0;
@@ -245,23 +275,62 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.acpmux-bg__agent .acpmux-bg__label {
-  font-weight: var(--weight-emphasis);
+.acpmux-bg__row[data-state="failed"] .acpmux-bg__label {
+  color: var(--agent-status-failure);
 }
-.acpmux-bg__chevron,
-.acpmux-bg__disclosure {
+/* What a row is, by its glyph: the bot or the terminal, in the muted tone. */
+.acpmux-bg__glyph {
   flex: none;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--agent-muted);
 }
+/* The chevron after the title: on the row's hover; turned a quarter while the row is open in place. */
+.acpmux-bg__chevron,
+.acpmux-bg__section-chevron {
+  flex: none;
+  display: inline-flex;
+  margin-left: calc(-1 * var(--ds-space-1));
+  color: var(--agent-muted);
+  visibility: hidden;
+  transition: transform var(--cmux-motion-standard) var(--cmux-ease-out);
+}
+.acpmux-bg__row:hover .acpmux-bg__chevron,
+.acpmux-bg__row:has([data-popup-open]) .acpmux-bg__chevron,
+.acpmux-bg__row-open.ui-btn:focus-visible .acpmux-bg__chevron,
+.acpmux-bg__row[data-expanded] .acpmux-bg__chevron {
+  visibility: visible;
+}
+.acpmux-bg__row[data-expanded] .acpmux-bg__chevron {
+  transform: rotate(90deg);
+}
+.acpmux-bg__failed {
+  color: var(--agent-status-failure);
+}
+/* A finished time is fixed and reserves no width; a running clock ticks, so it keeps a 48 box and
+   nothing before it moves as it gains a digit. */
 .acpmux-bg__time {
   flex: none;
-  min-width: var(--ds-space-48);
   text-align: right;
   color: var(--agent-muted);
   font-variant-numeric: tabular-nums;
   font-size: var(--text-detail);
   letter-spacing: var(--text-detail--letter-spacing);
+}
+.acpmux-bg__row[data-state="running"] .acpmux-bg__time {
+  min-width: var(--ds-space-48);
+  color: var(--agent-text);
+}
+.acpmux-bg__row-open.ui-btn:focus-visible,
+.acpmux-bg__section-head.ui-btn:focus-visible,
+.acpmux-bg__icon.ui-btn:focus-visible,
+.acpmux-bg__fold.ui-btn:focus-visible,
+.acpmux-bg__more.ui-btn:focus-visible,
+.acpmux-bg__line--fold.ui-btn:focus-visible,
+.acpmux-bg__stop.ui-btn:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--ds-color-focus);
+  outline-offset: calc(-1 * var(--cmux-focus-ring-width));
 }
 .acpmux-bg__stop-slot {
   flex: none;
@@ -288,13 +357,132 @@
 }
 .acpmux-bg__stop.ui-btn:disabled {
   opacity: 0.5;
-  cursor: default;
 }
 .acpmux-bg__stop.ui-btn[data-state="failed"] {
   color: var(--agent-status-failure);
 }
-.acpmux-bg__fold.ui-btn,
-.acpmux-bg__counts.ui-btn {
+
+/* An opened command: one block, its row a header band over its body. The header is one step lighter than
+   the body, squared where the body meets it. Inside the body everything follows the row's grid: the
+   command on the title's column with its $ under the row's glyph, and everything ending on the block's
+   right padding (the edge of the time in Finished and of Stop in Running). */
+.acpmux-bg__command[data-open] {
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--ds-color-hover) 50%, transparent);
+}
+.acpmux-bg__command[data-open] > .acpmux-bg__row {
+  border-radius: var(--ds-radius-control) var(--ds-radius-control) 0 0;
+  background: var(--ds-color-hover);
+}
+.acpmux-bg__command[data-open] > .acpmux-bg__row:hover {
+  background: var(--ds-color-pressed);
+}
+.acpmux-bg__command-body {
+  --cv-line-height-command: calc(var(--cv-font-size) * var(--instrument-command-line-height, 18 / 14));
+  padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-3) var(--acpmux-bg-gutter);
+}
+/* The command line: the command (muted: the row's title already names it), then its actions in the
+   line's flow, centred on its first line, the last word on the block's right padding. */
+.acpmux-bg__command-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-2);
+}
+.acpmux-bg__command-line .cv-shell__command {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 0 0 calc(-1 * var(--acpmux-bg-gutter));
+  color: var(--agent-muted);
+}
+.acpmux-bg__command-line .cv-shell__command .cv-line {
+  padding-inline-start: var(--acpmux-bg-gutter);
+  text-indent: calc(-1 * var(--acpmux-bg-gutter));
+}
+.acpmux-bg__command-line .cv-shell__prompt {
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--acpmux-bg-gutter);
+  padding-left: 1ch;
+  text-align: center;
+  text-indent: 0;
+  color: var(--agent-muted);
+}
+.acpmux-bg__command-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--grid-half-step);
+  margin: calc((var(--cv-line-height-command) - var(--ds-control-compact)) / 2) calc(-1 * var(--ds-space-2)) 0 0;
+}
+.acpmux-bg__command-action.ui-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  height: var(--ds-control-compact);
+  padding: 0 var(--ds-space-2);
+  border: none;
+  border-radius: var(--ds-radius-control);
+  background: none;
+  color: var(--agent-muted);
+  font: inherit;
+  font-size: var(--text-detail);
+  letter-spacing: var(--text-detail--letter-spacing);
+  white-space: nowrap;
+  cursor: default;
+}
+.acpmux-bg__command-action.ui-btn:hover:not(:disabled) {
+  background: var(--ds-color-hover);
+  color: var(--agent-text);
+}
+.acpmux-bg__command-action.ui-btn:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--ds-color-focus);
+  outline-offset: calc(-1 * var(--cmux-focus-ring-width));
+}
+/* The output is what the block is opened for: the text colour, 8 under the command, no rule. */
+.acpmux-bg__command-output {
+  margin-top: var(--ds-space-2);
+}
+.acpmux-bg__command-output .cv-shell {
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--agent-text);
+}
+.acpmux-bg__command-output .cv-shell__label {
+  display: none;
+}
+.acpmux-bg__command-output .cv-shell__body {
+  margin-top: 0;
+}
+/* An output that ends with a newline leaves an empty last line: it draws no blank row under it. */
+.acpmux-bg__command-output .cv-shell__output > .cv-line:last-child:empty {
+  display: none;
+}
+/* Only a non-zero exit gets a line: "Exit code 1", in the failure colour, 8 under the output. */
+.acpmux-bg__exit {
+  margin-top: var(--ds-space-2);
+  font-family: var(--cv-font);
+  font-size: var(--text-detail);
+  letter-spacing: var(--text-detail--letter-spacing);
+}
+
+/* A nested agent in a transcript is a list row, hung on the list's grid: the transcript's text starts
+   on the title's column, so the row reaches back by the gutter and out by the time's edge. */
+.acpmux-bg__transcript .acpmux-bg__row {
+  margin-inline: calc(-1 * var(--acpmux-bg-gutter)) calc(-1 * var(--acpmux-bg-edge));
+}
+
+/* A workflow's tasks, folded open under its row: a rail under its glyph. */
+.acpmux-bg__kids {
+  margin: 0 0 var(--ds-space-1) calc(var(--ds-space-2) + var(--ds-icon-14) / 2);
+  padding-left: calc(var(--ds-space-2) + var(--ds-icon-14) / 2 - var(--cmux-hairline));
+  box-shadow: inset var(--cmux-hairline) 0 0 var(--agent-border);
+}
+.acpmux-bg .acpmux-bg__fold.ui-btn,
+.acpmux-bg .acpmux-bg__more.ui-btn {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
@@ -304,67 +492,106 @@
   border-radius: var(--ds-radius-control);
   color: var(--agent-muted);
 }
-.acpmux-bg__fold.ui-btn {
-  width: 100%;
+.acpmux-bg__fold.ui-btn:hover:not(:disabled),
+.acpmux-bg__more.ui-btn:hover:not(:disabled),
+.acpmux-bg__line--fold.ui-btn:hover:not(:disabled) {
+  background: var(--ds-color-hover);
+  transition-duration: 0s;
 }
-.acpmux-bg__counts.ui-btn {
-  flex: none;
-  font-size: var(--text-detail);
-  letter-spacing: var(--text-detail--letter-spacing);
+.acpmux-bg__tasks,
+.acpmux-bg__nested {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
 }
-.acpmux-bg__failed {
-  color: var(--agent-status-failure);
-}
-.acpmux-bg__tasks {
-  padding: 0 0 var(--ds-space-1) var(--ds-space-4);
-}
-.acpmux-bg__task {
-  color: var(--agent-muted);
-}
-.acpmux-bg__task[data-state="running"] {
-  color: var(--agent-text);
-}
-.acpmux-bg__task[data-state="failed"] .acpmux-bg__label {
-  color: var(--agent-status-failure);
-}
-.acpmux-bg__finished,
 .acpmux-bg__nested {
   padding-left: var(--ds-space-4);
 }
-.acpmux-bg__more.ui-btn {
-  height: auto;
-  min-height: var(--ds-control-row);
-  padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-control);
-  color: var(--agent-muted);
-}
-/* The list's two headings, "Running N" and "Finished N" (BackgroundTasksPanel.tsx `panelSections`),
-   as Claude Desktop's panel splits it: muted, each folding its blocks; its hover covers the heading's
-   words alone, never the row. */
+
+/* The list's two headings, as Session Info's section heads: the words at the emphasis weight, the
+   count muted, the chevron on hover. Its hover covers the heading's words alone, never the row. */
 .acpmux-bg__section + .acpmux-bg__section {
   margin-top: var(--ds-space-4);
 }
-.acpmux-bg__fold.ui-btn.acpmux-bg__section-head {
+.acpmux-bg__section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+.acpmux-bg__section-head.ui-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
   width: fit-content;
   max-width: 100%;
+  height: var(--ds-control-row);
+  padding: 0 var(--ds-space-2);
+  border: none;
+  border-radius: var(--ds-radius-control);
+  background: none;
+  color: var(--agent-text);
+  font: inherit;
+  font-weight: var(--weight-medium, 500);
+  letter-spacing: inherit;
+  cursor: default;
 }
-.acpmux-bg__section-head + .acpmux-bg__group {
-  margin-top: var(--ds-space-2);
+.acpmux-bg__section-head.ui-btn:hover:not(:disabled) {
+  background: var(--ds-color-hover);
+  transition-duration: 0s;
 }
 .acpmux-bg__section-count {
+  color: var(--agent-muted);
+  font-weight: normal;
   font-variant-numeric: tabular-nums;
+}
+.acpmux-bg__section-head.ui-btn:hover .acpmux-bg__section-chevron,
+.acpmux-bg__section-head.ui-btn:has([data-popup-open]) .acpmux-bg__section-chevron,
+.acpmux-bg__section-head.ui-btn:focus-visible .acpmux-bg__section-chevron {
+  visibility: visible;
+}
+.acpmux-bg__section[data-open] .acpmux-bg__section-chevron {
+  transform: rotate(90deg);
+}
+/* Finished's heading: its Clear finished is a text button at the line's end, shown while the heading is
+   hovered or has focus, never a bare icon at rest. */
+.acpmux-bg__clear.ui-btn {
+  appearance: none;
+  flex: none;
+  height: auto;
+  min-height: var(--ds-control-compact);
+  padding: 0 var(--ds-space-2);
+  border: none;
+  border-radius: var(--ds-radius-control);
+  background: none;
+  color: var(--agent-muted);
+  font: inherit;
+  font-size: var(--text-detail);
+  letter-spacing: var(--text-detail--letter-spacing);
+  cursor: default;
+  opacity: 0;
+}
+.acpmux-bg__section-bar:hover .acpmux-bg__clear.ui-btn,
+.acpmux-bg__section-bar:has([data-popup-open]) .acpmux-bg__clear.ui-btn,
+.acpmux-bg__section-bar:is(:has([data-popup-open]), :has(:focus-visible)) .acpmux-bg__clear.ui-btn,
+.acpmux-bg__clear.ui-btn:focus-visible {
+  opacity: 1;
+}
+.acpmux-bg__clear.ui-btn:hover:not(:disabled) {
+  background: var(--ds-color-hover);
+  color: var(--agent-text);
 }
 .acpmux-bg__list[hidden] {
   display: none;
 }
 
-.acpmux-bg__list[data-look="flat"] .acpmux-bg__tasks {
-  padding-left: var(--ds-space-2);
-}
-
 /* ---------- A subagent's transcript ---------- */
+/* On the list's grid: its text starts on the title's column and ends on the time's edge. */
 .acpmux-bg__transcript {
-  padding: var(--ds-space-3) var(--ds-space-4) var(--ds-space-4);
+  padding: var(--ds-space-2) calc(var(--acpmux-bg-pad) + var(--acpmux-bg-edge)) var(--ds-space-4)
+    calc(var(--acpmux-bg-pad) + var(--acpmux-bg-gutter));
   display: flex;
   flex-direction: column;
   gap: var(--ds-space-2);
@@ -463,9 +690,9 @@
   width: var(--ds-icon-12);
   height: var(--ds-icon-12);
 }
-.acpmux-bg__name.ui-btn[data-disabled],
-.acpmux-bg__task-open.ui-btn[data-disabled] {
-  opacity: 1;
+.acpmux-bg .ui-btn:not([data-icon]) .acpmux-bg__glyph svg {
+  width: var(--ds-icon-14);
+  height: var(--ds-icon-14);
 }
 
 /* ---------- Its own tab in the right column (backgroundPane.ts) ---------- */
