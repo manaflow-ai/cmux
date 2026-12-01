@@ -498,9 +498,7 @@ async fn dispatch_brief(
     let host = if forwarded || from_peer || selected == "local" {
         None
     } else if selected == "auto" {
-        match super::place::auto_host(hub, &brief, params.get("harness").and_then(Value::as_str))
-            .await
-        {
+        match super::place::auto_host(hub, &brief, &params).await {
             Ok(host) => host,
             Err(why) => {
                 if let Some(replayed) = replay() {
@@ -1272,7 +1270,7 @@ async fn prepare_request<'m>(
                 Some(token) => {
                     let home = crate::config::home();
                     let check = move || crate::sender_token::matches(&home, &token);
-                    Some(tokio::task::spawn_blocking(check).await.unwrap_or(false))
+                    Some(crate::stamp_pool::run(check).await.unwrap_or(false))
                 }
                 None => None,
             };
