@@ -137,10 +137,12 @@ final class FeedCollectionView: UITableView {
             super.layoutSubviews()
             #endif
         }
-        inLayout = true
-        if let keepReader { keepReader(layout) } else { layout() }
-        inLayout = false
-        // After the pass and its kept reader row: the list grants web views to the rows that show (#69446).
+        do {
+            inLayout = true
+            defer { inLayout = false }
+            if let keepReader { keepReader(layout) } else { layout() }
+        }
+        // After the pass (#69446): the rows it placed take web views by where they are.
         onLayout?()
     }
 
@@ -243,10 +245,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var heldCounted = 0
     /// A header re-measure that came while the list moved off the top: done at rest.
     private var headerHeld = false
-    /// Web bodies measured while the list moved off the top, by row: their rows resize at rest. A row
-    /// resized mid-motion kept the reader's row with an offset the gesture or the deceleration undid
-    /// (a web body that started rendering at rest reports its height during the next fling).
-    private var webHeightsHeld: [String: CGFloat] = [:]
     /// When UIKit last moved the offset itself (a drag, a deceleration, a bounce): not the list's own
     /// restore. A list that moved this recently is not at rest, whatever its flags say.
     private var lastMotion: CFTimeInterval = 0
@@ -308,7 +306,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// product code reads it. A change waits for rest while UIKit moves the offset, a finger is down, or
     /// for `restQuiet` after any scroll callback, a programmatic one too; the rest check then applies it
     /// (`FeedHeldApplyTests`).
-    var hasPendingWork: Bool { applyScheduled || batchInFlight || heldUntilRest || headerHeld || !webHeightsHeld.isEmpty || !heldHeights.isEmpty || heldBatchBuilding }
+    var hasPendingWork: Bool { applyScheduled || batchInFlight || heldUntilRest || headerHeld || !heldHeights.isEmpty || heldBatchBuilding }
     #if DEBUG
     /// The main thread's CPU time (its own: preemption and waits are not counted), in seconds, in the
     /// list's apply path (applyPending, commit, the background layouts' hop back: the layout passes it
@@ -1606,8 +1604,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// the row's top.
     private func readerAnchor(_ id: String, to key: FeedRowKey?) -> Anchor? {
         guard let collectionView, let indexPath = dataSource?.indexPath(for: id) else { return nil }
-        // The cell holds the layout it shows; the cache keeps one layout per row, the new one by now. Read
-        // first: it ends a table update still in flight, whose end puts back the offset it began with.
+        // The cell holds the layout it shows; the cache keeps one layout per row, the new one by now. The cell
+        // is the list's own record (``shownCells``): reading it ends no table update (``restoreAfterUpdate``).
         let old = cell(id)?.layout, new = key.flatMap { layouts.cached($0) }
         let frame = collectionView.rectForRow(at: indexPath)
         let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
@@ -1632,8 +1630,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// above it (``FeedRowLayout/changeTop(from:to:)``). The table keeps the top of the first row it shows
     /// through its update, so what such a row gains above the screen moved everything under it; the list
     /// moves by their sum before the update, so nothing on screen moves. A row wholly above the ones it
-    /// shows needs no move: the table keeps its rows in place through that one's change itself. The cells
-    /// are read first: that ends a table update still in flight (its offset put back) before the offset is read.
+    /// shows needs no move: the table keeps its rows in place through that one's change itself. The cells are
+    /// the list's own record (``shownCells``): reading them ends no table update (``restoreAfterUpdate``).
     private func gainsAbove(_ rows: [(String, FeedRowLayout?)]) -> [String: CGFloat] {
         guard let collectionView, let dataSource else { return [:] }
         let shown = rows.map { cell($0.0)?.layout }
@@ -1656,7 +1654,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let collectionView, abs(shift) > 0.25 else { return }
         let y = max(collectionView.contentOffset.y + shift, -collectionView.adjustedContentInset.top)
         trace("change above the screen \(Int(collectionView.contentOffset.y))->\(Int(y))")
+        // The list places its rows (``keepReader(during:)`` keeps them there), and its own move is no motion
+        // (``isMoving``): set as ``restore`` sets the offset.
+        listPlaced = true
+        restoringOffset = true
+        #if DEBUG
+        FeedShiftProbe.shared.correcting { collectionView.contentOffset.y = y }
+        #else
         collectionView.contentOffset.y = y
+        #endif
+        restoringOffset = false
         collectionView.layoutIfNeeded()
     }
 
@@ -2123,6 +2130,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// keeps its top, rows changing above it move the list by what they gain).
     private func applyHeldHeights() {
         guard rowsSettled, !jumpingToTop, !heldBatchBuilding, !heldHeights.isEmpty else { return }
+        // And only at rest (FEED-15, ``holdsForScroll``): `rowsSettled` turns on under a finger that rests, or
+        // while rows wait for rest; a row resized then kept the reader's row with an offset the gesture undid.
+        // The rest check applies them (``releaseHeld``).
+        if let view = collectionView, holdsForScroll(view) {
+            watchForRest()
+            return
+        }
         let held = heldHeights
         heldHeights.removeAll()
         var keys: [FeedRowKey] = []
@@ -2159,7 +2173,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     for layout in built { self.layouts.store(layout, for: layout.key) }
                     // Moving again meanwhile: the rows keep their heights until the next settle (their layouts
                     // are ready by then). A newer height for a row wins.
-                    guard self.rowsSettled, !self.jumpingToTop else {
+                    let holds = self.collectionView.map { self.holdsForScroll($0) } ?? false
+                    if holds { self.watchForRest() }
+                    guard self.rowsSettled, !self.jumpingToTop, !holds else {
                         for (id, height) in heights where self.heldHeights[id] == nil {
                             if let item = self.items[id] { self.heldHeights[id] = (item.markdown, CGFloat(height)) }
                         }
@@ -2328,12 +2344,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             measureHeader()
             releasing = false
         }
-        if !webHeightsHeld.isEmpty {
-            let held = webHeightsHeld
-            webHeightsHeld = [:]
-            for (id, height) in held where items[id] != nil { states[id, default: FeedRowState()].webHeight = Double(height) }
-            refreshRows(Array(held.keys), animated: false)
-        }
+        // Web bodies' heights held for rest go in as one settle batch (``applyHeldHeights``).
+        releasing = true
+        applyHeldHeights()
+        releasing = false
         guard heldUntilRest else { return }
         trace("released at rest")
         dropHold()

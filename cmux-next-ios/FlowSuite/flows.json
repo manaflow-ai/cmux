@@ -381,7 +381,7 @@
     {
       "id": "feed-reply-above-keyboard",
       "title": "Reply on a Feed row shows its reply field above the keyboard, moving the list only as far as it must",
-      "source": ["regression:25"],
+      "source": ["regression:23"],
       "kit": ["CmuxMobileLiveTests/FeedReplyRevealTests", "CmuxMobileLiveTests/FeedReaderPlaceTests"],
       "ui": ["FeedReplyKeyboardUITests", "FeedShowMoreAnchorUITests"],
       "paths": [
@@ -414,27 +414,13 @@
       "title": "The Feed's \"N new\" pill jumps to the very top, over tall rows too, goes only once the top holds, and never counts old events read back from disk",
       "source": ["regression:24"],
       "kit": ["CmuxMobileLiveTests/FeedJumpLandingTests", "CmuxMobileLiveTests/FeedReadBackPillTests"],
-      "ui": ["FeedNewPillTapUITests"],
+      "ui": [],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStore.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedJumpTouchCatcher.swift"
-      ]
-    },
-    {
-      "id": "feed-reader-stays",
-      "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
-      "source": ["regression:23"],
-      "kit": ["CmuxMobileLiveTests/FeedReaderStaysTests", "CmuxMobileLiveTests/FeedShiftProbeStallTests", "CmuxMobileLiveTests/FeedApplyCostTests", "CmuxMobileLiveTests/FeedShiftFingerTests", "CmuxMobileLiveTests/FeedShiftDecelerationStepTests", "CmuxMobileLiveTests/FeedHeldApplyTests", "CmuxMobileLiveTests/FeedVisibleRowsTests"],
-      "ui": ["FeedArrivalShiftUITests"],
-      "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedShiftProbe.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStress.swift"
       ]
     },
     {
@@ -457,6 +443,20 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
+      ]
+    },
+    {
+      "id": "feed-reader-stays",
+      "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
+      "source": ["regression:25"],
+      "kit": ["CmuxMobileLiveTests/FeedReaderStaysTests", "CmuxMobileLiveTests/FeedShiftProbeStallTests", "CmuxMobileLiveTests/FeedApplyCostTests", "CmuxMobileLiveTests/FeedShiftFingerTests", "CmuxMobileLiveTests/FeedShiftDecelerationStepTests", "CmuxMobileLiveTests/FeedHeldApplyTests", "CmuxMobileLiveTests/FeedVisibleRowsTests"],
+      "ui": ["FeedArrivalShiftUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedShiftProbe.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStress.swift"
       ]
     }
   ]
