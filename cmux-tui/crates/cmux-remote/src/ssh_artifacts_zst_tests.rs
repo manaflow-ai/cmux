@@ -21,7 +21,7 @@ fn fixture(name: &str) -> Fixture {
         sha256: format!("{:x}", Sha256::digest(&raw)),
         size: Some(raw.len() as u64),
         cache_path: root.join("cache").join(format!("deadbeef-{file_name}")),
-        proxy_pac: None,
+        ..Default::default()
     };
     std::fs::create_dir_all(root.join("cache")).unwrap();
     Fixture { root, payload, raw }
