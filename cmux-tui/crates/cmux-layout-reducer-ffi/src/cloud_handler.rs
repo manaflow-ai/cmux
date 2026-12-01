@@ -365,6 +365,7 @@ fn facts(operation: &[u8], f: Facts) -> Result<Value, i32> {
             fields_of(fields::machine_fields(&f.machine_id, f.extra))
         }
         b"cloud_handler_deletion_pending" => fields_of(fields::deletion_pending(&f.machine_id)),
+        b"cloud_handler_deleted" => fields_of(fields::deleted(&f.machine_id)),
         b"cloud_handler_terminal_pending" => {
             fields_of(fields::terminal_pending(&f.machine_id, f.paused))
         }

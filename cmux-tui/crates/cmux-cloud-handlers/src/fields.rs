@@ -30,6 +30,12 @@ pub fn deletion_pending(machine_id: &str) -> Fields {
     machine_fields(machine_id, object(json!({"pending": true, "status": "deleting"})))
 }
 
+/// The answer of a kill that returned inside its wait: `cloud.machine.delete` answers
+/// `{deleted: true}` (and its tombstone does for 30 days), so the machine is gone, not pending.
+pub fn deleted(machine_id: &str) -> Fields {
+    machine_fields(machine_id, object(json!({"deleted": true, "status": "deleted"})))
+}
+
 /// The `pending` answer of a terminal run that outlasted its wait: a paused machine says it resumes.
 pub fn terminal_pending(machine_id: &str, paused: bool) -> Fields {
     let mut fields = object(json!({"machine_id": machine_id}));
