@@ -42,6 +42,32 @@ ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait"
 max_total="${GH_BUDGET_WAIT_MAX_SECONDS:-3600}"
 attempts="${GH_BUDGET_WAIT_ATTEMPTS:-6}"
 server_attempts="${GH_BUDGET_WAIT_5XX_ATTEMPTS:-4}"
+# Waiters released at a reset wake over this many seconds, not together: on 2026-11-29 the hour from
+# 03:55:26Z spent 2,659 calls in 5 minutes and was dry at 12.2 (run 46219794657). Then they ask the
+# pace authority (github_token_pace.py) before trying again.
+spread="${GH_BUDGET_WAIT_SPREAD_SECONDS:-300}"
+case "$spread" in '' | *[!0-9]*) spread=300 ;; esac
+pace_py="${GH_TOKEN_PACE_PY:-$(dirname "$0")/github_token_pace.py}"
+
+# Sleep until the shared hour is on pace (github_token_pace.py; bounded by this job's wait left).
+# No python3 or no pace script is on pace.
+wait_for_pace() {
+  local left
+  left=$((max_total - $(waited_so_far)))
+  [ "$left" -gt 0 ] && [ -f "$pace_py" ] && command -v python3 >/dev/null 2>&1 || return 0
+  [ "$left" -le 600 ] || left=600
+  local line slept spent
+  line="$(JOB_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}" python3 "$pace_py" wait gh-budget-wait --max-wait "$left" 2>/dev/null)" || return 0
+  echo "$line" >&2
+  # The pace wait counts against this job's total, as every other wait does.
+  slept="${line##*waited=}"
+  case "$slept" in '' | *[!0-9]*) return 0 ;; esac
+  [ "$slept" -gt 0 ] || return 0
+  spent="$(waited_so_far)"
+  { mkdir -p "$ledger_dir" && echo $((spent + slept)) >"$ledger_dir/waited.$$" &&
+    mv -f "$ledger_dir/waited.$$" "$ledger_dir/waited"; } 2>/dev/null || true
+  log_wait "$line"
+}
 
 # No ledger yet is nothing waited; one that cannot be read or parsed counts as the whole
 # budget spent (fail closed: an earlier step's waits are unknown).
@@ -65,12 +91,25 @@ seconds_to_reset() {
     2>/dev/null || echo 0)"
   case "$reset" in '' | *[!0-9]*) reset=0 ;; esac
   if [ "$reset" -gt "$now" ]; then
-    echo "$((reset - now + 5)) reset"
+    echo "$((reset - now + 5 + (spread > 0 ? RANDOM % (spread + 1) : 0))) reset"
   else
     left=$((60 << (try - 1)))
     [ "$left" -le 300 ] || left=300
     echo "$left backoff"
   fi
+}
+
+# Whether the core or GraphQL budget reads exhausted right now (the read costs nothing). Some gh
+# commands report a refused call as another error: `gh release view` runs a REST and a GraphQL
+# lookup and, when both fail, prefers saying "release not found", so a REST lookup refused for the
+# rate limit read as a missing release and failed the job at once (run 46240257631, 2026-11-29).
+budget_exhausted() {
+  local reset
+  reset="$("$REAL_GH" api rate_limit --jq \
+    '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max // 0' \
+    2>/dev/null || echo 0)"
+  case "$reset" in '' | *[!0-9]*) return 1 ;; esac
+  [ "$reset" -gt "$(date +%s)" ]
 }
 
 # Seconds until the core budget resets, for --reserve.
@@ -79,7 +118,7 @@ seconds_to_reset_core() {
   now="$(date +%s)"
   reset="$("$REAL_GH" api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
   case "$reset" in '' | *[!0-9]*) reset=0 ;; esac
-  if [ "$reset" -gt "$now" ]; then echo $((reset - now + 5)); else echo 60; fi
+  if [ "$reset" -gt "$now" ]; then echo $((reset - now + 5 + (spread > 0 ? RANDOM % (spread + 1) : 0))); else echo 60; fi
 }
 
 # Log a wait. A caller that reads stderr with stdout (`2>&1`, as the nightly guard scripts that
@@ -130,11 +169,59 @@ log_refusal() {
   fi
 }
 
+# One `gh-refused` line per rate-limit refusal, every try, so refused calls an hour can be counted
+# from job logs (2026-11-29: the repository's GITHUB_TOKEN hour runs dry 10-26 min in, and demand
+# past 5,000 an hour is only inferred, since nothing counted the refusals). Fields: time, workflow,
+# job, HTTP status, primary (an exhausted hour) or secondary (a per-token burst limit), the call
+# with an 8-hex token fingerprint (never the token). Into the API call log's sink when it is on, else
+# stderr when stderr is its own stream (a caller reading 2>&1 must get only gh's output), else the
+# step summary.
+count_refusal() {
+  local text status kind fp tok line sink
+  text="$(cat "$work/err" "$work/out" 2>/dev/null | tr '\n' ' ' | cut -c1-2000)"
+  status="$(printf '%s' "$text" | grep -oE 'HTTP (403|429)' | head -n 1 | cut -c6-)"
+  [ -n "$status" ] || status=403
+  case "$text" in
+    *[Ss]econdary* | *[Aa]buse* | *[Tt]oo\ [Mm]any\ [Rr]equests*) kind=secondary ;;
+    *) kind=primary ;;
+  esac
+  tok=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+  if [ -z "$tok" ]; then fp=none; else
+    fp=$(printf '%s' "$tok" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -c1-8)
+  fi
+  unset tok
+  line="$(printf 'gh-refused\t%s\t%s\t%s\t%s\t%s\tgh %s %s [gh tok=%s]' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "${GITHUB_WORKFLOW:-}" "${GITHUB_JOB:-}" "$status" "$kind" "${1:-}" "${2:-}" "$fp" | tr '\r\n' '  ')"
+  { mkdir -p "$ledger_dir" && printf '%s\n' "$line" >>"$ledger_dir/refused.log"; } 2>/dev/null
+  sink=${API_CALL_LOG_SINK:-}
+  if [ -n "$sink" ] && printf '%s\n' "$line" >>"$sink" 2>/dev/null; then
+    :
+  elif ! [ /dev/fd/1 -ef /dev/fd/2 ]; then
+    printf '%s\n' "$line" >&2
+  elif [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf -- '- %s\n' "$line" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null
+  fi
+  return 0
+}
+
+# Seconds this job may still wait: its total, and (when the job set JOB_END_EPOCH from its
+# timeout-minutes) the time to 90 s before the runner cancels it. Inline, not sourced from
+# job_deadline.sh: --install copies this file alone. A wait past the job's end is not a wait,
+# it is a cancel with no verdict.
+room_left() {
+  local left=$((max_total - $(waited_so_far))) end="${JOB_END_EPOCH:-}"
+  case "$end" in '' | *[!0-9]*) ;; *)
+    end=$((end - ${JOB_DEADLINE_LEAVE_SECONDS:-90} - $(date +%s)))
+    [ "$end" -ge "$left" ] || left="$end" ;;
+  esac
+  echo "$left"
+}
+
 # Sleep for $1 seconds within this job's total, logging why. Fails when the total is spent.
 wait_for_budget() {
   local want="$1" why="$2" spent remaining
   spent="$(waited_so_far)"
-  remaining=$((max_total - spent))
+  remaining="$(room_left)"
   [ "$remaining" -gt 0 ] || return 1
   [ "$want" -le "$remaining" ] || want="$remaining"
   # Reserved before sleeping, so a caller's timeout that kills this mid-wait still leaves it counted.
@@ -157,6 +244,12 @@ if [ "${1:-}" = "--install" ]; then
   else
     echo "::warning title=GitHub API budget::no gh_budget_wait.cjs beside this script; github-script steps in this job will not wait through a rate limit"
   fi
+  here="$(dirname "$0")"
+  if [ -f "$here/github_token_pace.py" ] && [ -f "$here/app_spend_mark.py" ] && mkdir -p "$ledger_dir" &&
+    cp "$here/github_token_pace.py" "$here/app_spend_mark.py" "$ledger_dir/"; then
+    [ -z "${GITHUB_ENV:-}" ] || echo "GH_TOKEN_PACE_PY=$ledger_dir/github_token_pace.py" >>"$GITHUB_ENV"
+    export GH_TOKEN_PACE_PY="$ledger_dir/github_token_pace.py"
+  fi
   real="$(command -v gh 2>/dev/null || true)"
   if [ -z "$real" ] || [ -z "${GITHUB_PATH:-}" ]; then
     echo "::warning title=GitHub API budget::no gh or GITHUB_PATH; gh calls in this job will not wait through a rate limit"
@@ -177,6 +270,7 @@ if [ "${1:-}" = "--reserve" ]; then
   if [ "$left" -lt "$want" ]; then
     wait_for_budget "$(seconds_to_reset_core)" "the core budget has $left calls left, under $want" || true
   fi
+  wait_for_pace
   exit 0
 fi
 
@@ -202,20 +296,32 @@ while :; do
   fi
   rc=$?
   [ "$rc" -ne 0 ] || { gave_up=""; break; }
+  limited=""
   if grep -qiE 'rate limit exceeded|secondary rate limit|abuse detection|too many requests|HTTP 429' "$work/err" "$work/out"; then
-    gave_up="was refused for the API rate limit"
+    limited="was refused for the API rate limit"
+  elif ! grep -qE 'HTTP 5[0-9][0-9]|(502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out)' "$work/err" &&
+    budget_exhausted; then
+    # Any other failure while a budget reads exhausted is taken for a refusal gh reported as
+    # something else; a real error comes back the same after the reset and fails then.
+    limited="failed while the API budget was exhausted (gh can report a refusal as another error)"
+  fi
+  if [ -n "$limited" ]; then
+    gave_up="$limited"
+    count_refusal "$@"
     [ "$try" -lt "$attempts" ] || { gave_up="$gave_up on all $attempts tries"; break; }
     log_refusal "$@"
     read -r want kind <<<"$(seconds_to_reset "$try")"
-    remaining=$((max_total - $(waited_so_far)))
+    remaining="$(room_left)"
     # A budget that resets later than this job may still wait gains nothing from a partial
-    # wait: fail now, naming the reset, instead of sleeping into the same refusal.
+    # wait: fail now, naming the reset, instead of sleeping into the same refusal (or the runner's cancel).
     if [ "$kind" = reset ] && [ "$want" -gt "$remaining" ]; then
-      gave_up="$gave_up; the budget resets in ${want}s, past this job's ${remaining}s left to wait (GH_BUDGET_WAIT_MAX_SECONDS=$max_total)"
+      until_z="$(date -u -d "@$(( $(date +%s) + want ))" +%H:%MZ 2>/dev/null || date -u -r "$(( $(date +%s) + want ))" +%H:%MZ 2>/dev/null || echo "in ${want}s")"
+      gave_up="$gave_up; rate-limited until $until_z, past this job's ${remaining}s left to wait (GH_BUDGET_WAIT_MAX_SECONDS=$max_total, JOB_END_EPOCH=${JOB_END_EPOCH:-unset}). Rerun after $until_z"
       break
     fi
     wait_for_budget "$want" "gh ${1:-} ${2:-} $gave_up (try $try of $attempts)" ||
       { gave_up="$gave_up; this job's ${max_total}s of waiting is spent"; break; }
+    [ "$kind" != reset ] || wait_for_pace
   elif grep -qE 'HTTP 5[0-9][0-9]|(502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out)' "$work/err"; then
     # GitHub's own 5xx (2026-11-20: `gh workflow run` answered "HTTP 500: Failed to run workflow
     # dispatch"): back off 10, 20, 40 s, at most GH_BUDGET_WAIT_5XX_ATTEMPTS tries in all.

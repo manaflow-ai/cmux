@@ -87,6 +87,9 @@ UNGATED_BLACKSMITH_ALLOWED = {
     ("reload-build.yml", "macOS runner label to build on. Blacksmith (blacksmith-6vcpu-macos-26),"): (
         "description text of the runner input, not a value"
     ),
+    ("seed-swiftpm-manifests.yml", "if: github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main' && !contains(toJSON(fromJSON(vars.RUNNER_POOLS || '{}')._dead), 'blacksmith-6vcpu-macos-15')"): (
+        "an `if:` that starts with the owner check and only names the label to read the dead-pool list, not a runs-on value"
+    ),
     ("ci-health-report.yml", "MACOS_RUNNER_BACKGROUND=${{ vars.MACOS_RUNNER_BACKGROUND || 'blacksmith-6vcpu-macos-15' }}"): (
         "report text that prints the lane's effective label, not a runs-on value"
     ),
@@ -160,9 +163,11 @@ GATE_SMALL_TRUSTED_RUNNER_EXPRESSION = SMALL_TRUSTED_RUNNER_EXPRESSION.replace(
 # trusted selector unchanged after it, so it can only ever add that one literal label.
 PR_CONTROL_FIRST_OPERAND = "vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-gcp-pr-control-jit-x64' || "
 REPAIR_FIRST_OPERAND = "vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || "
+# Secret-bearing Linux jobs lead with the secret one-job JIT label (tests/test_ci_secret_jobs_secret_jit.py).
+SECRET_FIRST_OPERAND = "vars.CI_SECRET_SKIP_FLEET != '1' && 'cmux-gcp-secret-jit-x64' || "
 JIT_FIRST_TRUSTED_RUNNER_EXPRESSIONS = tuple(
     base.replace("'ubuntu-24.04' || ", "'ubuntu-24.04' || " + operand, 1)
-    for operand in (PR_CONTROL_FIRST_OPERAND, REPAIR_FIRST_OPERAND)
+    for operand in (PR_CONTROL_FIRST_OPERAND, REPAIR_FIRST_OPERAND, SECRET_FIRST_OPERAND)
     for base in (TRUSTED_RUNNER_EXPRESSION, CLA_TRUSTED_RUNNER_EXPRESSION, SMALL_TRUSTED_RUNNER_EXPRESSION))
 TRUSTED_RUNNER_EXPRESSIONS = (TRUSTED_RUNNER_EXPRESSION, CLA_TRUSTED_RUNNER_EXPRESSION,
                               SMALL_TRUSTED_RUNNER_EXPRESSION,
@@ -253,11 +258,13 @@ FLEET_EPHEMERAL_LABELS = frozenset({"cmux-fleet-linux-x64"})
 JIT_FIRST_OPERANDS = {
     "CI_REPAIR_SKIP_FLEET": "cmux-gcp-repair-jit-x64",
     "CI_PR_CONTROL_SKIP_FLEET": "cmux-gcp-pr-control-jit-x64",
+    "CI_SECRET_SKIP_FLEET": "cmux-gcp-secret-jit-x64",
 }
 FLEET_FIRST_OPERAND = re.compile(
     r"(?:\(github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch' && !inputs\.run_id\) && )?"
     r"(?:vars\.CI_REPAIR_SKIP_FLEET != '1' && '(?:" + "|".join(map(re.escape, sorted(FLEET_EPHEMERAL_LABELS | {JIT_FIRST_OPERANDS["CI_REPAIR_SKIP_FLEET"]}))) + r")'"
-    r"|vars\.CI_PR_CONTROL_SKIP_FLEET != '1' && '" + re.escape(JIT_FIRST_OPERANDS["CI_PR_CONTROL_SKIP_FLEET"]) + r"') \|\| "
+    r"|vars\.CI_PR_CONTROL_SKIP_FLEET != '1' && '" + re.escape(JIT_FIRST_OPERANDS["CI_PR_CONTROL_SKIP_FLEET"]) + r"'"
+    r"|vars\.CI_SECRET_SKIP_FLEET != '1' && '" + re.escape(JIT_FIRST_OPERANDS["CI_SECRET_SKIP_FLEET"]) + r"') \|\| "
 )
 FORK_BRANCH_PREFIX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 # The queue-management jobs' on switch for the reserved queue label (tests/test_ci_write_token_jit_label.py
@@ -1619,7 +1626,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 )
 
                 with self.subTest(workflow=path.name, line=number):
-                    if "vars.LINUX_RUNNER" in line:
+                    # LINUX_RUNNER pickers are leaving (goal linux-pickers-gone); the overflow
+                    # variable that replaces them must keep the hosted fork branch too.
+                    if "vars.LINUX_RUNNER" in line or "vars.CI_OVERFLOW_LINUX" in line:
                         saw_linux += 1
                         self.assertTrue(
                             hosted_linux,
@@ -1717,10 +1726,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 self.assertEqual(len(runs_on), 1, runs_on)
                 if not LITERAL_EPHEMERAL_LINE.match(runs_on[0]):
                     self.assertRegex(runs_on[0], TRUSTED_RUNNER_LINE)
-                if workflow in {"cla.yml", "cla-policy-guard.yml"}:
-                    self.assertIn(runs_on[0].strip(), ("runs-on: " + CLA_TRUSTED_RUNNER_EXPRESSION,
-                                                       "runs-on: " + GATE_CLA_TRUSTED_RUNNER_EXPRESSION))
-                if workflow == "backend-migrations.yml":
+                if workflow in {"cla.yml", "cla-policy-guard.yml", "backend-migrations.yml"}:
                     # The required gates' reserved label leads (test_ci_required_gate_label.py).
                     # Written out as a literal, the label the gate switch and trusted selector resolved to.
                     self.assertEqual(runs_on[0].split(" #", 1)[0].strip(),
@@ -1766,7 +1772,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         # signing material. A job reading one runs where no variable value reaches a reused machine.
         jobs = secret_jobs()
         names = {(workflow, job) for workflow, job, _, _ in jobs}
-        for key in (("presence.yml", "deploy"), ("r2-cache-prune.yml", "prune"), ("ci-queue-janitor.yml", "sweep"),
+        for key in (("presence.yml", "deploy"), ("storage-maintenance.yml", "r2-cache"), ("ci-queue-janitor.yml", "sweep"),
                     ("build-ghosttykit.yml", "build-ghosttykit"), ("docs-channels.yml", "nightly")):
             self.assertIn(key, names)  # not vacuous
         for key in SECRET_RUNNER_EXCEPTIONS:
@@ -1826,7 +1832,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         for name in ("pick-nightly-app-runner", "pick-classic-prepare-runner"):
             runs_on = jobs[name]["runs-on"]
             self.assertIn("github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64'", runs_on, name)
-            self.assertTrue(runs_on.rstrip("} ").endswith("'blacksmith-2vcpu-ubuntu-2404'"), name)
+            self.assertTrue(runs_on.rstrip("} ").endswith("'cmux-gcp-secret-jit-x64'"), name)
 
     def test_key_holding_linux_jobs_follow_linux_runner_through_the_bounded_selector(self) -> None:
         runs_on = {(workflow, job): line for workflow, job, line in app_key_jobs()}
@@ -1838,8 +1844,10 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                     # The SDK release security contract pins the pre-BS8 selector.
                     expected = expected.replace(',"blacksmith-8vcpu-ubuntu-2404"', '')
                 if "vars." not in runs_on[key]:
-                    # The queue workflows' frozen form is their reserved label (CI_QUEUE_RESERVED was on).
-                    self.assertTrue(runs_on[key].endswith((BOUNDED_LINUX_FROZEN, "'cmux-gcp-queue-jit-x64' }}")),
+                    # The queue workflows' frozen form is their reserved label (CI_QUEUE_RESERVED was on); a
+                    # secret-bearing job's is the secret one-job JIT label (tests/test_ci_secret_jobs_secret_jit.py).
+                    self.assertTrue(runs_on[key].endswith((BOUNDED_LINUX_FROZEN, "'cmux-gcp-queue-jit-x64' }}",
+                                                           "'cmux-gcp-secret-jit-x64' }}")),
                                     runs_on[key])
                     continue
                 self.assertIn(expected + " }}", runs_on[key])
@@ -1971,8 +1979,8 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             fork, f"{fork}{scheduled}'cmux-fleet-linux-x64' || ", 1)), [])
         self.assertNotEqual(runner_label_errors(TRUSTED_RUNNER_EXPRESSION.replace(
             fork, f"{fork}{scheduled}'cmux-gcp-lane-x64' || ", 1)), [])
-        # The queue janitor's sweep: GitHub-hosted Ubuntu last, after the fork branch and the fleet switch.
-        janitor = "vars.CI_QUEUE_JANITOR_ON_FLEET == '1' && 'cmux-fleet-linux-x64' || 'ubuntu-24.04'"
+        # The queue janitor's sweep: GitHub-hosted Ubuntu last, after the fork branch and the fleet dispatch input.
+        janitor = "inputs.on_fleet && 'cmux-fleet-linux-x64' || 'ubuntu-24.04'"
         self.assertEqual(runner_label_errors(f"${{{{ {fork}{janitor} }}}}"), [])
         for refused in (f"${{{{ {fork}vars.X == '1' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}}}",
                         f"${{{{ vars.X == '1' && 'cmux-fleet-linux-x64' || 'ubuntu-24.04' }}}}",

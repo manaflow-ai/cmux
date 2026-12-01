@@ -425,7 +425,9 @@ def _run_prompt_history_session(setup: list[str], steps: list[str]) -> tuple[lis
         gh_stub.chmod(0o755)
 
         state_tmp = tmp_path / "state"
-        state_tmp.mkdir()
+        # 0700 whatever the umask: the integration keeps its state only under a
+        # private directory, and a group-writable one (umask 002) is refused.
+        state_tmp.mkdir(mode=0o700)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             sock.bind(str(socket_path))

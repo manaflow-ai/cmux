@@ -278,7 +278,7 @@ class OneStartPerWindowTests(unittest.TestCase):
         self.assertIn("started 4 of 10 min ago", reason)
 
     def test_a_window_old_start_still_waits_while_it_builds(self):
-        start = run(31, 12, head_sha=HEAD)
+        start = run(31, 4, head_sha=HEAD)
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=[start], jobs_of=lambda r: BUILDING, promotions=[],
                                     oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=24)), starts=[start])
         self.assertFalse(go, reason)
@@ -286,7 +286,7 @@ class OneStartPerWindowTests(unittest.TestCase):
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=[done], jobs_of=lambda r: [], promotions=[],
                                     oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=24)), starts=[done])
         self.assertFalse(go, "a finish inside the even cadence waits for the start that is due")
-        self.assertIn("due in 8 min", reason)
+        self.assertIn("due in 6 min", reason)
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=[done], jobs_of=lambda r: [], promotions=[],
                                     oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=24)), starts=[done],
                                     cadence_minutes=0)
@@ -432,18 +432,18 @@ class EvenCadenceTests(unittest.TestCase):
                               oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=30)) if waiting else None,
                               starts=starts, slots=slots, cadence_minutes=cadence)
 
-    def test_the_default_cadence_is_twenty_minutes(self):
-        self.assertEqual(rolling.CADENCE_MINUTES, 20.0)
+    def test_the_default_cadence_is_ten_minutes(self):
+        self.assertEqual(rolling.CADENCE_MINUTES, 10.0)
 
     def test_nothing_building_inside_the_cadence_waits_and_says_when(self):
         """2026-11-25 01:03/01:04Z: a build that left its slot at once let a second start a minute later."""
         go, reason = self.decide([run(50, 6, status="completed", head_sha=HEAD)])
         self.assertFalse(go, reason)
-        self.assertIn("started 6 of 20 min ago (even cadence)", reason)
-        self.assertIn("due in 14 min", reason)
+        self.assertIn("started 6 of 10 min ago (even cadence)", reason)
+        self.assertIn("due in 4 min", reason)
 
     def test_a_gap_longer_than_the_cadence_promotes_at_once(self):
-        go, reason = self.decide([run(51, 21, status="completed", head_sha=HEAD)])
+        go, reason = self.decide([run(51, 11, status="completed", head_sha=HEAD)])
         self.assertTrue(go, reason)
         self.assertIn("nothing is building", reason)
 
@@ -460,20 +460,20 @@ class EvenCadenceTests(unittest.TestCase):
         self.assertFalse(go, reason)
 
     def test_a_free_second_slot_waits_for_the_cadence_too(self):
-        go, reason = self.decide([run(55, 18, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)
+        go, reason = self.decide([run(55, 8, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)
         self.assertFalse(go, reason)
-        self.assertIn("1 of 2 nightly-next slots busy, and the newest build started 18 of 20", reason)
+        self.assertIn("1 of 2 nightly-next slots busy, and the newest build started 8 of", reason)
         self.assertTrue(self.decide([run(56, 22, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)[0])
 
     def test_zero_is_the_rule_before_it(self):
         self.assertTrue(self.decide([run(57, 6, status="completed", head_sha=HEAD)], cadence=0)[0])
 
     def test_a_failed_read_inside_the_cadence_waits(self):
-        api = api_for(compare("ahead", [(WAITING, 30)]), runs=[run(58, 12, status="completed", head_sha=HEAD)])
+        api = api_for(compare("ahead", [(WAITING, 30)]), runs=[run(58, 7, status="completed", head_sha=HEAD)])
         api.routes["event=workflow_dispatch"] = OSError("502")
         go, reason = rolling.evaluate(NOW, "o/r", TIP, api=api)
         self.assertFalse(go, reason)
-        self.assertIn("even cadence", reason)
+        self.assertIn("started 7 of 10 min ago", reason)
 
     def test_main_reads_the_cadence_from_the_variable(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -526,7 +526,7 @@ class EvenCadenceTests(unittest.TestCase):
             nxt = [t for t in landings if t > now]
             now = min([now + dt.timedelta(minutes=5)] + nxt[:1])
         gaps = [(b[0] - a[0]).total_seconds() / 60 for a, b in zip(started, started[1:])]
-        self.assertGreaterEqual(min(gaps), 20.0)
+        self.assertGreaterEqual(min(gaps), rolling.CADENCE_MINUTES)
         self.assertEqual(started[-1][1], landings[-1], "the newest push wins")
         measured_gaps = [(b - a).total_seconds() / 60 for a, b in zip(landings, landings[1:])]
         self.assertEqual(sum(g < 10 for g in measured_gaps), 2, "measured: 01:03/01:04 and 04:03/04:04")
@@ -728,6 +728,29 @@ class SlotCapTests(unittest.TestCase):
             self.assertFalse(go, reason)
             self.assertIn("a second pending run would replace it", reason)
 
+    def test_superseded_pending_push_run_holds_nothing(self):
+        """2026-11-30 (tick 46523052191): push run 46511828638 of 0df778f waited at nightly-next-one with no
+        runner for an hour after dispatch run 46513535192 published 0df778f, and the rule waited on it: nightly-next
+        stood still. A pending run whose head is already in the feed holds nothing; one whose head is not still does."""
+        pending = (run(2, 70, head_sha=HEAD), ONE_PENDING)
+        runs, jobs = [pending[0]], {2: pending[1]}
+        go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: jobs[r["id"]], promotions=[],
+                                    oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=60)), starts=runs, slots=2,
+                                    published={HEAD.lower()})
+        self.assertTrue(go, reason)
+        with self.subTest("unpublished head: still holds"):
+            self.assertFalse(self.decide([pending], 2)[0])
+        with self.subTest("nothing waits: no promotion"):
+            go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: jobs[r["id"]], promotions=[],
+                                        oldest_waiting=None, starts=runs, slots=2, published={HEAD.lower()})
+            self.assertFalse(go, reason)
+        with self.subTest("a started nightly-next-one of a published head still holds"):
+            busy = {2: ONE_BUILDING}
+            go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: busy[r["id"]], promotions=[],
+                                        oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=60)), starts=runs, slots=1,
+                                        published={HEAD.lower()})
+            self.assertFalse(go, reason)
+
     def test_cap_2_a_pending_run_alone_waits(self):
         """A run whose nightly-next-one waits (on a group or a runner) is the one pending run: never a second."""
         for name, jobs in (("job pending", ONE_PENDING), ("set-up still running", SET_UP),
@@ -760,6 +783,23 @@ class SlotCapTests(unittest.TestCase):
                         self.assertIn("ignoring the retry", reason)
             with self.subTest(slots=slots, stage="pending run, no jobs"):
                 go, reason = self.decide([({**retry, "status": "pending"}, [])], slots)
+                self.assertFalse(go, reason)
+
+    def test_a_head_retry_beside_a_run_past_its_slot_yields(self):
+        """2026-11-29: push run 46214298365 of b9665b95 left nightly-next-one's slot at 02:25 and ran its tail to
+        02:33. Tick 46215681987 at 02:27 saw it beside the head's retry 46215755555 (in resolve), so the retry was
+        not the lone open run: it read the retry as building and promoted nothing; no nightly built 02:25-02:55.
+        A run whose nightly-next-one finished holds nothing, so the retry is skipped as if it were alone."""
+        retry = run(2, 1, head_sha=HEAD, event="workflow_dispatch", display_title="Retry nightly-next (1 of 2)")
+        done = (run(1, 30, head_sha="c" * 40), [*one_job("completed", minutes_ago=2),
+                                                job("generate-nightly-deltas (arm64)", "in_progress", 2, "mac")])
+        for slots in (1, 2):
+            with self.subTest(slots=slots):
+                go, reason = self.decide([done, (retry, SET_UP)], slots)
+                self.assertTrue(go, reason)
+                self.assertIn("ignoring the retry", reason)
+            with self.subTest(slots=slots, beside="a run still building holds as before"):
+                go, reason = self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING), (retry, SET_UP)], slots)
                 self.assertFalse(go, reason)
 
     def test_split_job_group_does_not_gain_a_second_signer_slot(self):

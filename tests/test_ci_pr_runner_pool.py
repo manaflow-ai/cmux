@@ -1222,6 +1222,16 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.slots("true", pin), {})
         self.assertEqual(owned_choice(fleet(), owned_slots="40").runner, MINI)
 
+    def test_slot_problems_name_a_pin_no_slot_label_matches(self):
+        # 2026-11-28: the pin moved to 27.2 while every slot still named 26.6, so nothing routed.
+        raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
+        problems = pool.slot_problems(raw, "/Applications/Xcode_27.2.app")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("only for Xcode 26.6", problems[0])
+        self.assertIn("pins Xcode 27.2", problems[0])
+        self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_26.6.app"), [])
+        self.assertEqual(pool.slot_problems(json.dumps({"glaeda-ios-sim": 36}), "/Applications/Xcode_27.2.app"), [])
+
     def test_slots_ignore_anything_malformed(self):
         self.assertEqual(pool.slots('{"%s": 11, "blacksmith-6vcpu-macos-26": 5, "glaeda-std-xcode-26.3": 0,'
                                     ' "glaeda-light-xcode-26.6": true}' % MINI), {MINI: 11})
@@ -4467,16 +4477,17 @@ class E2EQueueRounds(unittest.TestCase):
             self.assertFalse(pool.persistent(within.runner))
             self.assertEqual(within.runner, without.runner, pull_requests_since)
             self.assertIn("no owned pool within 2 queue round(s)", within.reason)
-        # A free 12vcpu machine still wins on the headroom rule, not the least expected wait.
+        # With the owned pools full the Blacksmith pick is 6vcpu: a free 12vcpu
+        # machine no longer takes E2E (12vcpu left E2E_POOLS on 2026-11-28).
         snap = backlog(small=0, large=0)
         snap["pools"][LARGE]["running"] = 4
         for label in (MINI, ROOT_MINI, self.LIGHT, self.ROOT_LIGHT):
             snap["pools"][label] = {"queued": 60, "running": 40, "committed": 99}
-        self.assertEqual(self.choice("2", 0, snap).runner, LARGE)
+        self.assertEqual(self.choice("2", 0, snap).runner, SMALL)
         # With owned pools off the reason names no owned pool.
         choice = e2e_pool.decide(e2e_pool.PoolLoad(snap, {}, 0), e2e_pool.settings("", "", "", PR_XCODE, "2"),
                                  now=NOW, owned_slots=self.SLOTS)
-        self.assertEqual(choice.runner, LARGE)
+        self.assertEqual(choice.runner, SMALL)
         self.assertNotIn("owned", choice.reason)
         # A stale snapshot's empty pick passes through.
         stale = self.snapshot()
@@ -4635,7 +4646,7 @@ class IOSWiring(unittest.TestCase):
         self.assertEqual(seed["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}")
+                         "'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}")
         self.assertEqual(seed["environment"], "${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}")
         self.assertEqual(seed["needs"], ["ios-simulator-build"])
         # As the step ran: only after a successful build, only on a main seed_cache run.
@@ -4959,3 +4970,69 @@ class TruncatedSnapshotTests(unittest.TestCase):
 
         self.assertIsNotNone(e2e_pool.measure_load(Client(backlog()), now=NOW, exclude_run_id=None))
         self.assertIsNone(e2e_pool.measure_load(Client(dict(backlog(), truncated=True)), now=NOW, exclude_run_id=None))
+
+
+class VersionFreeLabels(unittest.TestCase):
+    """glaeda's version-free labels (mac-std, mac-light, mac-gui, ...): owned runners, no pool of this picker."""
+
+    FREE = ("mac-std", "mac-light", "mac-gui", "mac-gateway", "mac-sim", "mac-trusted-std", "mac-trusted-light",
+            "mac-trusted-xl", "mac-trusted-gui", "mac-nightly", "mac-nightly-xl", "mac-nightly-light", "mac-dev",
+            "mac-dev-light", "mac-fast", "mac-fast-xl")
+
+    def test_the_version_free_labels_are_known_and_nothing_near_them_is(self):
+        for label in self.FREE:
+            self.assertTrue(pool.version_free(label), label)
+            self.assertFalse(pool.persistent(label), f"{label} is no pool of the picker")
+        for label in ("", None, "mac", "mac-", "mac-std-xcode-26.6", "mac-std-x", "xmac-std", "mac-xl", "mac-trusted",
+                      "mac-trusted-nightly", "mac-trusted-signing", "mac-ios-sim", "mac-nightly-std", "mac-runner-cmux9",
+                      "macos-26", "blacksmith-6vcpu-macos-26", "glaeda-std-xcode-26.6", "MAC-STD", "mac-std\n"):
+            self.assertFalse(pool.version_free(label), label)
+
+    def test_the_versioned_labels_are_what_they_were(self):
+        for label in (MINI, LIGHT, "glaeda-gui-std-xcode-26.6", "glaeda-root-std-xcode-26.6", "glaeda-xl-xcode-27.2"):
+            self.assertTrue(pool.persistent(label), label)
+            self.assertFalse(pool.version_free(label), label)
+
+    def test_a_class_only_for_the_four_class_labels(self):
+        self.assertEqual({label: pool.version_free_class(label) for label in self.FREE if pool.version_free_class(label)},
+                         {"mac-std": "std", "mac-light": "light", "mac-gui": "gui-std", "mac-gateway": "gateway"})
+        for label in ("", None, MINI, "mac-xl"):
+            self.assertEqual(pool.version_free_class(label), "", label)
+
+    def test_slots_take_version_free_keys_beside_the_versioned_ones(self):
+        pin = "/Applications/Xcode_26.6.app"
+        old = {MINI: 60, "glaeda-gui-std-xcode-26.6": 10, LIGHT: 4}
+        self.assertEqual(pool.slots(json.dumps(old), pin), old)
+        both = {**old, "mac-std": 238, "mac-light": 12, "mac-gui": 14, "mac-gateway": 3}
+        self.assertEqual(pool.slots(json.dumps(both), pin), both)
+        self.assertEqual(pool.slot_problems(json.dumps(both), pin), [])
+        # Alone, and under a pin no versioned key names: counted as given, and no pin mismatch to report.
+        free = {"mac-std": 238, "mac-gui": 14}
+        for xcode in (pin, "/Applications/Xcode_27.2.app", ""):
+            self.assertEqual(pool.slots(json.dumps(free), xcode), free, xcode)
+            self.assertEqual(pool.slot_problems(json.dumps(free), xcode), [], xcode)
+        # The versioned keys' pin check is what it was.
+        self.assertIn("pins Xcode 27.2", pool.slot_problems(json.dumps(both), "/Applications/Xcode_27.2.app")[0])
+
+    def test_slots_refuse_a_version_free_label_with_no_class_and_a_bad_count(self):
+        for raw in ('{"mac-sim": 3}', '{"mac-trusted-std": 2}', '{"mac-xl": 2}', '{"mac-nightly": 1}'):
+            self.assertEqual(pool.slots(raw, "/Applications/Xcode_26.6.app"), {}, raw)
+            self.assertIn("version-free label", pool.slot_problems(raw, "/Applications/Xcode_26.6.app")[0], raw)
+        for raw in ('{"mac-std": 0}', '{"mac-std": true}', '{"mac-std": "3"}', '{"mac-std": -1}'):
+            self.assertEqual(pool.slots(raw, "/Applications/Xcode_26.6.app"), {}, raw)
+
+    def test_version_free_slots_route_nothing_while_the_runners_are_read(self):
+        raw = json.dumps({MINI: 2, "mac-std": 9})
+        runners = [live_runner(1, MINI, "mac-std"), live_runner(2, "mac-std")]
+        routed = pool.routing_slots(raw, "/Applications/Xcode_26.6.app", runners)
+        self.assertEqual(routed[MINI], 1)
+        self.assertFalse([label for label in routed if pool.version_free(label)], routed)
+        self.assertEqual(routed, pool.routing_slots(json.dumps({MINI: 2}), "/Applications/Xcode_26.6.app", runners))
+        self.assertEqual(pool.owned_pools("/Applications/Xcode_26.6.app"),
+                         pool.owned_pools("/Applications/Xcode_26.6.app", None))
+        self.assertFalse([name for name in pool.owned_pools("/Applications/Xcode_26.6.app") if pool.version_free(name)])
+
+    def test_a_version_free_label_reads_its_capacity_from_its_slots(self):
+        snap = backlog()
+        self.assertEqual(pool.pool(snap, "mac-std", {"mac-std": 238})["capacity"], 238)
+        self.assertEqual(pool.pool(snap, MINI, {MINI: 60, "mac-std": 238})["capacity"], 60)

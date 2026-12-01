@@ -194,6 +194,11 @@ const github = {
       return { data: scenario.commitPulls[params.commit_sha] || [] };
     }
     if (route === 'GET /repos/{owner}/{repo}/actions/runs/{run_id}/approvals') return { data: scenario.approvals };
+    if (route === 'GET /repos/{owner}/{repo}/activity' && params.ref === 'refs/heads/nightly-next') {
+      calls.targetActivityReads = (calls.targetActivityReads || 0) + 1;
+      if (scenario.targetActivity === 'throw') throw Object.assign(new Error('Bad Gateway'), { status: 502 });
+      return { data: scenario.targetActivity || [] };
+    }
     throw new Error(`unexpected request ${route}`);
   },
 };
@@ -220,6 +225,8 @@ let newest = null;
 const decision = scenario.request !== undefined
   ? (newest = await guard.decideRequest({
       requested: scenario.request, actor: scenario.requestActor,
+      ...(scenario.minGapMinutes === undefined ? {} : { minGapMinutes: scenario.minGapMinutes }),
+      ...(scenario.nowIso === undefined ? {} : { now: () => Date.parse(scenario.nowIso) }),
       github, core, owner: 'manaflow-ai', repo: 'cmux', runId: 1,
       surfaceText: scenario.surface, sleep: async () => {}, readTreeMarker, readWorkflow,
     })).decision
@@ -910,6 +917,47 @@ def test_a_tick_with_nothing_new_does_nothing() -> None:
     assert out["decision"]["action"] == "skip" and "already at" in out["decision"]["reason"], out["decision"]
 
 
+# The tick gap (tickGapWait): a one-commit tick dispatch skips the rolling rule and its
+# own concurrency group, so on 2026-11-30 it moved nightly-next 36 s after the regular
+# tick did (db279424 at 13:21:33, 6666eeb9 at 13:22:09). The one writer holds tick
+# requests to a gap since nightly-next last moved.
+MOVED = [{"timestamp": "2026-11-30T13:21:33Z", "activity_type": "push", "after": CURRENT}]
+
+
+def test_a_tick_right_behind_a_move_is_skipped() -> None:
+    out = run(scenario(request=f"tick:{SHA}", requestActor=LANDING, minGapMinutes=5,
+                       nowIso="2026-11-30T13:22:09Z", targetActivity=MOVED))
+    assert out["decision"]["action"] == "skip", out["decision"]
+    assert "tick gap of 5 min" in out["decision"]["reason"] and "0.6 min ago" in out["decision"]["reason"], out["decision"]
+    # Skipped before the eviction scan and the guard.
+    assert out["calls"]["dispatchStatuses"] == [] and out["calls"]["comparePages"] == 0, out["calls"]
+
+
+def test_a_tick_past_the_gap_promotes() -> None:
+    out = run(scenario(request=f"tick:{SHA}", requestActor=LANDING, minGapMinutes=5,
+                       nowIso="2026-11-30T13:26:34Z", targetActivity=MOVED))
+    assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
+
+
+def test_a_persons_dispatch_is_not_held_by_the_tick_gap() -> None:
+    out = run(scenario(request=SHA, requestActor="teamleaderleo", minGapMinutes=5,
+                       nowIso="2026-11-30T13:22:09Z", targetActivity=MOVED))
+    assert out["decision"]["action"] == "promote", out["decision"]
+    assert out["calls"].get("targetActivityReads", 0) == 0, out["calls"]
+
+
+def test_an_unreadable_move_time_does_not_hold_the_tick() -> None:
+    out = run(scenario(request=f"tick:{SHA}", requestActor=LANDING, minGapMinutes=5,
+                       nowIso="2026-11-30T13:22:09Z", targetActivity="throw"))
+    assert out["decision"]["action"] == "promote", out["decision"]
+    assert any("without the tick gap" in notice for notice in out["notices"]), out["notices"]
+
+
+def test_the_promote_job_passes_the_tick_gap() -> None:
+    assert "TICK_GAP_MINUTES: ${{ vars.NIGHTLY_NEXT_TICK_GAP_MINUTES || '5' }}" in WORKFLOW
+    assert "minGapMinutes: Number(process.env.TICK_GAP_MINUTES)," in WORKFLOW
+
+
 def test_a_persons_dispatch_still_promotes() -> None:
     out = run(scenario(request=SHA, requestActor="teamleaderleo"))
     assert out["decision"]["action"] == "promote" and out["decision"]["sha"] == SHA, out["decision"]
@@ -999,16 +1047,18 @@ def test_non_macos_nightly_next_orchestration_uses_the_trusted_fast_check_fallba
         "report-nightly-failure",
     ):
         runner = str(jobs[name]["runs-on"])
-        assert "blacksmith-2vcpu-ubuntu-2404" in runner, name
+        # Owned labels since Blacksmith retired (Leo, 2026-11-29): the secret JIT VM or the Linux fleet.
+        assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, name
         assert runner != "ubuntu-24.04", name
     probe = yaml.safe_load((ROOT / ".github/workflows/nightly-tag-permission-probe.yml").read_text())
-    assert "blacksmith-2vcpu-ubuntu-2404" in str(probe["jobs"]["probe"]["runs-on"])
+    # The probe holds a write token, so it runs on the secret JIT label.
+    assert "cmux-gcp-secret-jit-x64" in str(probe["jobs"]["probe"]["runs-on"])
     for workflow in ("nightly-next-tick.yml", "nightly-next-feed-watch.yml"):
         document = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())
         for name, job in document["jobs"].items():
             runner = str(job.get("runs-on", ""))
             if runner:
-                assert "blacksmith-2vcpu-ubuntu-2404" in runner, f"{workflow}:{name}"
+                assert "cmux-gcp-secret-jit-x64" in runner or "cmux-linux" in runner, f"{workflow}:{name}"
 
 
 def test_only_the_wait_for_the_approval_is_cancellable() -> None:
