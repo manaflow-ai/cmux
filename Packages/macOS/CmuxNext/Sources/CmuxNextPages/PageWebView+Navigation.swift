@@ -29,6 +29,7 @@ extension PageWebView {
 
     /// A new main-frame document committed (either engine).
     func documentCommitted() {
+        chatLaunchMark("committed")
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.committed)
         #endif
@@ -42,6 +43,7 @@ extension PageWebView {
         let scripts = scripts
         router.send = { envelope in scripts.send(envelope) }
         watchOverlayStart()
+        onDocumentWillChange?(.committed)
     }
 
     /// The document finished loading (either engine).
@@ -53,6 +55,7 @@ extension PageWebView {
         applyTheme(force: true)
         applyLanguage()
         applyLiveDocumentAttributes()
+        overlayDocumentLoaded()
         resumeLoadWaiters()
         onDocumentLoaded?()
         healthFeed?.pageLoaded(self)

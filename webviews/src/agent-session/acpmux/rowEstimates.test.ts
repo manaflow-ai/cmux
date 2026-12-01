@@ -28,8 +28,8 @@ import {
 import { turnView } from "./conversation/turns";
 import { SENT_IMAGE_HEIGHT } from "./conversation/userBubbleModel";
 import { COLLAPSED_PROMPT_LINES, PROMPT_MORE_HEIGHT } from "./conversation/promptCollapse";
-import { currentChatMetrics } from "./chatDisplay";
-import { gridLength, TRANSCRIPT_FOOTER_CONTROL } from "./transcriptGrid";
+import { chatDisplay, currentChatMetrics, drawnFontSize } from "./chatDisplay";
+import { gridLength, TRANSCRIPT_FOOTER_CONTROL, TRANSCRIPT_LINE_ROW } from "./transcriptGrid";
 import { setComposerSettings } from "./composerSettings";
 
 const reply = (id: string, text: string) => ({ id, version: 1, at: 0, kind: "assistant", text });
@@ -85,15 +85,20 @@ test("an attachment-only prompt with blank recorded text reserves only its attac
   setComposerSettings({ attachmentView: "inline" });
 });
 
-// Two wide screenshots draw 480px each and wrap to two rows in a 720px pane's 504px column.
+// Two wide screenshots draw 480x120 each and wrap to two rows in a 720px pane's 504px column; two
+// pictures of no known size draw 160px squares and share one row.
 test("two wide images in an attachment-only prompt reserve two thumbnail rows", () => {
   const images = [
-    { id: "a", mimeType: "image/png" },
-    { id: "b", mimeType: "image/png" },
+    { id: "a", mimeType: "image/png", width: 1600, height: 400 },
+    { id: "b", mimeType: "image/png", width: 1600, height: 400 },
   ];
   const [one] = heightsOf([{ id: "one", version: 1, at: 0, kind: "user", images: images.slice(0, 1) }]);
   const [two] = heightsOf([{ id: "two", version: 1, at: 0, kind: "user", images }]);
-  expect(two! - one!).toBe(SENT_IMAGE_HEIGHT + 8);
+  expect(two! - one!).toBe(120 + 8);
+  const squares = images.map(({ id, mimeType }) => ({ id, mimeType }));
+  const [square] = heightsOf([{ id: "sq1", version: 1, at: 0, kind: "user", images: squares.slice(0, 1) }]);
+  const [squaresTwo] = heightsOf([{ id: "sq2", version: 1, at: 0, kind: "user", images: squares }]);
+  expect(squaresTwo).toBe(square);
 });
 
 // A video sent with its frames draws a SENT_IMAGE_HEIGHT tile in the thumbnail row, not a 36px file chip.
@@ -103,6 +108,29 @@ test("a video-only prompt reserves its tile's thumbnail row", () => {
   const chip = { id: "v", kind: "link", name: "clip.mp4", path: "/c.mp4", mimeType: "video/mp4", size: 1, video };
   const [height] = heightsOf([{ id: "video", version: 1, at: 0, kind: "user", retryAttachments: [chip] }]);
   expect(height).toBeGreaterThanOrEqual(SENT_IMAGE_HEIGHT + ATTACHMENT_BAND_BELOW);
+});
+
+// A wide recording's tile is its own shape, 480 wide and 148 tall for Leo's 1406x434 (2026-11-22:
+// "having this square is kinda strange"), and the estimate reserves that, not a 160 square: a kept
+// size on a bare file part (after a reload) reserves its own shape too.
+test("a wide video-only prompt reserves its tile's own height", () => {
+  const poster = "data:image/jpeg;base64,AA==";
+  const sent = (id: string, width: number, height: number) => {
+    const video = { width, height, durationMs: 4_000, poster, frames: ["f"] };
+    const chip = { id: "v", kind: "link", name: "clip.mp4", path: "/c.mp4", mimeType: "video/mp4", size: 1, video };
+    return { id, version: 1, at: 0, kind: "user", retryAttachments: [chip] };
+  };
+  const [wide, square] = heightsOf([sent("wide", 1406, 434), sent("square", 1000, 1000)]);
+  expect(square! - wide!).toBe(SENT_IMAGE_HEIGHT - Math.round((434 * 480) / 1406));
+  const kept = (id: string, width: number, height: number) => ({
+    id,
+    version: 1,
+    at: 0,
+    kind: "user",
+    inlineParts: [{ kind: "file", name: "clip.mp4", uri: "file:///c.mp4", width, height }],
+  });
+  const [keptWide, keptSquare] = heightsOf([kept("kept-wide", 1406, 434), kept("kept-square", 1000, 1000)]);
+  expect(keptSquare! - keptWide!).toBe(square! - wide!);
 });
 
 // Its clock sits beside the attachment band (UserBubble.tsx), so the row keeps its height when it lands.
@@ -170,12 +198,11 @@ test("a live footer slot keeps short, long, and tool-ending turns at the settled
     const live = turnView(source as never, new Set(), {
       now: 3_000,
       working: true,
-      sessionStatus: true,
     });
     const settled = turnView(
       [...source, { id: "s", version: 1, at: 3_000, kind: "turnSummary", status: "completed", text }] as never,
       new Set(),
-      { now: 4_000, sessionStatus: true },
+      { now: 4_000 },
     );
     expect(live.at(-1)).toMatchObject({ below: true });
     expect(settled.at(-1)).toMatchObject({ kind: "turnSummary" });
@@ -188,7 +215,6 @@ test("a live footer slot keeps short, long, and tool-ending turns at the settled
   const liveSource = [
     { id: "u", version: 1, at: 1_000, kind: "user", text: "Run it" },
     { id: "a", version: 1, at: 2_000, kind: "assistant", text: "The command is ready." },
-    { id: "p", version: 1, at: 3_000, kind: "plan", plan: [{ content: "Run", status: "in_progress" }] },
     {
       id: "t",
       version: 1,
@@ -200,7 +226,6 @@ test("a live footer slot keeps short, long, and tool-ending turns at the settled
   const live = turnView(liveSource as never, new Set(), {
     now: 5_000,
     working: true,
-    sessionStatus: true,
   });
   const settledSource = [
     ...liveSource.slice(0, -1),
@@ -212,9 +237,8 @@ test("a live footer slot keeps short, long, and tool-ending turns at the settled
   ];
   const settled = turnView(settledSource as never, new Set(), {
     now: 6_000,
-    sessionStatus: true,
   });
-  expect(live.at(-1)).toMatchObject({ kind: "activityLine", below: true });
+  expect(live.at(-1)).toMatchObject({ below: true });
   expect(settled.at(-1)).toMatchObject({ kind: "turnSummary" });
   expect(layoutConversation(live, 720).heights.at(-1)).toBe(TRANSCRIPT_FOOTER_CONTROL);
   expect(layoutConversation(settled, 720).heights.at(-1)).toBe(TRANSCRIPT_FOOTER_CONTROL);
@@ -231,7 +255,11 @@ test("the chat's last footer is placed again when a prompt follows it", () => {
   expect(second).toEqual(layoutConversation([...rows, prompt("p")] as never, 720));
 });
 
-test("a footer over another agent's line or a task's result has the block gap under it, a prompt the turn gap", () => {
+// Under a reply's footer row: a task's result stands the block gap; another agent's line is a step that opens the next
+// turn, the footer-to-Working-for gap (transcriptGrid.ts FOOTER_WORKING_GAP_LOOKS, the run gap by default, #57085); a
+// notice is a status line, flush under the footer (#61248, Lucas, 2026-11-27: "less top padding and make it closer to
+// the actions").
+test("a footer over a task's result has the block gap under it, another agent's line the run gap, a notice none, a prompt the turn gap", () => {
   const result = { id: "r", version: 1, at: 0, kind: "user", text: "Done", received: { offerId: "o", title: "Tests" } };
   const message = {
     id: "m",
@@ -242,9 +270,13 @@ test("a footer over another agent's line or a task's result has the block gap un
     incoming: { kind: "message", message: { name: "deputy-2", text: "Not idle.", raw: "Not idle." } },
   };
   const notice = { id: "n", version: 1, at: 0, kind: "user", text: "Done", incoming: { kind: "notice", text: "Done" } };
-  for (const line of [result, message, notice]) {
+  for (const [line, gap] of [
+    [result, gridLength("gap-block")],
+    [message, gridLength("gap-run")],
+    [notice, 0],
+  ] as const) {
     const layout = layoutConversation([reply("a", "Done."), footer("f"), line] as never, 720);
-    expect(layout.tops[2]! - layout.tops[1]! - layout.heights[1]!).toBe(gridLength("gap-block"));
+    expect(layout.tops[2]! - layout.tops[1]! - layout.heights[1]!).toBe(gap);
   }
   // The person's prompt after it still starts a turn of its own.
   const turn = layoutConversation([reply("a", "Done."), footer("f"), prompt("p")] as never, 720);
@@ -350,7 +382,7 @@ test("another agent's message is one 22px tool line in the one-line rows' frame,
     incoming: { kind: "message", message: { name: "cmux16/glass-lens", text, raw: text } },
   });
   const [short, long] = heightsOf([row("m1", "Draft is up."), row("m2", "Line of the report.\n".repeat(40))]);
-  expect(short).toBe(22);
+  expect(short).toBe(TRANSCRIPT_LINE_ROW);
   expect(long).toBe(short);
 });
 
@@ -367,14 +399,14 @@ test("a message this agent sent another one is one 22px tool line in the one-lin
     },
   };
   const [height] = heightsOf([{ id: "s", version: 1, at: 0, kind: "activity", items: [send] }]);
-  expect(height).toBe(22);
+  expect(height).toBe(TRANSCRIPT_LINE_ROW);
 });
 
 test("a task notice is a tool row's line in the one-line rows' frame", () => {
   const [height] = heightsOf([
     { id: "n", version: 1, at: 0, kind: "user", text: "Task done", incoming: { kind: "notice", text: "Task done" } },
   ]);
-  expect(height).toBe(22);
+  expect(height).toBe(TRANSCRIPT_LINE_ROW);
 });
 
 // A waiting steer's Send now leads the existing action row, so it adds no height to a text prompt.
@@ -483,7 +515,7 @@ test("a status row between two replies is estimated under the reply's kept room"
   const [alone] = heightsOf([before]);
   const [overPrompt] = heightsOf([before, { id: "p", version: 1, at: 1, kind: "user", text: "Next" }]);
   if (hasReplyActions(before as AcpmuxRow, run as AcpmuxRow)) {
-    expect(step).toBe(2 + 22 + 30);
+    expect(step).toBe(2 + TRANSCRIPT_LINE_ROW + 30);
     // The same reply over a prompt: its own action row, then the message gap.
     expect(reply).toBe(overPrompt! - 8);
   } else {
@@ -491,7 +523,7 @@ test("a status row between two replies is estimated under the reply's kept room"
     // 5.5) the stack's block gap above and below the run centres it, so neither row adds room: the
     // run is its one 22 line (design/chat-transcript.md "One-line row pitch") and the reply is as tall
     // as it is over a prompt.
-    expect(step).toBe(22);
+    expect(step).toBe(TRANSCRIPT_LINE_ROW);
     expect(reply).toBe(overPrompt!);
   }
   expect(alone).toBeGreaterThan(0);
@@ -554,7 +586,7 @@ test("a folded run with messages to other agents is estimated as the lines it dr
   ];
   // A run adds no margin of its own (grid.md 5.5): its lines are flush 22px lines, one apart top to top
   // (design/chat-transcript.md "One-line row pitch", #29965).
-  const lines = (n: number) => n * 22;
+  const lines = (n: number) => n * TRANSCRIPT_LINE_ROW;
   // Plain work still folds to its one summary line.
   expect(heightsOf(run([shell("a", "git status"), read]))[0]).toBe(lines(1));
   // A send between two commands: a line each.
@@ -742,21 +774,25 @@ const questionAsk = (count: number, description?: string): AcpmuxRow =>
 
 test("permission estimates use the grid frame and reserve a command preview only when drawn", () => {
   const plain = heightsOf([permissionAsk()])[0]!;
-  // 16px around the 18px title, then 12px above and 16px below a 28px button row.
-  expect(plain).toBeCloseTo(16 + 18 + 16 + 12 + 28 + 16);
+  // The ask Surface (#51793, permissions/cardHeight.ts): 16px padding all round, the 18px title, then the 28px button
+  // row as a sibling 8px under it.
+  expect(plain).toBeCloseTo(16 + 18 + 8 + 28 + 16);
   const command = heightsOf([permissionAsk({ command: "pwd" })])[0]!;
-  // The details band's 12px, then the preview's 8px insets around one 12px/1.5 line.
-  expect(command - plain).toBeCloseTo(12 + 8 + 12 * 1.5 + 8);
+  // The command, a sibling 8px apart: the preview's 8px insets around one 12px/1.5 line.
+  expect(command - plain).toBeCloseTo(8 + 8 + 12 * 1.5 + 8);
   const scope = heightsOf([permissionAsk({ scope: { kind: "directory", value: "/project" } })])[0]!;
-  expect(scope - plain).toBeCloseTo(12 + 11 * 1.3);
+  expect(scope - plain).toBeCloseTo(8 + 11 * 1.3);
   const both = heightsOf([permissionAsk({ command: "pwd", scope: { kind: "directory", value: "/project" } })])[0]!;
-  expect(both - plain).toBeCloseTo(12 + 8 + 12 * 1.5 + 8 + 8 + 11 * 1.3);
+  expect(both - plain).toBeCloseTo(8 + 8 + 12 * 1.5 + 8 + 8 + 11 * 1.3);
 });
 
 test("the first layout reserves every question option before placing the reply below", () => {
   const two = layoutConversation([questionAsk(2), reply("after", "Next")] as AcpmuxRow[], 720);
   const five = layoutConversation([questionAsk(5), reply("after", "Next")] as AcpmuxRow[], 720);
-  expect(two.heights[0]).toBeCloseTo(32 + 24 + 24 + currentChatMetrics().lineHeight + 8 + 2 * 40 + 8 + 32);
+  // The card's 8 px inset, the 28 px "Needs your input" line, the question as a 14/20 title, 36 px
+  // rows 4 px apart, then the 36 px last row under its 8 px gap (question/questionCard.css).
+  const title = drawnFontSize(chatDisplay()) * (20 / 14);
+  expect(two.heights[0]).toBeCloseTo(16 + 28 + 2 + title + 8 + (2 * 36 + 4) + 8 + 36);
   expect(five.heights[0]! - two.heights[0]!).toBe(3 * 40);
   expect(five.tops[1]! - two.tops[1]!).toBe(3 * 40);
 });
@@ -767,6 +803,70 @@ test("question estimates follow description wrapping at the actual column width"
   const narrow = layoutConversation([row], 220);
   expect(narrow.heights[0]!).toBeGreaterThan(wide.heights[0]!);
   expect(heightsOf([questionAsk(3)])[0]!).toBeLessThan(wide.heights[0]!);
+});
+
+// Previews sit beside the rows (the split layout) until the pane is too narrow for both, then wrap
+// under them: the first layout reserves the preview's box either way (questionCard.css).
+test("a question's preview is reserved beside its rows, and under them in a narrow pane", () => {
+  const withPreview = (lines: number): AcpmuxRow => {
+    const row = questionAsk(2) as AcpmuxRow & { permission: { question: { items: { options: object[] }[] } } };
+    const options = row.permission.question.items[0]!.options as { preview?: object }[];
+    options[0]!.preview = { format: "markdown", text: Array.from({ length: lines }, (_, i) => `line ${i}`).join("\n") };
+    return row;
+  };
+  const plain = (width: number) => layoutConversation([questionAsk(2)], width).heights[0]!;
+  const preview = (width: number, lines: number) => layoutConversation([withPreview(lines)], width).heights[0]!;
+  // Narrow: under the rows, 8 px below them; each picture line is 12 px at 1.45.
+  expect(preview(300, 6) - plain(300)).toBeGreaterThan(8 + 6 * 12 * 1.45);
+  expect(preview(300, 9) - preview(300, 6)).toBeCloseTo(3 * 12 * 1.45);
+  // Wide: beside the rows, so a short preview adds nothing and a tall one sets the height.
+  expect(preview(720, 1)).toBe(plain(720));
+  expect(preview(720, 20)).toBeGreaterThan(plain(720) + 20 * 12);
+});
+
+// A next-step answer is one 36 px row until its label wraps beside the number and the arrow.
+test("a next-step answer whose label wraps reserves its lines", () => {
+  const ask = (label: string) => ({
+    id: "next",
+    version: 1,
+    at: 0,
+    kind: "nextStep",
+    nextStep: { ask: { tag: "taste", question: "Which look should ship?", options: [{ label: "Box" }, { label }] } },
+  });
+  const short = layoutConversation([ask("Inline")] as AcpmuxRow[], 320).heights[0]!;
+  const long = layoutConversation(
+    [ask("Inline, with the reply quoted under it and the answer in a row of its own")] as AcpmuxRow[],
+    320,
+  ).heights[0]!;
+  expect(long).toBeGreaterThan(short);
+  expect(layoutConversation([ask("Inline, with the reply quoted under it")] as AcpmuxRow[], 720).heights[0]!).toBe(
+    layoutConversation([ask("Inline")] as AcpmuxRow[], 720).heights[0]!,
+  );
+});
+
+// A tagged ask's card is the same in every pane (NextStepCard.tsx), so one estimate holds; its recap,
+// a cut question's Show more, the recap box alone and the answered card are each reserved as drawn.
+test("a next-step card reserves its recap, Show more, the recap box alone and its answered form", () => {
+  const row = (ask: object, extra: object = {}) =>
+    ({ id: "next", version: 1, at: 0, kind: "nextStep", nextStep: { ask, ...extra } }) as unknown as AcpmuxRow;
+  const height = (r: AcpmuxRow, width = 480) => layoutConversation([r], width).heights[0]!;
+  const base = { tag: "wrap_up", question: "Ship it?", options: [{ label: "Yes" }, { label: "Not now" }] };
+  const recap = "Moved the composer settings into one page and kept every key.";
+  // The recap: 2 px over it, its line, 8 px under it.
+  expect(height(row({ ...base, recap }))).toBeCloseTo(height(row(base)) + 2 + 18 + 8);
+  // A question past 8 lines adds Show more: its 14 px caption line, 4 px tucked up, 8 px under.
+  const long = "word ".repeat(400);
+  const longer = "word ".repeat(800);
+  expect(height(row({ ...base, question: longer }))).toBe(height(row({ ...base, question: long })));
+  expect(height(row({ ...base, question: long })) - height(row(base))).toBeCloseTo(7 * 20 + -4 + 14 + 8);
+  // The recap alone: its box, 12 px over and under and the hairline, no card.
+  const alone = height(row({ tag: "wrap_up", recap, question: "", options: [] }));
+  expect(alone).toBeLessThan(height(row(base)));
+  // Answered: 12 px over and under, the question, 2 px, the answer, all on body lines.
+  const answered = height(row(base, { answer: "Yes" }));
+  const superseded = height(row(base, { superseded: true }));
+  expect(answered - superseded).toBeCloseTo(2 + 18);
+  expect(height(row({ ...base, recap }, { answer: "Yes" })) - answered).toBeCloseTo(18 + 16);
 });
 
 test("narrow permission action rows and two-line commands reserve their extra height", () => {
@@ -846,19 +946,24 @@ test("a placed paste is estimated as the one body its bubble draws", () => {
 
 // An attachment in a placed prompt's text is an inline block on the text's line, as the bubble's CSS
 // flows it (`.cv-user__inline-content`, `pre-wrap`): a line is as tall as its tallest thumbnail, an
-// image is its own sent size (UserBubble.tsx `sentImageSize`, up to 480px wide and 160px tall), and
-// an image's retained original, which the bubble does not draw, takes no room. At ac67fede each image
-// was a 128px-wide row of its own under the text, and a companion file a chip row too.
+// image is its own sent size (UserBubble.tsx `sentImageSize`, at most 160px tall and 480px wide,
+// scaled down whole to the bubble's text), and an image's retained original, which the bubble does
+// not draw, takes no room. At ac67fede each image was a 128px-wide row of its own under the text.
 test("a placed image is estimated at its own size, on its text's line", () => {
   const padding = 5 * gridLength("base");
   const { y } = INLINE_ATTACHMENT_MARGIN;
   const row = (parts: unknown[]) => ({ id: "u", version: 1, at: 0, kind: "user", text: "look", inlineParts: parts });
-  // A 1600x400 screenshot draws 480x120, whole; in a 720px pane's bubble it scales to the line.
+  // A 400x100 picture draws at its own 400x100 (never upscaled), on the line of the word before it.
+  const small = { kind: "image", id: "small", mimeType: "image/png", width: 400, height: 100, placed: true };
+  const [smallHeight] = heightsOf([row([{ kind: "text", text: "look " }, small])]);
+  expect(smallHeight).toBeCloseTo(padding + 100 + 2 * y, 5);
+  // A 1600x400 screenshot draws at most 480x120, whole: never taller than 120, on its word's line or
+  // under it when the line is full.
   const wide = { kind: "image", id: "wide", mimeType: "image/png", width: 1600, height: 400, placed: true };
-  const [wideHeight] = heightsOf([row([wide])]);
-  expect(wideHeight).toBeGreaterThan(padding);
-  expect(wideHeight).toBeLessThanOrEqual(padding + 120 + 2 * y + 0.0001);
-  // A square one with no known size draws SENT_IMAGE_HEIGHT square; the words after it share its line.
+  const [wideHeight] = heightsOf([row([{ kind: "text", text: "look " }, wide])]);
+  expect(wideHeight!).toBeLessThanOrEqual(padding + currentChatMetrics().lineHeight + 120 + 2 * y + 0.001);
+  expect(wideHeight!).toBeGreaterThan(padding + 100 + 2 * y);
+  // A square one with no known size draws 160x160; the words after it share its line.
   const square = { kind: "image", id: "sq", mimeType: "image/png", blockIndex: 0 };
   const companion = { kind: "file", name: "shot.heic", uri: "file:///tmp/shot.heic", companionOf: 0 };
   const [withOriginal] = heightsOf([row([square, companion, { kind: "text", text: " then words" }])]);
@@ -878,16 +983,16 @@ test("placed attachments wrap to a new line only when the line is full", () => {
     text: "four",
     inlineParts: [{ kind: "text", text: "four " }, ...Array.from({ length: count }, (_, index) => image(`i${index}`))],
   });
-  // Each SENT_IMAGE_HEIGHT square is 8px wider with its margins; at 720px the bubble's text is about
-  // 480px wide, so two fit beside the word and a third starts the next line.
+  // Each 160px square is 168px with its margins; at 720px the bubble's text is under 504px wide, so
+  // two fit beside the word and a third starts the next line.
   const tile = SENT_IMAGE_HEIGHT + 2 * y;
   expect(heightsOf([row(2)])[0]).toBeCloseTo(padding + tile, 5);
   expect(heightsOf([row(3)])[0]).toBeCloseTo(padding + 2 * tile, 5);
 });
 
 // The strip attachment view (composerSettings.ts `attachmentView`) draws a placed prompt's
-// attachments in a row above its bubble and leaves the bubble its text (UserBubble.tsx); a placed
-// prompt's unmarked attachment draws in that row in the inline view too. The estimate measures that
+// attachments in a row above its bubble and leaves the bubble its text (UserBubble.tsx); the inline
+// view draws none there (#61287). The estimate measures that
 // row and a bubble of the text alone, so the row does not shift when it mounts. At 1543d956 every
 // such prompt was estimated as if each attachment sat on its text's line.
 test("a strip prompt is estimated as its attachment row over a bubble of its text", () => {
@@ -921,15 +1026,22 @@ test("a strip prompt is estimated as its attachment row over a bubble of its tex
   } finally {
     setComposerSettings({ attachmentView: "inline" });
   }
-  // Inline, the placed prompt's unmarked image is the row above; the placed one stays in the text.
-  const placedOnly = row([{ kind: "text", text: "look" }, image("a"), { kind: "text", text: "then words" }]);
-  const withBand = row([
+  // Inline, one place per view (#61287; Leo, 2026-11-27: inline was showing "inline + top bar"): the placed prompt's
+  // unmarked image draws at the end of the bubble, after its text (bubbleParts.ts `inlineOrder`), never in a row above.
+  // It is measured as an image placed there.
+  const unplaced = row([
     { kind: "text", text: "look" },
     image("a"),
     { kind: "text", text: "then words" },
     image("b", false),
   ]);
-  expect(heightsOf([withBand])[0]).toBeCloseTo(heightsOf([placedOnly])[0]! + tile, 5);
+  const placedAtEnd = row([
+    { kind: "text", text: "look" },
+    image("a"),
+    { kind: "text", text: "then words" },
+    image("b"),
+  ]);
+  expect(heightsOf([unplaced])[0]).toBeCloseTo(heightsOf([placedAtEnd])[0]!, 5);
 });
 
 // Leo, 2026-11-08: "the text in this situation isn't from the subagent?". A turn the agent ran on

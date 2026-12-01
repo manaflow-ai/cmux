@@ -2,6 +2,7 @@
 // header, transcript, side panels, asks, composer slot and dialogs), moved out of App.tsx as it was.
 // A plain render function AcpmuxPane calls inline for its `pane`, so React sees the same element
 // tree (no component boundary of its own); every hook stays in AcpmuxPane, and this holds no state.
+import type { HatPillPlace } from "../hatPillPlace.experiment";
 import type React from "react";
 import type { createCloudPlanSubscribe } from "../cloudPlanSubscribe";
 import type { sideChatRow } from "../header/sideChatRow";
@@ -16,43 +17,49 @@ import type { useSessionInfo } from "../session-info/useSessionInfo";
 import type { SaveDocument } from "../conversation/ArtifactPanel";
 import { BrowserSidebar } from "../browser/BrowserSidebar";
 import { Activity } from "react";
+import { ChatViewParked } from "../pickerOpeners";
 import { LivePresenceStack, LiveTypingLine } from "../multiplayer/LivePresence";
 import { ShareDialogHost } from "../share/ShareControl";
 import { holdComposerPlace } from "../composer/composerHandover";
 import { hasNativeHost } from "../native";
 import { CloudEnvironmentEditor } from "../CloudEnvironmentEditor";
 import { knownRefusalText } from "../transportErrors";
-import { NewTabPage } from "../NewTabPage";
 import { FOCUS_LOCATION_EVENT, type NewTabHost, type NewTabChat } from "../newTabModel";
-import { NewTabScreen, type NewTabScreenActions } from "../newtab/NewTabScreen";
-import { HistoryScreen } from "../newtab/HistoryScreen";
-import { NewTabAppPage } from "../newtab/NewTabAppPage";
+import type { NewTabStartFailure } from "../newtab/StartFailure";
+import type { NewTabScreenActions } from "../newtab/NewTabScreen";
+import { LazyNewTabPage, LazyNewTabScreen } from "../newtab/lazyNewTab";
+import { SurfaceHidden } from "../../../ui/surfaceHidden";
+import { HistoryScreen } from "../lazyScreens";
+import { openCloudEnvironment } from "../cloudEnvironment";
+import { NewTabAppSlot } from "../newtab/NewTabAppSlot";
+import { NewTabClock } from "../newtab/NewTabClock";
 import { historyPages } from "../queue/historyPages";
 import type { AllChatsPage } from "../newtab/allChatsListModel";
 import { newTabScreenActions } from "../newtab/screenActions";
 import { cloudSendAgent } from "../cloudModePick";
+import { cloudAgentPick, cloudStartPick, rememberedCloudAgentPick } from "../cloudAgentPick";
 import { jumpSide } from "../jumpPlace";
+import type { ComposerPlace } from "../composerPlace.experiment";
 import { StyleSwitch } from "../newtab/StyleSwitch";
 import { screenTemplate, shownTemplate, pageStyle, pickNewTabStyle } from "../newtab/templates";
 import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
-import { EmptyState, type EmptyStateProjects } from "../EmptyState";
+import { EmptyState } from "../EmptyState";
 import { projectName } from "../emptyStateModel";
-import { TourStartContext } from "../repoTour/TourBlock";
+import { TourStartContext } from "../repoTour/tourBlockModel";
 import { ChatUnavailableState } from "../ChatUnavailableState";
 import { PastChat } from "../PastChat";
-import { answerFromHome } from "../homeInboxModel";
-import { HomeLists } from "../HomeLists";
-import { AgentDotGrid } from "../dotGrid/AgentDotGrid";
 import { ComputerUsePreviewCard } from "../computerUse/ComputerUsePreviewCard";
+import type { ComputerUsePreviewMove } from "../computerUse/computerUsePreview";
 import { translate, type Translate } from "../i18n";
 import { LINK_DOWN_SAID_MS } from "../afterDelay";
 import { PeerCopyBanner } from "../PeerCopyBanner";
-import { Inspector, type ExportOutcome } from "../Inspector";
+import type { ExportOutcome } from "../Inspector";
+import type { ReadInspectorHistory } from "../InspectorTiming";
+import { Inspector } from "../lazyScreens";
 import { SummaryButton } from "../summary/SummaryButton";
 import { chatProcessesHere } from "../processTerminal";
-import { BackgroundTasksPanel } from "../backgroundTasks/BackgroundTasksPanel";
-import { backgroundTasksLook } from "../backgroundTasks/backgroundTasksLook.experiment";
+import { BackgroundTasksPanel } from "../lazyScreens";
 import { AgentTonesContext } from "../subagents/agentTones";
 import { WorkflowSideTab } from "../summary/WorkflowSideTab";
 import { isWaitingForWords, type Dictation, type DictationField } from "../dictation";
@@ -69,9 +76,8 @@ import { NeedsYouButton } from "../needsYou/NeedsYou";
 import { ImageViewer } from "../conversation/ImageViewer";
 import { ChatHeaderInlineStatus, ChatHeaderStatus } from "../header/ChatHeaderStatus";
 import { ChatHeaderTools } from "../header/ChatHeaderTools";
-import { HEADER_ACTIONS, type ChatMenuItem } from "../header/chatHeaderToolsModel";
+import { HEADER_ACTIONS, type ChatMenuItem, filesFolder } from "../header/chatHeaderToolsModel";
 import { ThreadTitle } from "../header/ThreadTitle";
-import { ChatSummaryLine } from "../header/ChatSummaryLine";
 import { setHeaderState } from "../header/headerState";
 import { tabRowStyle, type TabRow } from "../header/tabRow";
 import { cloudStartFolder, newTabProjectPick, type CloudSignInRetry } from "../cloudRun";
@@ -83,25 +89,29 @@ import { DeleteChatDialog } from "../header/DeleteChatDialog";
 import { readChatMini } from "../header/miniRow";
 import { ToastLayer } from "../ToastLayer";
 import { SubagentClockContext } from "../subagents/subagentGroupModel";
-import { NewProjectUnsupported } from "../newtab/NewProjectName";
-import { newWorktree } from "../startFolderModel";
+import { NewProjectUnsupported } from "../newtab/newProjectUnsupported";
+import { newWorktree, cloneRepository } from "../startFolderModel";
 import { LiveChatChoice } from "../LiveChatChoice";
 import { WatchBanner } from "../WatchBanner";
 import { HandoffReviewMessage } from "../handoff/ReviewMessage";
-import { withExtensionCommands } from "../composer/extensionCommands";
+import { withExtensionCommands, withToolCommands } from "../composer/extensionCommands";
 import { ReplayScreen } from "../replay/ReplayScreen";
 import { recordSteer, type SteerAct } from "../steerQueue/log";
 import { SteerQueue, type SteerActions } from "../steerQueue/SteerQueue";
 import { StatusIsland } from "../statusIsland/StatusIsland";
-import { experimentArm } from "../../../experiments/experiment";
 import { sandboxRetryable, type SandboxTab, type RunModeRows, type SandboxRun } from "../sandboxRun";
-import { SandboxRunView } from "../SandboxRunView";
+import { SandboxRunView } from "../lazyScreens";
 import { PaneFeatureTips } from "../featureTips";
 import { callNative } from "../callNative";
+import { pullRequestActionPrompt } from "../header/pullRequestActionPrompt";
+import type { EvacuateState } from "../place/placeModel";
+import type { EvacuateActions } from "../place/usePlace";
 import { openOfferChat } from "../rows/rowActions";
 import { VirtualTranscript } from "../VirtualTranscript";
+import { SpareRehearsal } from "../spareRehearsal";
 import { LiveTreePill } from "../header/LiveTreePill";
 import { readFolderStatus } from "./hostBindings";
+import { chatMenuHasRows } from "./chatMenu";
 import { NewTabComposerChips } from "./ComposerChips";
 import type { AcpmuxSnapshot, paneHeader } from "../model";
 import type { AcpmuxDirectClient } from "../direct";
@@ -128,6 +138,7 @@ import type { PathRef } from "../diff";
 import type { UnderHeaderLines } from "../header/underHeader";
 import type { ChatUnavailable } from "../chatUnavailable";
 import type { ComputerUsePreview } from "../computerUse/computerUsePreview";
+import type { ComputerUsePlace } from "../computerUse/computerUseState";
 import type { ComposerWake } from "../Composer";
 import type { Handoff } from "../handoff/protocol";
 import type { HandoffStrings } from "../handoff/strings";
@@ -143,6 +154,7 @@ import type { WorkflowDetailRequest } from "../summary/foldWorkflows";
 import type { BackgroundCommand } from "../session-info/processes";
 import type { ChatImage } from "../conversation/chatImages";
 import type { WorkflowSummary, WorkflowAgent } from "../summary/workflow";
+import type { Held } from "./paneHeld";
 
 /** Saves the inspector's export through the host's save panel (`pane.saveLog`): true is saved, false a cancelled panel. A host without it, or one that refuses the log, leaves the inspector to copy it. */
 async function saveLogNatively(text: string, suggestedName: string): Promise<ExportOutcome> {
@@ -164,7 +176,11 @@ type CloudStartShown =
 /// What AcpmuxPane's render hands its pane body: each value as the render worked it out.
 export type PaneBodyDeps = NewTabShown &
   CloudStartShown & {
+    /// One stable caller per place for an inline callback (paneHeld.ts), so a token draws no chrome.
+    held: Held;
     knowsWhatItIs: boolean;
+    /// The header's tools are unseen until the host's first snapshot is in (App.tsx `headerToolsWait`).
+    headerToolsWait: boolean;
     shortcuts: Readonly<Record<string, string>>;
     setShell: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
     inTabRow: boolean;
@@ -194,7 +210,10 @@ export type PaneBodyDeps = NewTabShown &
     summaryCard: ReturnType<typeof useSummaryCard>;
     previewBeside: boolean;
     jumpPlaceArm: "center" | "end" | "start" | "corner";
+    composerPlaceArm: ComposerPlace;
     trayHandle: TrayHandleSide;
+    /** The hat-pill-place arm while the tucked hat's pill shows (jumpPlace.css), else undefined. */
+    hatPill: HatPillPlace | undefined;
     chatMinimapBeside: boolean;
     hasBottomAsk: boolean;
     setPaneMain: (element: HTMLDivElement | null) => void;
@@ -221,6 +240,7 @@ export type PaneBodyDeps = NewTabShown &
     newTabStartMachine: string | undefined;
     leaveNewTabDraft: (text: string, attachments: ComposerAttachment[]) => void;
     takeNewTabDraft: () => { text: string; attachments: ComposerAttachment[] } | undefined;
+    initialNewProject: boolean;
     cloudPickPending: boolean;
     takeCloudPick: () => void;
     cloudHintShown: boolean;
@@ -275,12 +295,26 @@ export type PaneBodyDeps = NewTabShown &
     commandSession: string | undefined;
     newTabSnapshot: AcpmuxSnapshot;
     pendingCommands: SlashCommand[] | undefined;
+    readSessionCommands: (sessionId: string) => Promise<SlashCommand[]>;
     extensionCommands: readonly SlashCommand[];
+    /// Computer use and browser use in the `/` and `$` menus (toolMentions.ts).
+    toolCommands: readonly SlashCommand[];
+    /// Whether a send of `text` from `place` waits for Computer Use (App.tsx, #48541).
+    holdsForComputerUseSetup: (
+      text: string,
+      toast?: boolean,
+      place?: ComputerUsePlace,
+      opensSetup?: boolean,
+    ) => boolean;
     newTabFixError: string | undefined;
+    /// A New Tab start that failed before any chat opened: the page came back and says it.
+    newTabStartFailure: Omit<NewTabStartFailure, "retry"> | undefined;
+    /// Leaves New Tab for a start, keeping the page until it opens a chat or fails (App.tsx).
+    leaveNewTabForStart: (sent?: { text: string; attachments: ComposerAttachment[] }) => void;
     newTabKnownProjects: readonly string[] | null;
     startFolder: string | undefined;
     onNewTabPromptTyped: (text: string, target?: { harness?: string; cwd?: string }) => void;
-    onCloudMachinePicked: (machine: CloudMachine | undefined) => void;
+    onCloudMachinePicked: (machine: CloudMachine | undefined, peer?: string | null) => void;
     cloudOfferable: boolean;
     cloudFolderGrant: ReturnType<typeof cloudFolderGrants>;
     handshaken: boolean;
@@ -320,12 +354,15 @@ export type PaneBodyDeps = NewTabShown &
     showsChatView: boolean;
     premountsChatView: boolean;
     chatViewMount: React.RefObject<{ shown: boolean; key: number }>;
-    parkVisible: boolean;
     soloUnder: boolean;
     parkStyle: React.CSSProperties | undefined;
-    parkedVisible: boolean;
+    parked: boolean;
     chatName: string;
     renameFromTitle: (() => void) | undefined;
+    /// What the header says: the chat's title, or a subagent's own pane's
+    /// title and "Subagent of <chat>" (subagents/subagentPanes.ts `paneHeading`).
+    heading: { title: string; of?: string; renamable: boolean };
+    titleTrail: readonly string[] | undefined;
     tabRowTools: (element: HTMLElement | null) => void;
     liveTreeEnabled: boolean;
     readLiveTree: () => Promise<unknown>;
@@ -333,6 +370,8 @@ export type PaneBodyDeps = NewTabShown &
     setShareOpen: React.Dispatch<React.SetStateAction<boolean>>;
     sessionInfo: ReturnType<typeof useSessionInfo>;
     readOnlySubagent: boolean;
+    /// The dock draws the composer and its quiet row (App.tsx `dockFoot`; bottomStack.css `data-foot`).
+    dockFoot: boolean;
     localCwd: string | undefined;
     remoteChat: boolean;
     runSplitAction: (id: string, cwd: string | undefined, mode: QuickActionMode) => void;
@@ -356,6 +395,8 @@ export type PaneBodyDeps = NewTabShown &
     turnWorking: boolean;
     summaryPanel: React.JSX.Element;
     underHeader: UnderHeaderLines;
+    /// An Auto chat's line and kept-changes notice, built by App.tsx; null when there is none.
+    autoBanner: React.JSX.Element | null;
     checkpoints: ReturnType<typeof useCheckpoints>;
     cloudUnavailable: ChatUnavailable | undefined;
     cloudRecovery: ReturnType<typeof useCloudChatRecovery>;
@@ -364,6 +405,8 @@ export type PaneBodyDeps = NewTabShown &
     reconnectPeer: (peer: string) => Promise<unknown>;
     previewShown: boolean;
     computerUsePreview: ComputerUsePreview | null;
+    /// The Environment card at the chat's top right (session-info/EnvironmentCard.tsx), null when off.
+    environmentCardNode: React.JSX.Element | null;
     viewedSandbox: SandboxRun | undefined;
     pendingWake: React.RefObject<ComposerWake | undefined>;
     sandboxWake: React.RefObject<ComposerWake | undefined>;
@@ -379,7 +422,6 @@ export type PaneBodyDeps = NewTabShown &
     githubRepository: string | undefined;
     sandboxView: SandboxRun | undefined;
     sandboxHoldsChat: boolean;
-    heroPicker: EmptyStateProjects | undefined;
     tourOffer: TourOfferActions | undefined;
     chatTones: Map<string, number> | undefined;
     chatAgentNames: ReadonlyMap<string, string>;
@@ -388,18 +430,24 @@ export type PaneBodyDeps = NewTabShown &
     tourHere: boolean;
     startTourTask: (task: TourTask) => Promise<string>;
     transcript: React.JSX.Element;
+    /// The floating preview window of the chat's newest frame (liveFrames/FramesDock.tsx).
+    framesDock?: React.JSX.Element;
     displayAnchor: HTMLElement | null;
     setDisplayAnchor: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
     closeInspector: () => void;
     sendPerf: PerfSend;
+    /// `_acpmux/history` through the client connected now (the Inspector's Timing tab).
+    readInspectorHistory: ReadInspectorHistory;
     setDock: React.Dispatch<React.SetStateAction<HTMLElement | null>>;
     paneToasts: NoticeQueue;
+    /// The chat list's place and Evacuate calls (place/usePlace.ts).
+    chatListPlace: EvacuateActions;
+    /// The running Evacuate, for the chat list (`pane.tabState.evacuate`).
+    chatListEvacuate: EvacuateState | undefined;
     toastTop: HTMLDivElement | null;
     asks: React.JSX.Element | null;
-    dotGridArm: "off" | "on" | "compact";
     hostLine: React.JSX.Element;
     forkPendingLine: React.JSX.Element | undefined;
-    sandboxDraftMoved: boolean;
     composer: false | React.JSX.Element;
     artifact: OpenedArtifact | undefined;
     liveArtifact: Artifact | undefined;
@@ -408,6 +456,8 @@ export type PaneBodyDeps = NewTabShown &
     saveDocumentNatively: SaveDocument;
     backgroundPanel: { sessionId?: string | undefined; expanded: boolean; dismissed: ReadonlySet<string> } | undefined;
     backgroundList: BackgroundGroup[];
+    /// acpmux's list of the chat's subagents has not answered yet (backgroundTasks/useListedSubagents.ts).
+    backgroundListing: boolean;
     clientEpoch: number;
     backgroundFocus: BackgroundFocus | undefined;
     stopSubagent: ((id: string) => Promise<unknown>) | undefined;
@@ -449,8 +499,27 @@ export type PaneBodyDeps = NewTabShown &
   };
 
 /// The pane's body: clear until it knows what it is, then the New Tab page or the chat view.
+
+/// The stack of a chat view parked under a New Tab page, out of the page's flow at the pane's foot,
+/// where the floating stack lies (bottomStack.css `[data-dock=float] > .acpmux-dock`). The dock is
+/// `display: contents` elsewhere, so the stage's PARKED_STYLE (absolute, inset 0) placed no box
+/// here: its hidden composer flowed under the page and moved 406 px when the page's chunk drew
+/// (gallery-health `agent-pane.new-tab` undeclared layout move).
+const PARKED_DOCK_STYLE = {
+  visibility: "hidden",
+  position: "absolute",
+  right: 0,
+  bottom: 0,
+  left: 0,
+  display: "flex",
+  flexDirection: "column",
+  pointerEvents: "none",
+} as const satisfies React.CSSProperties;
+
 export function drawPaneBody({
+  held,
   knowsWhatItIs,
+  headerToolsWait,
   shortcuts,
   setShell,
   inTabRow,
@@ -481,7 +550,9 @@ export function drawPaneBody({
   summaryCard,
   previewBeside,
   jumpPlaceArm,
+  composerPlaceArm,
   trayHandle,
+  hatPill,
   chatMinimapBeside,
   hasBottomAsk,
   setPaneMain,
@@ -503,6 +574,7 @@ export function drawPaneBody({
   newTabStartMachine,
   leaveNewTabDraft,
   takeNewTabDraft,
+  initialNewProject,
   cloudPickPending,
   takeCloudPick,
   cloudHintShown,
@@ -546,8 +618,13 @@ export function drawPaneBody({
   commandSession,
   newTabSnapshot,
   pendingCommands,
+  readSessionCommands,
   extensionCommands,
+  toolCommands,
+  holdsForComputerUseSetup,
   newTabFixError,
+  newTabStartFailure,
+  leaveNewTabForStart,
   newTabKnownProjects,
   startFolder,
   onNewTabPromptTyped,
@@ -586,12 +663,13 @@ export function drawPaneBody({
   showsChatView,
   premountsChatView,
   chatViewMount,
-  parkVisible,
   soloUnder,
   parkStyle,
-  parkedVisible,
+  parked,
   chatName,
   renameFromTitle,
+  titleTrail,
+  heading,
   tabRowTools,
   liveTreeEnabled,
   readLiveTree,
@@ -599,6 +677,7 @@ export function drawPaneBody({
   setShareOpen,
   sessionInfo,
   readOnlySubagent,
+  dockFoot,
   localCwd,
   remoteChat,
   runSplitAction,
@@ -622,6 +701,7 @@ export function drawPaneBody({
   turnWorking,
   summaryPanel,
   underHeader,
+  autoBanner,
   checkpoints,
   cloudUnavailable,
   cloudRecovery,
@@ -630,6 +710,7 @@ export function drawPaneBody({
   reconnectPeer,
   previewShown,
   computerUsePreview,
+  environmentCardNode,
   viewedSandbox,
   pendingWake,
   sandboxWake,
@@ -646,7 +727,6 @@ export function drawPaneBody({
   cloudStartShown,
   sandboxView,
   sandboxHoldsChat,
-  heroPicker,
   tourOffer,
   chatTones,
   chatAgentNames,
@@ -655,18 +735,20 @@ export function drawPaneBody({
   tourHere,
   startTourTask,
   transcript,
+  framesDock,
   displayAnchor,
   setDisplayAnchor,
   closeInspector,
   sendPerf,
+  readInspectorHistory,
   setDock,
   paneToasts,
+  chatListPlace,
+  chatListEvacuate,
   toastTop,
   asks,
-  dotGridArm,
   hostLine,
   forkPendingLine,
-  sandboxDraftMoved,
   composer,
   artifact,
   liveArtifact,
@@ -675,6 +757,7 @@ export function drawPaneBody({
   saveDocumentNatively,
   backgroundPanel,
   backgroundList,
+  backgroundListing,
   clientEpoch,
   backgroundFocus,
   stopSubagent,
@@ -695,6 +778,26 @@ export function drawPaneBody({
   closeWorkflowSideTab,
   showWorkflowAgent,
 }: PaneBodyDeps) {
+  // Over cmux's composer, never in its place (Leo 2026-11-16), on every New Tab look, Classic too
+  // (Leo, 2026-11-16: "the time on new tab at least it doesn't work for me right now"): the clock
+  // (`tabs.newTabClock.*`, newtab/NewTabClock.tsx), then an extension's slot (`tabs.newTabApp`,
+  // newtab/NewTabAppSlot.tsx). Whatever the extension does, the composer, its focus and its
+  // input-ready report stay the page's own. `newTab.app`, not `newTabApp`: the room stays after the
+  // slot gives up, so the composer never jumps.
+  const newTabAbove =
+    showNewTab && (newTab.app || newTab.clock) ? (
+      <>
+        {newTab.clock && <NewTabClock {...newTab.clock} />}
+        {newTabApp && (
+          <NewTabAppSlot
+            key={`${newTabGeneration}:${newTabApp}`}
+            app={newTabApp}
+            {...(newTab.cwd ? { cwd: newTab.cwd } : {})}
+            onUnavailable={() => setNewTabAppGone(newTabAdoptions)}
+          />
+        )}
+      </>
+    ) : undefined;
   return !knowsWhatItIs ? (
     // Clear until it knows: the pane's background shows, never a chat screen a New Tab replaces.
     <ShortcutsContext.Provider value={shortcuts}>
@@ -778,12 +881,23 @@ export function drawPaneBody({
           }
           // The transcript runs the pane's height under the bottom stack (bottomStack.css) while the
           // stage shows it; a new chat's hero, a handoff review, the diff and the inspector keep it in flow.
-          data-dock={!reviewing && !freshView && !inspectorOpen ? "float" : undefined}
+          // An open chat's stack in flow is `flow`: its composer keeps the floating one's place
+          // (composerLocation.css), so it does not move as the stage over it switches. The
+          // composer-place experiment's `outside` arm keeps it in flow there too.
+          data-dock={
+            !reviewing && !freshView && !inspectorOpen && composerPlaceArm === "over"
+              ? "float"
+              : !freshView
+                ? "flow"
+                : undefined
+          }
           data-summary={summaryCard.column ? "inline" : "popover"}
           data-cu-preview={previewBeside ? "" : undefined}
           // The jump stack's place and side (jumpPlace.css): the whole stack moves together.
           data-jump-place={jumpPlaceArm}
           data-jump-side={jumpSide(jumpPlaceArm, trayHandle)}
+          // The tucked hat's pill and how it shares the center line with the disc (jumpPlace.css).
+          data-hat-pill={hatPill}
           data-vscode-minimap={chatMinimapBeside ? "" : undefined}
           // A question or permission card in the bottom stack (conversation.css). An attribute, not a
           // `:has()` over the pane: that would be checked again for every node a streamed chunk inserts
@@ -793,280 +907,345 @@ export function drawPaneBody({
           ref={setPaneMain}
         >
           <div ref={setToastTop} className="acpmux-toasts-top" />
-          {!harnessesOpen &&
-            showNewTab &&
-            !newTab.history &&
-            !newTabApp &&
-            pageStyle(shownTemplate(newTab)) !== "minimal" && (
-              <StyleSwitch
-                current={pageStyle(shownTemplate(newTab))}
-                onPick={(next) =>
-                  pickNewTabStyle(next, {
-                    callNative,
-                    show: (template) => setNewTab((current) => current && { ...current, template }),
-                  })
-                }
-                onCancel={() => window.dispatchEvent(new Event(FOCUS_LOCATION_EVENT))}
-              />
-            )}
-          {showNewTab && folderAskView}
-          {newTabApp && !harnessesOpen ? (
-            <NewTabAppPage
-              key={`${newTabGeneration}:${newTabApp}`}
-              app={newTabApp}
-              {...(newTab?.cwd ? { cwd: newTab.cwd } : {})}
-              onUnavailable={() => setNewTabAppGone(newTabAdoptions)}
-              inputToken={newTab?.inputToken}
-              onInputReady={(token) => void callNative("newTab.inputReady", { token })}
+          {framesDock}
+          {!harnessesOpen && showNewTab && !newTab.history && pageStyle(shownTemplate(newTab)) !== "minimal" && (
+            <StyleSwitch
+              current={pageStyle(shownTemplate(newTab))}
+              onPick={(next) =>
+                pickNewTabStyle(next, {
+                  callNative,
+                  show: (template) => setNewTab((current) => current && { ...current, template }),
+                })
+              }
+              onCancel={() => window.dispatchEvent(new Event(FOCUS_LOCATION_EVENT))}
             />
-          ) : showNewTab && !newTab.history && shownTemplate(newTab) !== "classic" ? (
+          )}
+          {showNewTab && folderAskView}
+          {showNewTab && !newTab.history && shownTemplate(newTab) !== "classic" ? (
             <>
               {/* Setup keeps this page's draft and project, while its hidden input effects stop. */}
               <Activity mode={harnessesOpen ? "hidden" : "visible"}>
-                <NewTabScreen
-                  onSetup={(resume) => {
-                    setupContinuation.current = resume;
-                    setHarnessesOpen(true);
-                  }}
-                  onCmuxCommand={(command, args) => handleCmuxCommand(command, args, true)}
-                  onImportFile={importFile}
-                  importError={importError}
-                  importSandboxed={sandbox.mode === "sandboxed"}
-                  // The machine the person last picked for a new chat (cmux#46019), while acpmux lists it.
-                  {...(newTabStartMachine ? { startMachine: newTabStartMachine } : {})}
-                  onCommands={(harness, cwd) => {
-                    void callNative("chat.new", { harness, ...(cwd ? { cwd } : {}), deferred: true }).catch(
-                      () => undefined,
-                    );
-                  }}
-                  key={newTabGeneration}
-                  environments
-                  onLeaveDraft={leaveNewTabDraft}
-                  takeDraft={takeNewTabDraft}
-                  {...(cloudPickPending ? { cloudPick: takeCloudPick } : {})}
-                  {...(cloudHintShown ? { cloudHint: { onClose: cloudHint.close } } : {})}
-                  {...(newTabRunMode
-                    ? {
-                        runMode: newTabRunMode,
-                        // A page-side refusal goes to the chat view, which says why (SandboxRunView), with
-                        // the prompt and attachments put back in its composer.
-                        ...(!cloudStart && cloudWaitsForCheck && !sandbox.unread
-                          ? {
-                              cloudStatus: (
-                                <output className="acpmux-switch-notice">
-                                  <span>{t("cloudStart.checkingTab")}</span>
-                                </output>
-                              ),
-                            }
-                          : {}),
-                        ...(!cloudStart && typeof cloudHeld === "object"
-                          ? {
-                              cloudStatus: (
-                                <output className="acpmux-switch-notice acpmux-folder-choice">
-                                  <span role="alert">{cloudHeld.refusal}</span>{" "}
-                                  <button
-                                    type="button"
-                                    className="acpmux-folder-choice-button"
-                                    onClick={() => {
-                                      const { prompt, cwd } = cloudHeld;
-                                      setCloudHeld(undefined);
-                                      void openCloudChatWith({
-                                        ...(prompt ? { prompt } : {}),
-                                        ...(cwd ? { cwd } : {}),
-                                      }).catch(() => undefined);
-                                    }}
-                                  >
-                                    {t("cloudStart.openNewCloudChat")}
-                                  </button>
-                                </output>
-                              ),
-                            }
-                          : {}),
-                        ...(cloudStart
-                          ? {
-                              cloudStatus: (
-                                <CloudStartView
-                                  start={cloudStart}
-                                  bubble={cloudStart.state === "starting"}
-                                  onAnswer={answerCloudStart}
-                                  onRetry={retryCloudStart}
-                                  onSignIn={cloudSignInRetry}
-                                  planStore={cloudPlanStore}
-                                  onRunHere={runCloudHere}
-                                  onDismiss={dismissCloudFailure}
-                                  onSwitchTeam={switchTeamAndRetry}
-                                  onOpenNewCloudChat={openNewCloudChatForStart}
-                                  {...cloudTooBigActions}
-                                  onSetUp={setUpCloud}
-                                  onSetUpDismiss={dismissCloudSetUp}
-                                />
-                              ),
-                            }
-                          : {}),
-                        // The page stays locked through a stall: its send would start a chat in this tab.
-                        cloudStarting: cloudSendHeld || cloudPageHeld,
-                        onCloud: (
-                          harness: string,
-                          text: string,
-                          cwd: string | undefined,
-                          model: string | undefined,
-                          attachments: ComposerAttachment[],
-                        ) => {
-                          const folder = cloudStartFolder(cwd);
-                          // New Tab sends use this callback directly, so record their complete folder too.
-                          // Otherwise Retry would reuse the pane's previous folder.
-                          cloudRetryFolder.current = folder;
-                          return sendToCloud(
-                            text,
-                            attachments,
-                            {
-                              ...folder,
-                              // The agent the Mode chip names and its pick: a harness with no
-                              // Cloud start mode is left out, so the machine starts Claude.
-                              ...cloudSendAgent(
-                                snapshot.catalog.find((entry) => entry.id === harness)?.family,
-                                harness,
-                                model,
-                              ),
-                            },
-                            true,
-                          );
+                {/* Its open popovers and menus portal out of the hidden page: they hide and close too (ui/surfaceHidden.ts). */}
+                <SurfaceHidden value={harnessesOpen}>
+                  <LazyNewTabScreen
+                    // `@computer-use` held on the send's own gesture, before the page waits or starts anything (CMUX-682).
+                    // A page whose chats start on another machine (an inherited remote workspace: the client starts
+                    // them on the first send) is that machine's, whatever the screen's own pick says.
+                    holdsSend={(text, place, late) =>
+                      holdsForComputerUseSetup(
+                        text,
+                        true,
+                        place === "here" && (newTab.startsRemote || directClient.current?.startsOnSend)
+                          ? "machine"
+                          : place,
+                        !late,
+                      )
+                    }
+                    {...(newTabAbove ? { above: newTabAbove } : {})}
+                    onSetup={(resume) => {
+                      setupContinuation.current = resume;
+                      setHarnessesOpen(true);
+                    }}
+                    onCmuxCommand={(command, args) => handleCmuxCommand(command, args, true)}
+                    onImportFile={importFile}
+                    importError={importError}
+                    importSandboxed={sandbox.mode === "sandboxed"}
+                    // The machine the person last picked for a new chat (cmux#46019), while acpmux lists it.
+                    {...(newTabStartMachine ? { startMachine: newTabStartMachine } : {})}
+                    // The deferred chat that lists the commands starts only in a folder the pane already
+                    // has: a `/` grants nothing (a grant would also trust the folder). Until it answers,
+                    // the New Tab lists the newest chat's list there (folderCommands.ts).
+                    onCommands={(harness, cwd) => {
+                      void callNative("chat.new", { harness, ...(cwd ? { cwd } : {}), deferred: true }).catch(
+                        () => undefined,
+                      );
+                    }}
+                    readChatCommands={readSessionCommands}
+                    key={newTabGeneration}
+                    environments
+                    onLeaveDraft={leaveNewTabDraft}
+                    takeDraft={takeNewTabDraft}
+                    initialNewProject={initialNewProject}
+                    {...(cloudPickPending ? { cloudPick: takeCloudPick } : {})}
+                    {...(cloudHintShown ? { cloudHint: { onClose: cloudHint.close } } : {})}
+                    {...(newTabRunMode
+                      ? {
+                          runMode: newTabRunMode,
+                          // A page-side refusal goes to the chat view, which says why (SandboxRunView), with
+                          // the prompt and attachments put back in its composer.
+                          ...(!cloudStart && cloudWaitsForCheck && !sandbox.unread
+                            ? {
+                                cloudStatus: (
+                                  <output className="acpmux-switch-notice">
+                                    <span>{t("cloudStart.checkingTab")}</span>
+                                  </output>
+                                ),
+                              }
+                            : {}),
+                          ...(!cloudStart && typeof cloudHeld === "object"
+                            ? {
+                                cloudStatus: (
+                                  <output className="acpmux-switch-notice acpmux-folder-choice">
+                                    <span role="alert">{cloudHeld.refusal}</span>{" "}
+                                    <button
+                                      type="button"
+                                      className="acpmux-folder-choice-button"
+                                      onClick={() => {
+                                        const { prompt, cwd } = cloudHeld;
+                                        setCloudHeld(undefined);
+                                        void openCloudChatWith({
+                                          ...(prompt ? { prompt } : {}),
+                                          ...(cwd ? { cwd } : {}),
+                                        }).catch(() => undefined);
+                                      }}
+                                    >
+                                      {t("cloudStart.openNewCloudChat")}
+                                    </button>
+                                  </output>
+                                ),
+                              }
+                            : {}),
+                          ...(cloudStart
+                            ? {
+                                cloudStatus: (
+                                  <CloudStartView
+                                    start={cloudStart}
+                                    bubble={cloudStart.state === "starting"}
+                                    onAnswer={answerCloudStart}
+                                    onRetry={retryCloudStart}
+                                    onSignIn={cloudSignInRetry}
+                                    planStore={cloudPlanStore}
+                                    onRunHere={runCloudHere}
+                                    onDismiss={dismissCloudFailure}
+                                    onSwitchTeam={switchTeamAndRetry}
+                                    onOpenNewCloudChat={openNewCloudChatForStart}
+                                    onOpenEnvironment={({ environmentId, repository, section }) =>
+                                      openCloudEnvironment({ environmentId, repo: repository, section })
+                                    }
+                                    {...cloudTooBigActions}
+                                    onSetUp={setUpCloud}
+                                    onSetUpDismiss={dismissCloudSetUp}
+                                  />
+                                ),
+                              }
+                            : {}),
+                          // The page stays locked through a stall: its send would start a chat in this tab.
+                          cloudStarting: cloudSendHeld || cloudPageHeld,
+                          onCloud: (
+                            harness: string,
+                            text: string,
+                            cwd: string | undefined,
+                            model: string | undefined,
+                            attachments: ComposerAttachment[],
+                          ) => {
+                            // A Cloud chat has no Computer Use tools: @computer holds here, with the notice (cmux#48541).
+                            if (holdsForComputerUseSetup(text, true, "cloud")) return false;
+                            const folder = cloudStartFolder(cwd);
+                            // New Tab sends use this callback directly, so record their complete folder too.
+                            // Otherwise Retry would reuse the pane's previous folder.
+                            cloudRetryFolder.current = folder;
+                            return sendToCloud(
+                              text,
+                              attachments,
+                              {
+                                ...folder,
+                                // The agent the Mode chip names and its pick: a harness with no
+                                // Cloud start mode is left out, so the machine starts Claude.
+                                // The agent picked for the machine (cloudAgentPick.ts), as the chips show it.
+                                // The agent, model and level the chips drew (cloudAgentPick.ts `cloudStartPick`):
+                                // Cloud's own pick, with its mode, never this Mac's.
+                                ...(() => {
+                                  const family = snapshot.catalog.find((entry) => entry.id === harness)?.family;
+                                  const pick = cloudStartPick({
+                                    harness,
+                                    ...(model ? { model } : {}),
+                                    ...(family ? { family } : {}),
+                                  });
+                                  return {
+                                    ...cloudSendAgent(
+                                      snapshot.catalog.find((entry) => entry.id === pick.harness)?.family ??
+                                        pick.harness,
+                                      pick.harness,
+                                      pick.model,
+                                      (cloudAgentPick() ?? rememberedCloudAgentPick()) !== undefined,
+                                    ),
+                                    ...(pick.effort && pick.effort !== "default" ? { effort: pick.effort } : {}),
+                                  };
+                                })(),
+                              },
+                              true,
+                            );
+                          },
+                          onSandbox: (harness: string, text: string, attachments: ComposerAttachment[]) => {
+                            // A sandbox is another machine, with no Computer Use tools (cmux#48541).
+                            if (holdsForComputerUseSetup(text, true, "machine")) return false;
+                            // Only a run this tab can make goes: a Sandboxed pick left over once a session opened here is refused.
+                            const started = sandboxing
+                              ? startSandbox(text, attachments.length, harness)
+                              : sandboxNotNow;
+                            if (started !== false) newTabSandboxSent.current = true;
+                            if (typeof started !== "string") return started;
+                            heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
+                            setSandboxDraftMoved(true);
+                            sandbox.refuse(text, started);
+                            return true;
+                          },
+                        }
+                      : {})}
+                    onConnect={connectMachine}
+                    onRefreshMachines={() => void directClient.current?.refreshPeers()}
+                    onNewProject={(name) => {
+                      const client = directClient.current;
+                      return client?.newProjectSupported
+                        ? client.newProject(name)
+                        : Promise.reject(new NewProjectUnsupported());
+                    }}
+                    onCloneRepository={!quick && !remoteChat ? (url) => cloneRepository(callNative, url) : undefined}
+                    onNewWorktree={(cwd, github) => {
+                      let folder: string | undefined;
+                      return newWorktree(
+                        callNative,
+                        cwd,
+                        (used) => {
+                          folder = used;
                         },
-                        onSandbox: (harness: string, text: string, attachments: ComposerAttachment[]) => {
-                          // Only a run this tab can make goes: a Sandboxed pick left over once a session opened here is refused.
-                          const started = sandboxing ? startSandbox(text, attachments.length, harness) : sandboxNotNow;
-                          if (started !== false) newTabSandboxSent.current = true;
-                          if (typeof started !== "string") return started;
-                          heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
-                          setSandboxDraftMoved(true);
-                          sandbox.refuse(text, started);
-                          return true;
+                        github,
+                      ).then(() => folder);
+                    }}
+                    accessory={<DictationMic dictation={dictation} />}
+                    upload={uploadFiles}
+                    dictating={isWaitingForWords(dictation.state)}
+                    dictationField={newTabDictationField}
+                    dictation={dictation}
+                    notice={
+                      <>
+                        <DictationNotice dictation={dictation} />
+                        {sandboxUncheckedNotice && sandboxUnchecked}
+                      </>
+                    }
+                    startNotice={trustQuestion}
+                    // The host answers only for a page on this Mac; another machine's keeps the refusal.
+                    {...(!quick ? { localPaths } : {})}
+                    template={screenTemplate(shownTemplate(newTab))}
+                    {...(newTab.allChats === false ? { allChats: false } : {})}
+                    {...(newTab.suggestionOrder ? { suggestionOrder: newTab.suggestionOrder } : {})}
+                    // Until the deferred chat lists its commands, the page's own list stays: an empty one
+                    // closed the open `/` menu, and nothing opened it again.
+                    snapshot={
+                      commandSession && pendingCommands?.length
+                        ? {
+                            ...newTabSnapshot,
+                            commands: withToolCommands(
+                              withExtensionCommands(pendingCommands ?? [], extensionCommands),
+                              toolCommands,
+                            ),
+                          }
+                        : newTabSnapshot
+                    }
+                    {...(newTabFixError ? { fixError: newTabFixError } : {})}
+                    {...(newTabStartFailure ? { startFailure: newTabStartFailure } : {})}
+                    omnibar={newTab.omnibar}
+                    location={newTab.location}
+                    lastAgent={newTab.lastAgent}
+                    home={newTab.home}
+                    {...(newTab.startedProject ? { startedProject: newTab.startedProject } : {})}
+                    {...(newTab.cloudStartedProject ? { cloudStartedProject: newTab.cloudStartedProject } : {})}
+                    {...(newTab.startsRemote ? { startsRemote: true } : {})}
+                    knownProjects={newTabKnownProjects}
+                    // The field takes keys from its first render (the host's buffer hands them over at
+                    // once); only a submit waits for acpmux (`whenHandshaken`).
+                    inputToken={newTab.inputToken}
+                    {...(newTab.cwd ? { cwd: newTab.cwd } : {})}
+                    {...(startFolder ? { startCwd: startFolder } : {})}
+                    onPromptTyped={onNewTabPromptTyped}
+                    onCloudMachinePicked={quick ? undefined : onCloudMachinePicked}
+                    // Leo, 2026-10-31: "JUST PASSING THE SELECTED FOLDER/'PROJECT' WHEN YOU PICK CLOUD THAT'S
+                    // THE BEST WAY. IT JUST GOES IT JUST WORKS". A project picked here goes to the host on its
+                    // click (workspace.useFolder, as the chat composer's chip does in chooseProject), so a Cloud
+                    // send copies it: cloud.startChat copies only the pane's own folders, and a recent project
+                    // this page lists was none until the person sent in it here (#29294). Not on Return: the
+                    // grant spends a gesture, and the Return's is the start's. Only a folder Cloud would copy
+                    // (never home or above it, cloudStartFolder), and whenever Cloud may be offered, the
+                    // host's sandbox check still out included (newTabProjectPick); a home or root answer
+                    // asks nothing here (the local start still asks on Return).
+                    {...newTabProjectPick(callNative, cloudOfferable, cloudFolderGrant.granting)}
+                    {...(!handshaken ? { startPending: true } : {})}
+                    {...(newTabChatsPending ? { chatsPending: true } : {})}
+                    {...((newTab.host ?? machineName) ? { machineName: (newTab.host ?? machineName)! } : {})}
+                    projects={newTabProjects}
+                    onBrowseProject={() => callNative<{ cwd?: string }>("project.browse").then((result) => result?.cwd)}
+                    // Add folder…: folders the new chat sees beside its project (extraFolders.ts).
+                    extraFolders={{
+                      draft: extraFolderDraft,
+                      onChange: setExtraFolderDraft,
+                    }}
+                    chips={registryChips ?? NewTabComposerChips}
+                    focusField={newTab.focusesField !== false}
+                    onPlusCommand={runNewTabPlusSearch}
+                    {...withSubmitAfterHandshake(
+                      newTabScreenActions({
+                        callNative,
+                        cwd: newTab.cwd,
+                        chatCwd: startFolder,
+                        requestFolder,
+                        peerCloudRegistry: (peer) => directClient.current?.cloudPeerRegistry(peer),
+                        startsHere: () => !directClient.current?.startsOnSend,
+                        // After the screen's own early hold (NewTabScreen `holdsSend`): only holds and says why.
+                        holdsSend: (text, here) =>
+                          holdsForComputerUseSetup(text, true, here ? "here" : "machine", false),
+                        // A start belongs to this New Tab visit. Cmd-T adoption, chat selection,
+                        // or another start advances the marker and fences every late completion.
+                        // Harness starts may reconnect their client while the queued prompt waits;
+                        // direct starts remain tied to the client that received the click.
+                        startScope: (allowReconnect) => {
+                          const generation = newTabStartGeneration.current;
+                          const page = newTabGeneration;
+                          const client = directClient.current;
+                          return () =>
+                            newTabStartGeneration.current === generation &&
+                            newTabGeneration === page &&
+                            (allowReconnect || directClient.current === client);
                         },
-                      }
-                    : {})}
-                  onConnect={connectMachine}
-                  onRefreshMachines={() => void directClient.current?.refreshPeers()}
-                  onNewProject={(name) => {
-                    const client = directClient.current;
-                    return client?.newProjectSupported
-                      ? client.newProject(name)
-                      : Promise.reject(new NewProjectUnsupported());
-                  }}
-                  onNewWorktree={(cwd) => {
-                    let folder: string | undefined;
-                    return newWorktree(callNative, cwd, (used) => {
-                      folder = used;
-                    }).then(() => folder);
-                  }}
-                  accessory={<DictationMic dictation={dictation} />}
-                  upload={uploadFiles}
-                  dictating={isWaitingForWords(dictation.state)}
-                  dictationField={newTabDictationField}
-                  dictation={dictation}
-                  notice={
-                    <>
-                      <DictationNotice dictation={dictation} />
-                      {sandboxUncheckedNotice && sandboxUnchecked}
-                    </>
-                  }
-                  startNotice={trustQuestion}
-                  // The host answers only for a page on this Mac; another machine's keeps the refusal.
-                  {...(!quick ? { localPaths } : {})}
-                  template={screenTemplate(shownTemplate(newTab))}
-                  {...(newTab.allChats === false ? { allChats: false } : {})}
-                  {...(newTab.suggestionOrder ? { suggestionOrder: newTab.suggestionOrder } : {})}
-                  snapshot={
-                    commandSession
-                      ? { ...newTabSnapshot, commands: withExtensionCommands(pendingCommands ?? [], extensionCommands) }
-                      : newTabSnapshot
-                  }
-                  {...(newTabFixError ? { fixError: newTabFixError } : {})}
-                  omnibar={newTab.omnibar}
-                  location={newTab.location}
-                  lastAgent={newTab.lastAgent}
-                  home={newTab.home}
-                  {...(newTab.startedProject ? { startedProject: newTab.startedProject } : {})}
-                  knownProjects={newTabKnownProjects}
-                  {...(newTab.openTabs ? { openTabs: newTab.openTabs } : {})}
-                  // The field takes keys from its first render (the host's buffer hands them over at
-                  // once); only a submit waits for acpmux (`whenHandshaken`).
-                  inputToken={newTab.inputToken}
-                  {...(newTab.cwd ? { cwd: newTab.cwd } : {})}
-                  {...(startFolder ? { startCwd: startFolder } : {})}
-                  onPromptTyped={onNewTabPromptTyped}
-                  onCloudMachinePicked={quick ? undefined : onCloudMachinePicked}
-                  // Leo, 2026-10-31: "JUST PASSING THE SELECTED FOLDER/'PROJECT' WHEN YOU PICK CLOUD THAT'S
-                  // THE BEST WAY. IT JUST GOES IT JUST WORKS". A project picked here goes to the host on its
-                  // click (workspace.useFolder, as the chat composer's chip does in chooseProject), so a Cloud
-                  // send copies it: cloud.startChat copies only the pane's own folders, and a recent project
-                  // this page lists was none until the person sent in it here (#29294). Not on Return: the
-                  // grant spends a gesture, and the Return's is the start's. Only a folder Cloud would copy
-                  // (never home or above it, cloudStartFolder), and whenever Cloud may be offered, the
-                  // host's sandbox check still out included (newTabProjectPick); a home or root answer
-                  // asks nothing here (the local start still asks on Return).
-                  {...newTabProjectPick(callNative, cloudOfferable, cloudFolderGrant.granting)}
-                  {...(!handshaken ? { startPending: true } : {})}
-                  {...(newTabChatsPending ? { chatsPending: true } : {})}
-                  {...((newTab.host ?? machineName) ? { machineName: (newTab.host ?? machineName)! } : {})}
-                  projects={newTabProjects}
-                  onBrowseProject={() => callNative<{ cwd?: string }>("project.browse").then((result) => result?.cwd)}
-                  // Add folder…: folders the new chat sees beside its project (extraFolders.ts).
-                  extraFolders={{
-                    draft: extraFolderDraft,
-                    onChange: setExtraFolderDraft,
-                    onBrowse: () => callNative<{ cwd?: string }>("project.browse").then((result) => result?.cwd),
-                  }}
-                  chips={registryChips ?? NewTabComposerChips}
-                  focusField={newTab.focusesField !== false}
-                  onPlusCommand={runNewTabPlusSearch}
-                  {...withSubmitAfterHandshake(
-                    newTabScreenActions({
-                      callNative,
-                      cwd: newTab.cwd,
-                      chatCwd: startFolder,
-                      requestFolder,
-                      startsHere: () => !directClient.current?.startsOnSend,
-                      // A start belongs to this New Tab visit. Cmd-T adoption, chat selection,
-                      // or another start advances the marker and fences every late completion.
-                      // Harness starts may reconnect their client while the queued prompt waits;
-                      // direct starts remain tied to the client that received the click.
-                      startScope: (allowReconnect) => {
-                        const generation = newTabStartGeneration.current;
-                        const page = newTabGeneration;
-                        const client = directClient.current;
-                        return () =>
-                          newTabStartGeneration.current === generation &&
-                          newTabGeneration === page &&
-                          (allowReconnect || directClient.current === client);
-                      },
-                      // The chat's composer glides from where New Tab's drew (composer/composerHandover.ts).
-                      leave: () => {
-                        holdComposerPlace();
-                        setNewTab(undefined);
-                      },
-                      selectSession,
-                      showAllChats,
-                      runShell: (command, cwd) => {
-                        if (cwd) setProjectDraft(cwd);
-                        shellRuns.start(command, cwd ? { cwd } : {});
-                      },
-                      clearError: () => setNewTabFixError(undefined),
-                      showError: (error) => {
-                        console.warn("agent pane: Fix in a new worktree failed", error);
-                        setNewTabFixError(knownRefusalText(error) ?? translate("chat.newFailed"));
-                      },
-                    }),
-                  )}
-                  // A chat card's Compress Chat or Decompress Chat: acpmux's cold archive, on this page's
-                  // connection. acpmux answers it to this Mac's own app only, never a remote one.
-                  {...(snapshot.origin !== "remote" && snapshot.origin !== "peer"
-                    ? {
-                        onColdArchive: (sessionId: string, archived: boolean) =>
-                          directClient.current?.coldArchive(sessionId, archived) ??
-                          Promise.reject(new Error(translate("error.notOpen"))),
-                      }
-                    : {})}
-                />
+                        // The chat's composer glides from where New Tab's drew (composer/composerHandover.ts).
+                        leave: () => {
+                          holdComposerPlace();
+                          // Kept until the start opens a chat or fails (`startLeftNewTab`).
+                          leaveNewTabForStart();
+                        },
+                        selectSession,
+                        showAllChats,
+                        runShell: (command, cwd) => {
+                          if (cwd) setProjectDraft(cwd);
+                          shellRuns.start(command, cwd ? { cwd } : {});
+                        },
+                        clearError: () => setNewTabFixError(undefined),
+                        showError: (error) => {
+                          console.warn("agent pane: Fix in a new worktree failed", error);
+                          setNewTabFixError(knownRefusalText(error) ?? translate("chat.newFailed"));
+                        },
+                      }),
+                    )}
+                    // A chat card's Compress Chat or Decompress Chat: acpmux's cold archive, on this page's
+                    // connection. acpmux answers it to this Mac's own app only, never a remote one.
+                    {...(snapshot.origin !== "remote" && snapshot.origin !== "peer"
+                      ? {
+                          onColdArchive: (sessionId: string, archived: boolean) =>
+                            directClient.current?.coldArchive(sessionId, archived) ??
+                            Promise.reject(new Error(translate("error.notOpen"))),
+                        }
+                      : {})}
+                    // A chat card's place and Evacuate rows: the app moves the chats (chatPlace.set, cloudEvacuate).
+                    {...(snapshot.origin !== "remote" && snapshot.origin !== "peer"
+                      ? {
+                          onPlace: chatListPlace.setMode,
+                          onEvacuate: chatListPlace.evacuate,
+                          onCancelEvacuate: chatListPlace.cancelEvacuate,
+                          onBringBack: chatListPlace.bringBack,
+                          ...(chatListEvacuate ? { evacuate: chatListEvacuate } : {}),
+                        }
+                      : {})}
+                  />
+                </SurfaceHidden>
               </Activity>
               {harnessesOpen && harnessesPage}
             </>
@@ -1093,7 +1272,15 @@ export function drawPaneBody({
                 : {})}
             />
           ) : showNewTab ? (
-            <NewTabPage
+            <LazyNewTabPage
+              holdsSend={(text, late) =>
+                holdsForComputerUseSetup(
+                  text,
+                  true,
+                  newTab.startsRemote || directClient.current?.startsOnSend ? "machine" : "here",
+                  !late,
+                )
+              }
               onCmuxCommand={(command, args) => handleCmuxCommand(command, args, true)}
               onImportFile={importFile}
               importError={importError}
@@ -1115,7 +1302,19 @@ export function drawPaneBody({
               chips={registryChips ?? NewTabComposerChips}
               {...(newTab.lastAgent ? { lastAgent: newTab.lastAgent } : {})}
               // A terminal or browser tab opens at once; a chat waits for acpmux (cx-hnpxh).
-              onSubmit={newTabPageSubmit({ callNative, whenHandshaken, startChat: chatFromNewTab })}
+              onSubmit={newTabPageSubmit({
+                callNative,
+                whenHandshaken,
+                startChat: chatFromNewTab,
+                // After the page's own hold on Return (NewTabPage `holdsSend`) and its wait for files: holds and says why.
+                holdsSend: (text) =>
+                  holdsForComputerUseSetup(
+                    text,
+                    true,
+                    newTab.startsRemote || directClient.current?.startsOnSend ? "machine" : "here",
+                    false,
+                  ),
+              })}
               onJump={(target, id) => void callNative("tab.jump", { target, id })}
               onOpenSession={selectSession}
               onShowAll={showAllChats}
@@ -1125,7 +1324,9 @@ export function drawPaneBody({
               onInputReady={(token) => void callNative("newTab.inputReady", { token })}
               onLeaveDraft={leaveNewTabDraft}
               takeDraft={takeNewTabDraft}
+              {...(newTabStartFailure ? { startFailure: newTabStartFailure } : {})}
               onFieldEdit={newTabFieldEdited}
+              {...(newTabAbove ? { above: newTabAbove } : {})}
             />
           ) : replaying && replaying === snapshot.sessionId ? (
             <ReplayScreen
@@ -1167,15 +1368,15 @@ export function drawPaneBody({
           {(showsChatView || premountsChatView) && (
             // Its own key space: the classic page beside it is keyed by `newTabGeneration` (0 and up),
             // and a shared key let React lose the page's fiber and mount the page again beside it.
-            <Activity
-              key={`chat-view-${chatViewMount.current.key}`}
-              mode={showsChatView || parkVisible ? "visible" : "hidden"}
-            >
+            <ChatViewParked.Provider key={`chat-view-${chatViewMount.current.key}`} value={parked}>
               <div
                 className={`acpmux-stage${inspectorOpen ? " acpmux-inspecting" : ""}`}
                 data-solo-tab={soloUnder ? "" : undefined}
+                // The stack under it ends in the quiet row (the dock's `data-foot`): in flow the stage
+                // keeps the floating stack's floor for it (bottomStack.css), so the composer keeps its height.
+                data-foot={dockFoot ? "" : undefined}
                 style={parkStyle ?? (inTabRow ? tabRowStyle(tabRow) : undefined)}
-                inert={parkedVisible || undefined}
+                inert={parked || undefined}
               >
                 {/* In the tab row the native tabs draw over this band, so a tooltip stays out of it
                       (ui/titleTooltips.ts `data-tooltip-covered`). */}
@@ -1187,13 +1388,31 @@ export function drawPaneBody({
                   <ChatHeaderStatus status={header.status} detail={header.detail}>
                     {!inTabRow && !showNewTab && snapshot.sessionId && (
                       <span className="acpmux-header-status-content">
-                        <ThreadTitle key={snapshot.sessionId} title={chatName} onRename={renameFromTitle} />
-                        {/* Where the chat stands and its next action (header/ChatSummaryLine.tsx). */}
-                        <ChatSummaryLine summary={snapshot.summary?.rollingSummary} />
+                        <ThreadTitle
+                          key={snapshot.sessionId}
+                          title={heading.title}
+                          onRename={heading.renamable ? renameFromTitle : undefined}
+                          trail={heading.renamable ? titleTrail : undefined}
+                          icon={heading.renamable ? snapshot.summary?.icon : undefined}
+                          formerNames={heading.renamable ? snapshot.summary?.formerNames : undefined}
+                        />
+                        {/* No rolling summary beside a chat's name: the sidebar's hover card and Expanded rows show it
+                              (Leo, 2026-11-22, on the line here: "im not sure if this is useful ... it's overlapping").
+                              A subagent's own pane says whose it is there instead (Leo, 2026-11-22: "it is prob ok to
+                              somehow denote the \"subagent of\"... at the top i feel like"). */}
+                        {heading.of && (
+                          <span className="acpmux-subagent-of" data-subagent-of="">
+                            {heading.of}
+                          </span>
+                        )}
                       </span>
                     )}
                   </ChatHeaderStatus>
-                  <div className="acpmux-handoff-header-tools" ref={tabRowTools}>
+                  <div
+                    className="acpmux-handoff-header-tools"
+                    ref={tabRowTools}
+                    style={headerToolsWait ? { visibility: "hidden" } : undefined}
+                  >
                     {liveTreeEnabled && snapshot.sessionId && (
                       <LiveTreePill key={snapshot.sessionId} cwd={snapshot.summary?.cwd} readStatus={readLiveTree} />
                     )}
@@ -1215,13 +1434,7 @@ export function drawPaneBody({
                       />
                     )}
                     {/* No title in the tab row: the pane's tab already names the chat (Leo, 2026-11-01). */}
-                    {inTabRow && (
-                      <ChatHeaderInlineStatus status={header.status} detail={header.detail}>
-                        {!showNewTab && snapshot.sessionId ? (
-                          <ChatSummaryLine summary={snapshot.summary?.rollingSummary} inline />
-                        ) : undefined}
-                      </ChatHeaderInlineStatus>
-                    )}
+                    {inTabRow && <ChatHeaderInlineStatus status={header.status} detail={header.detail} />}
                     <ChatHeaderTools
                       chat={snapshot.sessionId}
                       nativeRowTools={{
@@ -1244,6 +1457,7 @@ export function drawPaneBody({
                       }}
                       nativeNeedsYou={{ items: needsYou.items, mode: needsYou.mode, actions: needsYou.actions }}
                       tabTools={!quick}
+                      menuHasRows={chatMenuHasRows(quick, snapshot.sessionId)}
                       pullRequestChip={!readOnlySubagent}
                       // A new chat's picked folder too: New Worktree names its branch before the first prompt.
                       folder={localCwd ?? (remoteChat ? undefined : startFolder)}
@@ -1271,6 +1485,22 @@ export function drawPaneBody({
                               })
                           : undefined
                       }
+                      // Fix checks and Address review: Rust reads the displayed chat's PR, then the prompt goes to that chat.
+                      onPullRequestAction={
+                        localCwd && snapshot.sessionId
+                          ? async (pr, action, signal) => {
+                              const client = directClient.current;
+                              const sessionId = snapshot.sessionId;
+                              if (!client || !sessionId) throw new Error(translate("error.notOpen"));
+                              return pullRequestActionPrompt(client, sessionId, pr, action, signal, {
+                                currentClient: () => directClient.current,
+                                send: (params) => callNative("chat.send", { ...params }),
+                                error: () => new Error(translate("header.prActionFailed")),
+                              });
+                            }
+                          : undefined
+                      }
+                      pullRequestScope={snapshot.sessionId}
                       // A merge asks the header again, so the chip shows the pull request merged.
                       onMergePullRequest={
                         localCwd
@@ -1297,7 +1527,12 @@ export function drawPaneBody({
                       // Changes owns the diff of the chat's folder, read on the chat's machine (a Cloud chat's too).
                       hasChanges={lastEditTurn !== undefined && chatCwd !== undefined}
                       onChanges={toggleChanges}
-                      onFiles={localCwd ? (mode) => runSplitAction(HEADER_ACTIONS.files, localCwd, mode) : undefined}
+                      // Files shows the chat's folder on its own machine, a Cloud chat's too (cmux#55413).
+                      onFiles={
+                        filesFolder(snapshot.summary)
+                          ? (mode) => runSplitAction(HEADER_ACTIONS.files, filesFolder(snapshot.summary), mode)
+                          : undefined
+                      }
                       previewUrl={previewUrl}
                       onPreview={(url, mode) => {
                         ignoreFailure(
@@ -1362,12 +1597,13 @@ export function drawPaneBody({
                     onChoose={(choice) => void callNative("chat.adoptLive", { choice }).catch(() => undefined)}
                   />
                 )}
-                {underHeader.unavailable && cloudUnavailable && (
+                {underHeader.unavailable && cloudUnavailable && cloudUnavailable.reason !== "paused" && (
                   <ChatUnavailableState
                     line
                     unavailable={cloudUnavailable}
                     onResumeMachine={cloudRecovery.resume}
                     resuming={cloudRecovery.resuming}
+                    resumeLong={cloudRecovery.slow}
                     error={cloudRecovery.error}
                     {...(machineName ? { machine: machineName } : {})}
                     onRemove={() => runHeaderAction(HEADER_ACTIONS.close)}
@@ -1392,20 +1628,34 @@ export function drawPaneBody({
                     noteDelayMs={snapshot.peerKinds?.[snapshot.peerCopy.peer] === "ssh" ? LINK_DOWN_SAID_MS : undefined}
                   />
                 )}
+                {underHeader.autoSession && autoBanner}
                 {/* Computer use's live preview: the app this chat's agent drives, at the top right. Always
                       mounted: with no card it draws the last one's exit, then nothing (cardMotion.ts). */}
                 <ComputerUsePreviewCard
                   preview={previewShown ? computerUsePreview : null}
-                  onClose={() => ignoreFailure(callNative("chat.computerUsePreview", { action: "close" }))}
+                  onClose={held("computerUse.close", () =>
+                    ignoreFailure(callNative("chat.computerUsePreview", { action: "close" })),
+                  )}
+                  onMove={held("computerUse.move", (_session: string, move: ComputerUsePreviewMove) =>
+                    ignoreFailure(callNative("chat.computerUsePreview", { action: "place", ...move })),
+                  )}
+                  onShow={held("computerUse.show", () =>
+                    ignoreFailure(callNative("chat.computerUsePreview", { action: "show" })),
+                  )}
                 />
-                {underHeader.watching && snapshot.summary?.watching && !snapshot.liveTakeOver && (
-                  <WatchBanner
-                    family={snapshot.summary.watching}
-                    bridged={snapshot.summary.bridged === true}
-                    onTakeOver={() => void directClient.current?.takeOver().catch(() => undefined)}
-                    onContinue={() => void directClient.current?.continueWatched().catch(() => undefined)}
-                  />
-                )}
+                {environmentCardNode}
+                {underHeader.watching &&
+                  snapshot.summary?.watching &&
+                  // A chat its terminal drives is a live view of the same session, not View Only.
+                  !snapshot.summary.terminal &&
+                  !snapshot.liveTakeOver && (
+                    <WatchBanner
+                      family={snapshot.summary.watching}
+                      bridged={snapshot.summary.bridged === true}
+                      onTakeOver={() => void directClient.current?.takeOver().catch(() => undefined)}
+                      onContinue={() => void directClient.current?.continueWatched().catch(() => undefined)}
+                    />
+                  )}
                 {underHeader.watching && snapshot.liveTakeOver && (
                   <LiveChatChoice
                     {...snapshot.liveTakeOver}
@@ -1444,12 +1694,13 @@ export function drawPaneBody({
                       ignoreFailure(callNative("chat.handoff.get").then(() => setReviewReload((value) => value + 1)))
                     }
                   />
-                ) : cloudUnavailable && !missingRows ? (
+                ) : cloudUnavailable && cloudUnavailable.reason !== "paused" && !missingRows ? (
                   // The tab's chat is not here: which case it is, centered where the chat would be.
                   <ChatUnavailableState
                     unavailable={cloudUnavailable}
                     onResumeMachine={cloudRecovery.resume}
                     resuming={cloudRecovery.resuming}
+                    resumeLong={cloudRecovery.slow}
                     error={cloudRecovery.error}
                     {...(snapshot.missingSession ? { session: snapshot.missingSession } : {})}
                     {...(machineName ? { machine: machineName } : {})}
@@ -1474,6 +1725,9 @@ export function drawPaneBody({
                     onDismiss={dismissCloudFailure}
                     onSwitchTeam={switchTeamAndRetry}
                     onOpenNewCloudChat={openNewCloudChatForStart}
+                    onOpenEnvironment={({ environmentId, repository, section }) =>
+                      openCloudEnvironment({ environmentId, repo: repository, section })
+                    }
                     {...cloudTooBigActions}
                     onSetUp={setUpCloud}
                     onSetUpDismiss={dismissCloudSetUp}
@@ -1488,9 +1742,9 @@ export function drawPaneBody({
                   />
                 ) : freshView && !premountsChatView ? (
                   <EmptyState
-                    project={projectName(composerSnapshot.summary?.cwd)}
-                    picker={heroPicker}
-                    tour={tourOffer}
+                    {...(projectName(composerSnapshot.summary?.cwd) && tourOffer ? { tour: tourOffer } : {})}
+                    // Once per chat: the empty state remounted by this chat (picker, reconnect) is at rest.
+                    entranceKey={snapshot.sessionId ?? "new-chat"}
                   />
                 ) : (
                   <AgentTonesContext.Provider value={chatTones}>
@@ -1519,40 +1773,23 @@ export function drawPaneBody({
                     onClose={closeInspector}
                     onExport={saveLogNatively}
                     perf={sendPerf}
+                    readHistory={readInspectorHistory}
                   />
                 )}
               </div>
-              <div ref={setDock} className="acpmux-dock" style={parkStyle} inert={parkedVisible || undefined}>
+              <div
+                ref={setDock}
+                className="acpmux-dock"
+                style={parked ? PARKED_DOCK_STYLE : undefined}
+                inert={parked || undefined}
+                // The stack holds the composer, whose card always draws its quiet row (ComposerFoot):
+                // bottomStack.css gives the transcript up first for it, from this, not from a
+                // `.acpmux-dock:has(.acpmux-composer-foot)` checked again for every inserted node.
+                data-foot={dockFoot ? "" : undefined}
+              >
                 {/* The pane's toasts stand on the stack's top edge, over the transcript (ToastLayer.tsx). */}
                 <ToastLayer queue={paneToasts} topHost={toastTop} />
                 {asks}
-                {/* Between the hero and the docked composer. */}
-                {/* A Sandboxed send holds the new chat: no recent chat replaces it while it is out.
-                      Neither does a Cloud start's chat, which shows its sent message (CloudStartView). */}
-                {freshView && !premountsChatView && !sandboxHoldsChat && !viewedSandbox && !cloudStartShown && (
-                  <div className="acpmux-home-area">
-                    {dotGridArm !== "off" && (
-                      <AgentDotGrid
-                        sessions={snapshot.sessions}
-                        currentId={snapshot.sessionId}
-                        onSelect={selectSession}
-                        size={dotGridArm === "compact" ? "compact" : "regular"}
-                      />
-                    )}
-                    <HomeLists
-                      sessions={snapshot.sessions}
-                      currentId={snapshot.sessionId}
-                      asks={snapshot.asks}
-                      tabs={needsYou.attentionTabs}
-                      onSelect={selectSession}
-                      onOpen={(item) =>
-                        item.kind === "tab" ? needsYou.actions.goTo(item) : selectSession(item.sessionId)
-                      }
-                      onAnswer={(item, choice) => answerFromHome(callNative, item, choice, selectSession)}
-                      shortcuts={!hasBottomAsk}
-                    />
-                  </div>
-                )}
                 {hostLine}
                 {forkPendingLine}
                 <LiveTypingLine
@@ -1560,10 +1797,12 @@ export function drawPaneBody({
                   fallback={snapshot.presence}
                 />
                 {/* A draft a refusal put back stays in reach even once the tab's run shows. */}
-                {(!sandboxHoldsChat || sandboxDraftMoved) && !viewedSandbox && composer}
+                {dockFoot && composer}
               </div>
-            </Activity>
+            </ChatViewParked.Provider>
           )}
+          {/* The spare's warm-up: the hidden chat view above has no rows to run the row code on (spareRehearsal.tsx). */}
+          {premountsChatView && !showsChatView && <SpareRehearsal />}
         </div>
         {!harnessesOpen &&
           !showNewTab &&
@@ -1604,6 +1843,7 @@ export function drawPaneBody({
             <BackgroundTaskOutputContext.Provider value={backgroundTaskOutput}>
               <BackgroundTasksPanel
                 groups={backgroundList}
+                loading={backgroundListing}
                 readsOutput={
                   chatProcessesHere(snapshot.summary) &&
                   clientEpoch > 0 &&
@@ -1611,7 +1851,6 @@ export function drawPaneBody({
                   backgroundTaskOutput !== undefined
                 }
                 views={snapshot.subagentViews}
-                look={experimentArm(backgroundTasksLook)}
                 expanded={backgroundPanel.expanded}
                 focus={backgroundFocus}
                 stopsAgents={stopSubagent !== undefined}
@@ -1652,7 +1891,7 @@ export function drawPaneBody({
         <CloudEnvironmentEditor />
         <DeleteChatDialog
           open={deleteConfirmOpen}
-          onOpenChange={(next) => {
+          onOpenChange={held("delete.openChange", (next: boolean) => {
             setDeleteConfirmOpen(next);
             if (!next) {
               setDeleteConfirmSession(undefined);
@@ -1661,16 +1900,16 @@ export function drawPaneBody({
                 directClient.current?.purgeInFlight === true,
               );
             }
-          }}
-          onDismiss={() => {
+          })}
+          onDismiss={held("delete.dismiss", () => {
             setDeleteConfirmOpen(false);
             setDeleteConfirmSession(undefined);
             deleteInFlight.current = afterDeleteDismiss(
               deleteInFlight.current,
               directClient.current?.purgeInFlight === true,
             );
-          }}
-          onConfirm={() => ignoreFailure(deleteChat())}
+          })}
+          onConfirm={held("delete.confirm", () => ignoreFailure(deleteChat()))}
           title={t("permission.verb.delete")}
           body={t("chatMenu.deleteConfirmBody")}
           closeLabel={t("chatMenu.close")}

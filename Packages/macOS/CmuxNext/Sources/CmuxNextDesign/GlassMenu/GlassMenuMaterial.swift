@@ -65,7 +65,7 @@ public nonisolated struct GlassMenuMaterial {
     /// The theme ink at `ink` fit to a menu's glass (``CmuxDialogButtonLook/menuCardSurfaces(_:lift:)``: the glass over the
     /// theme's window, a white and a black page, and the opaque popup under Reduce Transparency), moved toward its pole
     /// until it reads at `minimum` on each, or the pole that reads on most where none reads on all. A SwiftUI button on
-    /// menu glass takes it (``CmuxPressFillButtonStyle``, `cmuxOnMenuGlass(_:)`): Hot Dog Stand's text read 4.16:1 on
+    /// a menu panel takes it (``ThemedHostingView``, and ``CmuxPressFillButtonStyle``): Hot Dog Stand's text read 4.16:1 on
     /// its glass over a black page at the 90% cap (NativeControlContrastAuditTests).
     public static func ink(_ ink: KeyPath<ThemeTokens, ThemeRGB>, tokens: ThemeTokens,
                            minimum: Double = CmuxDialogButtonLook.minimumContrast) -> ThemeRGB {
@@ -107,6 +107,22 @@ public nonisolated struct GlassMenuMaterial {
         return (clear * 1000).rounded() / 1000
     }
 
+    /// The glass secondary ink's share of the text for `tokens`: WebTheme's `--cmux-glass-ink-secondary`. It starts at
+    /// ``webSecondaryInkShare`` and goes up in 0.02 steps, at most to the full text, until that ink reads 4.5:1 plus
+    /// ``contrastHeadroom`` on the theme's surface (or what the text itself reads there, less 0.05). Default themes keep
+    /// 68%; a soft-text theme such as Rose Pine Dawn (text ~7:1) read 3.3:1 at 68% and rises. The gallery's port is
+    /// webviews src/gallery/theme/overlays.ts `glassSecondaryInk`; the Rust one is cmux-design-core `web_secondary_ink`.
+    public static func webSecondaryInk(for tokens: ThemeTokens) -> Double {
+        let surface = tokens.surfaceBackground.withAlpha(1)
+        let primary = tokens.textPrimary.withAlpha(1)
+        let wants = min(4.5 + contrastHeadroom, primary.contrast(with: surface) - 0.05)
+        var share = webSecondaryInkShare
+        while share < 1, primary.withAlpha(share).composited(over: surface).contrast(with: surface) < wants {
+            share = min(1, share + 0.02)
+        }
+        return (share * 100).rounded() / 100
+    }
+
     /// A menu's glass over `page`, as the audit and the button looks model it: the theme's glass tint at the menu level,
     /// then the theme surface at `veil`.
     public static func glass(_ tokens: ThemeTokens, veil: CGFloat, over page: ThemeRGB) -> ThemeRGB {
@@ -117,6 +133,19 @@ public nonisolated struct GlassMenuMaterial {
     /// The radius in effect: the one surface radius, concentric with the panes (Lawrence
     /// 2026-11-04), which is ``defaultCornerRadius`` unless the person changed it.
     @MainActor public static var cornerRadius: CGFloat { PopupStyle.standard.cornerRadius }
+
+    /// A ``GlassMenu``'s panel radius: the surface radius around its hover pill, which is the surface radius
+    /// ``MenuMetrics/highlightInset`` in from the panel's edge, so the pill and the panel are concentric (13 points by
+    /// default, the Codex and ChatGPT menus' rounder card; Lawrence 2026-11-23: "let's just match these
+    /// screenshots"). Square stays square: a person who set no radius gets none.
+    @MainActor public static var menuCornerRadius: CGFloat { menuCornerRadius(surface: cornerRadius) }
+
+    /// ``menuCornerRadius`` for a surface radius of `surface`.
+    public static func menuCornerRadius(surface: CGFloat) -> CGFloat {
+        DesignCore.value("menu.menuCornerRadius", CornerRequest(surface: Double(surface)), else: surface)
+    }
+
+    private nonisolated struct CornerRequest: Encodable { let surface: Double }
 }
 
 extension Glass {

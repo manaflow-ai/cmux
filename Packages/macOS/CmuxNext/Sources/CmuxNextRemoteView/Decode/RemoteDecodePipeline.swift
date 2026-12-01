@@ -8,12 +8,28 @@ public nonisolated struct RemoteViewerFrameTimes: Sendable, Equatable {
     public var releasedAtNanos: UInt64
     public var decodedAtNanos: UInt64
     public var presentedAtNanos: UInt64
+    /// False when macOS recorded no presented time for the drawable: the frame never reached the
+    /// glass (a window hidden or not on screen, the first drawable on a layer just sized), and
+    /// `presentedAtNanos` is only the handler's own time.
+    public var onGlass: Bool
 
-    public init(frame: UInt32, releasedAtNanos: UInt64, decodedAtNanos: UInt64, presentedAtNanos: UInt64) {
+    public init(frame: UInt32, releasedAtNanos: UInt64, decodedAtNanos: UInt64, presentedAtNanos: UInt64,
+                onGlass: Bool = true) {
         self.frame = frame
         self.releasedAtNanos = releasedAtNanos
         self.decodedAtNanos = decodedAtNanos
         self.presentedAtNanos = presentedAtNanos
+        self.onGlass = onGlass
+    }
+
+    /// A frame's times once the presenter's handler ran, `presentedAtMicros` the drawable's
+    /// presented time: 0 when macOS did not record one, and then `nowNanos`, the handler's own
+    /// time, with `onGlass` false so no glass measure counts it.
+    public static func shown(frame: UInt32, releasedAtNanos: UInt64, decodedAtNanos: UInt64,
+                             presentedAtMicros: UInt64, nowNanos: UInt64) -> Self {
+        Self(frame: frame, releasedAtNanos: releasedAtNanos, decodedAtNanos: decodedAtNanos,
+             presentedAtNanos: presentedAtMicros > 0 ? presentedAtMicros &* 1_000 : nowNanos,
+             onGlass: presentedAtMicros > 0)
     }
 }
 
@@ -113,9 +129,10 @@ public actor RemoteDecodePipeline {
                 pixelBuffer: image, frame: frame, tCaptureMicros: unit.tCaptureMicros,
                 decodedAtNanos: decodedAt, releasedAtNanos: releasedAt,
                 onPresented: { atMicros in
-                    source.notePresented(frame: frame, presentedAtMicros: atMicros)
-                    presented?(RemoteViewerFrameTimes(frame: frame, releasedAtNanos: releasedAt, decodedAtNanos: decodedAt,
-                                                      presentedAtNanos: atMicros &* 1_000))
+                    // 0: the presenter could not say when it reached the glass; the host hears nothing then.
+                    if atMicros > 0 { source.notePresented(frame: frame, presentedAtMicros: atMicros) }
+                    presented?(.shown(frame: frame, releasedAtNanos: releasedAt, decodedAtNanos: decodedAt,
+                                      presentedAtMicros: atMicros, nowNanos: DispatchTime.now().uptimeNanoseconds))
                 }))
             return .decoded
         } catch {

@@ -27,15 +27,16 @@ pub(crate) use self_capabilities::{
 
 // The join record and the consent gate live in `crate::machine_record`, which lower modules
 // read; these keep their `cli::cloud_join` paths.
+pub(crate) use crate::machine_record::authority;
 #[cfg(test)]
 use crate::machine_record::home_copy_state;
 pub(super) use crate::machine_record::load_at;
 pub use crate::machine_record::{
-    CONSENT_REQUIRED, Consent, ConsentState, MachineCredential, SIGNED_IN_MACHINES,
+    CONSENT_REQUIRED, Consent, ConsentState, GrantedBy, MachineCredential, SIGNED_IN_MACHINES,
     require_consent, require_joined_consent, signed_in_machines_granted,
 };
 use crate::machine_record::{
-    CREDENTIAL_FILE, CopyState, authority, consent_home, copied_here, copy_state, load, other_box,
+    CREDENTIAL_FILE, CopyState, consent_home, copied_here, copy_state, load, other_box,
     settle_evidence, state_dir,
 };
 pub(crate) use crate::machine_record::{
@@ -146,9 +147,8 @@ pub fn parse_token_text(text: &str) -> Result<String> {
 }
 
 fn origin(value: Option<String>) -> Result<String> {
-    let value = value
-        .or_else(|| std::env::var("CMUX_PLATFORM_ORIGIN").ok())
-        .unwrap_or_else(|| DEFAULT_HUB.to_owned());
+    let named = value.or_else(cmux_cloud_client::backend::platform_origin_env);
+    let value = named.clone().unwrap_or_else(|| DEFAULT_HUB.to_owned());
     let parsed =
         reqwest::Url::parse(value.trim()).map_err(|_| anyhow!("hub origin is malformed"))?;
     let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
@@ -164,7 +164,13 @@ fn origin(value: Option<String>) -> Result<String> {
             && parsed.fragment().is_none(),
         "hub origin must contain only scheme, host and port"
     );
-    Ok(parsed.origin().ascii_serialization())
+    let origin = parsed.origin().ascii_serialization();
+    if named.is_some() {
+        // The person named this host (the join's hub input or env); a redirect off it is still
+        // checked.
+        cmux_egress::allow_named(&origin);
+    }
+    Ok(origin)
 }
 
 fn local_name(name: Option<String>) -> String {
@@ -313,6 +319,20 @@ fn active_join_at(home: &std::path::Path) -> Option<MachineCredential> {
     Some(record)
 }
 
+/// This box's node key as its hub knows it (`wgPublicKey`, the hub's `daemonId`), for a join
+/// [`joined_device_at`] counts as live: the route another machine of the account dials this one
+/// by (`--via-machine KEY`). A cmux Remote invitation carries it (`via_machine`), so redeeming one
+/// elsewhere needs no key passed by hand. None for a box that is not joined.
+pub fn joined_node_key_at(home: &std::path::Path) -> Option<String> {
+    joined_device_at(home)?;
+    let key = load_at(home).ok().flatten()?.wg_public_key;
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(&key)
+        .is_ok_and(|bytes| bytes.len() == 32)
+        .then_some(key)
+}
+
 /// [`copied_from_another_box_at`], as the box whose fingerprint is `current`. A record that
 /// cannot be read counts as no join (the daemon's own check reports it).
 ///
@@ -409,6 +429,8 @@ fn configure_mesh_relay_at(config_path: &std::path::Path, hub: &str) -> Result<(
     let previous = config.mesh_relay.take();
     // The owner's own choice of team messaging stays across a rejoin or a repair.
     let team_messaging = previous.as_ref().is_none_or(|relay| relay.team_messaging);
+    // So does the owner's direct-send switch: a rejoin never turns it on, nor off.
+    let direct_send = previous.as_ref().is_some_and(|relay| relay.direct_send);
     let control_from = joined_control_from(previous);
     config.mesh_relay = Some(crate::mesh_http::MeshRelayConfig {
         url: hub.to_owned(),
@@ -416,20 +438,27 @@ fn configure_mesh_relay_at(config_path: &std::path::Path, hub: &str) -> Result<(
         credential: Some("join".to_owned()),
         team_messaging,
         control_from,
+        direct_send,
     });
     config.save_with_writer(|path, bytes| recovery::write_durable(path, bytes, true))
 }
 
-/// Adds the `sameUser` entry to a joined `meshRelay` that has none. True when it changed
-/// config.json. A relay that is not the join's, or none, is left alone.
+/// Adds the `sameUser` entry to a joined `meshRelay` that has none, or marks the one an older
+/// join wrote with its `maxPolicy` ([`crate::mesh_relay_config::upgrade_join_entries`]). True when it changed config.json.
+/// A relay that is not the join's, or none, is left alone.
 fn add_same_user_control() -> Result<bool> {
     let _lock = join_lock()?;
     let mut config = crate::config::Config::load()?;
     let Some(relay) = config.mesh_relay.as_mut() else { return Ok(false) };
-    if relay.credential.as_deref() != Some("join")
-        || relay.control_from.iter().any(|entry| entry.same_user)
-    {
+    if relay.credential.as_deref() != Some("join") {
         return Ok(false);
+    }
+    let upgraded = crate::mesh_relay_config::upgrade_join_entries(&mut relay.control_from);
+    if relay.control_from.iter().any(|entry| entry.same_user) {
+        if upgraded {
+            config.save_with_writer(|path, bytes| recovery::write_durable(path, bytes, true))?;
+        }
+        return Ok(upgraded);
     }
     // Only the entry is added; every other relay setting stays as the owner left it.
     relay.control_from.push(crate::mesh_http::MeshControlFrom::same_user());
@@ -443,6 +472,7 @@ fn joined_control_from(
     previous: Option<crate::mesh_http::MeshRelayConfig>,
 ) -> Vec<crate::mesh_http::MeshControlFrom> {
     let mut control_from = previous.map(|relay| relay.control_from).unwrap_or_default();
+    crate::mesh_relay_config::upgrade_join_entries(&mut control_from);
     if !control_from.iter().any(|entry| entry.same_user) {
         control_from.push(crate::mesh_http::MeshControlFrom::same_user());
     }
@@ -480,6 +510,18 @@ pub(crate) fn identity() -> Result<Option<MachineIdentity>> {
 /// A stored hub origin, checked as `host join` checks it.
 pub(crate) fn hub_origin(value: &str) -> Result<String> {
     origin(Some(value.to_owned()))
+}
+
+/// The person a cmux access token acts for (its `sub` claim, unverified: the hub checks the
+/// token itself), as a safe id, for `host enroll-self --user-id` (`cmux device add` joins the Mac
+/// that ran it as that person). None for a token that is no JWT or names no one.
+pub fn access_token_user(token: &str) -> Option<String> {
+    sent_credential::user(token).and_then(|user| safe_id(&user))
+}
+
+/// `value`, else `CMUX_PLATFORM_ORIGIN`, else production, checked as `host join` checks it.
+pub(crate) fn hub_origin_or_default(value: Option<String>) -> Result<String> {
+    origin(value)
 }
 
 /// The relay client reads the joined bearer in-process from the owner-only store.
@@ -600,7 +642,30 @@ pub async fn join_with_token(
     json_out: bool,
     token: Option<String>,
 ) -> Result<()> {
-    recovery::join(hub, name, replace, Report::from_json(json_out), token, None).await
+    let before = credential_now().await;
+    recovery::join(hub, name, replace, Report::from_json(json_out), token, None).await?;
+    // A new join opens the consent enrollment window: the daemon's carrier, when it starts on
+    // this join, pins this Mac's own app key and its peers' with no ask (`consent_grant.rs`).
+    let after = credential_now().await;
+    if after.is_some() && after != before {
+        let _ = tokio::task::spawn_blocking(|| {
+            authority().and_then(|authority| {
+                super::consent_grant::open_window(&authority, crate::store::now_ms())
+            })
+        })
+        .await;
+    }
+    Ok(())
+}
+
+/// The joined record's credential now, when there is a live one.
+async fn credential_now() -> Option<String> {
+    tokio::task::spawn_blocking(|| {
+        machine_credential().ok().flatten().filter(|record| !record.revoked).map(|r| r.credential)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// `acpmux machine leave` (`cloud_join/leave.rs`).
@@ -615,20 +680,61 @@ pub(crate) fn join_incomplete() -> Result<bool> {
 /// Update only the credential that made the request. A late response from an old
 /// replaced credential must never revoke or timestamp the replacement.
 pub(crate) fn record_auth_result(token: &str, revoked: bool, heartbeat: bool) -> Result<()> {
-    let _lock = join_lock()?;
-    if let Some(mut record) = load()? {
+    record_auth_result_at(&state_dir(), token, revoked, heartbeat, crate::store::now_ms())
+}
+
+/// [`record_auth_result`] in acpmux home `home` at `now` (epoch ms).
+fn record_auth_result_at(
+    home: &std::path::Path,
+    token: &str,
+    revoked: bool,
+    heartbeat: bool,
+    now: u64,
+) -> Result<()> {
+    // A heartbeat lands every few seconds; the stored one only has to stay inside the doctor's
+    // `HEARTBEAT_WITHIN_MS`. A fresh one already on disk is no change: no lock, no fsync'd
+    // rewrite of the credential file (it ran every 10 s on every joined machine).
+    if heartbeat
+        && !revoked
+        && load_at(home)?.is_some_and(|record| {
+            record.credential == token && !record.revoked && heartbeat_fresh(&record, now)
+        })
+    {
+        return Ok(());
+    }
+    crate::config::private_state_dir(home)?;
+    let _lock = join_lock_in(home)?;
+    if let Some(mut record) = load_at(home)? {
         if record.credential != token {
             return Ok(());
         }
-        if revoked {
+        let mut changed = false;
+        if revoked && !record.revoked {
             record.revoked = true;
+            changed = true;
         }
-        if heartbeat {
-            record.last_heartbeat = Some(crate::store::now_ms().to_string());
+        if heartbeat && !heartbeat_fresh(&record, now) {
+            record.last_heartbeat = Some(now.to_string());
+            changed = true;
         }
-        save(&record)?;
+        if changed {
+            save_at(home, &record)?;
+        }
     }
     Ok(())
+}
+
+/// How old a stored heartbeat may be before a new one is written: a third of the doctor's
+/// `HEARTBEAT_WITHIN_MS`, so `host join --status` never reads a live machine as stale.
+const HEARTBEAT_PERSIST_MS: u64 = crate::cli::host_join_doctor::HEARTBEAT_WITHIN_MS / 3;
+
+fn heartbeat_fresh(record: &MachineCredential, now_ms: u64) -> bool {
+    record
+        .last_heartbeat
+        .as_deref()
+        .and_then(|at| at.parse::<u64>().ok())
+        .and_then(|at| now_ms.checked_sub(at))
+        .is_some_and(|age| age < HEARTBEAT_PERSIST_MS)
 }
 
 /// Records the WireGuard public key the hub now holds for `machine_id` (a rekey,
@@ -711,6 +817,7 @@ pub async fn status(hub: Option<String>, json_out: bool) -> Result<()> {
     if json_out {
         crate::cli::output::print_json(&out);
     } else if out["joinIncomplete"] == true {
+        // retry-prompt-ok: join resumes a side-effecting enrollment the person started.
         println!("join incomplete, rerun join");
     } else if cloned {
         println!("cloned: {CLONED_HINT}");
@@ -733,6 +840,55 @@ pub(crate) fn set_consent_for_person(surface: &str, granted: bool) -> Result<Con
     authority()?.set(surface, granted)
 }
 
+/// `machine_consent_set {surface, granted: null}`: clears the person's own setting of `screen` or
+/// `control` here, so the signed grants decide again (`consent_grant.rs`). The person only.
+pub(crate) fn clear_consent_for_person(surface: &str) -> Result<Consent> {
+    authority()?.set_local(surface, None, machine_user_id().as_deref())
+}
+
+/// `_acpmux/machine_consent_get`'s answer: [`consent_status_for`] plus the pinned grantors, the
+/// pending grantor ask and the last lines of the grant log (`consent_grant.rs`).
+pub(crate) fn consent_status_with_grants(
+    params: &Value,
+    own: Option<&super::consent_grant::OwnGrantor>,
+) -> Value {
+    let mut status = consent_status_for(params);
+    let account = machine_user_id();
+    if let Some(fields) = status.as_object_mut() {
+        if let Ok(authority) = authority() {
+            fields.extend(super::consent_grant::status_fields(&authority, account.as_deref(), own));
+        }
+        fields.insert("account".into(), json!(account));
+    }
+    status
+}
+
+/// Grants "control for my other signed-in machines" for `account`, the account a control
+/// approval was admitted for (`share_host/approval.rs`: the owner's tap on their own device,
+/// signed by its device key). It holds only for the account this machine is joined as, so an
+/// approval for any other account, or a machine with no join, grants nothing.
+pub(crate) fn grant_signed_in_machines_for(account: &str) -> std::result::Result<(), String> {
+    grant_signed_in_machines_as(account, machine_user_id().as_deref(), |user| {
+        authority()?.set_as(SIGNED_IN_MACHINES, true, Some(user))?;
+        Ok(())
+    })
+}
+
+/// [`grant_signed_in_machines_for`], given the account this machine is joined as and the writer.
+pub(crate) fn grant_signed_in_machines_as(
+    account: &str,
+    joined_as: Option<&str>,
+    write: impl FnOnce(String) -> Result<()>,
+) -> std::result::Result<(), String> {
+    match joined_as {
+        None => Err("this Mac is not joined to an account".into()),
+        Some(joined) if joined != account => {
+            Err("this Mac is joined as another account than the one that allowed it".into())
+        }
+        Some(joined) => write(joined.to_owned()).map_err(|e| e.to_string()),
+    }
+}
+
 /// This machine's consent and the account it is joined as, read now (blocking file reads).
 pub fn signed_in_machines_granted_here() -> (bool, Option<String>) {
     let account = machine_user_id();
@@ -740,7 +896,7 @@ pub fn signed_in_machines_granted_here() -> (bool, Option<String>) {
     (granted, account)
 }
 
-/// `_acpmux/machine_consent_get`'s answer. With `{"use": "localComputerUse"}` (the app asking
+/// The consent status the gates read. With `{"use": "localComputerUse"}` (the app asking
 /// for its Computer Use helper, which serves only this Mac's own sessions), a requirement only
 /// sign-in joins made gates nothing ([`machine_consent::Authority::status_for`]); every other
 /// caller gets the requirement as it is.
@@ -783,7 +939,7 @@ pub(crate) fn hub_client(hub: &str, bearer: Option<&str>) -> Result<cmux_cloud_c
 
 pub(crate) fn http_client() -> Result<reqwest::Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    reqwest::Client::builder()
+    crate::happy_dial::http_client()
         .default_headers(cmux_build_space::headers()?)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(10))
@@ -791,668 +947,6 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
         .context("build hub client")
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_store_error_names_its_cause() {
-        // 2026-11-21: a join that stopped at the store said only "unavailable".
-        let cause = std::io::Error::other("home is a symlink");
-        let error = super::store_error_from(cause);
-        assert_eq!(error.message, "local machine store unavailable: home is a symlink");
-        assert_eq!(super::store_error().message, "local machine store unavailable");
-    }
-
-    use super::{MachineCredential, MachineIdentity, origin, parse_token_text};
-
-    #[test]
-    fn join_token_is_shell_safe_after_shared_line_reader() {
-        assert_eq!(parse_token_text("cmj_abc-123_").unwrap(), "cmj_abc-123_");
-        assert!(parse_token_text("cmj_abc!").is_err());
-        assert!(parse_token_text("cmj_").is_err());
-        assert!(parse_token_text("cmxt1_ticket").is_err());
-    }
-    #[test]
-    fn join_origin_cannot_carry_secrets_paths_or_non_http_schemes() {
-        for url in [
-            "https://secret@example.com",
-            "https://example.com/path",
-            "https://example.com?token=secret",
-            "ftp://localhost",
-            "http://example.com",
-        ] {
-            let error = origin(Some(url.to_owned())).unwrap_err().to_string();
-            assert!(!error.contains("secret"));
-        }
-        assert_eq!(
-            origin(Some("https://EXAMPLE.com:443/".to_owned())).unwrap(),
-            "https://example.com"
-        );
-        assert!(origin(Some("http://127.0.0.1:1234".to_owned())).is_ok());
-    }
-
-    #[cfg(unix)]
-    fn joined_on(home: &std::path::Path, fingerprint: Option<&str>) -> Vec<u8> {
-        let record = super::MachineCredential {
-            credential: "cmm_original".into(),
-            machine_id: "machine_original".into(),
-            team_id: "team".into(),
-            name: "original".into(),
-            hub_origin: "https://example.com".into(),
-            wg_public_key: "original-key".into(),
-            credential_generation: 1,
-            host_fingerprint: fingerprint.map(str::to_owned),
-            ..Default::default()
-        };
-        super::save_at(home, &record).unwrap();
-        crate::cli::mesh_node_key::load_or_create_at(home).unwrap();
-        std::fs::read(home.join("node.wg.key")).unwrap()
-    }
-
-    /// Two VMs made from one image share a host name: each one joined under its own name
-    /// (`machine join --name`) is that name to its peers, so neither shadows the other on the
-    /// hub. A default join, a revoked or copied record, or a name no session name may be keeps
-    /// the host name.
-    #[test]
-    #[cfg(unix)]
-    fn a_machine_named_at_its_join_is_that_name_to_its_peers() {
-        let home = tempfile::tempdir().unwrap();
-        let named_at = |record: &super::MachineCredential, here: Option<&str>| {
-            super::save_at(home.path(), record).unwrap();
-            crate::machine_record::joined_name_at(home.path(), here)
-        };
-        assert_eq!(crate::machine_record::joined_name_at(home.path(), Some("fp")), None);
-        let record = super::MachineCredential {
-            credential: "cmm_x".into(),
-            name: "lane-7".into(),
-            host_fingerprint: Some("fp".into()),
-            named: true,
-            ..Default::default()
-        };
-        assert_eq!(named_at(&record, Some("fp")).as_deref(), Some("lane-7"));
-        assert_eq!(named_at(&record, None).as_deref(), Some("lane-7"), "no fingerprint here");
-        let default = super::MachineCredential { named: false, ..record.clone() };
-        assert_eq!(named_at(&default, Some("fp")), None, "took the host name");
-        let revoked = super::MachineCredential { revoked: true, ..record.clone() };
-        assert_eq!(named_at(&revoked, Some("fp")), None);
-        let cloned = super::MachineCredential { cloned: true, ..record.clone() };
-        assert_eq!(named_at(&cloned, Some("fp")), None);
-        assert_eq!(named_at(&record, Some("other-box")), None, "a copy on another box");
-        let odd = super::MachineCredential { name: "Lane 7".into(), ..record.clone() };
-        assert_eq!(named_at(&odd, Some("fp")), None, "not a session name");
-        // An older build's record has no `named`: the host name, as before.
-        let older: super::MachineCredential =
-            serde_json::from_str(r#"{"credential":"cmm_x","machine_id":"m","team_id":"t","name":"lane-7","hub_origin":"https://h","last_heartbeat":null,"revoked":false,"wgPublicKey":"k"}"#).unwrap();
-        assert!(!older.named);
-    }
-
-    /// The cmux link's Cloud tunnel runs only for a live join of this box: a sign-out's leave
-    /// mark, a queued revoke of its own, a revoked record or no record at all stop it.
-    #[test]
-    #[cfg(unix)]
-    fn the_tunnel_runs_only_for_a_live_join_of_this_box() {
-        let home = tempfile::tempdir().unwrap();
-        assert_eq!(super::joined_device_at(home.path()), None, "not joined");
-        let current = super::host_fingerprint::current();
-        joined_on(home.path(), current.as_deref());
-        let mut record = super::load_at(home.path()).unwrap().unwrap();
-        // The tunnel attaches only a `machine_` id.
-        record.machine_id = "vm_1".into();
-        super::save_at(home.path(), &record).unwrap();
-        assert_eq!(super::joined_device_at(home.path()), None);
-        record.machine_id = "machine_original".into();
-        super::save_at(home.path(), &record).unwrap();
-        assert_eq!(
-            super::joined_device_at(home.path()),
-            Some(super::JoinedDevice {
-                machine_id: "machine_original".into(),
-                team_id: "team".into(),
-                name: "original".into(),
-                hub_origin: "https://example.com".into(),
-            })
-        );
-
-        let leave = home.path().join(super::enroll::LEAVE_FILE);
-        std::fs::write(&leave, b"{}").unwrap();
-        assert_eq!(super::joined_device_at(home.path()), None, "a sign-out's leave is pending");
-        std::fs::remove_file(&leave).unwrap();
-        assert!(super::joined_device_at(home.path()).is_some());
-
-        // A revoke an earlier join's sign-out still owes (its row, and its credential) is not this
-        // join's: the sign-in since enrolled this one, so the tunnel runs (the probe
-        // cloud-carrier-ssh-failover: a shared runner home kept ssh `no_tunnel` for every run).
-        let earlier = super::MachineCredential {
-            credential: "cmm_earlier".into(),
-            machine_id: "machine_earlier".into(),
-            hub_origin: "https://other.example.com".into(),
-            ..Default::default()
-        };
-        super::to_revoke::queue(home.path(), &super::to_revoke::Row::of(&earlier, false)).unwrap();
-        super::to_revoke::queue(home.path(), &super::to_revoke::Row::of(&earlier, true)).unwrap();
-        assert!(super::to_revoke::any_queued(home.path()));
-        assert!(super::joined_device_at(home.path()).is_some(), "an earlier join's revoke");
-        // One owed for this join itself stops it, by its row or by its credential.
-        super::to_revoke::queue(home.path(), &super::to_revoke::Row::of(&record, false)).unwrap();
-        assert_eq!(super::joined_device_at(home.path()), None, "this join's row is queued");
-        let own_credential =
-            super::MachineCredential { machine_id: String::new(), ..record.clone() };
-        let other = tempfile::tempdir().unwrap();
-        joined_on(other.path(), current.as_deref());
-        super::to_revoke::queue(other.path(), &super::to_revoke::Row::of(&own_credential, true))
-            .unwrap();
-        assert_eq!(super::joined_device_at(other.path()), None, "this join's credential is queued");
-        for path in std::fs::read_dir(home.path().join("machine-join.to-revoke")).unwrap() {
-            std::fs::remove_file(path.unwrap().path()).unwrap();
-        }
-        assert!(super::joined_device_at(home.path()).is_some());
-
-        record.revoked = true;
-        super::save_at(home.path(), &record).unwrap();
-        assert_eq!(super::joined_device_at(home.path()), None, "revoked");
-    }
-
-    /// Review F2 at 9e91bcea: the clone check the cmux link shares, by the home it names.
-    /// A copy whose key could not be replaced (not marked yet) is a copy, as is a marked one;
-    /// the box that joined, an unjoined home and an unknown box are not.
-    #[test]
-    #[cfg(unix)]
-    fn the_shared_clone_check_reads_the_named_home() {
-        let home = tempfile::tempdir().unwrap();
-        assert!(!super::copied_at(home.path(), Some("box-b")), "not joined");
-        joined_on(home.path(), Some("box-a"));
-        assert!(!super::copied_at(home.path(), Some("box-a")));
-        assert!(!super::copied_at(home.path(), None));
-        assert!(super::copied_at(home.path(), Some("box-b")), "an unsettled copy");
-        let mut record = super::load_at(home.path()).unwrap().unwrap();
-        record.cloned = true;
-        super::save_at(home.path(), &record).unwrap();
-        assert!(
-            super::copied_at(home.path(), Some("box-a")) && super::copied_at(home.path(), None)
-        );
-    }
-
-    /// Review F1 at d1e8f0ed: a copy found and not settled records its node key as copied
-    /// before anything else, so a leave that then deletes the record (and keeps the key the
-    /// link adopted) leaves the evidence behind; a settled copy's fresh key is never recorded.
-    #[test]
-    #[cfg(unix)]
-    fn a_found_copy_is_recorded_before_a_leave_removes_its_record() {
-        use crate::cli::mesh_node_key::{COPIED_KEY, serves_copied_key};
-        let home = tempfile::tempdir().unwrap();
-        joined_on(home.path(), Some("box-a"));
-        // The link adopted the key: a leave keeps it.
-        std::fs::create_dir_all(home.path().join("link")).unwrap();
-        let record = serde_json::json!({ "key_dir": home.path() });
-        std::fs::write(home.path().join("link/key-adopted.json"), record.to_string()).unwrap();
-        assert!(!serves_copied_key(home.path()));
-        assert!(super::copied_at(home.path(), Some("box-b")));
-        assert!(serves_copied_key(home.path()), "the found copy was not recorded");
-        let removed = super::leave::remove_local(home.path(), false).unwrap();
-        assert!(removed.contains(&"credential") && !removed.contains(&"nodeKey"), "{removed:?}");
-        assert!(super::copied_at(home.path(), Some("box-b")), "the leave erased the evidence");
-        assert!(super::copied_at(home.path(), None));
-        // The settled path: recorded before the replacement, which then names the old key.
-        let settled = tempfile::tempdir().unwrap();
-        joined_on(settled.path(), Some("box-a"));
-        assert_eq!(
-            super::settle_clone_at(settled.path(), Some("box-b")).unwrap(),
-            super::CloneCheck::Cloned
-        );
-        assert!(settled.path().join(COPIED_KEY).is_file());
-        assert!(!serves_copied_key(settled.path()), "the fresh key is this box's");
-        // A record already settled (`cloned`) names a fresh key: never recorded as copied.
-        let fresh = tempfile::tempdir().unwrap();
-        joined_on(fresh.path(), Some("box-a"));
-        let mut record = super::load_at(fresh.path()).unwrap().unwrap();
-        record.cloned = true;
-        super::save_at(fresh.path(), &record).unwrap();
-        assert!(super::copied_at(fresh.path(), Some("box-b")));
-        assert!(!fresh.path().join(COPIED_KEY).exists());
-    }
-
-    /// Review F1 at 6b797bbf: a copy settled on box B (fresh key B) and copied again to C,
-    /// as it was or after B joined again, is found and settled again on C, and every copied
-    /// key stays named; B itself keeps its key.
-    #[test]
-    #[cfg(unix)]
-    fn a_copy_of_a_settled_copy_is_found_and_settled_again() {
-        use crate::cli::mesh_node_key::{public_key_at, serves_copied_key};
-        for rejoined in [false, true] {
-            let home = tempfile::tempdir().unwrap();
-            joined_on(home.path(), Some("box-a"));
-            let key_a = public_key_at(home.path()).unwrap();
-            assert_eq!(
-                super::settle_clone_at(home.path(), Some("box-b")).unwrap(),
-                super::CloneCheck::Cloned
-            );
-            let key_b = public_key_at(home.path()).unwrap();
-            assert_ne!(key_b, key_a);
-            if rejoined {
-                let mut record = super::load_at(home.path()).unwrap().unwrap();
-                record.cloned = false;
-                record.cloned_on = None;
-                record.host_fingerprint = Some("box-b".into());
-                super::save_at(home.path(), &record).unwrap();
-            }
-            // B: its own key, settled or joined there.
-            let on_b = super::load_at(home.path()).unwrap().unwrap();
-            assert_ne!(
-                super::copy_state(home.path(), &on_b, Some("box-b")),
-                super::CopyState::Unsettled
-            );
-            assert!(!serves_copied_key(home.path()), "B's own key is named copied");
-            assert_eq!(
-                super::settle_clone_at(home.path(), Some("box-b")).unwrap(),
-                if rejoined { super::CloneCheck::Same } else { super::CloneCheck::AlreadyCloned }
-            );
-            assert_eq!(public_key_at(home.path()), Some(key_b));
-            // C: found live, recorded, and settled with a key of its own.
-            let on_c = super::load_at(home.path()).unwrap().unwrap();
-            assert_eq!(
-                super::copy_state(home.path(), &on_c, Some("box-c")),
-                super::CopyState::Unsettled
-            );
-            assert!(super::copied_here(home.path(), &on_c, Some("box-c")));
-            assert!(serves_copied_key(home.path()), "the copy of the copy was not recorded");
-            assert_eq!(
-                super::settle_clone_at(home.path(), Some("box-c")).unwrap(),
-                super::CloneCheck::Cloned,
-                "rejoined {rejoined}"
-            );
-            let key_c = public_key_at(home.path()).unwrap();
-            assert!(key_c != key_a && key_c != key_b);
-            let named: serde_json::Value = serde_json::from_slice(
-                &std::fs::read(home.path().join(crate::cli::mesh_node_key::COPIED_KEY)).unwrap(),
-            )
-            .unwrap();
-            let named = named["public_keys"].as_array().unwrap().len();
-            assert_eq!(named, 2, "both copied keys stay named (rejoined {rejoined})");
-            assert!(!serves_copied_key(home.path()));
-        }
-    }
-
-    /// A join begun on `box` and not finished, in `home`: `machine-join.pending.json`.
-    #[cfg(unix)]
-    fn pending_on(home: &std::path::Path, made: &str) {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let pending = serde_json::json!({"version": 1, "credential": "cmm_x", "hub": "https://example.com",
-            "name": "original", "hostname": "original", "platform": "linux", "wg_public_key": "k",
-            "prior": null, "host_fingerprint": made});
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(home.join("machine-join.pending.json"))
-            .unwrap();
-        std::io::Write::write_all(&mut file, pending.to_string().as_bytes()).unwrap();
-    }
-
-    /// Review F1 at 2d63280a: the daemon's start on a copied home reads its evidence (the node
-    /// key recorded as copied), then a `host join` runs before the start acts: under the join
-    /// lock it replaces the copied key and registers a new one. The start then acts under the
-    /// same lock, by compare-and-replace, and keeps the registered key.
-    #[test]
-    #[cfg(unix)]
-    fn a_start_on_a_copied_home_racing_a_host_join_keeps_the_registered_key() {
-        use crate::cli::mesh_node_key::{
-            load_or_create_at, public_key_at, record_copied_key, replace_copied_at,
-            serves_copied_key,
-        };
-        use base64::Engine as _;
-        let home = tempfile::tempdir().unwrap();
-        let copied = load_or_create_at(home.path()).unwrap().public_key;
-        record_copied_key(home.path()).unwrap();
-        let registered = std::rc::Rc::new(std::cell::Cell::new(None));
-        let joined = std::rc::Rc::clone(&registered);
-        let dir = home.path().to_path_buf();
-        super::hooks::AFTER_EVIDENCE.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move || {
-                // What `host join` does, under its lock: the copied key replaced, the new one
-                // proposed and registered (`new_pending`, then `complete`).
-                let _lock = super::join_lock_in(&dir).unwrap();
-                let fresh = replace_copied_at(&dir).unwrap().unwrap().public_key;
-                let record = super::MachineCredential {
-                    credential: "cmm_here".into(),
-                    machine_id: "machine_here".into(),
-                    team_id: "team".into(),
-                    name: "here".into(),
-                    hub_origin: "https://example.com".into(),
-                    wg_public_key: base64::engine::general_purpose::STANDARD.encode(fresh),
-                    credential_generation: 1,
-                    host_fingerprint: super::host_fingerprint::current(),
-                    ..Default::default()
-                };
-                super::save_at(&dir, &record).unwrap();
-                joined.set(Some(fresh));
-            }));
-        });
-        super::settle_clone_at_start_in(home.path()).unwrap();
-        let registered = registered.get().expect("the join ran");
-        assert_ne!(registered, copied);
-        assert_eq!(
-            public_key_at(home.path()),
-            Some(registered),
-            "the start deleted the join's key"
-        );
-        assert!(!serves_copied_key(home.path()));
-        // With no join in between, the start replaces the copied key itself.
-        let alone = tempfile::tempdir().unwrap();
-        let copied = load_or_create_at(alone.path()).unwrap().public_key;
-        record_copied_key(alone.path()).unwrap();
-        super::settle_clone_at_start_in(alone.path()).unwrap();
-        assert!(public_key_at(alone.path()).is_some_and(|now| now != copied));
-    }
-
-    /// Review F1 at fb84fe4b: a cmux link refused this copied home and stopped before it
-    /// recorded the copied key (its refusal names the key, or none). acpmux's start reads the
-    /// refusal, finishes the recording and replaces the key: the copied key never serves.
-    #[test]
-    #[cfg(unix)]
-    fn a_link_refusal_with_no_recorded_key_is_finished_and_the_key_replaced_at_start() {
-        use crate::cli::mesh_node_key::{
-            COPIED_KEY, LINK_COPIED, load_or_create_at, public_key_at, serves_copied_key,
-        };
-        use base64::Engine as _;
-        for named in [true, false] {
-            let home = tempfile::tempdir().unwrap();
-            let copied = load_or_create_at(home.path()).unwrap().public_key;
-            let copied_b64 = base64::engine::general_purpose::STANDARD.encode(copied);
-            // The link dir acpmux finds for this home in tests (`link_dirs_for`).
-            let link = home.path().join("link");
-            std::fs::create_dir_all(&link).unwrap();
-            let mut refusal = serde_json::json!({ "acpmux_home": home.path() });
-            if named {
-                refusal["public_key"] = serde_json::json!(copied_b64);
-            }
-            std::fs::write(link.join(LINK_COPIED), refusal.to_string()).unwrap();
-            assert!(!home.path().join(COPIED_KEY).exists());
-            assert!(serves_copied_key(home.path()), "named {named}");
-            assert!(super::copied_from_another_box_at(home.path()));
-            super::settle_clone_at_start_in(home.path()).unwrap();
-            let recorded = std::fs::read_to_string(home.path().join(COPIED_KEY)).unwrap();
-            assert!(recorded.contains(&copied_b64), "the refusal was not finished: {recorded}");
-            assert!(public_key_at(home.path()).is_some_and(|now| now != copied), "named {named}");
-            if named {
-                assert!(!serves_copied_key(home.path()), "the fresh key is this box's");
-            }
-        }
-    }
-
-    /// Review F1 at 2d63280a, the readers: a caller that read the copy's record before the box
-    /// settled it and joined again never marks the registered key that replaced the copy's.
-    #[test]
-    #[cfg(unix)]
-    fn a_record_read_before_a_settle_and_rejoin_never_marks_the_new_key() {
-        use crate::cli::mesh_node_key::{public_key_at, serves_copied_key};
-        let home = tempfile::tempdir().unwrap();
-        joined_on(home.path(), Some("box-a"));
-        let stale = super::load_at(home.path()).unwrap().unwrap();
-        // Box B settles under the join lock, then joins again with its fresh key.
-        assert!(matches!(
-            super::settle_clone_at(home.path(), Some("box-b")).unwrap(),
-            super::CloneCheck::Cloned
-        ));
-        assert!(!serves_copied_key(home.path()));
-        let mut rejoined = stale.clone();
-        rejoined.cloned = false;
-        rejoined.cloned_on = None;
-        rejoined.host_fingerprint = Some("box-b".into());
-        super::save_at(home.path(), &rejoined).unwrap();
-        let fresh = public_key_at(home.path()).unwrap();
-        // The stale reader still answers that its record was a copy, and marks nothing new.
-        assert!(super::copied_here(home.path(), &stale, Some("box-b")));
-        assert!(!serves_copied_key(home.path()), "the registered key was marked copied");
-        assert_eq!(public_key_at(home.path()), Some(fresh));
-    }
-
-    /// Review F1 at 7837efd1: a home with a node key and a join begun on another box, with no
-    /// machine record yet, is a copy to every caller of the one predicate (the link's adoption
-    /// check, the daemon, `host join`'s set-aside); the box that began it is not.
-    #[test]
-    #[cfg(unix)]
-    fn a_pending_join_begun_on_another_box_makes_the_home_a_copy_for_every_caller() {
-        use crate::cli::mesh_node_key::{load_or_create_at, serves_copied_key};
-        let home = tempfile::tempdir().unwrap();
-        crate::config::private_state_dir(home.path()).unwrap();
-        load_or_create_at(home.path()).unwrap();
-        pending_on(home.path(), "box-a");
-        assert!(super::load_at(home.path()).unwrap().is_none(), "no record");
-        assert_eq!(super::home_copy_state(home.path(), None, Some("box-a")), super::CopyState::Own);
-        assert!(!super::copied_at(home.path(), Some("box-a")));
-        assert!(!serves_copied_key(home.path()));
-        assert_eq!(
-            super::home_copy_state(home.path(), None, Some("box-b")),
-            super::CopyState::Unsettled
-        );
-        assert!(super::copied_at(home.path(), Some("box-b")));
-        assert!(serves_copied_key(home.path()), "the copy was not recorded");
-        // `host join`'s comparison is the same one.
-        assert!(super::other_box(home.path(), Some("box-a"), Some("box-b")));
-        assert!(!super::other_box(home.path(), Some("box-a"), Some("box-a")));
-        // A record joined here does not hide a pending join copied from elsewhere.
-        let mine = super::MachineCredential {
-            host_fingerprint: Some("box-b".into()),
-            ..Default::default()
-        };
-        assert!(super::copied_here(home.path(), &mine, Some("box-b")));
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn the_box_that_joined_keeps_its_credential_and_key() {
-        let home = tempfile::tempdir().unwrap();
-        let key = joined_on(home.path(), Some("box-a"));
-        assert_eq!(
-            super::settle_clone_at(home.path(), Some("box-a")).unwrap(),
-            super::CloneCheck::Same
-        );
-        let record = super::load_at(home.path()).unwrap().unwrap();
-        assert!(!record.cloned && !super::copied_here(home.path(), &record, Some("box-a")));
-        assert_eq!(std::fs::read(home.path().join("node.wg.key")).unwrap(), key);
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_copied_home_is_marked_cloned_with_a_fresh_key_and_the_credential_left_as_it_was() {
-        let home = tempfile::tempdir().unwrap();
-        let key = joined_on(home.path(), Some("box-a"));
-        let before = super::load_at(home.path()).unwrap().unwrap();
-        assert!(
-            super::copied_here(home.path(), &before, Some("box-b")),
-            "a mismatch is a copy before any start"
-        );
-        assert_eq!(
-            super::settle_clone_at(home.path(), Some("box-b")).unwrap(),
-            super::CloneCheck::Cloned
-        );
-        let record = super::load_at(home.path()).unwrap().unwrap();
-        assert!(record.cloned);
-        // Nothing of the original's enrollment changes: no hub call, the same credential and id.
-        assert_eq!(record.credential, before.credential);
-        assert_eq!(record.machine_id, before.machine_id);
-        assert_eq!(record.host_fingerprint.as_deref(), Some("box-a"));
-        let fresh = std::fs::read(home.path().join("node.wg.key")).unwrap();
-        assert_ne!(fresh, key, "the copy has its own node key");
-        // Sticky: the next start finds it cloned and keeps the new key.
-        assert_eq!(
-            super::settle_clone_at(home.path(), Some("box-b")).unwrap(),
-            super::CloneCheck::AlreadyCloned
-        );
-        assert_eq!(std::fs::read(home.path().join("node.wg.key")).unwrap(), fresh);
-        assert!(
-            super::copied_here(home.path(), &record, Some("box-b"))
-                && super::copied_here(home.path(), &record, None)
-        );
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn an_older_record_adopts_the_box_it_starts_on_and_no_identity_compares_nothing() {
-        let home = tempfile::tempdir().unwrap();
-        let key = joined_on(home.path(), None);
-        let before = super::load_at(home.path()).unwrap().unwrap();
-        assert!(
-            !super::copied_here(home.path(), &before, Some("box-a")),
-            "no fingerprint is no clone"
-        );
-        assert_eq!(super::settle_clone_at(home.path(), None).unwrap(), super::CloneCheck::Unknown);
-        assert_eq!(
-            super::settle_clone_at(home.path(), Some("box-a")).unwrap(),
-            super::CloneCheck::Adopted
-        );
-        let record = super::load_at(home.path()).unwrap().unwrap();
-        assert_eq!(record.host_fingerprint.as_deref(), Some("box-a"));
-        assert!(!record.cloned);
-        assert_eq!(std::fs::read(home.path().join("node.wg.key")).unwrap(), key);
-        assert_eq!(
-            super::settle_clone_at(home.path(), Some("box-a")).unwrap(),
-            super::CloneCheck::Same
-        );
-        // A box with no OS identity never marks a fingerprinted record cloned.
-        let other = tempfile::tempdir().unwrap();
-        joined_on(other.path(), Some("box-a"));
-        assert_eq!(super::settle_clone_at(other.path(), None).unwrap(), super::CloneCheck::Unknown);
-        assert!(!super::load_at(other.path()).unwrap().unwrap().cloned);
-        let empty = tempfile::tempdir().unwrap();
-        assert_eq!(
-            super::settle_clone_at(empty.path(), Some("box-a")).unwrap(),
-            super::CloneCheck::NotJoined
-        );
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn an_instance_id_bound_after_the_join_is_the_same_box_not_a_clone() {
-        use super::host_fingerprint::TEST_MACHINE_ONLY;
-        let home = tempfile::tempdir().unwrap();
-        // Joined on machine id "mid-a" before cmux-host bound an instance id.
-        let key = joined_on(home.path(), Some("mid-a"));
-        TEST_MACHINE_ONLY.with(|cell| *cell.borrow_mut() = Some(Some("mid-a".into())));
-        let before = super::load_at(home.path()).unwrap().unwrap();
-        assert!(!super::copied_here(home.path(), &before, Some("inst-1")));
-        assert_eq!(
-            super::settle_clone_at(home.path(), Some("inst-1")).unwrap(),
-            super::CloneCheck::Adopted
-        );
-        let record = super::load_at(home.path()).unwrap().unwrap();
-        assert_eq!(record.host_fingerprint.as_deref(), Some("inst-1"));
-        assert!(!record.cloned);
-        assert_eq!(std::fs::read(home.path().join("node.wg.key")).unwrap(), key);
-        // A copy onto another box: another machine id, and a record bound to another instance.
-        TEST_MACHINE_ONLY.with(|cell| *cell.borrow_mut() = Some(Some("mid-b".into())));
-        assert_eq!(
-            super::settle_clone_at(home.path(), Some("inst-2")).unwrap(),
-            super::CloneCheck::Cloned
-        );
-        TEST_MACHINE_ONLY.with(|cell| *cell.borrow_mut() = None);
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_cloud_fork_still_on_the_originals_machine_id_is_a_clone() {
-        use super::host_fingerprint::TEST_MACHINE_ONLY;
-        // Joined on "mid-a" before a bind, then forked: the fork keeps machine id "mid-a" until
-        // it is rekeyed, but cmux-host marked its home with `clone-boot` before this start.
-        for marker in [crate::hub::clone_boot::MARKER, crate::hub::clone_boot::DONE] {
-            let home = tempfile::tempdir().unwrap();
-            let key = joined_on(home.path(), Some("mid-a"));
-            std::fs::write(home.path().join(marker), r#"{"from":"m1","to":"m2"}"#).unwrap();
-            TEST_MACHINE_ONLY.with(|cell| *cell.borrow_mut() = Some(Some("mid-a".into())));
-            let before = super::load_at(home.path()).unwrap().unwrap();
-            assert!(super::copied_here(home.path(), &before, Some("inst-2")), "{marker}");
-            assert_eq!(
-                super::settle_clone_at(home.path(), Some("inst-2")).unwrap(),
-                super::CloneCheck::Cloned,
-                "{marker}"
-            );
-            assert_ne!(std::fs::read(home.path().join("node.wg.key")).unwrap(), key);
-            TEST_MACHINE_ONLY.with(|cell| *cell.borrow_mut() = None);
-        }
-    }
-
-    #[test]
-    fn an_older_record_reads_unfingerprinted_and_not_cloned() {
-        let old = serde_json::json!({"credential":"cmm_x","machine_id":"m","team_id":"t","name":"n",
-            "hub_origin":"https://example.com","last_heartbeat":null,"revoked":false,"wgPublicKey":"k"});
-        let record: super::MachineCredential = serde_json::from_value(old).unwrap();
-        assert_eq!(record.host_fingerprint, None);
-        assert!(!record.cloned);
-        let written = serde_json::to_value(&record).unwrap();
-        assert!(written.get("cloned").is_none() && written.get("host_fingerprint").is_none());
-    }
-
-    #[test]
-    fn a_join_grants_the_same_person_and_keeps_the_owners_own_entries() {
-        use crate::mesh_http::{MeshControlFrom, MeshRelayConfig};
-        assert_eq!(super::joined_control_from(None), vec![MeshControlFrom::same_user()]);
-        let own = MeshControlFrom {
-            daemon_id: "d1".into(),
-            ops: vec!["stop".into()],
-            ..Default::default()
-        };
-        let previous = MeshRelayConfig { control_from: vec![own.clone()], ..Default::default() };
-        assert_eq!(
-            super::joined_control_from(Some(previous)),
-            vec![own, MeshControlFrom::same_user()]
-        );
-        // An owner who narrowed or emptied `sameUser` keeps that choice across a rejoin.
-        let narrowed = MeshControlFrom { ops: vec![], ..MeshControlFrom::same_user() };
-        let previous =
-            MeshRelayConfig { control_from: vec![narrowed.clone()], ..Default::default() };
-        assert_eq!(super::joined_control_from(Some(previous)), vec![narrowed]);
-    }
-
-    #[test]
-    fn an_older_record_reads_with_no_person_and_a_new_one_keeps_it() {
-        let old = serde_json::json!({"credential":"cmm_x","machine_id":"m","team_id":"t","name":"n",
-            "hub_origin":"https://example.com","last_heartbeat":null,"revoked":false,"wgPublicKey":"k"});
-        let record: super::MachineCredential = serde_json::from_value(old).unwrap();
-        assert_eq!(record.user_id, None);
-        let record = super::MachineCredential { user_id: Some("user_1".into()), ..record };
-        let round: super::MachineCredential =
-            serde_json::from_value(serde_json::to_value(&record).unwrap()).unwrap();
-        assert_eq!(round.user_id.as_deref(), Some("user_1"));
-        assert_eq!(super::safe_id("user_1").as_deref(), Some("user_1"));
-        for bad in ["", "cmm_secret", "a\nb"] {
-            assert_eq!(super::safe_id(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn identity_projection_drops_the_bearer_credential() {
-        let record = MachineCredential {
-            credential: "do-not-leak-secret-value".into(),
-            machine_id: "machine-1".into(),
-            team_id: "team-1".into(),
-            name: "cloud-machine".into(),
-            hub_origin: "https://cmux.example".into(),
-            last_heartbeat: None,
-            revoked: false,
-            wg_public_key: "public-key".into(),
-            credential_generation: 1,
-            user_id: None,
-            host_fingerprint: None,
-            cloned: false,
-            joined_by: None,
-            capabilities: None,
-            cloned_on: None,
-            named: false,
-        };
-        let identity = MachineIdentity::from_record(&record);
-        let serialized = serde_json::to_string(&identity).unwrap();
-        assert!(!serialized.contains(&record.credential));
-        assert!(serialized.contains("machine-1"));
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn concurrent_join_is_refused_before_a_second_redeem() {
-        let dir = tempfile::tempdir().unwrap();
-        let first = super::join_lock_at(dir.path()).unwrap();
-        assert!(super::join_lock_at(dir.path()).is_err());
-        // A process spawned meanwhile holds a copy from its fork until its exec.
-        let inherited = first.0.try_clone().unwrap();
-        drop(first);
-        assert!(super::join_lock_at(dir.path()).is_ok());
-        drop(inherited);
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "cloud_join_tests.rs"]
+mod tests;

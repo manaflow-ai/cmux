@@ -34,12 +34,15 @@ const PROVIDER_KEYS: [(&str, &str); 3] = [
 ];
 const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 /// The spawn-env keys remembered per agent (values of token keys are not).
+/// Claude's custom headers, where a joined launch carries the machine credential's placeholder.
+const JOINED_HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
+
 const REMEMBERED: [&str; 5] = [
     "CLAUDE_CONFIG_DIR",
     "HOME",
     BASE_URL,
     "SHELL",
-    crate::harness_limits::CLAUDE_AUTOCOMPACT_WINDOW.0,
+    crate::harness_limits::CLAUDE_AUTOCOMPACT_WINDOW_ENV,
 ];
 
 /// What one environment gives Claude Code.
@@ -303,6 +306,10 @@ pub(crate) struct Spawned {
     /// Plain Claude Code (family `claude`): its sign-in failures are explained ([`explain`]).
     /// A launcher family (`claude-sr2`) brings its own sign-in; it is kept for `/status` only.
     pub explains: bool,
+    /// The launch carried the joined machine's credential placeholder
+    /// ([`crate::joined_model_plane::routes`]), read from the raw spawn env: the header that
+    /// carries it is not among the keys kept in `env`.
+    pub joined: bool,
 }
 
 static SPAWNED: Mutex<Option<HashMap<String, Spawned>>> = Mutex::new(None);
@@ -325,20 +332,33 @@ pub fn remember(
             kept.insert(k.clone(), v.clone());
         } else if TOKEN_KEYS.iter().any(|(t, _)| t == k) && !v.is_empty() {
             kept.insert(k.clone(), "set".to_owned());
+        } else if k == JOINED_HEADERS
+            && crate::joined_model_plane::routes(&BTreeMap::from([(k.clone(), v.clone())]))
+        {
+            // Only that the launch holds the machine credential's placeholder ([`joined_route`]),
+            // never the headers' values: other custom headers may carry a secret.
+            kept.insert(k.clone(), crate::joined_model_plane::header_value());
         }
     }
+    let joined = crate::joined_model_plane::routes(&env.iter().cloned().collect());
     let found = find(&kept);
     if explains && !found.signed_in() {
         tracing::info!(session = session_id, home = %found.home.display(), "Claude agent starts with no sign-in in its env, settings or credentials file (a keychain sign-in is not checked)");
     }
     let mut map = SPAWNED.lock().unwrap_or_else(|e| e.into_inner());
     map.get_or_insert_with(HashMap::new)
-        .insert(session_id.to_owned(), Spawned { env: kept, routed, route, explains });
+        .insert(session_id.to_owned(), Spawned { env: kept, routed, route, explains, joined });
 }
 
 /// What [`remember`] kept for `session_id`'s agent.
 pub(crate) fn spawned(session_id: &str) -> Option<Spawned> {
     SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(session_id).cloned()
+}
+
+/// Whether `session_id`'s Claude reaches its model through the hub on this joined machine
+/// ([`crate::joined_model_plane::routes`]).
+pub(crate) fn joined_route(session_id: &str) -> bool {
+    spawned(session_id).is_some_and(|s| s.joined)
 }
 
 /// The session now runs another harness: its Claude spawn env no longer applies.
@@ -431,6 +451,26 @@ pub fn is_gateway_fallback(error: &str) -> bool {
     error.starts_with("Claude is not signed in here") && error.contains(GATEWAY_FALLBACK)
 }
 
+/// The words that say the chat's agent had started before this Cloud machine's model route
+/// resolved, and restarts on it now ([`route_arrived_text`]); its first send goes again on them
+/// (`first_send.rs`), so no Sign in shows for a route that was only late.
+pub const ROUTE_ARRIVED: &str = "model route is ready now";
+
+/// The failure of a chat whose Claude started on a Cloud machine before its model route resolved
+/// (`cloud_model_plane::route_arrives`), and whose agent restarts on the route. `original` is
+/// Claude's own text, kept at the end.
+pub fn route_arrived_text(original: &str) -> String {
+    format!(
+        "Claude is not signed in here yet: this Cloud machine's {ROUTE_ARRIVED}, so the agent restarts on it and the message goes again. (Claude said: {})",
+        original.trim()
+    )
+}
+
+/// Whether `error` is a failure the late model route answered ([`route_arrived_text`]).
+pub fn is_route_arrived(error: &str) -> bool {
+    error.starts_with("Claude is not signed in here") && error.contains(ROUTE_ARRIVED)
+}
+
 /// The explanation for a Claude agent's sign-in failure, or None when this
 /// session is not a Claude agent acpmux started (or the text says another
 /// thing). `original` is Claude's own text, kept at the end. `cloud`: this
@@ -480,6 +520,17 @@ fn rc_file(shell: Option<&str>) -> &'static str {
     }
 }
 
+/// A Cloud chat's sign-in failure when the owner's Mac had given it a launch credential that this
+/// machine's acpmux no longer holds (memory only, `agent_credentials.rs`): a restart while the
+/// chat's agent slept lost it (cmux#57418). The real cause, where the generic text sent the person
+/// to set up an account they already have. The Mac sends it again on its next link to the machine.
+pub fn lost_credential_text(original: &str) -> String {
+    format!(
+        "Claude is not signed in here: this Cloud machine lost the Claude sign-in your Mac sent for this chat (its acpmux restarted while the chat was idle). Keep the cmux app open on your Mac: it sends the sign-in again when it reconnects to this machine. Then send the message again. (Claude said: {})",
+        original.trim()
+    )
+}
+
 /// A Cloud machine's sign-in failure. The machine never holds a Claude login: its Claude reaches
 /// models only through the Cloud service's model route (the machine's coderouter edge), which holds
 /// the sign-in on the team's or the person's behalf. So the fix is never on this machine, never a
@@ -489,7 +540,7 @@ fn compose_cloud(agent: &Found, original: &str, gateway: bool) -> String {
     let mut out = String::from("Claude is not signed in here.");
     if agent.endpoint.is_none() {
         out.push_str(&format!(
-            " This Cloud machine's Claude has no model route (Claude home {}); start a new machine to get the current image.",
+            " This Cloud machine's Claude has no model route (Claude home {}): your account has no Claude account or model gateway for Cloud yet. Click Sign in to Claude (Claude's own sign-in, on this machine), then send the message again.",
             tilde(&agent.home)
         ));
     } else {
@@ -544,6 +595,9 @@ fn compose(
     let api_key = agent.env_keys.iter().any(|k| k == "ANTHROPIC_API_KEY");
     // Each fix names `claude auth login`, never `claude /login`: the REPL asks to trust the
     // folder before it signs in, and on a fresh home that dialog stops a scripted sign-in.
+    // A sign-in fix leads with the click: every app chat shows Sign in beside this text (the
+    // Chief's card, the agent chat's Sign in again), which runs that command in a terminal tab, so
+    // a person who never used a terminal is not sent to one (P0 walk 2026-11-26, defect 2).
     let fix = if routed && api_key {
         "Replace the credential in the selected model route, or select another route, then start a new chat."
             .to_owned()
@@ -556,7 +610,7 @@ fn compose(
             rc_file(shell)
         )
     } else if agent.signed_in() {
-        "Run `claude auth login` in a terminal, or check that key, then send the message again."
+        "Click Sign in (or run `claude auth login` in a terminal), or check that key, then send the message again."
             .to_owned()
     } else if terminal.signed_in() && agent.home != terminal.home {
         format!(
@@ -582,7 +636,7 @@ fn compose(
         )
     } else {
         format!(
-            "Run `claude auth login` in a terminal, or set ANTHROPIC_API_KEY (or ANTHROPIC_BASE_URL with ANTHROPIC_AUTH_TOKEN) in {} and open a new terminal, then send the message again.",
+            "Click Sign in (or run `claude auth login` in a terminal), or set ANTHROPIC_API_KEY (or ANTHROPIC_BASE_URL with ANTHROPIC_AUTH_TOKEN) in {} and open a new terminal, then send the message again.",
             rc_file(shell)
         )
     };
@@ -592,178 +646,6 @@ fn compose(
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A sign-in failure is explained; one that says the provider was unreachable is not.
-    #[test]
-    fn an_outage_that_names_a_token_is_not_explained_as_a_sign_in() {
-        assert!(super::explains("Not logged in · Please run /login"));
-        assert!(super::explains("API Error: 401 OAuth token has expired"));
-        assert!(!super::explains("HTTP 503: OAuth token has expired"));
-        assert!(!super::explains("connection error: Not logged in"));
-        assert!(!super::explains("Claude is not signed in here. Not logged in"));
-    }
-
-    /// A Cloud machine's sign-in failure points at its model route (an account or a gateway), never
-    /// at a terminal, a shell file or a login copied from the Mac.
-    #[test]
-    fn a_cloud_machine_points_at_its_model_route() {
-        let none = super::Found {
-            home: dirs::home_dir().unwrap_or_default().join(".claude"),
-            ..super::Found::default()
-        };
-        let text = super::compose_cloud(&none, "Not logged in · Please run /login", false);
-        assert!(text.starts_with("Claude is not signed in here."), "{text}");
-        // The gateway is named only where the machine's team has it.
-        assert!(!text.contains(super::GATEWAY_OFFER), "{text}");
-        assert!(text.contains("has no model route (Claude home ~/.claude)"), "{text}");
-        assert!(text.ends_with("(Claude said: Not logged in · Please run /login)"), "{text}");
-        let routed = super::Found { endpoint: Some("coderouter.cmux.internal".into()), ..none };
-        let text =
-            super::compose_cloud(&routed, "API Error: 403 No Claude upstream account", false);
-        assert!(text.contains("through the Cloud service"), "{text}");
-        assert!(text.contains("cmux inference setup"), "{text}");
-        for text in [
-            super::compose_cloud(&routed, "x", false),
-            super::compose_cloud(&super::Found::default(), "x", false),
-        ] {
-            for word in [
-                "terminal",
-                "zshrc",
-                "ANTHROPIC_API_KEY",
-                "credentials",
-                "from your Mac",
-                "setup-token",
-                "/login",
-            ] {
-                assert!(!text.contains(word), "{word}: {text}");
-            }
-            // Not explained twice.
-            assert!(!super::explains(&text));
-        }
-    }
-
-    /// A Cloud machine whose team cmux's gateway serves names that choice beside the sign-in,
-    /// and the gateway fallback's own failure is never explained again.
-    #[test]
-    fn a_cloud_machine_with_the_gateway_offers_it() {
-        let none = super::Found::default();
-        let text = super::compose_cloud(&none, "Not logged in · Please run /login", true);
-        assert!(text.contains("Or click Use cmux's gateway"), "{text}");
-        // No login is copied from the Mac to a Cloud machine: the text never offers that.
-        assert!(!text.contains("Set up Claude Code credentials"), "{text}");
-        assert!(text.ends_with("(Claude said: Not logged in · Please run /login)"), "{text}");
-        assert!(!super::explains(&text));
-        let fell_back = super::gateway_fallback_text("Not logged in · Please run /login");
-        assert!(super::is_gateway_fallback(&fell_back), "{fell_back}");
-        assert!(!super::explains(&fell_back));
-        assert!(!super::is_gateway_fallback(&text));
-        assert!(!super::is_gateway_fallback("Not logged in · Please run /login"));
-    }
-
-    /// Dogfood 2026-10-26: Claude Code's 401 ("Failed to authenticate") reached the person as
-    /// raw API text instead of the sign-in explanation.
-    #[test]
-    fn a_rejected_credential_is_a_sign_in_failure() {
-        let said = r#"Failed to authenticate. API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#;
-        assert!(is_sign_in_failure(said));
-        assert!(is_sign_in_failure("Not logged in · Please run /login"));
-        assert!(!is_sign_in_failure("API Error: 529 overloaded_error"));
-    }
-
-    /// A rejected ANTHROPIC_API_KEY wins over `claude auth login`, so the fix names the key, not a
-    /// login that would not help.
-    #[test]
-    fn a_rejected_env_api_key_says_to_remove_it() {
-        let agent = Found {
-            home: PathBuf::from("/h/.claude"),
-            sources: vec!["an API key (ANTHROPIC_API_KEY)".to_owned()],
-            env_keys: vec!["ANTHROPIC_API_KEY".to_owned()],
-            ..Found::default()
-        };
-        let text = compose(
-            &agent,
-            &agent,
-            Some("/bin/zsh"),
-            "Failed to authenticate. API Error: 401",
-            false,
-        );
-        assert!(text.contains("remove ANTHROPIC_API_KEY from ~/.zshrc"), "{text}");
-        assert!(!text.contains("Run `claude auth login`"), "{text}");
-
-        // Review of #25950: a route's key (with its endpoint) is not the person's to remove.
-        let routed = Found { endpoint: Some("router.example:443".to_owned()), ..agent };
-        let text = compose(
-            &routed,
-            &routed,
-            Some("/bin/zsh"),
-            "Failed to authenticate. API Error: 401",
-            false,
-        );
-        assert!(!text.contains("remove ANTHROPIC_API_KEY"), "{text}");
-    }
-
-    #[test]
-    fn a_subscription_route_without_a_key_keeps_login_advice() {
-        let agent = Found::default();
-        let text = compose(&agent, &agent, None, "Not logged in", true);
-        assert!(text.contains("Run `claude auth login`"), "{text}");
-        assert!(!text.contains("selected model route"), "{text}");
-    }
-
-    #[test]
-    fn a_routed_api_key_without_an_endpoint_says_to_change_the_route() {
-        let home = tempfile::tempdir().unwrap();
-        let mut profile: crate::config::HarnessProfile =
-            serde_json::from_value(serde_json::json!({
-                "kind": "claude-stdio",
-                "argv": ["claude"],
-                "env": {
-                    "HOME": home.path(),
-                    "CLAUDE_CONFIG_DIR": home.path(),
-                    (crate::agent::REMOTE_ENV_POLICY_KEY): "1"
-                }
-            }))
-            .unwrap();
-        crate::routes::apply(
-            &mut profile.env,
-            &crate::routes::RouteEnv {
-                set: BTreeMap::from([("ANTHROPIC_API_KEY".into(), "rejected-test-key".into())]),
-                unset: crate::routes::SCRUBBED.iter().map(|key| (*key).to_owned()).collect(),
-            },
-        );
-        let id = "claude-auth-routed-key-without-endpoint";
-        let _command = crate::agent::harness_command(
-            "claude",
-            &profile,
-            home.path(),
-            None,
-            Some((id, "route auth test")),
-        )
-        .unwrap();
-        let text = explain(id, "Failed to authenticate. API Error: 401", false, false).unwrap();
-        forget(id);
-        assert!(text.contains("route"), "{text}");
-        assert!(!text.contains("remove ANTHROPIC_API_KEY"), "{text}");
-        assert!(!text.contains("rejected-test-key"), "{text}");
-    }
-
-    /// Only a revoked token is one: not an expired or missing sign-in, nor an outage.
-    #[test]
-    fn a_revoked_token_is_told_from_other_sign_in_failures() {
-        use super::is_revoked_token as revoked;
-        assert!(revoked("Failed to authenticate: OAuth token revoked"));
-        assert!(revoked("Failed to authenticate: oauth TOKEN REVOKED"));
-        assert!(revoked(
-            r#"API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has been revoked. Please obtain a new token or refresh your existing token."}}"#
-        ));
-        assert!(!revoked("API Error: 401 OAuth token has expired"));
-        assert!(!revoked("Not logged in · Please run /login"));
-        assert!(!revoked("Invalid API key · Fix external API key"));
-        assert!(!revoked("HTTP 503 service unavailable: OAuth token revoked"));
-        assert!(!revoked("stream disconnected: OAuth token has been revoked"));
-        assert!(!revoked("the revoked token list was refreshed"));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "claude_auth_tests.rs"]
+mod tests;

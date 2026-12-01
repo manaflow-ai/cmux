@@ -60,6 +60,10 @@ final class MacScreenPageService: InternalPageProvider {
             guard let services = self?.services else { return }
             CmuxSignInOffer(registry: services.registry, isSignedIn: { services.cloud.isSignedIn }).signIn()
         }
+        events.openTerminal = { [weak self] target, command in
+            guard let services = self?.services else { return }; let machines = services.machines
+            Task { await ViewedMachineTerminal(app: (machines.cloud.map(\.machineID) + machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) }, joined: services.joinedMachines.machines, joinedByMachine: services.serverReach.signedIn.joinedByMachine, window: services.windows.active?.window, registry: services.registry) { MachineRowActions.signedInDial(services, newWorkspace: $0) }.open(name: target.name, machineID: target.machineID, command: command) } // task-owner: one open (More › Open Terminal), ends with its answer
+        }
         events.storeTabID = { [weak self] key in
             guard let self, let services = self.services, let pane = services.paneController(showingTab: key),
                   let id = services.pages.stripID(showing: key, in: pane), id.rawValue != key else { return nil }
@@ -115,18 +119,31 @@ final class MacScreenPageService: InternalPageProvider {
         pages.prepareOpen(key, record: record, byPerson: byPerson)
         guard let services else { return key }
         let window = services.windowController(showing: pane)
-        var onCreated: (@MainActor (SurfaceID) -> Void)?
-        if let created { onCreated = { _ in created() } }
-        if let window, services.pages.openStoreTab(.macScreen, in: pane, window: window, focus: focus, key: key,
-                                                   created: onCreated) != nil {
+        if focus { window?.leaveTopPage() }  // under Home a focused tab opened unseen (feature-flows walk 11-27 04:04Z: Home read, no macScreen.home)
+        let made = pages.whenCreated(key, focus: focus, then: created)
+        let onCreated: (@MainActor (SurfaceID) -> Void)? = if let made { { (_: SurfaceID) in made() } } else { nil }
+        if let window, services.pages.openStoreTab(.macScreen, in: pane, window: window, focus: focus, key: key, created: onCreated) != nil {
             return key
         }
-        services.pages.open(.macScreen, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue,
-                            window: window, key: key)
+        services.pages.open(.macScreen, in: pane.paneKey, of: pane.daemon.store, after: pane.stripModel.selectedID?.rawValue, window: window, key: key)
         pane.apply(pane.snapshot())
         if focus { services.pages.reveal(key, in: pane) }
-        created?()
+        made?()
         return key
+    }
+
+    /// Opens `record`'s tab unselected in `model`, a pane no window shows: nothing is selected, focused or raised,
+    /// and the screen connects unseen, so an agent's probe needs no idle person (as `file.open` into a parked pane).
+    func open(_ record: MacScreenRecord, parkedIn model: PaneModel, byPerson: Bool) {
+        let key = LocalPageTab.makeKey(.macScreen)
+        pages.prepareOpen(key, record: record, byPerson: byPerson)
+        guard let services else { return }
+        let made = pages.whenCreated(key, focus: false, then: nil), daemon = services.daemon(for: model)
+        if let window = services.windows.active ?? services.windows.controllersActingFirst.first,
+           services.pages.openStoreTab(.macScreen, in: model, of: daemon, services: services, controller: nil, window: window,
+                                       focus: false, key: key, created: { _ in made?() }) != nil { return }
+        services.pages.open(.macScreen, in: model.id, of: daemon.store, key: key)
+        made?()
     }
 
     /// A Mac Screen address (`cmux://mac-screen…`) typed in a browser's
@@ -156,7 +173,7 @@ final class MacScreenPageService: InternalPageProvider {
 
 extension AppServices {
     static func makeMacScreenPages(_ services: AppServices) -> MacScreenPages {
-        let pages = MacScreenPages(store: .forApplication(bundleIdentifier: services.environment.launch.bundleID, loginKeychain: services.loginKeychain), work: services.work)
+        let pages = MacScreenPages(store: .forApplication(bundleIdentifier: services.environment.launch.bundleID, loginKeychain: services.loginKeychain), work: services.work, sessionReports: .init { [reporter = services.crashReporting.reporter] in reporter.reportScreenShareSession(json: $0) })
         pages.useActions(of: services.registry, isPersonEvent: services.personInput.isPerson)
         // SECURITY: a joined Mac serves only what its person allowed here (with the model gone, nothing),
         // and a session stops once that no longer allows it.
@@ -180,9 +197,10 @@ extension AppServices {
         macScreenPages.follow(settings) { [weak self] in self?.registry.refuse($0) }
     }
 
-    /// Screen Sharing (`macScreen.open`): the home page in the pane the action ran on, else the active window's focused pane.
+    /// Screen Sharing (`macScreen.open`): the home page beside the dock of the pane the action ran on, else of the active window's focused pane, the window off its top page by `open` (opened in Home's dock it never showed, walk 45927048373); where Home stands for the hidden home workspace, in a workspace the window shows, as from another app (a tab there was never drawn, walk on NIGHTLY 946de8ba).
     func openMacScreen(for device: String = "", in target: PaneController?) {
-        guard let pane = target ?? windows.active?.focusedPane else { return registry.refuse(RefusalStrings.noWindowOpen) }
+        if let window = target.flatMap({ windowController(showing: $0) }) ?? windows.active, !window.holdsVisiblePageTab { return externalOpen.perform(.macScreen(device: device)) }
+        guard let pane = (target ?? windows.active?.focusedPane).map({ windowController(showing: $0)?.content?.pageTabPane(from: $0) ?? $0 }) else { return registry.refuse(RefusalStrings.noWindowOpen) }
         macScreenTabs.open(macScreenPages.record(forDevice: device, requesting: .view), in: pane, focus: true, byPerson: true)
     }
 
@@ -192,18 +210,25 @@ extension AppServices {
     }
 
     func registerMacScreenDebug(on router: ControlRouter?) {
-        macScreenPages.registerControl(on: router) { [weak self] record, key in self?.openDebugMacScreen(record, pane: key, byPerson: false) ?? "no pane" }
+        macScreenPages.registerControl(on: router) { [weak self] record, key in self.map { $0.openDebugMacScreen(record, pane: key, byPerson: false) } ?? "no pane" }
     }
 
     var cmuxRemoteActions: CmuxRemoteActionEnvironment {
-        CmuxRemoteActionEnvironment(remote: cmuxRemote, screenHost: macScreenPages.hubHost, hub: { [weak self] in self?.macScreenPages.hub },
-                                    window: { [weak self] in self?.windows.active?.window },
-                                    openDevices: { [weak self] in try? self?.settingsWindow.show(section: nil, route: "devices") }, shareConsent: .setting { [weak self] in self?.settings })
+        CmuxRemoteActionEnvironment(remote: cmuxRemote, screenHost: macScreenPages.hubHost, hub: { [weak self] in self?.macScreenPages.hub }, window: { [weak self] in self?.windows.active?.window },
+                                    openDevices: { [weak self] in try? self?.settingsWindow.show(section: nil, route: "devices") }, shareConsent: .setting({ [weak self] in self?.settings },
+                                    ownJoin: CmuxRemoteOwnJoin(last: { [weak self] in self?.joinConsent.ownsJoin(self?.cloud.auth) ?? false }, now: { [weak self] in await self?.joinConsent.readOwnJoin(self?.cloud.auth) ?? false })))
     }
 
     /// cmux Remote (docs/cmux-remote.md): the daemon's signed host for Computer Use and Screen
     /// Sharing; ``CmuxRemoteService`` does the work, this only passes it the app's parts.
     func startCmuxRemote(_ settings: SettingsController) {
+        // Every build (Release and NIGHTLY embed no cmux Remote: the daemon's own worker sends these). The menu bar
+        // icon's dot while an agent acts and an open menu's rows; each driven window live in its agent's own pane.
+        cmuxRemote.followComputerUseActivity(daemon.store) { [weak self] acting in
+            self?.menuBarExtra.computerUseActive = acting
+            self?.menuBarExtra.computerUseSessionsChanged()
+        }
+        computerUsePreviews.follow(daemon.store)
         let auth = cloud.auth
         guard let devices = cmuxRemote.start(bundleID: environment.launch.bundleID ?? "com.cmuxterm.app.next", loginKeychain: loginKeychain, deviceHub: deviceHub, pages: macScreenPages,
                                              tokens: { try await auth.tokens().access }) else { return }
@@ -226,19 +251,8 @@ extension AppServices {
         cmuxRemote.followComputerUse { [weak self, weak settings] in
             guard let self, let settings else { return nil }
             _ = daemon.identity?.capabilities.count // a reconnected daemon gets the policy again
-            let snapshot = settings.snapshot
-            let speed = snapshot.animationSpeed
-            let animates = snapshot.motionCategories.enabled && !snapshot.motionCategories.disabled.contains(.cursor) && speed != .off
-            return CmuxRemoteComputerUsePolicy(policy: snapshot.computerUse.policyConfigJSON(), cursorAnimates: animates,
-                                               cursorSpeed: speed.timeScale > 0 ? 1 / speed.timeScale : 1)
+            return CmuxRemoteComputerUsePolicy(settings: settings.snapshot)
         }
-        // The worker's agent sessions: the menu bar icon's dot while one acts, and an open menu's row.
-        cmuxRemote.followComputerUseActivity(daemon.store) { [weak self] acting in
-            self?.menuBarExtra.computerUseActive = acting
-            self?.menuBarExtra.computerUseSessionsChanged()
-        }
-        // The window each agent drives, live, in that agent's own chat or terminal pane.
-        computerUsePreviews.follow(daemon.store)
     }
 
     /// The device hub follows the hub address (`deviceHub.url` in DEV builds) and the cmux account.
@@ -246,14 +260,14 @@ extension AppServices {
         // cmux Remote (its hub is made with its device identity), then the acpmux daemon's share host, which owns this Mac's device.
         startCmuxRemote(settings)
         ShareHostDevice.prefer(in: deviceHub, build: environment.build, bundleID: environment.launch.bundleID, loginKeychain: loginKeychain) { [auth = cloud.auth] in try await auth.tokens().access }
-        deviceHub.start(settings: settings)
+        deviceHub.start(settings: settings, deviceKind: { [weak daemon = self.daemon] in daemon?.identity?.machineDevice })
         cloud.willSignOut.append { [weak self] in self?.deviceHub.willSignOut() }
     }
 
     /// `debug.device_hub` (DEV builds).
     func registerDeviceHubDebug(on router: ControlRouter?) {
         macScreenPages.registerDeviceHubDebug(on: router, settings: deviceHub.settingsModel) { [weak self] record, key in
-            self?.openDebugMacScreen(record, pane: key, byPerson: true) ?? "no pane"
+            self.map { $0.openDebugMacScreen(record, pane: key, byPerson: true) } ?? "no pane"
         }
     }
 
