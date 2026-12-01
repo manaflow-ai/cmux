@@ -62,7 +62,14 @@ GUARDED: dict[str, tuple[str, ...]] = {
         "cmux-vm-clients.yml", "cmux-vm-cloud.yml", "cmux-vnc.yml", "ios-e2e.yml",
         "iroh-v2.yml", "measure-swift-typecheck.yml", "relay-tls.yml", "release-rails.yml",
         "signing-keychain-macos.yml", "terminal-hang-diagnostics.yml", "test-ios.yml",
-        "rust-workspaces.yml", "cmux-tui-spec.yml")},
+        "rust-workspaces.yml", "cmux-tui-spec.yml", "session-move-tests.yml", "migrate-journey-pr.yml",
+        "cmux-next-ios-gestures.yml", "ios-sim-screenshot-loop.yml")},
+    # Heavy-at-land: its request job runs only on the labeled event that adds ready-to-land or full-ci
+    # (tests/test_ci_ios_verify_auto_at_land.py).
+    "cmux-next-ios-verify-auto.yml": ("full-ci", "ready-to-land"),
+    # Compiles a pull request's test targets on the land tier only: adding ready-to-land runs it; another label's
+    # event took the pull request's group and cancelled the compile in flight.
+    "fleet-test-compile.yml": ("ready-to-land",),
 }
 
 # GUARDED workflows whose label events arrive as pull_request_target.
@@ -84,6 +91,8 @@ REACTS: dict[str, str] = {
     "cmux-next-batch.yml": "debounce only; hold and landing labels change batch eligibility",
     "cmux-next-media.yml": "labeled-only; its jobs already run only for media-tour / no-media-tour",
     "cmux-next-motion-golden.yml": "its job already runs only when motion-golden is the label added",
+    "ios-launch-tti-hosted.yml": "labeled only; its measure job runs on a label event only when launch-tti is the "
+    "label added, and any other label's run takes a concurrency group of its own",
     "cloud-resume-matrix.yml": "its plan job runs only for the resume-matrix labels (or the body marker on a "
     "non-label event); every other job needs plan",
 }
@@ -160,7 +169,10 @@ def _unwrap(term: str) -> str:
 
 
 def top_level_and_terms(condition: str) -> list[str]:
-    """CONDITION's && terms outside parentheses, unwrapped (none when it has a top-level ||)."""
+    """CONDITION's && terms outside parentheses, unwrapped (none when it has a top-level ||). A term that is
+    itself a parenthesized && chain gates all of CONDITION too, so its terms are listed as well: #58306 appended
+    `&& (github.event_name != 'pull_request' || needs.R.result == 'success' || ...)` after the label guard and
+    wrapped what came before, `(A && <guard>) && (<router>)`; the guard still gates every label event."""
     if top_level_or(condition):
         return []
     terms, depth, start = [], 0, 0
@@ -171,10 +183,20 @@ def top_level_and_terms(condition: str) -> list[str]:
             terms.append(condition[start:index])
             start = index + 2
     terms.append(condition[start:])
-    return [_unwrap(term.strip()) for term in terms]
+    if len(terms) == 1 and _unwrap(condition.strip()) == condition.strip():
+        return [condition.strip()]
+    found = []
+    for term in terms:
+        term = _unwrap(term.strip())
+        found.append(term)
+        if not term.startswith("!"):
+            found.extend(inner for inner in top_level_and_terms(term) if inner != term)
+    return found
 
 
 PUSH_OR_DISPATCH_ONLY = re.compile(r"github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'")
+# A top-level `github.event_name == 'push'` (or 'workflow_dispatch', 'schedule') term: never true on a pull request.
+NON_PR_EVENT = re.compile(r"github\.event_name == '(push|workflow_dispatch|schedule)'")
 # `needs.X.result == 'failure'` or `needs.X.outputs.Y == 'value'`: false while X skipped.
 NEEDS_RESULT = re.compile(r"^needs\.([A-Za-z0-9_-]+)\.(result == '(failure|success)'|outputs\.[A-Za-z0-9_-]+ == '[^']+')$")
 
@@ -195,6 +217,8 @@ def reachable_by_label_event(body: dict, condition: str, event: str = "pull_requ
     # A term that holds only on push or dispatch (`... && (github.event_name == 'push' || ... 'workflow_dispatch')`).
     if any(PUSH_OR_DISPATCH_ONLY.fullmatch(term) or any(PUSH_OR_DISPATCH_ONLY.fullmatch(inner)
                                                        for inner in top_level_and_terms(term)) for term in terms):
+        return False
+    if any(NON_PR_EVENT.fullmatch(term) for term in terms):
         return False
     # A job that runs only when a needed job ended failure or success (a fail-fast reporter) runs only when that
     # job ran, and that job carries the guard itself.
@@ -219,6 +243,11 @@ def label_triggered(doc: dict) -> bool:
 
 def main() -> int:
     failures: list[str] = []
+    # A top-level push-only term never runs on a pull request (cmux-next.yml postmerge-batch); one nested in an || can.
+    if reachable_by_label_event({}, "vars.X == 'on' && github.event_name == 'push' && inputs.y == ''"):
+        failures.append("reachable_by_label_event: a top-level github.event_name == 'push' term reads as reachable")
+    if not reachable_by_label_event({}, "(github.event_name == 'push' && a) || github.event_name == 'pull_request'"):
+        failures.append("reachable_by_label_event: a push term inside an || reads as unreachable")
     found: set[str] = set()
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))

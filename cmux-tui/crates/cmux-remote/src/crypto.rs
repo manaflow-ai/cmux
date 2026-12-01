@@ -561,7 +561,15 @@ impl FrameLink for SecureLink {
 
     async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
         if self.welcome_pending.swap(false, Ordering::AcqRel) {
-            let Some(encoded) = self.receive_record().await? else { return Ok(None) };
+            // The daemon ends a link it will not serve (a stale generation,
+            // a grant no longer current, a full pending table) without a
+            // word: say which step it ended in, so a resume names it
+            // (`no_welcome`) instead of the plain `link_closed`.
+            let Some(encoded) = self.receive_record().await? else {
+                return Err(LinkError::Transport(
+                    "the daemon closed the link before its welcome".into(),
+                ));
+            };
             let welcome: ServerWelcome = serde_json::from_slice(&encoded)
                 .map_err(|error| LinkError::Protocol(format!("handshake JSON failed: {error}")))?;
             self.note_welcome(&welcome);
@@ -578,6 +586,10 @@ impl FrameLink for SecureLink {
 
     async fn close(&self) -> Result<(), LinkError> {
         self.inner.close().await
+    }
+
+    fn closed_by(&self) -> Option<String> {
+        self.inner.closed_by()
     }
 }
 
@@ -811,9 +823,11 @@ pub(crate) async fn verify_secure_link(
     if prelude.name != HANDSHAKE_NAME {
         return Err(CryptoError::BadPrelude("unexpected handshake name".into()));
     }
-    if prelude.protocol != REMOTE_PROTOCOL_VERSION {
-        return Err(CryptoError::BadPrelude(format!("unsupported protocol {}", prelude.protocol)));
-    }
+    // hq RFD 0224: a client inside this build's range is served; one outside it gets the typed
+    // `version.incompatible`, naming the side to update, never a bare "bad prelude".
+    cmux_remote_protocol::ProtocolRange::ours()
+        .negotiate(cmux_remote_protocol::ProtocolRange::exactly(prelude.protocol))
+        .map_err(CryptoError::VersionIncompatible)?;
     validate_lanes(prelude.lane, &prelude.lanes)?;
 
     let invitation_secret =
@@ -1046,7 +1060,7 @@ async fn read_handshake(
     handshake: &mut snow::HandshakeState,
 ) -> Result<Vec<u8>, CryptoError> {
     let message =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     if message.len() > NOISE_MAX_MESSAGE {
         return Err(CryptoError::PayloadTooLarge(message.len()));
     }
@@ -1066,6 +1080,12 @@ fn handshake_remote_static(handshake: &snow::HandshakeState) -> Result<[u8; 32],
         .ok_or(CryptoError::MissingRemoteStatic)
 }
 
+/// The link ended mid-handshake: [`CryptoError::UnexpectedEof`], naming who ended it when the
+/// transport says ([`FrameLink::closed_by`]: a relay's close code and reason).
+fn handshake_eof<L: FrameLink + ?Sized>(link: &L) -> CryptoError {
+    CryptoError::UnexpectedEof { closed_by: link.closed_by() }
+}
+
 async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoError> {
     if encoded.len() > HANDSHAKE_PAYLOAD_MAX {
         return Err(CryptoError::PayloadTooLarge(encoded.len()));
@@ -1075,7 +1095,7 @@ async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoEr
 
 async fn receive_bytes(link: &dyn FrameLink) -> Result<Bytes, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     if encoded.len() > HANDSHAKE_PAYLOAD_MAX {
         return Err(CryptoError::PayloadTooLarge(encoded.len()));
     }
@@ -1091,7 +1111,7 @@ async fn receive_secure_json<T: for<'de> Deserialize<'de>>(
     link: &SecureLink,
 ) -> Result<T, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     serde_json::from_slice(&encoded).map_err(CryptoError::Json)
 }
 
@@ -1105,7 +1125,11 @@ pub enum CryptoError {
     BadPrelude(String),
     PayloadTooLarge(usize),
     MissingRemoteStatic,
-    UnexpectedEof,
+    /// The link ended before the handshake did; `closed_by` names who ended it when the
+    /// transport says (a relay circuit's close code and reason).
+    UnexpectedEof {
+        closed_by: Option<String>,
+    },
     DaemonKeyMismatch {
         expected: String,
         actual: String,
@@ -1120,6 +1144,8 @@ pub enum CryptoError {
     HandshakeTimeout {
         timeout: Duration,
     },
+    /// The client's remote protocol is outside this daemon's range (hq RFD 0224).
+    VersionIncompatible(cmux_remote_protocol::VersionIncompatible),
 }
 
 impl fmt::Display for CryptoError {
@@ -1137,7 +1163,12 @@ impl fmt::Display for CryptoError {
             Self::MissingRemoteStatic => {
                 formatter.write_str("Noise handshake omitted remote static key")
             }
-            Self::UnexpectedEof => formatter.write_str("link closed during handshake"),
+            Self::UnexpectedEof { closed_by: None } => {
+                formatter.write_str("link closed during handshake")
+            }
+            Self::UnexpectedEof { closed_by: Some(who) } => {
+                write!(formatter, "link closed during handshake: {who}")
+            }
             Self::DaemonKeyMismatch { expected, actual } => {
                 write!(formatter, "daemon key mismatch: expected {expected}, got {actual}")
             }
@@ -1154,218 +1185,27 @@ impl fmt::Display for CryptoError {
                  connection but never completed the cmux remote handshake",
                 timeout.as_millis()
             ),
+            Self::VersionIncompatible(refusal) => write!(
+                formatter,
+                "{}: {}",
+                refusal.code(),
+                refusal.message("the client", "the daemon")
+            ),
         }
-    }
-}
-
-/// What a person does next after the host refused this device, from the host's words.
-fn unauthorized_next_step(message: &str) -> Option<&'static str> {
-    if message.contains("revoked") {
-        Some(
-            "the host's owner removed this device; ask for a new invitation (on the host: `cmux remote enroll create`), then join with `cmux remote connect --invite-file PATH`",
-        )
-    } else if message.contains("expired") || message.contains("already claimed") {
-        Some(
-            "ask for a new invitation (on the host: `cmux remote enroll create`), then join with `cmux remote connect --invite-file PATH`",
-        )
-    } else {
-        None
     }
 }
 
 impl std::error::Error for CryptoError {}
 
-#[cfg(test)]
-mod next_step_tests {
-    use super::*;
+#[path = "crypto_next_step.rs"]
+mod next_step;
+use next_step::unauthorized_next_step;
 
-    #[test]
-    fn a_refused_device_is_told_what_to_do_next() {
-        for message in [
-            "device has been revoked",
-            "invitation is expired",
-            "invitation was already claimed by another device",
-        ] {
-            let text = CryptoError::Unauthorized(message.into()).to_string();
-            assert!(text.starts_with(&format!("authorization failed: {message}; ")), "{text}");
-            assert!(text.contains("cmux remote enroll create"), "{text}");
-            assert!(text.contains("cmux remote connect --invite-file"), "{text}");
-        }
-        let other = CryptoError::Unauthorized("no such invitation".into()).to_string();
-        assert_eq!(other, "authorization failed: no such invitation");
-    }
-}
+#[cfg(test)]
+#[path = "crypto_next_step_tests.rs"]
+mod next_step_tests;
 
 /// Lockstep: the IK prelude field and welcome offer, read by builds on either side of them.
 #[cfg(test)]
-mod lockstep_tests {
-    use super::*;
-
-    /// `ClientPrelude` and `ServerWelcome` as they were before IK.
-    #[derive(Serialize, Deserialize)]
-    struct OldPrelude {
-        name: String,
-        protocol: u8,
-        auth: AuthKind,
-        invitation_id: Option<String>,
-        session: SessionId,
-        lane: Lane,
-        lanes: Vec<Lane>,
-        generation: u64,
-        connection_attempt: ConnectionAttemptId,
-    }
-
-    #[derive(Serialize, Deserialize)]
-    struct OldWelcome {
-        accepted: bool,
-        error: Option<String>,
-        daemon_name: Option<String>,
-        device_id: Option<String>,
-        revocation_generation: Option<u64>,
-    }
-
-    fn prelude(pattern: Option<Pattern>) -> ClientPrelude {
-        ClientPrelude {
-            name: HANDSHAKE_NAME.into(),
-            protocol: REMOTE_PROTOCOL_VERSION,
-            auth: AuthKind::Carrier,
-            invitation_id: None,
-            session: SessionId([1; 16]),
-            lane: Lane::Control,
-            lanes: vec![Lane::Control],
-            generation: 3,
-            connection_attempt: ConnectionAttemptId([2; 16]),
-            pattern,
-        }
-    }
-
-    #[test]
-    fn an_xx_prelude_is_the_old_prelude_byte_for_byte() {
-        let new = serde_json::to_vec(&prelude(None)).unwrap();
-        let old = serde_json::to_vec(&OldPrelude {
-            name: HANDSHAKE_NAME.into(),
-            protocol: REMOTE_PROTOCOL_VERSION,
-            auth: AuthKind::Carrier,
-            invitation_id: None,
-            session: SessionId([1; 16]),
-            lane: Lane::Control,
-            lanes: vec![Lane::Control],
-            generation: 3,
-            connection_attempt: ConnectionAttemptId([2; 16]),
-        })
-        .unwrap();
-        assert_eq!(new, old, "an older daemon must read a new client's XX prelude unchanged");
-        // And the new daemon reads the old one as XX.
-        let read: ClientPrelude = serde_json::from_slice(&old).unwrap();
-        assert_eq!(read.pattern, None);
-        let ik = serde_json::to_string(&prelude(Some(Pattern::Ik))).unwrap();
-        assert!(ik.ends_with(r#","pattern":"ik"}"#), "{ik}");
-    }
-
-    #[test]
-    fn welcomes_read_across_the_ik_offer_in_both_directions() {
-        // A new daemon's welcome, read by an old client: the offer is an unknown field.
-        let new = serde_json::to_vec(&ServerWelcome {
-            accepted: true,
-            error: None,
-            daemon_name: Some("d".into()),
-            device_id: Some("x".into()),
-            revocation_generation: Some(0),
-            capabilities: Some(Capabilities { ik: true, ..Capabilities::default() }),
-        })
-        .unwrap();
-        let old: OldWelcome = serde_json::from_slice(&new).unwrap();
-        assert!(old.accepted);
-        // An old daemon's welcome, read by a new client: no offer, so the client stays on XX.
-        let old = serde_json::to_vec(&OldWelcome {
-            accepted: true,
-            error: None,
-            daemon_name: Some("d".into()),
-            device_id: Some("x".into()),
-            revocation_generation: Some(0),
-        })
-        .unwrap();
-        let new: ServerWelcome = serde_json::from_slice(&old).unwrap();
-        assert!(new.accepted);
-        assert_eq!(new.capabilities, None);
-    }
-    /// `ClientHello` as it was before early data.
-    #[derive(Serialize, Deserialize)]
-    struct OldHello {
-        device_name: String,
-        resume: BTreeMap<Lane, u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        grant: Option<String>,
-    }
-
-    fn hello(early: Vec<String>, grant: Option<String>) -> ClientHello {
-        ClientHello { device_name: "c".into(), resume: BTreeMap::new(), grant, early }
-    }
-
-    fn b64(bytes: &[u8]) -> String {
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    }
-
-    #[test]
-    fn hellos_read_across_early_data_in_both_directions() {
-        // A new client with nothing to send early writes the old hello byte for byte.
-        let new = serde_json::to_vec(&hello(Vec::new(), None)).unwrap();
-        let old = serde_json::to_vec(&OldHello {
-            device_name: "c".into(),
-            resume: BTreeMap::new(),
-            grant: None,
-        })
-        .unwrap();
-        assert_eq!(new, old);
-        // An old client's hello, read by a new daemon: no early data.
-        let read: ClientHello = serde_json::from_slice(&old).unwrap();
-        assert!(read.early.is_empty());
-        // A new client's early data, read by an old daemon: an unknown field it ignores (the
-        // frames reach it in the replay after the commit).
-        let new = serde_json::to_vec(&hello(vec![b64(b"frame")], None)).unwrap();
-        let read: OldHello = serde_json::from_slice(&new).unwrap();
-        assert_eq!(read.device_name, "c");
-    }
-
-    #[test]
-    fn a_daemon_reads_early_data_only_on_an_ik_resume_with_no_bearer_secret() {
-        let early = vec![b64(b"one"), b64(b"two")];
-        let read = hello_early(&hello(early.clone(), None), Pattern::Ik, AuthKind::Carrier, 1)
-            .expect("an IK resume's early data");
-        assert_eq!(read, vec![Bytes::from_static(b"one"), Bytes::from_static(b"two")]);
-        // Nothing early is nothing to refuse, on any link.
-        assert!(
-            hello_early(&hello(Vec::new(), None), Pattern::Xx, AuthKind::Carrier, 0)
-                .unwrap()
-                .is_empty()
-        );
-        for (what, hello, pattern, auth, generation) in [
-            (
-                "alongside a grant",
-                hello(early.clone(), Some("g".into())),
-                Pattern::Ik,
-                AuthKind::Grant,
-                1,
-            ),
-            ("at generation 0", hello(early.clone(), None), Pattern::Ik, AuthKind::Carrier, 0),
-            ("on XX", hello(early.clone(), None), Pattern::Xx, AuthKind::Carrier, 1),
-            ("with an invitation", hello(early, None), Pattern::Ik, AuthKind::Invitation, 1),
-            ("not base64", hello(vec!["%%".into()], None), Pattern::Ik, AuthKind::Carrier, 1),
-            (
-                "over the cap",
-                hello(vec![b64(&vec![0; EARLY_DATA_MAX_BYTES + 1])], None),
-                Pattern::Ik,
-                AuthKind::Carrier,
-                1,
-            ),
-        ] {
-            assert!(
-                matches!(
-                    hello_early(&hello, pattern, auth, generation),
-                    Err(CryptoError::BadPrelude(_))
-                ),
-                "early data {what} must be refused"
-            );
-        }
-    }
-}
+#[path = "crypto_lockstep_tests.rs"]
+mod lockstep_tests;

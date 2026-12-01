@@ -4,6 +4,7 @@ phase 4): the nfpm config holds exactly the binaries a verified release file nam
 repository's InRelease and Release.gpg verify with gpgv against the archive keyring alone (the signing subkey,
 never the primary) and carry Valid-Until; Packages names each .deb's sha256. Needs openssl 3, gpg and gpgv,
 and dpkg-deb; the rpm repository case also needs createrepo_c, and the nfpm case runs nfpm when $NFPM names it.
+The AppImage cases (the same verified binaries, a reproducible image, its update information) need squashfs-tools.
 """
 import base64
 import hashlib
@@ -19,6 +20,7 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 ARCHIVE = os.path.join(ROOT, "scripts", "ci", "linux-archive.py")
 POINTER = os.path.join(ROOT, "scripts", "cmux-next", "web-ota-pointer.py")
+POSTINST = os.path.join(ROOT, "scripts", "ci", "linux-postinst.sh")
 KEY_NEW = os.path.join(ROOT, "scripts", "ci", "linux-archive-key-new.sh")
 TARGET = "x86_64-unknown-linux-musl"
 COMMIT = "1" * 40
@@ -94,8 +96,13 @@ class NfpmConfig(Base):
                                     "/usr/lib/systemd/system/cmux-host.service"})
         unit = open(dst["/usr/lib/systemd/system/cmux-host.service"]["src"]).read()
         self.assertIn("ExecStart=/usr/bin/cmux host run", unit)
-        # Installing starts nothing: no maintainer scripts enable the unit.
-        self.assertNotIn("scripts", config)
+        # The one maintainer script only launches the upgrade drain (Postinst below); nothing enables the unit.
+        self.assertEqual(set(config["scripts"]), {"postinstall"})
+        script = open(config["scripts"]["postinstall"]).read()
+        self.assertIn(f"package-upgraded --version '{VERSION}'", script)  # the version it marks pending
+        self.assertNotIn("@VERSION@", script)
+        self.assertEqual(script, open(POSTINST).read().replace("@VERSION@", VERSION))
+        self.assertNotIn("enable", script.replace("disabled", ""))
         self.assertEqual(config["mtime"], "2026-11-22T12:00:00Z")  # reruns build the same bytes
         if os.environ.get("NFPM"):
             for packager in ("deb", "rpm"):
@@ -136,6 +143,62 @@ class NfpmConfig(Base):
 
 
 @unittest.skipUnless(have("openssl"), "needs openssl 3")
+class Postinst(unittest.TestCase):
+    """The postinst launches `cmux host package-upgraded` (the Rust drain: restart once idle, else
+    "update pending"; cmux-host package_upgrade tests) on an upgrade only, detached, and never fails."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="linux-postinst-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.stub = os.path.join(self.tmp, "bin")
+        self.systemd = os.path.join(self.tmp, "systemd")
+        os.makedirs(self.stub)
+        os.makedirs(self.systemd)
+        self.calls = os.path.join(self.tmp, "calls")
+        # What linux-archive.py's render_postinst writes for a package version.
+        self.script = os.path.join(self.tmp, "postinst.sh")
+        with open(self.script, "w") as f:
+            f.write(open(POSTINST).read().replace("@VERSION@", "0.2.0+7"))
+
+    def stub_systemd_run(self, exit_code=0):
+        path = os.path.join(self.stub, "systemd-run")
+        with open(path, "w") as f:
+            f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.calls}"\nexit {exit_code}\n')
+        os.chmod(path, 0o755)
+
+    def postinst(self, *args, systemd=True):
+        env = {"PATH": self.stub + ":/usr/bin:/bin",
+               "CMUX_PKG_SYSTEMD_DIR": self.systemd if systemd else os.path.join(self.tmp, "none")}
+        return run(["/bin/sh", self.script, *args], env=env)
+
+    def launched(self):
+        return open(self.calls).read().splitlines() if os.path.exists(self.calls) else []
+
+    def test_an_upgrade_launches_the_drain_detached(self):
+        self.stub_systemd_run()
+        for args in (("configure", "0.1.0"), ("2",)):  # deb upgrade, rpm upgrade
+            self.assertEqual(self.postinst(*args).returncode, 0)
+        calls = self.launched()
+        self.assertEqual(len(calls), 2, calls)
+        for call in calls:
+            self.assertIn("--no-block", call)
+            self.assertIn("--unit=cmux-package-upgraded", call)
+            self.assertTrue(call.endswith("/usr/bin/cmux host package-upgraded --version 0.2.0+7"), call)
+
+    def test_a_fresh_install_starts_nothing(self):
+        self.stub_systemd_run()
+        for args in (("configure", ""), ("configure",), ("1",)):  # deb install, rpm install
+            self.assertEqual(self.postinst(*args).returncode, 0)
+        self.assertEqual(self.launched(), [])
+
+    def test_no_systemd_or_a_failed_launch_never_fails_the_install(self):
+        self.stub_systemd_run(exit_code=1)
+        self.assertEqual(self.postinst("configure", "0.1.0", systemd=False).returncode, 0)
+        self.assertEqual(self.launched(), [])
+        self.assertEqual(self.postinst("configure", "0.1.0").returncode, 0)
+        self.assertEqual(len(self.launched()), 1)
+
+
 class Packages(NfpmConfig):
     """`packages` builds the .deb and .rpm of the unsigned payload before it is signed and names them per
     target; the signed file verifies with them, and same-build ignores them (they carry the signing run's
@@ -411,6 +474,193 @@ class PublishWithoutTheKey(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("::warning::scripts/ci/cmux-archive-keyring.asc is not committed", result.stdout)
 
+
+class AppImagePublishChannels(Base):
+    """linux-appimage-publish.sh: feat-cmux-next builds this run's binaries; nightly and stable build the
+    release file of the commit their channel names (BUILT_DIR "-"); anything else is a usage error."""
+    PUBLISH = os.path.join(ROOT, "scripts", "ci", "linux-appimage-publish.sh")
+
+    def publish(self, *args):
+        return run(["bash", self.PUBLISH, *args], env={"PATH": os.environ["PATH"]})
+
+    def test_an_unknown_channel_is_a_usage_error(self):
+        result = self.publish("-", self.path("work"), "beta")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertFalse(os.path.exists(self.path("work")))
+
+    def test_a_channel_build_takes_no_built_dir(self):
+        for channel in ("nightly", "stable"):
+            result = self.publish(self.path("built"), self.path("work"), channel)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("usage: ", result.stderr)
+
+    def test_feat_cmux_next_needs_this_runs_built_dir(self):
+        result = self.publish("-", self.path("work"))
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_the_workflow_publishes_a_nightly_and_a_stable_appimage_after_their_follow(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "cmux-tui-artifacts.yml")) as f:
+            text = f.read()
+        for channel in ("nightly", "stable"):
+            run_line = f'scripts/ci/linux-appimage-publish.sh - "$RUNNER_TEMP/linux-appimage-{channel}" {channel}'
+            self.assertIn(run_line, text)
+            follow = text.index(f'cmux-linux-nightly-follow.sh "$RUNNER_TEMP/linux-{channel}"')
+            self.assertLess(follow, text.index(run_line))
+
+
+UPDATE_INFO = "zsync|https://files.cmux.com/linux/appimage/feat-cmux-next/cmux-x86_64.AppImage.zsync"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+
+
+def fake_runtime():
+    """An ELF64 little-endian file laid out like the type2 runtime: a 1024-byte .upd_info section, and the
+    section header table last, so the squashfs starts right after it."""
+    names = b"\0.shstrtab\0.upd_info\0"
+    upd_at = 64
+    names_at = upd_at + 1024
+    shoff = names_at + len(names)
+    header = bytearray(64)
+    header[0:6] = b"\x7fELF\x02\x01"
+    header[0x28:0x30] = shoff.to_bytes(8, "little")
+    header[0x3A:0x3C] = (64).to_bytes(2, "little")
+    header[0x3C:0x3E] = (3).to_bytes(2, "little")
+    header[0x3E:0x40] = (1).to_bytes(2, "little")
+
+    def section(name_at, offset, size):
+        h = bytearray(64)
+        h[0:4] = name_at.to_bytes(4, "little")
+        h[24:32] = offset.to_bytes(8, "little")
+        h[32:40] = size.to_bytes(8, "little")
+        return bytes(h)
+    return (bytes(header) + b"\0" * 1024 + names + bytes(64) + section(1, names_at, len(names))
+            + section(11, upd_at, 1024))
+
+
+@unittest.skipUnless(have("openssl", "mksquashfs", "unsquashfs"), "needs openssl 3 and squashfs-tools")
+class AppImage(NfpmConfig):
+    """The AppImage holds exactly the verified binaries under their installed names, builds to the same
+    bytes twice, carries the update information in .upd_info, and appimage-verify refuses one whose binary
+    is not the release file's."""
+
+    def setUp(self):
+        super().setUp()
+        self.runtime = self.path("runtime")
+        with open(self.runtime, "wb") as f:
+            f.write(fake_runtime())
+        self.runtime_sha = hashlib.sha256(fake_runtime()).hexdigest()
+        self.icon = self.path("icon.png")
+        with open(self.icon, "wb") as f:
+            f.write(PNG)
+
+    def appdir(self, out):
+        return run([sys.executable, ARCHIVE, "appdir", "--release", self.release, "--keys", self.keys,
+                    "--target", TARGET, "--binaries-dir", self.bin, "--icon", self.icon, "--out", out])
+
+    def appimage(self, appdir, out, update_info=UPDATE_INFO, runtime_sha=None):
+        return run([sys.executable, ARCHIVE, "appimage", "--appdir", appdir, "--runtime", self.runtime,
+                    "--runtime-sha256", runtime_sha or self.runtime_sha, "--update-info", update_info,
+                    "--out", out])
+
+    def verify(self, image):
+        return run([sys.executable, ARCHIVE, "appimage-verify", "--appimage", image, "--release", self.release,
+                    "--keys", self.keys, "--target", TARGET])
+
+    def build(self, name):
+        appdir = self.path(f"{name}.AppDir")
+        result = self.appdir(appdir)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = self.path(f"{name}.AppImage")
+        result = self.appimage(appdir, out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return appdir, out
+
+    def test_appdir_holds_the_installed_names_and_a_launcher(self):
+        appdir, _ = self.build("a")
+        self.assertEqual(sorted(os.listdir(os.path.join(appdir, "usr", "bin"))), ["cmux", "cmux-tui-hook"])
+        self.assertTrue(os.access(os.path.join(appdir, "AppRun"), os.X_OK))
+        self.assertEqual(open(os.path.join(appdir, "cmux-version")).read().strip(), VERSION)
+        self.assertIn("Exec=cmux", open(os.path.join(appdir, "cmux.desktop")).read())
+        self.assertEqual(os.readlink(os.path.join(appdir, ".DirIcon")), "cmux.png")
+        self.assertEqual(int(os.stat(os.path.join(appdir, "usr", "bin", "cmux")).st_mtime), 1795348800)
+
+    def test_build_is_reproducible_and_carries_the_update_information(self):
+        _, first = self.build("a")
+        _, second = self.build("b")
+        data = open(first, "rb").read()
+        self.assertEqual(data, open(second, "rb").read())
+        self.assertTrue(os.access(first, os.X_OK))
+        runtime = fake_runtime()
+        self.assertEqual(data[64:64 + len(UPDATE_INFO)], UPDATE_INFO.encode())
+        self.assertEqual(data[64 + len(UPDATE_INFO):64 + 1024], b"\0" * (1024 - len(UPDATE_INFO)))
+        self.assertEqual(data[64 + 1024:len(runtime)], runtime[64 + 1024:])
+        self.assertEqual(data[len(runtime):len(runtime) + 4], b"hsqs")
+        result = self.verify(first)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2 binaries match", result.stdout)
+
+    def test_changed_binary_inside_is_refused(self):
+        appdir = self.path("t.AppDir")
+        self.assertEqual(self.appdir(appdir).returncode, 0)
+        with open(os.path.join(appdir, "usr", "bin", "cmux-tui-hook"), "ab") as f:
+            f.write(b"x")
+        out = self.path("t.AppImage")
+        self.assertEqual(self.appimage(appdir, out).returncode, 0)
+        result = self.verify(out)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not the cmux-tui-hook the release file names", result.stderr)
+
+    def test_extra_binary_inside_is_refused(self):
+        appdir = self.path("x.AppDir")
+        self.assertEqual(self.appdir(appdir).returncode, 0)
+        with open(os.path.join(appdir, "usr", "bin", "extra"), "wb") as f:
+            f.write(b"#!/bin/sh\n")
+        out = self.path("x.AppImage")
+        self.assertEqual(self.appimage(appdir, out).returncode, 0)
+        result = self.verify(out)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not the binaries the release file names", result.stderr)
+
+    def test_unpinned_runtime_and_foreign_update_url_are_refused(self):
+        appdir = self.path("r.AppDir")
+        self.assertEqual(self.appdir(appdir).returncode, 0)
+        result = self.appimage(appdir, self.path("r.AppImage"), runtime_sha="0" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not the pinned runtime", result.stderr)
+        result = self.appimage(appdir, self.path("r.AppImage"),
+                               update_info="zsync|https://example.com/cmux-x86_64.AppImage.zsync")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("bad update information", result.stderr)
+
+    def test_release_with_packages_builds_the_binaries_alone(self):
+        # Since #57583 a release file names each musl target's .deb and .rpm beside its binaries; the
+        # AppImage holds the binaries alone and appimage-verify reads the same set.
+        payload = json.load(open(self.path("payload.json")))
+        for packager in ("deb", "rpm"):
+            payload["targets"][TARGET][packager] = {
+                "url": f"https://files.cmux.com/cmux-tui/{COMMIT}/cmux-20261122120000-amd64.{packager}",
+                "sha256": "0" * 64, "size": 1}
+        with open(self.path("payload.json"), "w") as f:
+            json.dump(payload, f)
+        result = run([sys.executable, POINTER, "sign", "--payload", self.path("payload.json"),
+                      "--key", self.path("ota.pem"), "--keys", self.keys, "--out", self.release])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        appdir, image = self.build("p")
+        self.assertEqual(sorted(os.listdir(os.path.join(appdir, "usr", "bin"))), ["cmux", "cmux-tui-hook"])
+        result = self.verify(image)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("2 binaries match", result.stdout)
+
+    def test_changed_binary_is_refused_before_the_appdir(self):
+        with open(os.path.join(self.bin, f"cmux-tui-hook-{TARGET}"), "ab") as f:
+            f.write(b"x")
+        result = self.appdir(self.path("c.AppDir"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sha256 differ", result.stderr)
+
+
+# AppImage inherits NfpmConfig's release fixture; its nfpm cases already ran once.
+for _name in [n for n in vars(NfpmConfig) if n.startswith("test_")]:
+    setattr(AppImage, _name, None)
 
 # RpmRepo inherits AptRepo's key fixture; its apt cases already ran once.
 for _name in [n for n in vars(AptRepo) if n.startswith("test_")]:

@@ -586,6 +586,22 @@ class Workflow(unittest.TestCase):
         # A job whose setup ate its minutes retries nothing rather than reading a negative deadline as none.
         self.assertEqual(deadline(40, 40 * 60), 0)
 
+        # 11-26 13:15Z to 11-27 01:47Z: 44 post-merge shards (45 min dispatch) were cancelled still in their
+        # first pass, with no result. A push or dispatch stops its first pass at the retry deadline's point
+        # (CMUX_WEB_TEST_STOP_AT, an epoch second), so its uploads run; a pull request keeps its first pass whole.
+        def stop_at(event, minutes=45, setup=300):
+            started = int(time.time()) - setup
+            env = {"PATH": os.environ["PATH"], "CMUX_WEB_TEST_JOB_MINUTES": str(minutes),
+                   "CMUX_WEB_TEST_JOB_STARTED": str(started), "GITHUB_EVENT_NAME": event}
+            out = subprocess.run(["bash", "-euc", block + 'echo "${CMUX_WEB_TEST_STOP_AT:-none}"'],
+                                 env=env, check=True, capture_output=True, text=True).stdout.strip()
+            return started, out
+
+        for event in ("workflow_dispatch", "push"):
+            started, out = stop_at(event)
+            self.assertEqual(int(out), started + 45 * 60 - 480, event)
+        self.assertEqual(stop_at("pull_request")[1], "none")
+
 
     def test_a_head_red_the_merge_parent_has_is_a_base_red_even_when_the_old_base_passed(self):
         """#26980 broke message-preview-browser at 16:19; #27130, #27000, #26988 and #27008 merged onto
@@ -611,6 +627,7 @@ class Workflow(unittest.TestCase):
             (repo / "webviews/src").mkdir()
             (repo / "webviews/src/other.ts").write_text("export {}\n")
             shutil.copy(PIN, repo / "scripts/ci" / PIN.name)  # the head has the font pin, the merge parent not
+            shutil.copy(ROOT / ".node-version", repo / ".node-version")  # and the Node pin the checkout step reads
             git("add", "-A")
             git("commit", "-qm", "the change: touches nothing the red file reads")
             git("checkout", "-q", "base")
@@ -631,6 +648,7 @@ class Workflow(unittest.TestCase):
             head_results.write_text(json.dumps({f"{red} > received preview opens": False}))
             env = {k: v for k, v in os.environ.items() if k not in ("CMUX_BROWSER_TESTS", "GITHUB_ACTIONS")}
             env.update(PATH=f"{bins}:{os.environ['PATH']}", RUNNER_TEMP=str(runner_temp), TMPDIR=str(tmp),
+                       GITHUB_OUTPUT=str(runner_temp / "github-output"),
                        HEAD_RESULTS=str(head_results), BASE_RESULTS=str(runner_temp / "base-results.json"),
                        CMUX_NEXT_STYLE_GUARDS="warn", CMUX_WEB_TEST_JOBS="1", CMUX_WEB_TEST_RETRIES="0",
                        CMUX_WEB_TEST_FILE_TIMEOUT="10", TAP_TESTS_STATE="off")

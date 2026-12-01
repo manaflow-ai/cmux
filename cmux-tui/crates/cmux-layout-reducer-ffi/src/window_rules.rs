@@ -13,6 +13,8 @@ use crate::ERR_INVALID;
 mod desktop;
 #[path = "window_rules_misc.rs"]
 mod misc;
+#[path = "window_rules_notify.rs"]
+mod notify;
 #[path = "window_rules_workspaces.rs"]
 mod workspaces;
 
@@ -72,6 +74,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         return respond_tabs(operation, request);
     }
     let answer = match operation {
+        // What a notification's banner says, and the status alerts and runs it is posted for.
+        operation if notify::handles(operation) => {
+            return notify::respond_notify(operation, request);
+        }
         // The smaller handlers' tables and refusals (notifications, history, remote, browser, files, appearance).
         operation if misc::handles(operation) => return misc::respond_misc(operation, request),
         // Whether closing these tabs together earns the undo toast.
@@ -416,6 +422,15 @@ fn respond_chat_agent(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"window_chat_agent_editor_scheme" => {
             let request: EditorScheme = read(request)?;
             json!({ "scheme": agent::editor_scheme(request.line, request.bundle_id.as_deref()) })
+        }
+        // The agent pane page's host-op methods Rust decodes (the host decodes any other itself).
+        b"window_chat_agent_host_op_methods" => {
+            json!({ "methods": cmux_window_rules::chat::host_op::methods() })
+        }
+        // One page message (`{method, params}`), checked: what it asks for, or `unsupported`.
+        b"window_chat_agent_host_op" => {
+            let body: serde_json::Value = read(request)?;
+            value(cmux_window_rules::chat::host_op::decode(&body))?
         }
         // The agent chat zoom after a step, clamped, and its percent.
         b"window_chat_agent_zoom" => {

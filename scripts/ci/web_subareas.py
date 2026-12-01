@@ -5,13 +5,20 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import lru_cache
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
-import tomllib
+
+try:  # Python 3.11+. `cmux app try` loads this router through hot-verify.py on the Mac's own python3, and macOS
+    # ships 3.9: a top-level import broke every try there (team-dev-build-swap, hq#30355's row). Without it the
+    # Cargo manifests go unread and acpmux_build_crates answers None, the same as an unreadable manifest.
+    import tomllib
+except ModuleNotFoundError:
+    tomllib = None
 
 
 @dataclass(frozen=True)
@@ -216,10 +223,9 @@ REACT_EXACT = {
     # The generated agent pane page, its build and regenerate scripts, and
     # the merge driver that keeps it mergeable: react-apps-check verifies
     # the page and runs the driver's test.
-    # The relay's params rule and its Rust mirror: webviews/test/agent-pane-relay-params-contract.test.ts
-    # checks every key the page sends against both, so a relay-only PR runs it too (cmux#46563).
+    # The relay's params rule (policy.json; #64614 took the Swift copy): webviews/test/agent-pane-relay-params-contract.test.ts
+    # checks every key the page sends against it, so a relay-only PR runs it too (cmux#46563).
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods+Params.swift",
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/index.html",
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/pane.js",
@@ -309,6 +315,8 @@ def acpmux_build_crates(root: str) -> frozenset[str] | None:
     (then every cmux-tui/ path routes the lane)."""
     tui = Path(root) / "cmux-tui"
     crates = (tui / "crates").resolve()
+    if tomllib is None:
+        return None
     try:
         workspace_deps = tomllib.loads((tui / "Cargo.toml").read_text(encoding="utf-8")).get("workspace", {}).get(
             "dependencies", {})
@@ -356,7 +364,8 @@ def acpmux_build_input(path: str, root: Path) -> bool:
 
 # Every other input of the web bundles (the settings schema, the What's New
 # highlights, the model catalog, the string catalogs the pages read...) runs
-# react-apps-check too, as web-bundle-key.py derives them (`--routed`); the same
+# react-apps-check too, as web-bundle-key.py derives them (`--checked`: its
+# routed inputs and the paths a webviews test reads by name); the same
 # derivation routes the web area in detect_ci_change_areas.py.
 WEB_BUNDLE_KEY = Path(__file__).resolve().parents[1] / "cmux-next" / "web-bundle-key.py"
 
@@ -376,10 +385,65 @@ def web_bundle_input_matcher(root: str):
         print(f"web bundle inputs unavailable ({error})", file=sys.stderr)
         return None
     try:
-        return key.pathspec_matcher(key.routed_inputs(root))
+        # checked_inputs: the routed inputs and the paths a webviews file (a test included) reads by name.
+        return key.pathspec_matcher(getattr(key, "checked_inputs", key.routed_inputs)(root))
     except (Exception, SystemExit) as error:  # noqa: BLE001  (fall back, never fail the router)
         print(f"web bundle inputs not derived ({error}); using the key's declared inputs", file=sys.stderr)
         return key.pathspec_matcher(key.INPUTS)
+
+
+# The green-marker keys (ci500k, Leo: "de facto, im asking for 99% fewer minutes of ci time, period."). A pull
+# request whose merge tree and merge parent hold the same React inputs as a head that already passed
+# (a base merge, a label event, a push that touched no React input) has nothing new to prove: ci-web.yml looks the
+# key up in the Actions cache (reuse step) and skips the job, and the passing run saves it. Only the inputs
+# the router already names count, plus the scripts and actions the jobs run; a change to any of them is a new key.
+KEY_VERSION = "v1"
+KEY_COMMON_EXACT = {".github/workflows/ci-web.yml"}
+KEY_COMMON_PREFIXES = ("scripts/ci/", "scripts/cmux-next/", ".github/actions/")
+
+
+def _is_react_input(path: str, matcher) -> bool:
+    return path in REACT_EXACT or path.startswith(REACT_PREFIXES) or (matcher is not None and matcher(path))
+
+
+def _is_agent_pane_input(path: str, matcher, root: Path) -> bool:
+    # The same set routes() runs the lane on: a cmux-tui/ path counts only when acpmux's build reads it.
+    return (
+        path in AGENT_PANE_EXACT
+        or path.startswith(AGENT_PANE_PREFIXES)
+        or acpmux_build_input(path, root)
+        or _is_react_input(path, matcher)
+    )
+
+
+def tree_input_key(rev: str, root: Path, predicate) -> str | None:
+    """sha256 of the (path, blob) pairs of `rev`'s tree that `predicate` selects, or None when the tree is unreadable."""
+    listing = subprocess.run(["git", "ls-tree", "-r", "-z", rev], capture_output=True, cwd=root)
+    if listing.returncode != 0:
+        return None
+    digest = hashlib.sha256()
+    for entry in listing.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, _, raw = entry.partition(b"\t")
+        path = os.fsdecode(raw)
+        if path in ALL_SUBAREA_INPUTS or path in KEY_COMMON_EXACT or path.startswith(KEY_COMMON_PREFIXES) or predicate(path):
+            digest.update(meta.split(b" ")[2] + b" " + raw + b"\n")
+    return digest.hexdigest()
+
+
+def green_key(kind: str, root: Path | None = None) -> str:
+    """`kind` is react or agent. The key of HEAD's inputs and its merge parent's, or "" (no reuse) when unreadable."""
+    root = Path.cwd() if root is None else root
+    matcher = web_bundle_input_matcher(str(root.resolve()))
+    if kind == "react":
+        predicate = lambda p: _is_react_input(p, matcher)  # noqa: E731
+    else:
+        predicate = lambda p: _is_agent_pane_input(p, matcher, root)  # noqa: E731
+    heads = [tree_input_key(rev, root, predicate) for rev in ("HEAD", "HEAD^1")]
+    if None in heads:
+        return ""
+    return hashlib.sha256(f"{KEY_VERSION} {kind} {heads[0]} {heads[1]}".encode()).hexdigest()[:40]
 
 
 def is_react_input(path: str, repo_root: Path) -> bool:
@@ -524,6 +588,10 @@ def route() -> int:
     ):
         areas = replace(areas, react_apps=True)
     areas.emit(output)
+    if os.environ.get("EVENT_NAME") == "pull_request" and not push_base:
+        with output.open("a", encoding="utf-8") as handle:
+            handle.write(f"react_key={green_key('react') if areas.react_apps else ''}\n")
+            handle.write(f"agent_key={green_key('agent') if areas.agent_pane else ''}\n")
     return 0
 
 
