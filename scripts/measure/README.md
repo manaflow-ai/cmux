@@ -55,6 +55,8 @@ actions, including doctor refusal and terminal MCP denial.
 
 ## Registered benches
 
+`ci-mac-minutes` imports a controller timing inventory with `--build local --host anywhere --import REPORT.json`. Generate the report with `scripts/measure/ci-mac-minutes.py CAPTURE.jsonl SINCE UNTIL --manifest MANIFEST.json`; incomplete captures are refused. Job minutes are observed durations, not attributed savings. Missing durations produce untimed counts, never zero minutes.
+
 | bench | wraps (script) | what |
 |---|---|---|
 | png-off-main | `png-off-main.sh` → `png-off-main.swift` (fleet Mac, no app, no build) | Longest main-thread block of a 2800×1800 PNG encode on the main thread (before) vs a detached task (after), idle and under `memory_pressure -l warn` (hang-watch 3cbda935f7). |
