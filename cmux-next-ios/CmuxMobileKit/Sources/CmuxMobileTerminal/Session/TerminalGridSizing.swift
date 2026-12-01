@@ -70,29 +70,30 @@ public struct TerminalGridSizing: Equatable, Sendable {
                                      visibleHeight: Double(visibleHeight), cursorRow: cursorRow.map(Int64.init)))
     }
 }
-#endif
-
 /// When a new grid size reaches the Mac (user report 2026-10-14, "blinking
-/// and oscillating"). Every resize makes the Mac reset the phone's mirror and
-/// replay the whole history, and an inline TUI such as Codex redraw its whole
-/// transcript. Layout passes measured the page mid-change (the toolbar or
-/// keyboard insets in flux) and sent 53x39 then 53x42 40 ms apart: two resets
-/// and two full redraws for nothing. A size goes to the Mac only once it has
-/// held for `settle`; one that reverts before then is dropped. The first size
-/// goes at once (the attach needs it).
+/// and oscillating"): a size goes to the Mac only once it has held for
+/// `settle`, one that reverts before then is dropped, and the first goes at
+/// once (the attach needs it). The rules are Rust's
+/// (`cmux_terminal_projection::resize`, through cmux-mobile-link-ffi
+/// `terminal_resize`); this value type keeps the state and the page sleeps.
 public struct TerminalResizeSettle: Equatable, Sendable {
     public struct Size: Equatable, Sendable {
         public var columns: Int
         public var rows: Int
         public init(columns: Int, rows: Int) { self.columns = columns; self.rows = rows }
+
+        init(_ size: TerminalGridSize) { self.init(columns: Int(size.columns), rows: Int(size.rows)) }
+        var ffi: TerminalGridSize { TerminalGridSize(columns: Int64(columns), rows: Int64(rows)) }
     }
 
-    public static let settle: Duration = .milliseconds(250)
+    public static let settle: Duration = .milliseconds(Int64(terminalResizeSettleMs()))
+
+    private var state = TerminalResizeSettleState(applied: nil, pending: nil)
 
     /// The size the Mac was last given.
-    public private(set) var applied: Size?
+    public var applied: Size? { state.applied.map(Size.init) }
     /// A size measured but not yet sent.
-    public private(set) var pending: Size?
+    public var pending: Size? { state.pending.map(Size.init) }
 
     public init() {}
 
@@ -106,25 +107,20 @@ public struct TerminalResizeSettle: Equatable, Sendable {
 
     /// The layout measured `size`.
     public mutating func measured(_ size: Size) -> Action {
-        guard let applied else {
-            self.applied = size
-            pending = nil
-            return .sendNow(size)
+        let measured = terminalResizeSettleMeasured(state: state, size: size.ffi)
+        state = measured.state
+        switch measured.action {
+        case .sendNow(let size): return .sendNow(Size(size))
+        case .wait: return .wait
+        case .nothing: return .nothing
         }
-        if size == applied {
-            pending = nil
-            return .nothing
-        }
-        if pending == size { return .nothing }
-        pending = size
-        return .wait
     }
 
     /// `settle` passed since the last change: the size to send, if any.
     public mutating func settled() -> Size? {
-        guard let size = pending else { return nil }
-        pending = nil
-        applied = size
-        return size
+        let settled = terminalResizeSettleSettled(state: state)
+        state = settled.state
+        return settled.size.map(Size.init)
     }
 }
+#endif
