@@ -295,6 +295,7 @@ export type HostLists = {
     collection?: string;
     collection_title?: string;
     video?: boolean;
+    live?: boolean;
     downloaded?: boolean;
     /** macOS dynamic wallpaper (frames by sun or clock): Switch Automatically's Sun. */
     dynamic?: boolean;
@@ -2969,8 +2970,6 @@ export type SettingsStreams = {
   /** Commands from the app's key dispatcher (page handles no Cmd or Ctrl chords). */
   "cmux.page.command": { command: "find" | "focusSearch" | "back" | "forward" | "reset" };
 };
-
-export type SettingsStreamName = keyof SettingsStreams;
 
 /**
  * Page client (react-pages.md 1.1, `webviews/src/pages/shared/pageClient.ts`): a call rejects
