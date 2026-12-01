@@ -81,7 +81,13 @@ Findings:
   goes unanswered, not when the socket closes. This is the fix candidate for part 3 ("recovers").
 - Under duress, bg-60, sleep and the handoff p95 are close to their bounds (1.9 s of 2 s; 965 ms of 1 s).
 - Path changes (wifi-cell, cell-wifi) stay under 50 ms to live, so they cause no visible drop at the link layer.
-- Pending: bg-600 and bg-3600 (split by seed across fleet jobs) and the simulator foreground leg
+- bg-600 (10 min away, direct, idle), n=16 as 4 fleet jobs of n=4 on 8e31e5666c99, 0/16 failures, meets:
+  p95 876 ms (nearest rank 16 of 16 = the max over jobs), p50 378-467 ms (job medians 378, 384, 403, 467),
+  first content p50 414-559 ms. Runs [46524486955](https://github.com/manaflow-ai/cmux/actions/runs/46524486955),
+  [46524490725](https://github.com/manaflow-ai/cmux/actions/runs/46524490725),
+  [46524510323](https://github.com/manaflow-ai/cmux/actions/runs/46524510323),
+  [46524532426](https://github.com/manaflow-ai/cmux/actions/runs/46524532426).
+- Pending: bg-3600 (split by seed across fleet jobs) and the simulator foreground leg
   (`ResumeFromSwitchUITests`); this section gets them when they land.
 
 Earlier p50s from the first part 1 lane (LTE profile, n=16, 0/16 failures), in ms direct/relay: handoff idle 46/79,
