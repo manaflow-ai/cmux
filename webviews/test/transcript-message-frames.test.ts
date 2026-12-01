@@ -11,6 +11,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient, OrderedRows, type EventRecord } from "../src/agent-session/acpmux/direct";
 import { rowFrameKey, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { uniqueRowKey } from "../src/agent-session/acpmux/transcript/rowFrames";
 import { prng } from "../bench/godFixture";
 import { FakeDaemon, logFor, VirtualClock } from "../bench/stateGrowth";
 
@@ -157,6 +158,34 @@ test("a frame goes back to its own row when that row returns", () => {
   rows.set("assistant-50", reply("assistant-50", "A later reply the read named as before."));
   rows.adoptFrames(new Map(rows));
   expect([...rows.values()].map(rowFrameKey)).toEqual(["assistant-49", "assistant-50"]);
+});
+
+// A second load can replay the original records before any rebuild runs `adoptFrames` again: the returning row takes
+// its frame back at once. Two rows in one frame are one React key, which left orphaned copies of replies drawn over the
+// transcript (a Cloud chat that loaded twice repeated its last reply over newer rows).
+test("a row that returns takes its frame back before the next rebuild", () => {
+  const text = "guard in `step2` runs after the total, so the first pass lets a value past the ceiling through.";
+  const rows = new OrderedRows();
+  rows.set("assistant-49", reply("assistant-49", `Turn 2: the ${text}`));
+  rows.adoptFrames(new Map([["assistant-50", reply("assistant-50", text)]]));
+  expect(rowFrameKey(rows.get("assistant-49")!)).toBe("assistant-50");
+  rows.set("assistant-50", reply("assistant-50", text));
+  const frames = [...rows.values()].map(rowFrameKey);
+  expect(frames.sort()).toEqual(["assistant-49", "assistant-50"]);
+  // Its later updates stay in its own frame.
+  rows.set("assistant-49", reply("assistant-49", `Turn 2: the ${text} More.`));
+  expect(rowFrameKey(rows.get("assistant-49")!)).toBe("assistant-49");
+});
+
+test("mounted rows never share a React key, whatever their frames", () => {
+  const used = new Set<string>();
+  const keys = [
+    uniqueRowKey(used, "assistant-50", "assistant-49"),
+    uniqueRowKey(used, "assistant-50", "assistant-50"),
+    uniqueRowKey(used, "assistant-50", "assistant-49"),
+    uniqueRowKey(used, "tool-1", "tool-1"),
+  ];
+  expect(keys).toEqual(["assistant-50", "assistant-50#1", "assistant-49", "tool-1"]);
 });
 
 // The rows shown before a reset come back in `previous` with the frames they had: one a row since took is never
