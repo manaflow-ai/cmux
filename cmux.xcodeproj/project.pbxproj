@@ -516,8 +516,10 @@
 			inputPaths = (
 				"$(SRCROOT)/scripts/cmux-next/bundle-engine.sh",
 				"$(CMUX_NEXT_ENGINE_BUNDLE_DIR)",
+				"$(CMUX_NEXT_ENGINE_REMOTES_DIR)",
 				"$(CMUX_NEXT_ENGINE_CACHE)",
 				"$(CMUX_NEXT_REQUIRE_ENGINE)",
+				"$(CMUX_NEXT_REQUIRE_ENGINE_REMOTES)",
 				"$(ARCHS)",
 				"$(CONFIGURATION)",
 			);
@@ -526,6 +528,8 @@
 			);
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/engine",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/engine-remotes",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/engine-remotes/linux-x64.tar.gz",
 				"$(TARGET_TEMP_DIR)/bundle-engine.stamp",
 			);
 			runOnlyForDeploymentPostprocessing = 0;

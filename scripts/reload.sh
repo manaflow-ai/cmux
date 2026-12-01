@@ -1521,14 +1521,26 @@ if [[ "$BUILD_CONFIGURATION" == "Release" || "$NATIVE_ARCH" -eq 1 ]]; then
   export CMUX_NEXT_OPTCHAT_CHIEF_ARCHS="${CMUX_NEXT_OPTCHAT_CHIEF_ARCHS:-$RELOAD_HELPER_ARCHS}"
 fi
 
-# cmux-next's agent pane runs the cmux engine sidecar from Resources/engine
-# (scripts/cmux-next/bundle-engine.sh). The bundle is built on the fleet or a
-# Linux node VM by engine/scripts/build-bundle.sh, never here; name it with
-# CMUX_NEXT_ENGINE_BUNDLE_DIR. Without one a Debug app's agent pane says the
-# engine is not in this build.
+# cmux-next's agent pane runs the cmux engine sidecar from Resources/engine, and
+# SSH remotes on Linux x64 hosts get Resources/engine-remotes/linux-x64.tar.gz
+# (scripts/cmux-next/bundle-engine.sh copies both). CMUX_NEXT_ENGINE_BUNDLE_DIR
+# names a bundle to use as it is. Otherwise a build host (CI, a fleet build, an
+# nx-remote job) builds the bundles of this source once
+# (scripts/cmux-next/build-engine-bundles.sh, cached by the engine tree), and a
+# developer Mac uses a cached build when one exists, never building it here.
+# Without one a Debug app's agent pane says the engine is not in this build.
 if [[ -n "${CMUX_NEXT_ENGINE_BUNDLE_DIR:-}" ]]; then
   export CMUX_NEXT_ENGINE_BUNDLE_DIR
   echo "==> cmux-next: bundling the cmux engine from CMUX_NEXT_ENGINE_BUNDLE_DIR=$CMUX_NEXT_ENGINE_BUNDLE_DIR"
+elif [[ -x "$PWD/scripts/cmux-next/build-engine-bundles.sh" && -d "$PWD/engine" ]]; then
+  if engine_entry="$("$PWD/scripts/cmux-next/build-engine-bundles.sh" --cached-only --print-path 2>/dev/null)"; then
+    echo "==> cmux-next: the cmux engine bundles of this source are cached: $engine_entry"
+  elif "$PWD/scripts/cmux-next/build-engine-bundles.sh" --check-build-allowed; then
+    "$PWD/scripts/cmux-next/build-engine-bundles.sh" || exit 1
+    export CMUX_NEXT_REQUIRE_ENGINE=1
+  else
+    echo "==> cmux-next: no cached cmux engine bundle for this source; the agent pane will say the engine is not in this build"
+  fi
 fi
 
 # The Home Chief's brain host (Native/OptChat/optchat-chief, see
