@@ -540,6 +540,7 @@ mod usage_answer;
 // Opt-in team usage sharing: one record per turn (`cmux-usage-share`).
 mod sidecars;
 mod speculative;
+mod status_share;
 mod usage_share;
 mod usage_view;
 pub(crate) mod usage_warnings;
@@ -865,12 +866,6 @@ impl EventRow {
 pub(crate) const MAX_HELD_ROWS: usize = 256;
 
 static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
-
-/// Rows held now, over every event (a gauge for the tests).
-#[cfg(test)]
-pub(crate) fn held_rows() -> usize {
-    HELD_ROWS.load(Ordering::Acquire)
-}
 
 /// One record's row, shared by the connections sending it. It is held until the event's last
 /// receiver takes it (`EventRow::release`, called by `server::fanout`), so one build serves all N
@@ -1751,6 +1746,7 @@ pub struct Hub {
     /// `_acpmux/wait` requests subscribed and not yet answered (`server/wait.rs`), shown
     /// as `_acpmux/status` `openWaits`.
     pub(crate) open_waits: std::sync::atomic::AtomicUsize,
+    pub(crate) status_share: status_share::StatusShare,
     /// `session/update` lines built for attached connections since start (`server::deliver`): each
     /// copies, merges and encodes the record's params. HOT PATH AUDIT area F, row A4: once per record,
     /// not once per connection.
@@ -2208,6 +2204,7 @@ impl Hub {
             admitting: Default::default(),
             subsession_runs: Default::default(),
             open_waits: Default::default(),
+            status_share: Default::default(),
             session_update_encodes: Default::default(),
             watcher_row_builds: Default::default(),
             wait_evaluations: Default::default(),
