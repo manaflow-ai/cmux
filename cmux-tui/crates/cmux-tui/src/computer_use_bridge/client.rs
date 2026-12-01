@@ -151,9 +151,6 @@ impl std::fmt::Display for DaemonError {
     }
 }
 
-/// The env naming the cmux-tui daemon socket (acpmux passes its own to the bridge).
-pub const DAEMON_SOCKET_ENV: &str = "CMUX_TUI_SOCKET";
-
 /// The real daemons: the cmux-tui daemon on its local socket
 /// (`CMUX_TUI_SOCKET`, else the running app's daemon, else the `main`
 /// session's: [`super::daemon_socket`]) and this user's acpmux daemon
@@ -174,12 +171,6 @@ impl SocketDaemon {
             .map(|exe| exe.canonicalize().unwrap_or(exe))
             .and_then(|exe| super::daemon_socket::bundle_name(&exe));
         daemon
-    }
-
-    /// The daemon at `path` and no other: a socket another process's environment named (the
-    /// terminal a chat types into, `hub/terminal_input.rs`).
-    pub fn at(path: PathBuf) -> Self {
-        Self { path, looked: Vec::new(), app: None }
     }
 
     /// The first of `candidates` whose socket exists, else the first.
@@ -400,16 +391,6 @@ fn open_admitted(
 
 fn exchange(endpoint: &Endpoint, request: &Value) -> Result<Value, Attempt> {
     exchange_with(endpoint, request, true)
-}
-
-/// One request to the worker at `endpoint`, answered within the hello's read timeout
-/// ([`HELLO_WAIT`]): no retry, no presence connection and never a wait on the person. For acpmux's
-/// own passive reads (turn frames of a native window, `hub/turn_frames_native.rs`), which give up
-/// rather than wait. The worker's result, or why there was none.
-pub(crate) fn call_bounded(endpoint: &Endpoint, request: &Value) -> Result<Value, String> {
-    exchange_with(endpoint, request, false).map_err(|e| match e {
-        Attempt::Transport(why) | Attempt::Worker(why) => why,
-    })
 }
 
 fn exchange_with(endpoint: &Endpoint, request: &Value, wait: bool) -> Result<Value, Attempt> {
@@ -664,13 +645,6 @@ impl<D: Daemon> Caller<D> {
         name
     }
 
-    /// The same caller for a call another machine sent: `origin` is
-    /// `{"kind":"remote","machine":..,"same_account":..}` from the link.
-    pub fn with_origin(mut self, origin: Value) -> Self {
-        self.origin = Some(origin);
-        self
-    }
-
     /// What the person sees as the caller (the agent's MCP `clientInfo`).
     pub fn set_label(&self, label: &str) {
         let label: String = label.chars().filter(|c| !c.is_control()).take(80).collect();
@@ -681,12 +655,6 @@ impl<D: Daemon> Caller<D> {
 
     pub fn label(&self) -> String {
         self.label.lock().map(|l| l.clone()).unwrap_or_default()
-    }
-
-    /// The same caller with another retry budget (tests).
-    pub fn with_budget(mut self, budget: Duration) -> Self {
-        self.budget = budget;
-        self
     }
 
     fn id(&self) -> u64 {
@@ -765,15 +733,6 @@ impl<D: Daemon> Caller<D> {
             }
             Err(outcome) => outcome,
         }
-    }
-
-    /// `method` with no tool (`status`, `session/end`) to the local worker.
-    pub fn request(&self, method: &str, extra: Value) -> Result<Value, Outcome> {
-        let mut request = json!({"id": self.id(), "method": method, "session": self.session});
-        if let (Some(target), Value::Object(extra)) = (request.as_object_mut(), extra) {
-            target.extend(extra);
-        }
-        self.send(&request)
     }
 
     /// Ends the session on the worker, once, best effort (no retry: an

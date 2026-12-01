@@ -29,4 +29,9 @@ mod private_state;
 #[path = "../../../../bindings/examples/rust-agent-screen-detection/src/wake_kinds.rs"]
 mod detector_wake_kinds;
 
+// The harness limits the terminal shims start `claude` and `codex` with (the cmux-tui source).
+#[allow(dead_code)]
+#[path = "../../src/agent_tools/harness_limits.rs"]
+mod harness_limits;
+
 cmux_tui_test_modules::modules!();

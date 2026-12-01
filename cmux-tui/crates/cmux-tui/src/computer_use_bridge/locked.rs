@@ -116,11 +116,6 @@ pub fn to_mcp_routed(outcome: Outcome, machines: impl FnOnce() -> Vec<String>) -
     mark(outcome)
 }
 
-/// The MCP `tools/call` result for `outcome`, the locked state marked for the chat.
-pub fn to_mcp(outcome: Outcome) -> Value {
-    mark(map(outcome))
-}
-
 /// The MCP result for an already mapped `outcome`, `_meta` marked when it is the locked state.
 fn mark(outcome: Outcome) -> Value {
     let locked = matches!(&outcome, Outcome::Output(out) if out.code.as_deref() == Some(CODE));

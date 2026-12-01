@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use acpmux::share_approval::VERSION;
+use cmux_share_host::share_approval::VERSION;
 use base64::Engine as _;
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
@@ -64,7 +64,7 @@ fn unsigned() -> ShareApproval {
 fn target_writes_the_decision_to_its_audit_log() {
     struct Grant(bool);
     impl SameAccountGrant for Grant {
-        fn covers(&self, _asker: &acpmux::share_approval::Asker<'_>) -> bool {
+        fn covers(&self, _asker: &cmux_share_host::share_approval::Asker<'_>) -> bool {
             self.0
         }
     }

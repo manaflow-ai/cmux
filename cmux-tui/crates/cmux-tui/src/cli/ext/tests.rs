@@ -1470,7 +1470,7 @@ fn an_added_extension_loads_records_its_origin_and_is_never_built() {
     let folder = outcome.folder.clone().unwrap();
     assert!(folder.join("dist/main.js").is_file());
 
-    let repo = cmux_cloud_start_core::machine_repo::parse("acme/widgets").unwrap();
+    let repo = super::repo_spec::parse("acme/widgets").unwrap();
     let origin = json!({ "url": repo.url(), "commit": fetched.commit, "path": "widgets/hello",
                           "link": share::share_link(&repo, &fetched.commit, Some("widgets/hello")) });
     share::record_origin(&folder, &origin).unwrap();
@@ -1546,7 +1546,7 @@ fn share_prints_a_pinned_link_only_for_a_pushed_commit_with_its_script() {
 
     // Another host's link is URL@COMMIT#PATH, which `ext add` reads back.
     let gitlab =
-        cmux_cloud_start_core::machine_repo::parse("https://gitlab.example.com/g/widgets").unwrap();
+        super::repo_spec::parse("https://gitlab.example.com/g/widgets").unwrap();
     let link = share::share_link(&gitlab, "abc123", Some("clock"));
     assert_eq!(link, "https://gitlab.example.com/g/widgets@abc123#clock");
     match source::parse(&link, root.path()) {

@@ -29,8 +29,6 @@ const FLUSH_LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The MCP server name agents see.
 pub const SERVER_NAME: &str = tools::SERVER_NAME;
-/// The acpmux command word (`acpmux computer-use-mcp`).
-pub const COMMAND: &str = "computer-use-mcp";
 /// The agent session this server calls for, set in its own env (`agent_tools.rs`).
 pub const SESSION_ENV: &str = "ACPMUX_COMPUTER_USE_SESSION";
 /// What the person sees as the caller ("Claude Code", "Codex").
@@ -88,11 +86,6 @@ pub const DEFER_INSTRUCTIONS: &str = "You have your own Computer Use (Codex Comp
 /// `cu_*` tools of `cmux mcp serve` when its client is Codex).
 pub const DEFER_PREFIX: &str =
     "cmux Computer Use: only when the person asks for it; otherwise use your own Computer Use. ";
-
-/// The `initialize` result.
-pub fn initialize(params: &Value) -> Value {
-    initialize_with(params, defers_to_own_computer_use(params))
-}
 
 /// The `initialize` result, deferring or not.
 pub fn initialize_with(params: &Value, defer: bool) -> Value {

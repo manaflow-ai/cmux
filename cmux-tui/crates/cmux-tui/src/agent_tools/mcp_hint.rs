@@ -1,9 +1,7 @@
 //! The answer an MCP server gives a call to a tool it does not have: `unknown tool: NAME`, and
 //! `; did you mean TOOL?` when one of its tools is a close match, so an agent that mistyped a
 //! name can correct it without listing the tools again. Each server passes the names it lists,
-//! so the hint cannot drift from its tools. Used by acpmux's MCP servers and `cmux mcp`.
-
-use serde_json::Value;
+//! so the hint cannot drift from its tools. Used by `cmux mcp` and the Computer Use bridge.
 
 /// `unknown tool: NAME`, with `; did you mean TOOL?` when [`nearest`] finds one in `known`.
 pub fn unknown_tool<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> String {

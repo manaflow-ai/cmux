@@ -88,10 +88,6 @@ fn cli_invoked_action_names() -> BTreeMap<String, BTreeSet<String>> {
             }
         }
     }
-    // `cmux vm pause dev` runs `cloud pause-machine` (vm_short.rs's table).
-    for (_, long) in super::super::vm_short::VERBS {
-        names.entry(format!("cloud {long}")).or_default().insert("cli/vm_short.rs".to_owned());
-    }
     names.retain(|name, _| {
         shape.is_match(name) && name.split(' ').next().is_some_and(|noun| nouns.contains(noun))
     });

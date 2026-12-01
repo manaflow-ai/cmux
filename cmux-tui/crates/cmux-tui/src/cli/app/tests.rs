@@ -2475,9 +2475,6 @@ fn no_focus_asks_the_app_to_leave_the_view_alone() {
     assert_eq!(created_target(OutputMode::Human, &asked, &made), None);
     let (_, plain) = call(run_action("cloud new-machine", &[], ActionName::Cli).unwrap());
     assert_eq!(created_target(OutputMode::Human, &plain, &made).as_deref(), Some("machine:vm_1"));
-    // `cmux vm start-session --help` lists it.
-    let help = super::super::cloud_help::verb_help("start-session", false).unwrap();
-    assert!(help.contains("[--no-focus]"), "{help}");
 }
 
 /// `cmux app hangs` reads the app's every-build `app.hangs` (never `app call`, which is debug

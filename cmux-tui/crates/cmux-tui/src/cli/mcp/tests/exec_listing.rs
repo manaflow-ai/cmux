@@ -3,7 +3,7 @@
 //! waits on the app's action catalog or its other servers
 //! (cmux#65869), then works the answer out again and tells the client when it changed.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{Fake, SharedBuffer};
 use crate::cli::mcp::{Server, watch};

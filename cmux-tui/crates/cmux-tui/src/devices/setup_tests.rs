@@ -576,7 +576,7 @@ fn setup_keeps_the_daemon_alive_under_launchd_from_the_apps_bundle_once() {
 
 #[test]
 fn the_daemon_script_installs_acpmuxs_own_launch_agent_and_reads_it_back() {
-    assert!(DAEMON.contains(acpmux::capabilities::DAEMON_SERVICE_APP));
+    assert!(DAEMON.contains("daemon-service-app-v1"));
     assert!(DAEMON.contains("--json daemon service install"));
     assert!(DAEMON.contains("launchctl print \"gui/$(id -u)/com.acpmux.daemon\""));
     assert!(DAEMON.contains("'/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux'"));
