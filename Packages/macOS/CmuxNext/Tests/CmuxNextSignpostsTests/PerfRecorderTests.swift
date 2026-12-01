@@ -136,6 +136,26 @@ struct PerfRecorderTests {
         #expect(lines.count == 1 + 6) // the header, the mark, three gesture records, the step and its phase
     }
 
+    /// Pruning deletes only finished launches' files, oldest first: a running instance's (its pid alive), a folder or any
+    /// other file named `.jsonl` stays, however far past the cap.
+    @Test func pruningDeletesOnlyFinishedLaunchesFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "perf-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let gone = Int32.max // no such process
+        let live = ProcessInfo.processInfo.processIdentifier
+        let finished = ["20261201-010203-\(gone).jsonl", "20261201-010203-\(gone).1.jsonl"]
+        let kept = ["20261201-010204-\(live).jsonl", "notes.jsonl", "20261201-010205-1x.jsonl"]
+        for name in finished + kept { try Data(repeating: 1, count: 10).write(to: folder.appending(path: name)) }
+        let directory = "20261201-010206-\(gone).jsonl"
+        try FileManager.default.createDirectory(at: folder.appending(path: directory, directoryHint: .isDirectory),
+                                                withIntermediateDirectories: true)
+        #expect(PerfFile.launchProcess(named: finished[1]) == gone && PerfFile.launchProcess(named: kept[1]) == nil)
+        PerfFile.prune(folder, keeping: 0, except: [])
+        let left = Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
+        #expect(left == Set(kept + [directory]), "pruning left \(left.sorted())")
+    }
+
     @Test func aLineIsOneJSONObjectWithItsLabel() throws {
         let labels = ["", "pane_content.\"Odd\"\nView"]
         let event = PerfEvent(time: 42, kind: .phase, stepKind: .divider, name: 1, id: 7, gesture: 3, a: 1.23456, b: .nan)
