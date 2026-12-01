@@ -47,8 +47,9 @@ import Testing
 
     @Test func scrollingUpReachesLineOne() async {
         let mac = MacPaneMockSession(columns: 120, rows: 24, transcript: Self.lines)
-        let session = TerminalSessionChoice.session(live: mac, mockDataEnabled: false, macName: "Mac", programName: "zsh")
-        #expect(session is TerminalProjectingSession)
+        // The projection itself, whatever Settings → Terminal → Fit to Phone defaults to
+        // (on since #69185: then the page uses the Mac's session as it is).
+        let session = TerminalProjectingSession(inner: mac)
         let page = Page()
         session.resize(columns: 54, rows: 38)
         session.start { page.take($0) }
