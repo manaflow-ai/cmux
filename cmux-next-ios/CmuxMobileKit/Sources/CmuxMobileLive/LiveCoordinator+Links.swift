@@ -108,7 +108,7 @@ extension LiveCoordinator {
             // replaced (a new try's setup under way, or none bound) would mark the list live with
             // no channel under it, and a rebind held that never was.
             guard session.workspaces.isBound else { return }
-            session.daemonError = nil
+            session.daemonErrors.fresh()
             // A list a rebind brings back is held from this step, the one that marks it live, so a
             // loss in any later step is judged by this return (`workspacesChannelLost`). The rebind's
             // loop sees the return a few steps later (its try runs in its own task); a stamp taken
@@ -155,11 +155,15 @@ extension LiveCoordinator {
             let hub = session.acpmux
             // The chats are ready the moment the list is in, which is before `bind` returns (it
             // still seeds the pending prompts): a failure the bind before left says nothing from
-            // here on, not only once this bind returns (#46669's follow made that gap a read).
-            if hub.isReady, session.chatsError != nil {
-                session.chatsError = nil
-                self?.phaseChanged(session)
-            }
+            // here on, not only once this bind returns (#46669's follow made that gap a read). A
+            // failed bind's "Chats: ..." no longer stands once fresh data arrives (Leo, 2026-11-27:
+            // "Stale errors clear on fresh data."); an error a person's action set stays.
+            // A whole list is fresh data on its own, even before `isReady` flips (catch-up and
+            // paged lists arrive ahead of the bind's return; gating on `isReady` alone left the
+            // stale "Chats: ..." standing whenever the list beat it).
+            let listArrived: Bool
+            if case .sessionsLoaded = event { listArrived = true } else { listArrived = false }
+            if hub.isReady || listArrived, session.chatsErrors.fresh() { self?.phaseChanged(session) }
             session.feed.handle(event, sessions: hub.sessions)
             // One chat's event updates that chat's entries; only a whole list rebuilds them (each
             // event used to rebuild both maps over every chat on the main actor: about 30,000
@@ -247,8 +251,8 @@ extension LiveCoordinator {
         resetWorkspacesRebindTries(session)
         session.workspacesLost = false
         session.acpmux.approver = nil
-        session.chatsError = nil
-        session.daemonError = nil
+        session.chatsErrors.clear()
+        session.daemonErrors.clear()
         // Pairing belongs to one link (review M1): a banner for another Mac, or a
         // stale "waiting" that holds back the workspaces deadline, never carries over.
         setPairing(.idle, for: session)
@@ -331,6 +335,7 @@ extension LiveCoordinator {
         // The chats' channel opens now, behind `auth`: the Mac holds it until the pairing passes,
         // so `initialize` and the first page of chats ride beside the pairing's last round trip
         // instead of after it (ask-48f698fc26). The hub applies nothing before `passed`.
+        let chatsStarted = session.chatsErrors.begin()
         let chats = Task { [weak self] in await self?.bindChats(session, link, passed: passed) }
         guard await passed.value else {
             // Nothing on this link is served now: terminals, files and uploads say
@@ -391,7 +396,7 @@ extension LiveCoordinator {
         await chats.value
         guard session.currentLink === link else { return }
         // A failed chat channel is shown, not only logged.
-        session.chatsError = session.acpmux.isReady ? nil : (session.acpmux.lastError ?? "chats are unavailable")
+        chatsBound(session, startedAt: chatsStarted)
         // A failed bind on a link that stays up is tried again by itself, bounded (before, only
         // the Feed's Retry or a new link bound the chats again).
         if !session.acpmux.isReady { rebindChats(session, link) }
@@ -432,9 +437,10 @@ extension LiveCoordinator {
                 // Another bind under way (the Feed's Retry, a stall's recovery) is left alone.
                 guard session.acpmux.lastError != nil || session.acpmux.connection == nil else { continue }
                 log.info("acpmux: binding the chats again (attempt \(attempt, privacy: .public))")
+                let started = session.chatsErrors.begin()
                 await self.bindChats(session, link, passed: Task { true })
                 guard session.currentLink === link else { return }
-                session.chatsError = session.acpmux.isReady ? nil : (session.acpmux.lastError ?? "chats are unavailable")
+                self.chatsBound(session, startedAt: started)
                 self.phaseChanged(session)
                 if session.acpmux.isReady { return }
             }
@@ -494,13 +500,15 @@ extension LiveCoordinator {
     }
 
     private func startWorkspacesBind(_ session: MacSession, _ link: any MacLink) {
-        session.daemonError = nil
+        session.daemonErrors.clear()
         updateDiagnostics(session)
         armWorkspacesDeadline(session, link)
     }
 
     private func loadWorkspaces(_ session: MacSession, _ link: any MacLink, prepared: Result<WorkspaceSync.Prepared, LinkError>?) async {
         let macID = session.macID
+        // This read's failure stands only if no workspaces arrived since it began (``ConnectionErrorStamp``).
+        let started = session.daemonErrors.begin()
         // While a rebind owns this link's list (one of its tries, or a bind whose channel was lost in
         // its setup and so started one), a failure is the rebind's to say, after its last try
         // (review L4: a first failed open said "cmux not answering" through the whole redial). A try
@@ -528,8 +536,8 @@ extension LiveCoordinator {
             }
             if rebinding() { return }
             // The link may have moved on (closed, or this Mac was removed).
-            if let error = session.workspaces.lastError, session.currentLink === link, store.macData[macID]?.source != .live {
-                session.daemonError = error
+            if let error = session.workspaces.lastError, session.currentLink === link, store.macData[macID]?.source != .live,
+               session.daemonErrors.set(error, by: .fetch, startedAt: started) {
                 updateDiagnostics(session)
                 store.handleMacData(.failed("Offline"), macID: macID)
                 // The link reached the Mac; cmux on it did not answer (cmux#52200).
@@ -540,8 +548,8 @@ extension LiveCoordinator {
         } catch {
             log.error("daemon channel: \(String(describing: error), privacy: .public)")
             // As after a bind: a list already live is not failed by one more open that did not.
-            if session.currentLink === link, !rebinding(), store.macData[macID]?.source != .live {
-                session.daemonError = LinkController.reason(error)
+            if session.currentLink === link, !rebinding(), store.macData[macID]?.source != .live,
+               session.daemonErrors.set(LinkController.reason(error), by: .fetch, startedAt: started) {
                 updateDiagnostics(session)
                 store.handleMacData(.failed("Offline"), macID: macID)
                 store.macFailure[macID] = .serviceDown
@@ -668,7 +676,11 @@ extension LiveCoordinator {
             guard let coordinator = self, let owner = session, owns(coordinator, owner) else { return }
             log.error("workspaces: didn't bind after \(owner.workspacesRebindTries, privacy: .public) tries: waiting for Retry")
             owner.workspacesLost = false
-            owner.daemonError = lastTimedOut ? Self.workspacesLate : (owner.workspaces.lastError ?? "the Mac closed the workspaces channel")
+            if lastTimedOut {
+                owner.daemonErrors.set(Self.workspacesLate, by: .timeout)
+            } else {
+                owner.daemonErrors.set(owner.workspaces.lastError ?? "the Mac closed the workspaces channel", by: .fetch)
+            }
             coordinator.updateDiagnostics(owner)
             coordinator.store.handleMacData(.failed("Offline"), macID: macID)
             // The link reaches the Mac; cmux on it does not answer (cmux#52200): its view offers Retry.
@@ -702,7 +714,7 @@ extension LiveCoordinator {
                 return
             }
             log.error("workspaces did not arrive in time")
-            session.daemonError = Self.workspacesLate
+            session.daemonErrors.set(Self.workspacesLate, by: .timeout)
             self.updateDiagnostics(session)
             self.store.handleMacData(.failed("Offline"), macID: macID)
             self.store.macFailure[macID] = .serviceDown
@@ -1339,12 +1351,23 @@ extension LiveCoordinator {
         return listed != built
     }
 
+    /// A chats bind that began at STARTEDAT ended: ready is fresh data; a failure stands only when no chat
+    /// list arrived since the bind began (``ConnectionErrorStamp``).
+    func chatsBound(_ session: MacSession, startedAt: UInt64, fallback: String? = "chats are unavailable") {
+        if session.acpmux.isReady {
+            session.chatsErrors.fresh()
+        } else if let error = session.acpmux.lastError ?? fallback {
+            session.chatsErrors.set(error, by: .fetch, startedAt: startedAt)
+        } else {
+            session.chatsErrors.clear()
+        }
+    }
+
     /// The Mac sent its workspaces: a "didn't send its workspaces" left by the deadline on a slow
     /// first load no longer stands, so Diagnostics drops it with no Retry (Leo, 2026-11-27: "An error
     /// set by a timeout clears when the next good data arrives").
     func workspacesArrived(_ session: MacSession) {
-        guard session.daemonError != nil else { return }
-        session.daemonError = nil
+        guard session.daemonErrors.fresh() else { return }
         updateDiagnostics(session)
     }
 
