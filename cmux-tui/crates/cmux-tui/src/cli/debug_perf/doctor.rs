@@ -5,7 +5,7 @@
 //!
 //! It reads only what the app already counts in every build, over the app socket, and ranks it
 //! ([`report`]): the passes by main-thread ms (`perf.counters`), the worst stalls with their
-//! symbol names (`app.hangs`: the build's own names, no dSYM), frames by surface (the main
+//! symbol names (`app.hangs`: the build's own names, no dSYM), frames by view (the main
 //! thread's missed frames and acpmux's visible-chat frame tally), CPU and RAM of each of the app's
 //! processes (`perf.counters`), cache hit rates, counts, and the build (`app.doctor`). A read the app
 //! does not answer (an older build) leaves its section empty and is named under `sources`.
@@ -31,7 +31,7 @@ use super::super::{GlobalArgs, OutputMode};
 /// `app.doctor` (AppDoctorControl.swift): the build, counts and caches.
 pub(super) const APP_DOCTOR_METHOD: &str = "app.doctor";
 
-const HELP: &str = "Usage: cmux doctor [--json] [--bundle [PATH]]\n\nThe running app's health in one report: the passes that take the main thread's time, the worst\nstalls with their stacks, frames by surface, CPU and RAM by process, cache hit rates, counts and\nthe build. Reads the app's always-on counters; changes nothing.\n\n  cmux doctor                 The report as a table\n  cmux doctor --json          The report as JSON (schema cmux.doctor/1)\n  cmux doctor --bundle [PATH] Write a redacted copy for a bug report (no tokens, chats or terminal text)\n";
+const HELP: &str = "Usage: cmux doctor [--json] [--bundle [PATH]]\n\nThe running app's health in one report: the passes that take the main thread's time, the worst\nstalls with their stacks, frames by view, CPU and RAM by process, cache hit rates, counts and\nthe build. Reads the app's always-on counters; changes nothing.\n\n  cmux doctor                 The report as a table\n  cmux doctor --json          The report as JSON (schema cmux.doctor/1)\n  cmux doctor --bundle [PATH] Write a redacted copy for a bug report (no tokens, chats or terminal text)\n";
 
 /// Each read's deadline; `app.doctor` runs on the main actor, so a stalled app times out to "missing".
 const READ_DEADLINE: Duration = Duration::from_secs(4);

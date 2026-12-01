@@ -124,7 +124,7 @@ public nonisolated struct DoctorReport: Sendable, Equatable {
                       frames: (w["frames"] as? [Any] ?? []).compactMap(Self.frameName))
             })
         frames = Self.objects(o["frames"]).compactMap { f in
-            guard let surface = f["surface"] as? String else { return nil }
+            guard let surface = f["view"] as? String else { return nil }
             return Frames(surface: surface, count: Self.int(f["count"]), over8_3ms: Self.int(f["over_8_3ms"]),
                           over16_7ms: Self.int(f["over_16_7ms"]), p50Ms: Self.double(f["p50_ms"]),
                           p95Ms: Self.double(f["p95_ms"]), maxMs: Self.double(f["max_ms"]))
