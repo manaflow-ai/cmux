@@ -1,3 +1,4 @@
+import CmuxMobileDesignCore
 import Foundation
 
 /// Fit to Phone remembered per foreground program (Leo, 2026-11-21: projection is the
@@ -12,7 +13,7 @@ public struct TerminalFitToPhoneMemory {
     }
 
     /// One `UserDefaults` key per program: this prefix and the program's name.
-    public static let keyPrefix = "cmuxMobile.terminal.fitToPhone."
+    public static let keyPrefix = TerminalFitDefault.programKeyPrefix
 
     private let defaults: UserDefaults
 
