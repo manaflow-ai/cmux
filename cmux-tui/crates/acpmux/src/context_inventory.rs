@@ -431,8 +431,14 @@ fn is_rule(part: &ContextPart) -> bool {
 /// `GUIDANCE_SOURCES` line; `context_inventory_tests` fails when one differs, so a new
 /// block cannot reach the fakes unstripped (cmux#56653 added `cmux-card` and the session-move
 /// matrix went red after merge).
-pub const RULE_SOURCES: [&str; 5] =
-    ["cmux-default", "cmux-user", "cmux-project", GUIDANCE_SOURCE, crate::agent_card::SOURCE];
+pub const RULE_SOURCES: [&str; 6] = [
+    "cmux-default",
+    "cmux-user",
+    "cmux-project",
+    GUIDANCE_SOURCE,
+    crate::agent_card::SOURCE,
+    "cmux-arrival",
+];
 
 /// The words a spawn of `profile` (as resolved for this start: its presets, route and
 /// expanded env) in `cwd` adds for the captured rules on a system-level channel

@@ -130,6 +130,8 @@ pub mod deliver;
 pub mod deps;
 pub mod desktop_bridge;
 pub mod desktop_link;
+/// This machine's name, system, architecture and CPU, as a move names its two ends (`device_facts.rs`).
+pub mod device_facts;
 pub mod directory_input;
 pub mod disk_evict;
 pub mod disk_usage;

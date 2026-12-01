@@ -131,6 +131,10 @@ pub(super) const MUX: &[Kind] = &[
     not("agent_start_stopped", UNREAD),
     not("agent_start_timed_out", UNREAD),
     not("agent_start_waiting", UNREAD),
+    not(
+        "arrival_noted",
+        "acpmux's mark that a moved chat's agent was told where it landed (hub/arrival_note.rs)",
+    ),
     not("asks_before_tools_claim", UNREAD),
     not("auto_resume_exhausted", UNREAD),
     not("auto_resume_manual", UNREAD),

@@ -991,6 +991,9 @@ impl Hub {
             "epoch": epoch,
             "freezeStartedAtMs": freeze_started_at_ms,
             "frozenMs": u64::try_from(frozen_at.elapsed().as_millis()).unwrap_or(u64::MAX),
+            // This machine, for the target's `transferred_in.fromDevice`: the arriving agent's
+            // note names where it came from (`hub/arrival_note.rs`).
+            "device": crate::device_facts::Device::here(),
         });
         if let Some(id) = carried {
             answer.set("continues", json!(id));

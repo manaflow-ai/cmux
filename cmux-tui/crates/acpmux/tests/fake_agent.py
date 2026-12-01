@@ -469,7 +469,7 @@ def is_attribution(block):
 # (`the_fakes_strip_every_hidden_block_the_product_sends`) fails when this line drifts from it.
 # Inline, not a sibling file: probes check out this one file alone and run it.
 # Each goes out as `<SOURCE-context>`.
-GUIDANCE_SOURCES = frozenset({"cmux-default", "cmux-user", "cmux-project", "cmux-guidance", "cmux-card"})
+GUIDANCE_SOURCES = frozenset({"cmux-default", "cmux-user", "cmux-project", "cmux-guidance", "cmux-card", "cmux-arrival"})
 GUIDANCE_TAGS = tuple(sorted(f"<{s}-context>" for s in GUIDANCE_SOURCES))
 
 
