@@ -26,3 +26,17 @@ Deploy (one box per region, two to start; the client already tries every URL it 
 - `test-udp-blocked.sh` (any Linux, no root): starts a real eturnal with only a TLS listener and runs the
   client with UDP blocked; it fails unless both sides report path `turn-tls`.
   `cmux-ci test -- cmux-next-ios/backend/deploy/turn/test-udp-blocked.sh`.
+
+## A box whose 443 already serves the web (ovh-1)
+
+The web server keeps 443 and splits it by SNI: `relay.cmux.dev` goes on as raw TCP to eturnal's own TLS listener
+on loopback, and eturnal terminates TLS (Caddy layer4 on ovh-1). The web server also holds udp 443 (HTTP/3), so
+there is no udp 443 listener:
+
+    ETURNAL_SECRET_FILE=/root/eturnal.secret LISTEN_IP=15.204.46.6 TLS_IP=127.0.0.1 TLS_PORT=5349 UDP_443=0 \
+      TLS_CERT=/etc/letsencrypt/live/relay.cmux.dev/fullchain.pem TLS_KEY=/etc/letsencrypt/live/relay.cmux.dev/privkey.pem \
+      ./install.sh
+
+A certificate under `/etc/letsencrypt` is copied into `/etc/eturnal/tls` (eturnal's own user cannot read the
+root-only original) and a certbot deploy hook refreshes the copy and restarts eturnal on each renewal.
+`TURN_SELF_URLS` then lists no `turn:...:443?transport=udp`.

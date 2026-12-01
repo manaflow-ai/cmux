@@ -9,20 +9,8 @@
 # udp 49152-65535. Direct ICE behavior is unchanged; these URLs add own-relay candidates for the ICE agent.
 eturnal:
   secret: "@ETURNAL_SECRET@"           # the same value as the Worker's TURN_SELF_SECRET (REST API credentials)
-  listen:
-    - ip: "::"
-      port: 3478
-      transport: udp
-    - ip: "::"
-      port: 3478
-      transport: tcp
-    - ip: "::"
-      port: 443
-      transport: udp
-    - ip: "::"
-      port: 443
-      transport: tls
-      proxy_protocol: false
+  listen:                              # install.sh renders these: udp+tcp 3478, udp 443, tls 443 by default
+@LISTEN@
   relay_ipv4_addr: "@RELAY_PUBLIC_IPV4@"
   relay_min_port: 49152
   relay_max_port: 65535
