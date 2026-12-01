@@ -8,16 +8,16 @@ nonisolated private let logger = Logger(subsystem: "com.cmuxterm.app.next", cate
 /// file the Chief host reads to reach this app's engine (optchat-chief `engine_port/discovery.rs`).
 ///
 /// ```json
-/// {"version":1,"wsUrl":"ws://127.0.0.1:3773","token":"...","expiresAt":"2026-12-01T12:00:00Z"}
+/// {"version":1,"wsUrl":"ws://127.0.0.1:3773","token":"...","expiresAt":"2026-12-01T12:00:00Z","pid":4242}
 /// ```
 ///
-/// The token is a bearer of its own from the engine's token exchange (``EngineAuth``), not the
-/// agent pane's. The file is written with mode 0600 into a temporary file and renamed into place,
-/// so the Chief never reads half a file. It is written again with a new token before the old one
-/// expires and when the engine is ready on a new port, and it is removed when the engine stops for
-/// good (``EngineSidecar/stop()``) or the app quits (``removeForAppExit()``). The token never goes
-/// in an environment variable, an argument or a log. The file has no `pid`: the sidecar does not
-/// publish its process id.
+/// The token is the app's one engine bearer (``EngineService``), the same one the agent pane uses:
+/// this writer never makes an exchange of its own, so it can never make the engine drop the pane's
+/// token. The file is written with mode 0600 into a temporary file and renamed into place, so the
+/// Chief never reads half a file. It is written again whenever the service has a new bearer (a
+/// renewal before expiry, an exchange after an HTTP 401, a new engine run on a new port), and it is
+/// removed when the engine stops for good (``EngineSidecar/stop()``) or the app quits
+/// (``removeForAppExit()``). The token never goes in an environment variable, an argument or a log.
 ///
 /// ```swift
 /// let remove = engine.keepChiefEndpoint(file: chiefHome.engineEndpointFile, when: { chiefCanStart() })
@@ -28,17 +28,18 @@ public actor EngineChiefEndpoint {
     /// The endpoint file.
     public nonisolated let file: URL
     private let engine: EngineService
-    private let session: URLSession
     private let clock: any Clock<Duration>
     private var watch: Task<Void, Never>?
     private var refresh: Task<Void, Never>?
+    /// The wait before the next check; a new bearer ends it early (``bearerChanged()``).
+    private var pause: Task<Void, any Error>?
     /// The token this app last wrote. A removal deletes the file only while it still holds it, so
     /// this app never deletes the file of another app that shares the Chief home.
     private nonisolated let written = OSAllocatedUnfairLock<String?>(initialState: nil)
 
     /// The wait before a failed write is tried again.
     static let retryDelay: Duration = .seconds(10)
-    /// How often a token the engine gave no expiry is renewed anyway.
+    /// How often the file is checked when the bearer has no expiry.
     static let renewalWithoutExpiry: Duration = .seconds(10 * 60)
 
     /// - Parameters:
@@ -49,7 +50,6 @@ public actor EngineChiefEndpoint {
         self.engine = engine
         self.file = file
         self.clock = clock
-        session = EngineService.makeSession()
     }
 
     /// Starts the engine (the Chief needs it even while no agent pane is open) and keeps the file
@@ -59,6 +59,10 @@ public actor EngineChiefEndpoint {
         let engine = engine
         // task-owner: this writer's, for the app's life (one engine, one Chief home)
         watch = Task {
+            await engine.onNewBearer { [weak self] in
+                // task-owner: one hop onto this writer to end its wait; nothing to keep
+                Task { await self?.bearerChanged() }
+            }
             let states = await engine.sidecar.states()
             do {
                 _ = try await engine.ready()
@@ -78,6 +82,11 @@ public actor EngineChiefEndpoint {
 
     // MARK: - Engine states
 
+    /// The service has a new bearer: the file is written again now, not at the next renewal.
+    private func bearerChanged() {
+        pause?.cancel()
+    }
+
     private func engineChanged(_ state: EngineState) {
         refresh?.cancel()
         refresh = nil
@@ -87,6 +96,7 @@ public actor EngineChiefEndpoint {
             refresh = Task { await self.keepWritten(for: endpoint) }
         case .stopped:
             removeIfWritten()
+            lastRecord = nil
         case .starting, .restarting, .failed:
             // The file keeps the old address until the next ready; the Chief retries meanwhile.
             break
@@ -109,44 +119,58 @@ public actor EngineChiefEndpoint {
             }
             // nil: the run is gone; the next ready writes again.
             guard let wait else { return }
-            do {
-                // wakeup-allow: the renewal before the token expires (or a retry), on the injected clock
-                try await clock.sleep(for: wait)
-            } catch {
-                return
+            let clock = clock
+            // wakeup-allow: the renewal before the token expires (or a retry), on the injected clock;
+            // a new bearer cancels it early (bearerChanged), the run's end cancels it with this task
+            let sleeper = Task { try await clock.sleep(for: wait) }
+            pause = sleeper
+            await withTaskCancellationHandler {
+                _ = try? await sleeper.value
+            } onCancel: {
+                sleeper.cancel()
             }
+            if pause == sleeper { pause = nil }
         }
     }
 
-    /// One write for the run at `endpoint`: a new bearer, then the file. Returns the wait before the
-    /// next write; nil when the run is no longer ready.
+    /// One check for the run at `endpoint`: the service's current bearer (renewed when due), then
+    /// the file when its token or the engine's process changed. Returns the wait before the next
+    /// check; nil when the run is no longer ready.
     private func writeOnce(for endpoint: EngineEndpoint) async throws -> Duration? {
-        // Only while this run is ready: `credentials()` starts a stopped engine, and a stop that
-        // came after the ready must not start it again from here.
+        // Only while this run is ready: an exchange starts a stopped engine, and a stop that came
+        // after the ready must not start it again from here.
         guard case .ready(let ready) = await engine.sidecar.currentState, ready == endpoint else { return nil }
-        let (current, desktopToken, _) = try await engine.sidecar.credentials()
-        guard current == endpoint else { return nil }
-        let bearer = try await EngineAuth.exchange(desktopToken: desktopToken, endpoint: current, session: session)
+        let bearer = try await engine.current()
         try Task.checkCancellation()
-        let record = Record(wsUrl: Self.wsURL(current), token: bearer.token,
-                            expiresAt: bearer.refreshAfter.map { Self.timestamp($0) })
-        try Self.writeAtomically(try Self.encode(record), to: file)
-        written.withLock { $0 = bearer.token }
-        logger.info("engine endpoint for the Chief written (port \(current.port, privacy: .public))")
+        guard case .ready(let now) = await engine.sidecar.currentState, now == endpoint else { return nil }
+        let pid = engine.sidecar.pid
+        let record = Record(wsUrl: Self.wsURL(endpoint), token: bearer.token,
+                            expiresAt: bearer.refreshAfter.map { Self.timestamp($0) }, pid: pid.map(Int.init))
+        if lastRecord != record {
+            try Self.writeAtomically(try Self.encode(record), to: file)
+            written.withLock { $0 = bearer.token }
+            lastRecord = record
+            logger.info("engine endpoint for the Chief written (port \(endpoint.port, privacy: .public))")
+        }
         // EngineAuth's renewal time is a little before the engine's own expiry.
         return bearer.refreshAfter.map { Duration.seconds(max(1, $0.timeIntervalSinceNow)) } ?? Self.renewalWithoutExpiry
     }
+
+    /// What this writer wrote last, so an unchanged bearer is not written again.
+    private var lastRecord: Record?
 
     // MARK: - The file
 
     /// The file's content. `expiresAt` is when this app renews the token (80% of its lifetime,
     /// ``EngineAuth``), a little before the engine's own expiry; nil when the engine gave the token
     /// no expiry (it is renewed every ``renewalWithoutExpiry`` then).
-    nonisolated struct Record: Encodable {
+    nonisolated struct Record: Encodable, Equatable {
         var version = 1
         var wsUrl: String
         var token: String
         var expiresAt: String?
+        /// The engine's process id; nil while the sidecar has none.
+        var pid: Int?
     }
 
     /// `ws://127.0.0.1:<port>`, without a path; the Chief adds `/ws?orchestrationProtocol=2`.

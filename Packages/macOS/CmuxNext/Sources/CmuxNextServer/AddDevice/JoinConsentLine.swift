@@ -3,7 +3,8 @@ public import Foundation
 /// Why Settings > Devices has no consent record it may change: each way the page ends up without
 /// one, with its own line on the page (``JoinConsentModel/pageData()``) and in the app's log.
 public nonisolated enum JoinConsentUnread: Equatable, Sendable, CustomStringConvertible {
-    /// No acpmux runs for this app: no socket at `path`, or the app has none (a mock agent host).
+    /// This Mac's share host (`cmux share-host serve`) does not run; `path` is its state and detail,
+    /// or nil when the status could not be read.
     case notRunning(path: String?)
     /// The app refused the acpmux on its socket, or could not connect (the refusal's words).
     case refused(String)
@@ -22,14 +23,14 @@ public nonisolated enum JoinConsentUnread: Equatable, Sendable, CustomStringConv
 
     public var description: String {
         switch self {
-        case .notRunning(let path): "no acpmux runs at \(path ?? "(no acpmux for this app)")"
-        case .refused(let why): "the acpmux on the socket was refused: \(why)"
-        case .noAnswer: "acpmux did not answer initialize"
-        case .olderDaemon(let path): "the acpmux on the socket is \(path), which predates the person challenge"
-        case .unsupported: "acpmux has no machine-consent-v1"
+        case .notRunning(let path): "the share host does not run (\(path ?? "no status"))"
+        case .refused(let why): "the consent service on the socket was refused: \(why)"
+        case .noAnswer: "the consent service did not answer"
+        case .olderDaemon(let path): "the consent service on the socket is \(path), which predates the person challenge"
+        case .unsupported: "the share host runs but has no consent read or change for the app"
         case .readFailed(let why): "machine_consent_get failed: \(why ?? "no record in its answer, or the line closed")"
-        case .notProven(let path?, let why): "read from \(path), not the acpmux this app runs, so it is not proven the person's: \(why)"
-        case .notProven(nil, let why): "acpmux did not take this app's person proof: \(why)"
+        case .notProven(let path?, let why): "read from \(path), not this app's consent service, so it is not proven the person's: \(why)"
+        case .notProven(nil, let why): "the consent service did not take this app's person proof: \(why)"
         }
     }
 

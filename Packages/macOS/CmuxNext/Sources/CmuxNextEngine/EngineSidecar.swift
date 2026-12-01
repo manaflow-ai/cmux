@@ -91,6 +91,8 @@ public actor EngineSidecar {
     }
     /// The running engine's process id, for ``terminateForAppExit()`` (the app's quit cannot await).
     private nonisolated let livePID = OSAllocatedUnfairLock<pid_t?>(initialState: nil)
+    /// The running engine's process id, nil while none runs.
+    public nonisolated var pid: pid_t? { livePID.withLock { $0 } }
     private var starting: Task<EngineEndpoint, any Error>?
     private var restartTask: Task<Void, Never>?
     private var wanted = false
