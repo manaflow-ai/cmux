@@ -1758,7 +1758,8 @@ pub(crate) fn vm_word(vm_kind: &Option<Option<String>>) -> Option<&str> {
     vm_kind.as_ref().map(|kind| kind.as_deref().unwrap_or_default())
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxAgentSessionStartExt {
     /// The machine kind gate of a start, a guarded chat move in
     /// (`agent_transfer.rs`) and folder trust, read again at each call:
     /// Native token connections use the signed role bound before their first
@@ -1766,11 +1767,11 @@ impl Mux {
     /// connections retain the caller API answer (only exact `owner`). Any other
     /// word says the caller knows this machine is a Cloud VM it does not own:
     /// refused on any host, as a guest's root can remove every Cloud sign here.
-    pub(crate) fn agent_host_gate(
-        &self,
-        client: u64,
-        vm_kind: Option<&str>,
-    ) -> Result<(), Refusal> {
+    fn agent_host_gate(&self, client: u64, vm_kind: Option<&str>) -> Result<(), Refusal>;
+}
+
+impl MuxAgentSessionStartExt for Mux {
+    fn agent_host_gate(&self, client: u64, vm_kind: Option<&str>) -> Result<(), Refusal> {
         let signed = {
             let state = self.control_clients().state.lock().map_err(|_| Refusal::HostUnverified)?;
             state.clients.get(&client).ok_or(Refusal::HostUnverified)?.native_vm_kind
