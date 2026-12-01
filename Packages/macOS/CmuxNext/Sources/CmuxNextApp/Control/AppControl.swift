@@ -147,8 +147,7 @@ final class AppControl {
             GhosttyDiagnosticsControl().method,
             AgentChatMemoryControl(chats: { [weak services] in services?.madeAgentTabs.map { store in store.views.entries.map { ($0.key.machine, $0.key.key, $0.value, store.views.marked.contains($0.key)) } } ?? [] }, daemonPid: { [weak services] in services?.machines.local.identity?.pid }).controlMethod, ClickTraceControl.method(), ChildLaunchesControl.method(), // `cmux app chat memory` (pids only; Rust reads the footprints), `cmux app clicks` (where the last presses went, every build) and `children.launches` (child processes by kind)
         ])
-        // `cmux app chat perf` and `cmux app chat drive`: a chat page's frames and record-to-paint times (read-only),
-        // and a bounded hover, wheel and typing drive of it; both find the page, never show it.
+        // `cmux app chat perf` (frames, record-to-paint) and `chat drive` (bounded hover/wheel/typing); never shows the page.
         service.router.register(AgentChatPerfControl { [weak services] id in
             guard let services, let (tab, _) = services.locateTab(id) else { return .missing }
             guard tab.agentSession != nil else { return .notAgentChat }
