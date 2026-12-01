@@ -12,6 +12,7 @@ import {
   type EmojiMatch,
   type EmojiShortcodes,
   type EmojiTrigger,
+  warmEmojiSearch,
 } from "../emojiShortcodes";
 import type { MarkdownFieldHandle } from "../MarkdownField";
 
@@ -39,8 +40,9 @@ export interface EmojiCompletion {
   onEmoji(trigger: EmojiTrigger | undefined): void;
   /// MarkdownField `transformPaste` (stable).
   transformPaste(text: string): string;
-  /// Loads the table at the next idle moment (the prompt focused or edited).
-  request(): void;
+  /// Loads the table at the next idle moment (the prompt focused or edited); `edited` (the person typed) also folds
+  /// its search text.
+  request(edited?: boolean): void;
   /// The token the list shows for; undefined with no list.
   at: EmojiTrigger | undefined;
   /// The highlighted row's index, for `aria-activedescendant` (`acpmux-emoji-N`).
@@ -74,6 +76,7 @@ export function useEmojiCompletion({
   const [data, setData] = useState<EmojiShortcodes | undefined>();
   const dataNow = useRef(data);
   const requested = useRef(false);
+  const edited = useRef(false);
   const [active, setActive] = useState<string | undefined>();
   const [recents, setRecents] = useState(loadRecentEmoji);
   const toneNow = useRef(recents.tone);
@@ -149,14 +152,24 @@ export function useEmojiCompletion({
         const table = dataNow.current;
         return table ? replaceShortcodes(table, pasted, toneNow.current) : pasted;
       },
-      request: () => {
+      request: (typed = false) => {
+        if (typed && !edited.current) {
+          edited.current = true;
+          if (dataNow.current) warmEmojiSearch(dataNow.current);
+        }
         if (requested.current) return;
         requested.current = true;
         // The table loads in its own chunk at an idle moment, never while a chat opens.
         const load = () =>
-          void loadEmojiShortcodes().then(setData, () => {
-            requested.current = false;
-          });
+          void loadEmojiShortcodes().then(
+            (table) => {
+              if (edited.current) warmEmojiSearch(table);
+              setData(table);
+            },
+            () => {
+              requested.current = false;
+            },
+          );
         if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(load, { timeout: 500 });
         else setTimeout(load, 0);
       },

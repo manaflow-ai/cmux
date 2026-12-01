@@ -38,9 +38,12 @@ export class FrameTally {
 
   // By default on the page's shared timer with a whole period of slack (a sample can go late): the
   // flush rides a heartbeat, or the beat that rests the page, instead of waking a chat at rest by itself
-  // (slackTimers.ts).
+  // (slackTimers.ts). Frames noted after that beat (a switch's deferred work drawing on a loaded host)
+  // wait for the wake that ends the rest (`whenAwake`): their own timer woke the resting chat 3.6 to
+  // 3.8 s into the rest (bench/chat-switch.bench.ts idle_wakeups, CPU=6).
   constructor(
-    private readonly later: Later = (callback, ms) => slackTimersFor().later(callback, ms, ms, { atRest: true }),
+    private readonly later: Later = (callback, ms) =>
+      slackTimersFor().later(callback, ms, ms, { atRest: true, whenAwake: true }),
   ) {}
 
   /** Sends through `send` from now on (the page's client once it connects; a new one replaces it). */

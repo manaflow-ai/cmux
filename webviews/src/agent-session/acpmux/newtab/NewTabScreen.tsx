@@ -1642,8 +1642,9 @@ export function NewTabScreen(props: Props) {
   const requestEmoji = emoji.request;
   useEffect(() => {
     if (!box) return;
-    box.addEventListener("focusin", requestEmoji);
-    return () => box.removeEventListener("focusin", requestEmoji);
+    const focused = () => requestEmoji();
+    box.addEventListener("focusin", focused);
+    return () => box.removeEventListener("focusin", focused);
   }, [box, requestEmoji]);
   // Focus-visible state lives on the box (focusVisibleMark.ts): box, composer and popover read `data-focused` (popover: `nt-popover-focused` class, as Popover takes no attributes), not a `body:has(.nt-box :focus-visible)` rechecked per inserted node (transcript-motion-model step 7). Set on focus changes only.
   const [boxFocused, setBoxFocused] = useState(false);
@@ -1788,7 +1789,7 @@ export function NewTabScreen(props: Props) {
   };
   const edit = (next: string) => {
     touch();
-    emoji.request();
+    emoji.request(true);
     setTouched(true);
     // Profile search text names a profile: no shell mode, no agent to warm.
     if (profilePick) {
