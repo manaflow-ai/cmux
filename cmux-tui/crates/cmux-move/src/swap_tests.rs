@@ -1,7 +1,7 @@
 use super::*;
 use crate::mountinfo::parse;
 use crate::plan::{SwapRequest, plan};
-use std::path::PathBuf;
+use std::path::Path;
 
 #[derive(Default)]
 struct Fake {
@@ -52,7 +52,7 @@ fn the_plan() -> Plan {
         create_mountpoints: true,
         ..Default::default()
     };
-    plan(&t, &r, &|p| p != PathBuf::from("/s/new/b"))
+    plan(&t, &r, &|p| p != Path::new("/s/new/b"))
 }
 
 #[test]
