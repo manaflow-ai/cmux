@@ -138,7 +138,8 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
     timer = undefined;
     const block = rebuildBlock(doc, grownFrames, minGapMs, now());
     if (block === "shown") return;
-    if (block && block !== "small" && block !== held) {
+    // "small" too: chat-100k-flat grown x5 hid 4 pages of ~200k records each and read neither a rebuild nor a hold.
+    if (block && block !== held) {
       held = block;
       console.info(`cmux.hiddenRebuildHeld ${block} frames=${frames}`);
     }
@@ -161,9 +162,9 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
     try {
       view.sessionStorage.setItem(LAST_REBUILD_KEY, String(now()));
     } catch {
-      return;
+      return void console.info(`cmux.hiddenRebuildHeld storage frames=${frames}`);
     }
-    if (!prepareSwap(doc)) return;
+    if (!prepareSwap(doc)) return void console.info(`cmux.hiddenRebuildHeld swap frames=${frames}`);
     console.info(`cmux.hiddenRebuild frames=${frames}`);
     reload();
   };
