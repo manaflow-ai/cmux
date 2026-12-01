@@ -69,4 +69,8 @@ public final class ActiveTeam {
     public func refresh() async {
         await source.refreshTeams()
     }
+
+    public func refreshIfOld(age: Duration, now: ContinuousClock.Instant = .now) -> Task<Void, Never>? {
+        nil
+    }
 }

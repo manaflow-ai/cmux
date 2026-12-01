@@ -1,5 +1,18 @@
 package import CmuxNextDaemon
+package import CmuxNextPages
 package import Foundation
+
+/// Retired Cloud machine sign-in coordinator stub (Cloud VMs removed from cmux-next).
+@MainActor
+package struct SettingsCloudClaudeLogin {
+    package struct Candidate: Sendable {
+        package init() {}
+    }
+
+    package static var startFailure: PageError {
+        PageError(code: "cmux.models.machine_start_failed", message: "Cloud machine start failed")
+    }
+}
 
 /// The app supplies its current account, machine registry and Cloud creation flow.
 @MainActor
