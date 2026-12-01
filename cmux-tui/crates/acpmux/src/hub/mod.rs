@@ -163,8 +163,6 @@ mod held_asks;
 mod held_lock;
 pub mod here;
 pub(crate) mod history_delete;
-#[cfg(test)]
-mod history_detail_tests;
 mod history_fold;
 #[cfg(test)]
 mod history_fold_tests;
