@@ -227,6 +227,7 @@ extension PageWebView {
                 }
             }
         }
+        if let dedicated = chromiumDedicatedRenderer { session.followDedicated(dedicated) } // before the first load
         page.resources = { [weak self] url, range in await self?.chromiumResource(url, range: range) ?? .notFound }
         page.readyResources = { [weak self] url in self?.readyChromiumResource(url) }
         // Every setup call goes out now, in order, in this turn, and the first document's load right
@@ -257,11 +258,11 @@ extension PageWebView {
         bridge.onFirstMessage = { [weak session] in session?.deadline.cancel() }
         inputReadiness.editor = { [weak self, weak page] edit, expectedEpoch in
             guard let page else { return false }
-            return await Self.apply(edit, token: self?.inputReadiness.editToken, expectedEpoch: expectedEpoch, in: page)
+            return await PageInputReadiness.applyInChromium(edit, token: self?.inputReadiness.editToken, expectedEpoch: expectedEpoch, in: page)
         }
         inputReadiness.stateReader = { [weak page] in
             guard let page else { return nil }
-            return await Self.readinessState(in: page)
+            return await PageInputReadiness.chromiumState(in: page)
         }
         chromiumSession = session
         scriptTarget.bridge = bridge
@@ -606,21 +607,5 @@ extension PageWebView {
               let object = ChromiumPageHostWire.object(json), object["exceptionDetails"] == nil,
               let result = object["result"] as? [String: Any] else { return nil }
         return result["value"]
-    }
-
-    /// Makes `edit` in the focused editable element of a Chromium page (``PageInputReadiness``).
-    private static func apply(_ edit: PageInputReadiness.Edit, token: String?, expectedEpoch: Int?, in page: any PageChromiumPage) async -> Bool {
-        let expression = "(function () {\n\(PageInputReadiness.editScript(edit, token: token, expectedEpoch: expectedEpoch))\n})()"
-        guard let json = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "returnByValue": true]) else {
-            return false
-        }
-        return ChromiumPageHostWire.evaluationIsTrue(json)
-    }
-
-    /// The readiness script's state now (``PageInputReadiness/refresh()``), as an evaluation's value: no binding call.
-    private static func readinessState(in page: any PageChromiumPage) async -> String? {
-        let params: [String: any Sendable] = ["expression": PageInputReadiness.stateExpression, "returnByValue": true]
-        guard let json = try? await page.devTools("Runtime.evaluate", params: params) else { return nil }
-        return ChromiumPageHostWire.evaluationString(json)
     }
 }

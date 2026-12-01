@@ -158,6 +158,9 @@ public protocol PageChromiumPage: AnyObject {
     /// ``PageChromiumEvent/filesChosen(_:)``) or stay Chromium's panel with its accept filters (off,
     /// the default). Only this page's choosers change.
     func setAnswersFileChooser(_ on: Bool)
+    /// Whether the page holds a large agent chat, whose next load runs in a renderer apart from the one small
+    /// chats share (a default does nothing).
+    func setDedicatedRenderer(_ on: Bool)
     /// Tears the page down. Idempotent.
     func close()
 }
@@ -219,6 +222,9 @@ extension PageChromiumPage {
 }
 
 public extension PageChromiumPage {
+    /// A host without renderers of its own (a fake in tests) ignores it.
+    func setDedicatedRenderer(_ on: Bool) {}
+
     /// A page that answers nothing at once (a fake in tests) sends every request to ``resources``.
     var readyResources: (@MainActor (URL) -> PageChromiumResponse?)? {
         get { nil }

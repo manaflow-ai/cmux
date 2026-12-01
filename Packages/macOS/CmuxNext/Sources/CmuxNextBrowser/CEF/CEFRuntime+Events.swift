@@ -119,7 +119,7 @@ extension CEFRuntime {
         case .evaluateResult(let token, let status, let value):
             evaluationAnswered(token: token, CEFEvaluationResult(status: status, text: value))
         case .pageDragEnter(let browser, let pathsJSON):
-            if let tab = tabsByBrowser[browser], let entered = tab.pageFilesDragged { entered(CEFTab.dragPaths(pathsJSON)) }
+            if let tab = tabsByBrowser[browser], let entered = tab.pageFilesDragged { entered(CEFPageDrag.paths(pathsJSON)) }
         case .fileDialog(let browser, let dialogID, let mode, _, let defaultPath):
             // Only while an agent's file offer stands (`CEFRuntime+FileDialogs`).
             answerFileDialog(dialogID, mode: mode, defaultPath: defaultPath, tab: tabsByBrowser[browser])

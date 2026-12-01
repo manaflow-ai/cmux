@@ -9,8 +9,10 @@ public import Foundation
 /// where things are man i dont see anything other than the current workspace".
 @MainActor
 public final class AgentPaneAttentionTabs {
-    /// The composition root owns one list; a test may use an isolated list.
-    public init() {}
+    /// The composition root owns one list; a test may use an isolated list. `isLargeChat`: whether a chat runs in a
+    /// renderer apart from the small chats' (the App's `AgentLargeChats`); nil: every chat shares.
+    public init(isLargeChat: (@MainActor (String) -> Bool)? = nil) { self.isLargeChat = isLargeChat }
+    public let isLargeChat: (@MainActor (String) -> Bool)?
 
     /// The marked tabs, newest mark first.
     public var items: [Item] = [] {

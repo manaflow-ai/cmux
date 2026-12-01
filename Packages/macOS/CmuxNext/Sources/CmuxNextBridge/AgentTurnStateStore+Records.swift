@@ -135,6 +135,10 @@ extension AgentTurnStateStore {
     /// The model and running turn of the chat an agent chat tab shows; nil off this Mac.
     public func detail(for ref: AgentSessionRef) -> AgentChatDetail? { local(ref)?.detail }
 
+    /// Whether this Mac's (or a mirrored acpmux's) chat `session` is large (``AgentChatDetail/large``); nil before its
+    /// watch row arrived.
+    public func isLarge(session: String) -> Bool? { existing(session)?.detail.map(\.large) }
+
     /// The title of the chat an agent chat tab shows; nil when it has none yet, or for a chat of
     /// another machine whose page has not read it yet (``noteRemote(_:host:machine:)``).
     public func title(for ref: AgentSessionRef) -> String? { named(ref)?.title }

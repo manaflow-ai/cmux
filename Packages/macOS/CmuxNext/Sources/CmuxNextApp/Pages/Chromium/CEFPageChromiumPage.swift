@@ -39,13 +39,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     var onEvent: ((PageChromiumEvent) -> Void)? { didSet { listen() } }
 
     var resources: (@MainActor (URL, String?) async -> PageChromiumResponse)? {
-        didSet {
-            guard let resources else {
-                tab.pageResources = nil
-                return
-            }
-            tab.pageResources = { url, range in CEFPageResponse(await resources(url, range)) }
-        }
+        didSet { tab.pageResources = resources.map { resources in { @MainActor url, range in CEFPageResponse(await resources(url, range)) } } }
     }
 
     var readyResources: (@MainActor (URL) -> PageChromiumResponse?)? {
@@ -123,6 +117,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
 
     func setSeeThrough(_ seeThrough: Bool) { tab.pageSeeThrough = seeThrough }
 
+    func setDedicatedRenderer(_ on: Bool) { tab.setDedicatedRenderer(on) }
     func setAnswersFileChooser(_ on: Bool) { if on { tab.pageFilesChosen = { [weak self] urls in self?.onEvent?(.filesChosen(urls)) } } else { tab.pageFilesChosen = nil } }
 
     func close() {

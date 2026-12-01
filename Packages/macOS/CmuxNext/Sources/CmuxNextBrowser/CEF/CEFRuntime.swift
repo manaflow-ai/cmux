@@ -96,9 +96,7 @@ final class CEFRuntime {
         },
         notify: { await CEFHiddenPageTrim.notice($0) })
     /// The focused agent chat's own renderer while a chat streams (`CEFOwnChatRenderer`).
-    private(set) lazy var ownChatRenderer = CEFOwnChatRenderer(name: { [weak self] browser in
-        self?.shim?.pageOwnRenderer?(browser)
-    })
+    private(set) lazy var ownChatRenderer = CEFOwnChatRenderer(shim: { [weak self] in self?.shim })
     /// Shown pages on their way to their first document: the next spare waits for them (`CEFArrivingPages`).
     let arriving = CEFArrivingPages()
     /// How the next tabs inserted into a window open, by window id, from the

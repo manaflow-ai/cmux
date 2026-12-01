@@ -254,11 +254,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         pageFilesChosen = nil
     }
 
-    /// The file URLs of a PAGE_DRAG_ENTER event's JSON array of absolute paths.
-    nonisolated static func dragPaths(_ json: String) -> [URL] {
-        guard let paths = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String] else { return [] }
-        return paths.filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) }
-    }
     /// URL of the last main-frame load that committed (Chromium's current
     /// entry). Renderer debug URLs (chrome://crash) never commit.
     @ObservationIgnored var committedURL: URL?
@@ -779,6 +774,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         machine.apply(.stopped)
     }
 
+    /// Whether this tab's agent chat is a large one, whose next load runs apart from small chats (`CEFOwnChatRenderer`).
+    public func setDedicatedRenderer(_ on: Bool) { runtime.ownChatRenderer.setDedicated(ObjectIdentifier(self), browser: browserID, on) }
+
     public func setFocused(_ focused: Bool) {
         let shown = isShown
         host.lifecycleTrace.record(id, "focus(\(focused)) created=\(browserID != nil) shown=\(shown)")
@@ -876,6 +874,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         guard !isClosed else { return }
         isClosed = true
         runtime.arriving.ended(id)
+        runtime.ownChatRenderer.closed(ObjectIdentifier(self))
         agentRelay.resumeWaiters(false)
         agentFiles.withdraw()
         titleTimer.cancel()

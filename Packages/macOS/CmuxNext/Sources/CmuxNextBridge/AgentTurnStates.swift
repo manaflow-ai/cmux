@@ -83,6 +83,9 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
     /// all (`subagentsSeen`): the sidebar lists them under the chat's row. Empty and 0 from an older acpmux.
     public var subagents: [Subagent] = []
     public var subagentsSeen = 0
+    /// The session holds at least ``AgentLargeChats/eventCount`` events (acpmux `eventCount`): its page runs in a
+    /// renderer apart from small chats. A flag, not the count, so a growing chat changes its detail once.
+    public var large = false
     /// The chat carries acpmux's `archived` tag (one not past its `expires_at`): a hidden page of it
     /// gives back its memory at once (HiddenChatPages).
     public var archived = false
@@ -122,16 +125,6 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
 
         public init(id: String, parent: String? = nil, title: String? = nil, state: String) {
             (self.id, self.parent, self.title, self.state) = (id, parent, title, state)
-        }
-    }
-
-    /// A summary's `recentSubagents`: each entry with an id and a state; others are skipped.
-    static func subagents(_ value: Any?) -> [Subagent] {
-        (value as? [Any] ?? []).compactMap { item in
-            guard let item = item as? [String: Any], let id = item["id"] as? String, !id.isEmpty,
-                  let state = item["state"] as? String, !state.isEmpty else { return nil }
-            let text = { (key: String) in (item[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-            return Subagent(id: id, parent: text("parent"), title: text("title"), state: state)
         }
     }
 
@@ -194,6 +187,7 @@ public nonisolated struct AgentChatDetail: Hashable, Sendable {
         detail.subagents = subagents(summary["recentSubagents"])
         detail.subagentsSeen = count(summary["subagentsSeen"])
         detail.queued = count(summary["queued"])
+        detail.large = count(summary["eventCount"]) >= AgentLargeChats.eventCount
         return detail == AgentChatDetail() ? nil : detail
     }
 
