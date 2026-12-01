@@ -209,23 +209,6 @@ def mac_system_alerts() -> list[dict]:
     return out
 
 
-def mac_frontmost() -> str | None:
-    """The frontmost app, any app at all (bundle id, else its name): `lsappinfo front`, then its info."""
-    try:
-        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=3).stdout.strip()
-        if not asn:
-            return None
-        for key in ("bundleid", "name"):  # `"CFBundleIdentifier"="com.apple.Safari"`; a bare process has a name only
-            out = subprocess.run(["lsappinfo", "info", "-only", key, asn],
-                                 capture_output=True, text=True, timeout=3).stdout
-            m = re.search(r'"\w+"\s*=\s*"([^"]+)"', out)
-            if m:
-                return m.group(1)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return asn
-
-
 def mac_close_window(window_id: str) -> None:
     """Close a window the harness opened by pressing its close button through accessibility
     (a background cmd+w goes nowhere: the menu item is disabled while the app is in the back)."""

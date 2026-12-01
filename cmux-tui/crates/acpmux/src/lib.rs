@@ -222,7 +222,6 @@ pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
 pub mod hosted_mcp;
-pub mod hosted_mcp_select;
 pub mod hub;
 /// The live stream to one's own machines through the platform's relay (`hub_carrier.rs`).
 #[cfg(feature = "hub-carrier")]

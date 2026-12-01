@@ -1507,8 +1507,7 @@ const spinners = (rows: AcpmuxRow[]) =>
     .filter((row) => row.kind === "compaction" && row.compaction)
     .map((row) => renderToStaticMarkup(createElement(CompactionNote, { compaction: row.compaction! })))
     .join("")
-    // A running compaction draws the live line's shimmer, not a spinner icon (#66638); count those.
-    .split('data-compacting=""').length - 1;
+    .split('class="cv-spinner"').length - 1;
 const compactionSteps = (prompt: string, preTokens: number): Step[] => [
   ["mux", "user_message", { text: prompt }],
   ["mux", "turn_started", {}],
@@ -1811,8 +1810,6 @@ const lateSteerHistory = (): Step[] => [
 ];
 const drawnKinds = (rows: AcpmuxRow[]) =>
   rows
-    // The hidden row opening the turn that carries the late steer draws nothing (#66969, `openCarriedTurn`).
-    .filter((row) => row.incoming?.kind !== "hidden")
     .filter((row) => row.kind === "user" || row.kind === "turnSummary" || row.kind === "notice")
     .map((row) => (row.kind === "user" ? row.text : row.kind));
 

@@ -619,7 +619,7 @@ async fn place_on<M: Machines, R: SubRun>(
     }
 }
 
-pub(super) fn git(
+fn git(
     dir: &Path,
     index: Option<&Path>,
     args: &[&str],
@@ -659,10 +659,7 @@ pub(super) fn git(
 
 /// A private index file for one snapshot or capture, so the checkout's own index (what the agent
 /// staged) is never touched. Seeded from HEAD's tree, or empty on an unborn branch.
-pub(super) fn scratch_index(
-    checkout: &Path,
-    base: Option<&str>,
-) -> Result<tempfile::TempPath, String> {
+fn scratch_index(checkout: &Path, base: Option<&str>) -> Result<tempfile::TempPath, String> {
     let dir = git(checkout, None, &["rev-parse", "--absolute-git-dir"], None)?;
     let dir = PathBuf::from(String::from_utf8_lossy(&dir).trim());
     let file = tempfile::Builder::new()

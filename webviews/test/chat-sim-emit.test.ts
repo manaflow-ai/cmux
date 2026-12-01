@@ -31,26 +31,22 @@ function chatSim(args: string[]) {
 }
 
 // Every scenario with no reader steps (a scroll is not a record, so a file cannot carry it), and a long run.
-// A scenario of another harness (codex-turn) replays as that family; the rest are Claude's.
-const cases: [string, string[], number, string][] = [
+const cases: [string, string[], number][] = [
   ...Object.keys(SCENARIOS)
     .filter((name) => SCENARIOS[name]!().steps.every((step) => step.type === "event"))
-    .map((name): [string, string[], number, string] => {
-      const scenario = SCENARIOS[name]!();
-      return [name, [name], scenario.events.length, scenario.family ?? "claude"];
-    }),
-  ["--long 40", ["--long", "40"], longRun(40).events.length, "claude"],
+    .map((name): [string, string[], number] => [name, [name], SCENARIOS[name]!().events.length]),
+  ["--long 40", ["--long", "40"], longRun(40).events.length],
 ];
 
-for (const [label, args, records, family] of cases)
+for (const [label, args, records] of cases)
   test(`chat-sim ${label} --emit-ndjson replays through --replay with the same rows and no violations`, () => {
     const file = path.join(scratch, `${label.replace(/\W+/g, "-")}.ndjson`);
     const emitted = chatSim([...args, "--emit-ndjson", file]);
     expect(emitted.out).toContain(`wrote ${records} records`);
-    expect(emitted.out).toContain(`--family ${family}`);
+    expect(emitted.out).toContain("--family claude");
     // Read back as `--replay` reads it: every record, in order.
     expect(parseRecords(readFileSync(file, "utf8")).length).toBe(records);
-    const replayed = chatSim(["--replay", file, "--family", family]);
+    const replayed = chatSim(["--replay", file, "--family", "claude"]);
     expect({
       code: replayed.code,
       steps: replayed.steps,

@@ -87,9 +87,6 @@ const TAKES_VALUE: &[&str] = &[
     "--from-folder",
     "--environment",
     "--provider",
-    "--size",
-    "--snapshot",
-    "--team",
     "--account",
     "--connection",
     "--name",
@@ -110,17 +107,6 @@ pub(super) enum Machine {
     Target(String),
     /// Neither: a new machine, named when the command runs.
     New,
-}
-
-impl Request {
-    /// The chat's machine is a new one made to a configuration: `--environment`, `--provider`, `--size` or
-    /// `--snapshot`. Such a run makes its machine before `cloud start-session`, never reuses one.
-    pub(super) fn configures_machine(&self) -> bool {
-        self.environment.is_some()
-            || self.provider.is_some()
-            || self.size.is_some()
-            || self.snapshot.is_some()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,13 +133,6 @@ pub(super) struct Request {
     pub environment: Option<String>,
     /// `--provider gcp|own-host|freestyle`: the infrastructure provider for a new machine.
     pub provider: Option<String>,
-    /// `--size sm|md|lg|xl|2xl`: the Cloud size ladder's size a new machine is made at (the composer's Cloud
-    /// options; `cloud new-machine --size VCPUxGIB`). The plan refuses one past it (`cloud.size.locked`).
-    pub size: Option<String>,
-    /// `--snapshot ID`: the chat's machine is a new one restored from that snapshot (`cloud restore-machine`).
-    pub snapshot: Option<String>,
-    /// `--team ID`: nothing starts unless the app's active team is that team (switch teams in the app first).
-    pub team: Option<String>,
     /// `--account user:ID|team:ID` (or `user:ID|personal`, `cmux_cloud_api::sandbox::account_scope`):
     /// nothing starts unless the app is signed in to that account, and the prompt goes only to a
     /// machine that account's list shows. The daemon's sandboxed Runs pass the Run's own.
@@ -298,9 +277,6 @@ pub(super) fn send_existing(
         from_folder: None,
         environment: None,
         provider: None,
-        size: None,
-        snapshot: None,
-        team: None,
         account: None,
         connection: None,
         machine: Machine::Target(machine_id.to_owned()),
@@ -422,9 +398,6 @@ pub(super) fn wait_on(
         from_folder: None,
         environment: None,
         provider: None,
-        size: None,
-        snapshot: None,
-        team: None,
         machine: Machine::Target(machine_id.to_owned()),
         wait: true,
         timeout: timeout.min(MAX_TIMEOUT),
@@ -660,7 +633,6 @@ pub(super) fn parse(
     let mut from_folder = None;
     let mut environment = None;
     let mut provider = None;
-    let (mut size, mut snapshot, mut team) = (None, None, None);
     let mut account = None;
     let mut connection = None;
     let mut name = None;
@@ -707,9 +679,6 @@ pub(super) fn parse(
             "--from-folder" => from_folder = Some(value()?),
             "--environment" => environment = Some(value()?),
             "--provider" => provider = Some(provider_word(&value()?)?),
-            "--size" => size = Some(size_word(&value()?)?),
-            "--snapshot" => snapshot = Some(option_id("--snapshot", &value()?)?),
-            "--team" => team = Some(option_id("--team", &value()?)?),
             "--account" => account = Some(value()?),
             "--connection" => connection = Some(connection_word(value()?)?),
             "--name" => name = Some(value()?),
@@ -802,23 +771,6 @@ pub(super) fn parse(
             "--provider makes a new machine; not with --target, whose provider cannot be verified",
         ));
     }
-    if size.is_some() && target.is_some() {
-        return Err(UsageError::new(
-            "--size makes a new machine; not with --target, whose size is set (cmux vm resize)",
-        ));
-    }
-    if snapshot.is_some()
-        && (target.is_some()
-            || name.is_some()
-            || environment.is_some()
-            || provider.is_some()
-            || size.is_some())
-    {
-        return Err(UsageError::new(
-            "--snapshot makes a new machine from that snapshot, with its size and disk: not with \
-             --target, --name, --environment, --provider or --size",
-        ));
-    }
     let chat_name = match chat_name.map(|word| word.trim().to_owned()) {
         Some(name) => {
             acpmux::session_name::validate(&name)
@@ -857,9 +809,6 @@ pub(super) fn parse(
         from_folder,
         environment,
         provider,
-        size,
-        snapshot,
-        team,
         account,
         connection,
         machine,
@@ -1217,18 +1166,6 @@ pub(super) fn again_command(request: &Request, machine: &Machine) -> String {
     {
         words.push(format!("--provider {}", shell_quote(provider)));
     }
-    // A machine already made keeps its size; a restore not yet made is asked again.
-    if let Some(size) = request.size.as_ref().filter(|_| !matches!(machine, Machine::Target(_))) {
-        words.push(format!("--size {size}"));
-    }
-    if let Some(snapshot) =
-        request.snapshot.as_ref().filter(|_| !matches!(machine, Machine::Target(_)))
-    {
-        words.push(format!("--snapshot {}", shell_quote(snapshot)));
-    }
-    if let Some(team) = &request.team {
-        words.push(format!("--team {}", shell_quote(team)));
-    }
     if request.agent != "claude" {
         words.push(format!("--agent {}", request.agent));
     }
@@ -1488,9 +1425,7 @@ impl Progress {
     fn rerun(&self, request: &Request) -> Request {
         let environment = if self.created.is_some() { None } else { request.environment.clone() };
         let provider = if self.created.is_some() { None } else { request.provider.clone() };
-        let size = if self.created.is_some() { None } else { request.size.clone() };
-        let snapshot = if self.created.is_some() { None } else { request.snapshot.clone() };
-        Request { environment, provider, size, snapshot, ..request.clone() }
+        Request { environment, provider, ..request.clone() }
     }
 
     /// The deadline passed during a step: that phase's timeout, whatever the step answered. Before the prompt may
@@ -1669,7 +1604,10 @@ fn steps(
         Ok(listed) => listed,
         Err(error) => return app_failure(error),
     };
-    if request.configures_machine() || !matches!(request.machine, Machine::Target(_)) {
+    if request.environment.is_some()
+        || request.provider.is_some()
+        || !matches!(request.machine, Machine::Target(_))
+    {
         listed = loaded_list(runner, listed, deadline);
     }
     if listed.pointer("/account/signed_in") == Some(&Value::Bool(false)) {
@@ -1681,9 +1619,6 @@ fn steps(
         );
     }
     if let Err(outcome) = on_account(request, &listed, None) {
-        return outcome;
-    }
-    if let Err(outcome) = on_team(request, &listed) {
         return outcome;
     }
     // The folder's copy is estimated and decided (whole, first pass or seed) before any machine
@@ -1706,7 +1641,8 @@ fn steps(
     // `--environment` always makes a new machine (in_configuration refuses an existing name first), so it has
     // no folder of an earlier bootstrap to wait for. A `--name` still being made is waited on until it is
     // listed, then checked like any machine.
-    if !request.configures_machine()
+    if request.environment.is_none()
+        && request.provider.is_none()
         && let Some(cwd) = &request.cwd
     {
         let machine = match (existing, &request.machine) {
@@ -1730,18 +1666,10 @@ fn steps(
         }
     }
     let mut wanted = request.machine.clone();
-    if request.configures_machine() && deadline.passed(runner) {
+    if (request.environment.is_some() || request.provider.is_some()) && deadline.passed(runner) {
         return out_of_time(request, &request.machine, Value::Null);
     }
-    if request.snapshot.is_some() {
-        match restored(runner, request, &listed, progress) {
-            Ok(id) => {
-                runner.stage("created");
-                wanted = Machine::Target(id);
-            }
-            Err(outcome) => return outcome,
-        }
-    } else if request.configures_machine() {
+    if request.environment.is_some() || request.provider.is_some() {
         match in_configuration(runner, request, &listed, deadline, progress) {
             Ok(id) => {
                 runner.stage("created");
@@ -2347,9 +2275,6 @@ pub(super) fn send(
         from_folder: None,
         environment: None,
         provider: None,
-        size: None,
-        snapshot: None,
-        team: None,
         account: None,
         connection: None,
         machine: Machine::Target(machine_id.to_owned()),
@@ -3030,9 +2955,6 @@ fn new_machine(
     if let Some(provider) = &request.provider {
         args.extend(["--provider".to_owned(), provider.clone()]);
     }
-    if let Some(shape) = request.size.as_deref().and_then(machine_shape) {
-        args.extend(["--size".to_owned(), shape.to_owned()]);
-    }
     if request.no_focus {
         args.push("--no-focus".to_owned());
     }
@@ -3565,8 +3487,7 @@ fn report(outcome: &Outcome, output: OutputMode) -> i32 {
 mod cap;
 mod clone_wait;
 mod create;
-use create::{await_created, in_configuration, machine_shape, on_team, provider_word, restored};
-pub(in crate::cli) use create::{option_id, size_word};
+use create::{await_created, in_configuration, provider_word};
 pub(in crate::cli) mod direct;
 mod fault;
 mod folder;

@@ -9,7 +9,7 @@
 // MODE=B  page.evaluate(fn, data)                          (same data, one fixed function)
 // MODE=C  in-page (0, eval)(<unique script string>)        (JSC only, no inspector in the loop)
 // MODE=D  in-page JSON.parse(<same string>)                (control for C)
-import { chromium, webkit } from "./browsers";
+import { chromium, webkit } from "playwright";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const MODE = process.env.MODE ?? "A";

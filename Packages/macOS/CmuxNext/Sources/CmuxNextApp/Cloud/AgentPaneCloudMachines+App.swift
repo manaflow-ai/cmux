@@ -1,4 +1,4 @@
-import CmuxNextActions; import CmuxNextAgentIntegrations
+import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextDaemonService
 
@@ -26,7 +26,6 @@ extension AgentPaneCloudMachines {
         list = { await inventory(Self.listAge, false) }
         freshList = { await inventory(Self.listAge, true) }
         recoveryList = { await inventory(.zero, false) }
-        mcpServers = AgentPaneCloudMcpServers.reader(signedIn: { [weak services] in services?.cloud.isSignedIn == true }, cli: { [weak services] in await services?.bundledCLI.resolve() }, run: SettingsAgentIntegrations.run) // the composer's Cloud options: MCP servers
         // The facts the typing prewarm and wake on intent (hidden `cloud.wakeOnIntent`) give their Rust rules.
         let facts: @MainActor (String) -> [String: Any] = { [weak services] id in guard let services else { return [:] }
             let cloud = services.cloud, status = services.machines.cloud.first(where: { $0.machineID == id })?.effectiveStatus, allowed = !services.registry.disabledFeatures.contains(.cloud) && cloud.mayCallCloud && cloud.unavailableReason == nil

@@ -364,93 +364,6 @@ struct PlanRequest {
     /// drops; else a new machine ([`pick::Candidate::unreachable`]). Never a chosen `machine`.
     #[serde(default)]
     unreachable: Vec<String>,
-    /// The composer's Cloud options: environment variables for the chat (`folder`: the chat's folder and agent;
-    /// `dependency`: installs and builds). Accepted and checked here; applying them on the machine is the
-    /// environment-variable work's hook ([`PlanRequest::cloud_options`]).
-    #[serde(default)]
-    env_vars: Vec<PlanEnvVar>,
-    /// The composer's Cloud options: hosted MCP server ids (`/v1/mcp-servers`) for the chat. Accepted and checked
-    /// here; wiring them into the chat's agent is the MCP work's hook ([`PlanRequest::cloud_options`]). Absent: not
-    /// chosen (every server); `[]`: none, kept distinct.
-    #[serde(default)]
-    mcp_servers: Option<Vec<String>>,
-}
-
-/// One `env_vars` entry of a plan request: a `value` or a `secret_ref` (a vault item name), never both.
-#[derive(serde::Deserialize, Debug, Clone, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(super) struct PlanEnvVar {
-    pub(super) name: String,
-    #[serde(default)]
-    pub(super) value: Option<String>,
-    #[serde(default)]
-    pub(super) secret_ref: Option<String>,
-    pub(super) scope: PlanEnvScope,
-}
-
-#[derive(serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum PlanEnvScope {
-    Folder,
-    Dependency,
-}
-
-/// A plan request's Cloud options, checked ([`PlanRequest::cloud_options`]).
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(super) struct CloudOptions {
-    pub(super) env_vars: Vec<PlanEnvVar>,
-    pub(super) mcp_servers: Option<Vec<String>>,
-}
-
-/// A POSIX environment variable name, at most 128 bytes.
-fn valid_env_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    name.len() <= 128
-        && chars.next().is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
-        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
-}
-
-/// A platform id (an MCP server's): 1 to 128 ASCII letters, digits, `_`, `-` and `.`.
-fn valid_option_id(id: &str) -> bool {
-    (1..=128).contains(&id.len())
-        && id.chars().all(|ch| ch.is_ascii_alphanumeric() || "_-.".contains(ch))
-}
-
-impl PlanRequest {
-    /// The Cloud options, checked as the App checks them (`AgentPaneCloudStartOptions`); Err names the first bad one.
-    ///
-    /// HOOK: the start passes these on unchanged. The environment-variable work applies `env_vars` to the
-    /// chat's machine (folder scope to the chat's folder and agent process, dependency scope to installs), and the
-    /// MCP work attaches `mcp_servers` to the chat's agent; until then they are carried, never dropped silently.
-    fn cloud_options(&self) -> Result<CloudOptions, String> {
-        if self.env_vars.len() > 200 {
-            return Err("at most 200 environment variables".to_owned());
-        }
-        let mut seen = std::collections::HashSet::new();
-        for var in &self.env_vars {
-            if !valid_env_name(&var.name) {
-                return Err(format!("environment variable name {:?} is not valid", var.name));
-            }
-            if var.value.is_some() == var.secret_ref.is_some() {
-                return Err(format!("{} needs a value or a secret, not both", var.name));
-            }
-            if var
-                .value
-                .as_ref()
-                .is_some_and(|value| value.len() > 32 * 1024 || value.contains('\0'))
-            {
-                return Err(format!("{}'s value is too long", var.name));
-            }
-            if !seen.insert((var.scope, var.name.as_str())) {
-                return Err(format!("{} is set twice", var.name));
-            }
-        }
-        let servers = self.mcp_servers.as_deref().unwrap_or_default();
-        if servers.len() > 64 || !servers.iter().all(|id| valid_option_id(id)) {
-            return Err("MCP server ids are not valid".to_owned());
-        }
-        Ok(CloudOptions { env_vars: self.env_vars.clone(), mcp_servers: self.mcp_servers.clone() })
-    }
 }
 
 /// `ensure` with a credential.
@@ -521,16 +434,6 @@ fn plan_with_calls(
     }
     if request.reservation_key.as_deref().is_some_and(|key| !valid_key(key)) {
         return refused("bad_request", "the reservation key is not a UUID");
-    }
-    // The composer's Cloud options (variables, MCP servers): refused whole when malformed, else carried to their
-    // hook (`PlanRequest::cloud_options`). A start that names any never takes a warm spare: the spare was made
-    // without them.
-    let cloud_options = match request.cloud_options() {
-        Ok(options) => options,
-        Err(why) => return refused("bad_request", why),
-    };
-    if cloud_options != CloudOptions::default() {
-        request.reservation_key = None;
     }
     // Warm spares are all default-provider `sm`.
     let compose_key = request.reservation_key.clone();

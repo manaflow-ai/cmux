@@ -718,7 +718,6 @@ usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--environment ENV]
                              [--account ACCOUNT] [--connection CONNECTION]
                              [--provider gcp|own-host|freestyle]
-                             [--size SIZE | --snapshot ID] [--team TEAM]
                              [--name VM | --target vm:VM_ID]
                              [--chat-name NAME [--force]]
                              [--wait] [--timeout SECONDS] [--make-room]
@@ -776,11 +775,6 @@ older name; both run the same start.
                      env_ id or its name); not with --target
   --provider NAME    Use gcp, own-host or freestyle for a new machine; omitted keeps
                      the Cloud default
-  --size SIZE        Make the new machine at this size: sm, md, lg, xl or 2xl (up to
-                     the plan's largest); not with --target
-  --snapshot ID      Start on a new machine restored from this snapshot; not with
-                     --target, --name, --environment, --provider or --size
-  --team TEAM        Start only while the app's active team is this team
   --account ACCOUNT  Start and send only while the app is signed in to this
                      account (user:ID|team:ID or user:ID|personal), and only
                      to a machine its list shows

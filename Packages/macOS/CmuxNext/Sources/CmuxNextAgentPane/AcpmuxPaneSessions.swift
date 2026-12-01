@@ -134,12 +134,17 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
         }
     }
 
-    /// The pane's scope as the `check_frame` op reads it (cmux-agent-pane-policy `check_frame_op`):
-    /// its sessions, the handoffs' sources and the handoffs a click let it take.
-    var checkScope: [String: Any] {
+    /// Whether the source of a fork or handoff frame (``AcpmuxPaneMethods/sourceScoped``) is in
+    /// the pane's scope: a session of the pane, or a handoff from one (or one a click let the pane
+    /// take). A handoff the pane never saw a record of is outside it.
+    func holdsSource(_ params: [String: Any]) -> Bool {
         state.withLock { state in
-            ["sessions": Array(state.sessions), "handoff_sources": state.handoffSources,
-             "owned_handoffs": Array(state.ownedHandoffs)]
+            if let handoff = params["handoffId"] as? String {
+                return state.ownedHandoffs.contains(handoff)
+                    || state.handoffSources[handoff].map(state.sessions.contains) == true
+            }
+            guard let session = params["sessionId"] as? String else { return false }
+            return state.sessions.contains(session)
         }
     }
 

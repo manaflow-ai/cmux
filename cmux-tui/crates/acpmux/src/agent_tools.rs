@@ -1507,21 +1507,6 @@ impl AgentTools {
             let keep: Vec<&str> = keep.split(',').map(str::trim).collect();
             self.servers.retain(|s| keep.contains(&s.name.as_str()));
         }
-        // The chat's chosen hosted MCP servers (`hosted_mcp_select.rs`, the composer's Cloud
-        // options): none chosen takes `cmux-hosted` out; else its server filters by the list.
-        let hosted_env = crate::hosted_mcp_select::SESSION_SERVERS_ENV;
-        if let Some(chosen) = session_env.get(hosted_env) {
-            let selection = crate::hosted_mcp_select::Selection::parse(Some(chosen.as_str()));
-            if selection.is_some_and(|s| !s.keeps_any()) {
-                self.servers.retain(|s| s.name != crate::hosted_mcp::SERVER_NAME);
-            }
-            for server in
-                self.servers.iter_mut().filter(|s| s.name == crate::hosted_mcp::SERVER_NAME)
-            {
-                server.env.retain(|(k, _)| k != hosted_env);
-                server.env.push((hosted_env.to_owned(), chosen.clone()));
-            }
-        }
         let tools = session_env.get(MCP_TOOLS_ENV);
         let engine = session_env.get(CHIEF_ENGINE_ENV);
         let gh = if self.servers.iter().any(|s| s.name == crate::acpmux_mcp_names::SERVER_NAME) {

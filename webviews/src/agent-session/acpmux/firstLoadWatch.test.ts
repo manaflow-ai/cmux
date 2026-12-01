@@ -259,26 +259,4 @@ describe("first-load watch at rest", () => {
     expect(page.records[0]!.shifts).toBe(3);
     expect(page.records[0]!.why).toBe("composer top");
   });
-
-  test("the reader's first wheel ends the watch: a scroll after it reads no row boxes", () => {
-    const page = new FakePage();
-    watchFirstLoad(page.win, (fields) => page.records.push(fields));
-    page.advanceTo(100);
-    page.mutate(() => {
-      page.rows = A_ROWS;
-    });
-    page.advanceTo(300);
-    page.dispatch("wheel");
-    expect(page.records).toHaveLength(1);
-    page.counting = true;
-    for (let at = 316; at < 2_000; at += 16) {
-      page.mutate(() => {
-        page.rows = page.rows.map((row) => ({ ...row, top: row.top - 40 }));
-      });
-      page.dispatch("scroll");
-      page.advanceTo(at);
-    }
-    expect(page.wakeups).toBe(0);
-    expect(page.records).toHaveLength(1);
-  });
 });

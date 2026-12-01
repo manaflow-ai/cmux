@@ -828,10 +828,6 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, cli.json),
             }
         }
-        Some(Command::ForkMerge(args)) => match crate::cli::fork_merge::run(&args) {
-            Ok(()) => Ok(()),
-            Err(e) => errors::exit_with(&e, cli.json),
-        },
         Some(Command::SubForkJob) => match crate::placement::sub_fork_run::job_main().await {
             Ok(()) => Ok(()),
             Err(e) => errors::exit_with(&e, cli.json),

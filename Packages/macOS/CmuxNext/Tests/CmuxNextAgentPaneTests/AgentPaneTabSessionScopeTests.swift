@@ -15,10 +15,10 @@ struct AgentPaneTabSessionScopeTests {
     @Test func theSessionARemoteWatchAttachedIsThePanes() {
         let sessions = AcpmuxPaneSessions()
         sessions.add("lane/review")
-        #expect(Self.refusal(Self.prompt("acp-review-1"), sessions) != nil)
+        #expect(AgentPaneTransport.sessionRefusal(Self.prompt("acp-review-1"), sessions: sessions) != nil)
         sessions.observeTabSession(["id": 3, "result": ["sessions": [], "tabSessionId": "acp-review-1"]], replyTo: "_acpmux/watch")
         #expect(sessions.contains("acp-review-1"))
-        #expect(Self.refusal(Self.prompt("acp-review-1"), sessions) == nil)
+        #expect(AgentPaneTransport.sessionRefusal(Self.prompt("acp-review-1"), sessions: sessions) == nil)
     }
 
     @Test func raceParentUsesThePaneSessionScope() throws {
@@ -31,20 +31,10 @@ struct AgentPaneTabSessionScopeTests {
         if case .failure = AcpmuxPaneMethods.decideFrame(try Self.json(frame), isFirst: false) {
             Issue.record("race request was refused by the native relay")
         }
-        #expect(Self.refusal(frame, sessions) == nil)
+        #expect(AgentPaneTransport.sessionRefusal(frame, sessions: sessions) == nil)
         var outside = frame
         outside["params"] = ["parent": "other"]
-        #expect(Self.refusal(outside, sessions) != nil)
-    }
-
-    /// The session refusal of the frame's whole check (cmux-agent-pane-policy `check_frame`), nil when
-    /// the check refuses it for no session.
-    private static func refusal(_ frame: [String: Any], _ sessions: AcpmuxPaneSessions) -> AgentPaneTransportError? {
-        let snapshot = AgentPaneTransport.Snapshot(isFirst: false, sessions: sessions, options: AcpmuxPermissionOptions())
-        guard let text = try? json(frame),
-              case .refuse(.refuse(let error, _, _, _), _) = AgentPaneTransport.checkOne(text, snapshot),
-              error == .sessionNotInPane else { return nil }
-        return error
+        #expect(AgentPaneTransport.sessionRefusal(outside, sessions: sessions) != nil)
     }
 
     private static func json(_ frame: [String: Any]) throws -> String {

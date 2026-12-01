@@ -131,10 +131,6 @@ pub(crate) struct PerfDoctorMessages {
     pub logged: &'static str,
     /// `{path}`, `{error}`.
     pub log_failed: &'static str,
-    /// `--record`: the signposted passes' shares of the window.
-    pub passes: &'static str,
-    /// `--record`: main-thread stalls of 100 ms or more, with stacks.
-    pub recorded_stalls: &'static str,
 }
 
 /// `cmux window record` / `cmux pane record`: a clip of the app's own window or pane, from its own
@@ -547,7 +543,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         unhealthy: "unhealthy: a check failed",
     },
     perf_doctor: PerfDoctorMessages {
-        usage: "usage: cmux app perf doctor [--seconds <1-120> | --record <1-120>s] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --record 60s\nmeasures a 60 s window and adds where the main thread went: each signposted pass (sidebar rows,\nmain-thread tasks per owner) with its share of the window, and each stall of 100 ms or more with its stack,\nnamed in the app (no dSYM step). --log appends the report as one JSON line to\n~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file. Nothing is uploaded.",
+        usage: "usage: cmux app perf doctor [--seconds <1-120>] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --log\nappends the report as one JSON line to ~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file.",
         title: "perf doctor",
         frames: "frames",
         input: "input",
@@ -560,8 +556,6 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         left_on: "the perf probes were on before this run; left on",
         logged: "logged to {path}",
         log_failed: "could not log to {path}: {error}",
-        passes: "passes",
-        recorded_stalls: "stalls over 100 ms",
     },
     launch_times: LaunchTimesMessages {
         usage: "usage: cmux app launch-times [--limit <n>] [--file <path>] [--phases]\nThe app's last launches (at most 50), oldest first: build, commit, pre-main ms (process start to main),\nmain ms (main to the first window frame), first window frame ms, Home's first page ms, Home's reveal ms,\nwhether Home showed by its page or its deadline, ms to the window taking keys (Home's message field), ms to\nthe first shell output, whether the launch had no saved snapshot to show, whether the updater pre-warmed the\nbuild, and whether it was the build's first launch. --phases adds a line under each launch with its phases\n(ms since process start, in order, each with its step from the one before). Read from\n~/Library/Application Support/<bundle id>/launch-times.jsonl; the app need not run.",

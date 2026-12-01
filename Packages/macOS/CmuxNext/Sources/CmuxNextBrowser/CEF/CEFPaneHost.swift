@@ -314,13 +314,9 @@ final class CEFPaneHost {
     /// a tab between tab strips would re-enter Chromium's tab insertion. True when it joined as the active tab.
     @discardableResult
     private func addToWindow(_ tab: CEFTab, takesSparePage: Bool = true) -> Bool {
-        guard runtime.shim != nil else { return false }
-        guard let anchor = tabs.lazy.compactMap(\.browserID).first else {
-            // No live browser remains in this host (e.g. its live tabs closed or moved out while an
-            // uncreated tab stayed in `tabs`): reset to `.none` and create a fresh window instead of
-            // dropping `tab`'s creation and leaving it stuck loading forever.
+        guard runtime.shim != nil, let anchor = tabs.lazy.compactMap(\.browserID).first else {
             window = .none
-            return ensureCreated(tab)
+            return false
         }
         tab.isCreationPending = true
         let activates = visibleTab === tab
@@ -449,12 +445,6 @@ final class CEFPaneHost {
             hostView.layerHosting.stop()
             hostView.removeFromSuperview()
             if runtime.hosts[key] === self, holdsOwnTab || isOwnTabHost || isDroppable { runtime.hosts[key] = nil }
-        } else if case .live = window, !tabs.contains(where: { $0.browserID != nil }) {
-            // The last live browser left while uncreated tabs remain in `tabs`: the host no longer has a
-            // live Chromium window, so the next tab to materialize creates a new window cleanly.
-            runtime.spareWindow.closePage(in: self)
-            window = .none
-            hostView.layerHosting.stop()
         }
         // A lent tab closed while its window was still being made: the placeholder goes too.
         if isAgentHost { retireIfUnused() }
