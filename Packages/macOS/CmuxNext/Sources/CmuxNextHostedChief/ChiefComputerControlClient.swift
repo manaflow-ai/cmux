@@ -150,7 +150,7 @@ public struct ChiefComputerControlClient: Sendable {
         }
         let wire: Wire?? = try? ChiefHomeRules.rule("chief_settings.computerSnapshotBody", json: String(decoding: body, as: UTF8.self))
         guard let wire = wire ?? nil else { return nil }
-        return Snapshot(control: wire.control?.state, entitled: wire.entitled)
+        return Snapshot(control: state(wire.control), entitled: wire.entitled)
     }
 
     static func snapshot(_ value: [String: Any]) -> Snapshot {
@@ -164,7 +164,7 @@ public struct ChiefComputerControlClient: Sendable {
               // main-actor-ok: one lease object (a holder, a time and a short reason).
               let data = try? JSONSerialization.data(withJSONObject: ["control": json], options: [.withoutEscapingSlashes]) else { return nil }
         let wire: ControlWire?? = try? ChiefHomeRules.rule("chief_settings.computerControlState", json: String(decoding: data, as: UTF8.self))
-        return (wire ?? nil)?.state
+        return state(wire ?? nil)
     }
 
     /// A lease as the rules answer it (`{holder, sinceMs, reason?}`).
@@ -172,10 +172,11 @@ public struct ChiefComputerControlClient: Sendable {
         let holder: String
         let sinceMs: Int64
         let reason: String?
+    }
 
-        var state: HomeChiefComputerControlState? {
-            HomeChiefComputerHolder(rawValue: holder).map { HomeChiefComputerControlState(holder: $0, sinceMs: sinceMs, reason: reason) }
-        }
+    private static func state(_ wire: ControlWire?) -> HomeChiefComputerControlState? {
+        guard let wire, let holder = HomeChiefComputerHolder(rawValue: wire.holder) else { return nil }
+        return HomeChiefComputerControlState(holder: holder, sinceMs: wire.sinceMs, reason: wire.reason)
     }
 
     /// One input as the input route takes it: Rust `chief_settings.computerInputBody`; without the rules, an empty
