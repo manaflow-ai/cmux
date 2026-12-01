@@ -172,7 +172,7 @@ if [[ "$rust" == 1 ]]; then
   else
     ref_args=()
     [[ -d "$root/ghostty-next/.git" || -f "$root/ghostty-next/.git" ]] && ref_args=(--reference "$root/ghostty-next")
-    git -C "$work/onto" -c protocol.file.allow=always submodule update --init --depth 1 "${ref_args[@]}" ghostty-next \
+    git -C "$work/onto" -c protocol.file.allow=always submodule update --init --depth 1 ${ref_args[@]+"${ref_args[@]}"} ghostty-next \
       >"$out/ghostty-next.log" 2>&1 || { echo "UPL the onto tree's ghostty-next submodule did not check out:"; tail -20 "$out/ghostty-next.log"; exit 1; }
     ghostty_src="$work/onto/ghostty-next"
   fi
