@@ -67,6 +67,15 @@ jobs:
           path: src
           persist-credentials: false
 
+      # The build helpers come from this workflow's own commit, not the pinned one: the pin
+      # (DEFAULT_COMMIT) can predate a helper the Build step sources (scripts/ci/cargo-mem-env.sh
+      # was added after 7cf04b4c, and sourcing it from src/ failed the build, run 46420565054).
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: ci-tools
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
       - name: Build
         id: build
         shell: bash
@@ -81,7 +90,7 @@ jobs:
           src="$(cd .. && pwd)"
           export RUSTFLAGS="--remap-path-prefix=$src=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
           rustup show active-toolchain
-          source "$GITHUB_WORKSPACE/src/scripts/ci/cargo-mem-env.sh"
+          source "$GITHUB_WORKSPACE/ci-tools/scripts/ci/cargo-mem-env.sh"
           cargo build --release --locked -p cmux-projection
           out="$CARGO_TARGET_DIR/release/cmux-projection"
           # The installer's own check: run with no arguments, its usage names git-mount.
