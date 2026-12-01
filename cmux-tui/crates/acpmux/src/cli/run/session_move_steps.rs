@@ -241,18 +241,22 @@ pub(super) async fn move_steps(
     if staged.is_none() {
         super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
     }
+    // The folder too: made on the target while the chat still runs (`session_move_prestage.rs`).
+    let stage = std::time::Instant::now();
+    let of =
+        folder::FolderOf { cwd: &cwd, home: &home, target: &target, remote: &remote, args, source };
+    let ahead = folder::stage(&of, o).await;
+    if ahead.is_some() {
+        o.stages.add("prestage", stage);
+    }
     let stage = std::time::Instant::now();
     let mut begun = begin_waiting(&mut src_end, &id, &name, watch, args, staged.as_ref()).await?;
     o.stages.add("freeze", stage);
     o.stages.froze();
     let stage = std::time::Instant::now();
     begun.as_harness = args.as_harness.clone();
-    let prepared = waiting(
-        &name,
-        "making its folder on the target",
-        prepare(&cwd, &home, &target, &remote, args, source, o),
-    )
-    .await;
+    let prepared =
+        waiting(&name, "making its folder on the target", prepare(&of, o, ahead.as_ref())).await;
     o.stages.add("folder", stage);
     let record = match prepared {
         Ok(record) => record,
