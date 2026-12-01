@@ -32,3 +32,20 @@ the web browser-test project, and the server `build-exe`/`publish` commands.
 2. Map each upstream path with the table above and each identifier with the rename map below.
 3. Apply the change by hand (or `git apply` after running the rename map over the patch with
    `sed`), then run `scripts/check-engine-no-upstream.sh` from the repository root.
+
+## cmux additions (not upstream)
+
+| Path | Purpose |
+|---|---|
+| `apps/web/src/cmux/bridgeTransport.ts` | Page side of the WKWebView bridge (`cmuxEngine` handler, virtual origin `engine.cmux.invalid`). |
+| `apps/web/src/cmux/embed.ts` | Embedded mode (`?embed=cmux` or bridge): hides the sidebar and sign-in, relay, onboarding hosts; follows the cmux theme. |
+| `apps/web/src/cmux/theme.css` | Maps the 61 `--app-theme-*` roles and fonts to the cmux page theme in embedded mode. |
+| `apps/web/src/cmux/signedOutAuth.tsx` | Stub for the hosted sign-in SDK; the engine never signs in to an upstream account. |
+| `scripts/build-bundle.sh`, `scripts/stage-runtime.ts` | Sidecar bundle: pinned Node, bundled server, web client, target native addons. |
+| `scripts/smoke-bundle.mjs` | Launches a bundle like the app (fd 3/4/5) and checks `serverReady` and the descriptor route. |
+| `scripts/port-upstream/rename.py` | The rename map. |
+
+Phone-home removed or redirected: analytics (cmux project, opt-in), model manifest (bundled only),
+npm/CLI release lookups (off; `TODO(lane S)` at the SSH release download), relay and hosted
+sign-in (off), headless browser download (off), GitHub star prompt, upstream docs/legal links.
+`../scripts/check-engine-no-upstream.sh` fails on any upstream host, scope or key.
