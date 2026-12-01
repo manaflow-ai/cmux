@@ -460,8 +460,7 @@ final class CloudService {
     /// after the account's machines were dropped (sign-out, another account),
     /// or after this app added or removed a machine, is stale.
     @ObservationIgnored private var listGeneration = 0
-    /// Changes whenever Cloud's account-owned sessions are retired; fences pending keyed starts.
-    @ObservationIgnored var approvalScopeEpoch = 0
+    @ObservationIgnored var approvalScopeEpoch = 0 // bumped at account teardown: fences a keyed start still in flight
     /// Each plan read's turn: an older read that lands late does not replace a newer one.
     @ObservationIgnored private var planGeneration = 0
     /// Orders every read of machine records (a list, Machine Status's one record) by when it was asked.
@@ -689,8 +688,7 @@ final class CloudService {
     }
 
     func dropAllMachines() { // internal: a test signs out under an omission check
-        // An awaiting keyed start from the old account must never publish its signer afterwards.
-        approvalScopeEpoch &+= 1
+        approvalScopeEpoch &+= 1 // an old account's keyed start still in flight never binds its signer
         // Account teardown must also fence a mutation that finishes after sign-out.
         // The next permitted refresh re-enables tracking for the current account.
         changes.stop()
