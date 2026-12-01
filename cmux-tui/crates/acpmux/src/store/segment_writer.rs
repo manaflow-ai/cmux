@@ -155,6 +155,8 @@ impl<'a> Closing<'a> {
 impl Drop for Closing<'_> {
     fn drop(&mut self) {
         for (id, seg) in self.segs.drain(..) {
+            #[cfg(test)]
+            log_sync::hold(&log_sync::HOLD_BEFORE_DEFERRED_CLOSE_SYNC);
             if let Err(e) = log_sync::sync_segment(&seg.file, false) {
                 self.store.sync_failed.store(true, Ordering::SeqCst);
                 tracing::warn!(session = %id, "sync event log on close: {e}");

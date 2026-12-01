@@ -21,6 +21,10 @@ thread_local! {
     /// Tests: a log's close on this thread whose sync failed stops right before it notes the
     /// failure in `sync_failed`.
     pub(crate) static HOLD_BEFORE_CLOSE_NOTE: HoldSlot = const { std::cell::RefCell::new(None) };
+    /// Tests: an append's close on this thread whose sync runs after the writers' lock
+    /// (`Closing`) stops right before that sync.
+    pub(crate) static HOLD_BEFORE_DEFERRED_CLOSE_SYNC: HoldSlot =
+        const { std::cell::RefCell::new(None) };
     /// Tests: this thread says so, once, right before it waits for the syncs of the store's
     /// files under way on other threads (`SyncsUnderWay::wait_for_those_under_way`).
     pub(crate) static NOTE_BEFORE_SYNCS_WAIT: Note = const { std::cell::RefCell::new(None) };
