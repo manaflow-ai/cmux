@@ -79,6 +79,8 @@ cmux-egress = { workspace = true, features = ["capture"] }
 # dev-dependency cycle: cmux-mobile-host depends on this crate, which Cargo allows for tests.
 cmux-mobile-host = { path = "../cmux-mobile-host" }
 cmux-hop-relay = { path = "../../../../cmux-tui/crates/cmux-hop-relay" }
+# Our own relay serving the link join (tests/own_relay_carrier.rs, RFD 0164 CF3).
+cmux-relay = { path = "../../../../cmux-tui/crates/cmux-relay" }
 cmux-wire-lockstep.workspace = true
 cmux-mobile-link = { path = ".", features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }

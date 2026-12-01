@@ -782,7 +782,7 @@ fn adopted_relay(
     options: &DialOptions,
 ) -> Option<crate::peer_relay::RelayChoice> {
     use crate::peer_relay::{self, RelayChoice};
-    let SignalPayload::WgRelay { peer_relay: Some(named) } = &first.payload else {
+    let SignalPayload::WgRelay { peer_relay: Some(named), .. } = &first.payload else {
         return None;
     };
     if options.relay_choice != RelayChoice::Pop {
@@ -3648,7 +3648,10 @@ pub(super) fn dial_wireguard<'a>(
         // round trip: the relay is up when the Mac's answer arrives.
         let mut early_join: Option<roam::EarlyJoin> = None;
         if let Some(endpoint) = relay_endpoint(options).filter(|_| options.relay_first) {
-            let cue = SignalPayload::WgRelay { peer_relay: crate::peer_relay::named(&options.relay_choice) };
+            let cue = SignalPayload::WgRelay {
+                peer_relay: crate::peer_relay::named(&options.relay_choice),
+                relay_url: None,
+            };
             let sent = signaling.send_signal(mac, session_id, cue).is_ok();
             options.timeline.mark("early_wg_relay_sent");
             if sent && options.relay_join_early {

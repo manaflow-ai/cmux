@@ -197,6 +197,13 @@ pub enum SignalPayload {
         /// the PoP's, as before. Older Macs ignore it.
         #[serde(rename = "peerRelay", default, skip_serializing_if = "Option::is_none")]
         peer_relay: Option<String>,
+        /// Our own relay this side joined (RFD 0164 CF3, [`crate::own_relay`]): its base URL,
+        /// when the join's race was won by one of ours and not by the service's relay. The peer
+        /// joins the same relay when that URL is on its own list, so both ends meet on it when
+        /// only one of them can reach the service's relay. Absent: the service's, as before.
+        /// Older builds ignore it.
+        #[serde(rename = "relayUrl", default, skip_serializing_if = "Option::is_none")]
+        relay_url: Option<String>,
     },
     /// From the service, never from a peer: the dialer's own relay ticket
     /// (`relayTicket` on the envelope), sent back the moment the service

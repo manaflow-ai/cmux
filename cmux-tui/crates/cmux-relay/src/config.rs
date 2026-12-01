@@ -67,6 +67,9 @@ pub struct RelayConfig {
     pub ticket_secret: Option<Vec<u8>>,
     pub ticket_issuer: String,
     pub allow_open: bool,
+    /// Serve the phone link's relay join (`GET /v1/relay/<session>?deviceId=`, RFD 0164 CF3).
+    /// Off by default (`--link-relay`, `CMUX_RELAY_LINK=1`).
+    pub link_relay: bool,
 }
 
 impl Default for RelayConfig {
@@ -98,6 +101,7 @@ impl Default for RelayConfig {
             ticket_secret: None,
             ticket_issuer: DEFAULT_TICKET_ISSUER.into(),
             allow_open: false,
+            link_relay: false,
         }
     }
 }
@@ -198,6 +202,9 @@ impl RelayConfig {
         }
         if let Some(value) = lookup("CMUX_RELAY_ALLOW_OPEN") {
             self.allow_open = parse_bool("CMUX_RELAY_ALLOW_OPEN", &value)?;
+        }
+        if let Some(value) = lookup("CMUX_RELAY_LINK") {
+            self.link_relay = parse_bool("CMUX_RELAY_LINK", &value)?;
         }
         Ok(())
     }
@@ -338,6 +345,7 @@ impl RelayCommand {
                 "-h" | "--help" => return Ok(Self::Help),
                 "-V" | "--version" => return Ok(Self::Version),
                 "--allow-open" => config.allow_open = true,
+                "--link-relay" => config.link_relay = true,
                 "--bind" => config.bind = parse_next("--bind", &mut args)?,
                 "--lease-seconds" => {
                     config.lease_duration =
@@ -533,10 +541,11 @@ impl RelayCommand {
            --max-active-circuits-per-slot N   Paired circuits per slot\n\
            --max-allocations-per-second-per-slot N  Sliding one-second allocation limit\n\
            --issuer NAME                     HMAC ticket issuer (CMUX_RELAY_ISSUER)\n\
-           --allow-open                      Permit an unauthenticated relay (development only)\n\n\
+           --allow-open                      Permit an unauthenticated relay (development only)\n\
+           --link-relay                      Serve the phone link's relay join (CMUX_RELAY_LINK)\n\n\
          Ticket options: --lane TOKEN, --generation N, --ttl-seconds N (maximum 300).\n\
          Set CMUX_RELAY_HMAC_SECRET to validate provider tickets and mint join tickets.\n\
-         Endpoints: /healthz, /v1/relay, and /ws\n"
+         Endpoints: /healthz, /v1/relay, /ws, and /v1/relay/<session> with --link-relay\n"
     }
 }
 
