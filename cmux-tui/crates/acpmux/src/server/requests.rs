@@ -2533,7 +2533,15 @@ async fn dispatch_method(
         method::MUX_STATUS if params.get(crate::rpc::LIST_COUNTS) == Some(&Value::Bool(true)) => {
             Ok(hub.list_counts())
         }
-        method::MUX_STATUS => Ok(crate::update_pending::with(hub.status().await).await),
+        method::MUX_STATUS => {
+            let mut status = crate::update_pending::with(hub.status().await).await;
+            if let Some(fields) = status.as_object_mut() {
+                // What a restart would cut now: a machine's updater waits for these.
+                let cut = super::shutdown_drain::holding_a_restart(hub);
+                fields.insert(super::shutdown_drain::REQUESTS_IN_FLIGHT.to_owned(), json!(cut));
+            }
+            Ok(status)
+        }
         // A heap profile (`heap_profile.rs`); the local socket only.
         method::MUX_HEAP_PROFILE => {
             if conn.origin != Origin::Local {
