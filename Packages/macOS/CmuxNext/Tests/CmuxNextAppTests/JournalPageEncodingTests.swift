@@ -29,11 +29,13 @@ struct JournalPageEncodingTests {
         #expect(entries[0]["kind"]?["marker"] != nil)
         #expect(entries[2]["seq"] == 3)
         #expect(entries[2]["kind"]?["content"]?["event"] == "ready-for-keys")
-        // The refused one says which entry and why; the encoder's error names the field.
+        // The refused one says which entry and why: the encoder's error names the value it refused (its coding path
+        // is the encoder's to word, so the test does not read it; aws-m4pro-3's 2026-12-01 run named no "windowFrame").
         #expect(entries[1]["seq"] == 2)
         #expect(entries[1]["window"] == "w1")
         #expect(entries[1]["kind"] == nil)
-        #expect(entries[1]["encodeError"]?.stringValue?.contains("windowFrame") == true)
+        let error = try #require(entries[1]["encodeError"]?.stringValue, "the refused entry has no error: \(entries[1].compactText)")
+        #expect(error.contains("nan"), "the error does not name the refused value: \(error)")
     }
 
     @Test func aPageWithNothingRefusedIsEveryEntryAsBefore() throws {
