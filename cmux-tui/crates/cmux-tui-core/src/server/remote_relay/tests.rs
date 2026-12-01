@@ -11,6 +11,9 @@ use super::{NO_PRINCIPAL, Principal};
 use crate::remote_relay_state::{
     BindRefused, LinkPeer, PairingRecords, RelayLock, RelayStateError, RevocationClock,
 };
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::participants::MuxParticipantsExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 const OWNER: &str = "42";
 
@@ -55,7 +58,7 @@ fn writer() -> (MessageWriter, Arc<BoundedOutbound>) {
 
 fn fixture() -> Fixture {
     let mux = Mux::new_for_test("remote-relay", crate::SurfaceOptions::default());
-    let local = mux.control_clients.register(ClientTransport::Unix, writer().0);
+    let local = mux.control_clients().register(ClientTransport::Unix, writer().0);
     let records = Arc::new(Records { owner: Some(OWNER.into()), deleted: Mutex::new(Vec::new()) });
     mux.set_pairing_records(records.clone());
     Fixture { mux, local, records }
@@ -68,7 +71,7 @@ fn peer(install: &str, user: &str) -> LinkPeer {
 /// A remote connection of `install` (checked with the control plane now).
 fn remote(fixture: &Fixture, install: &str, user: &str) -> u64 {
     fixture.mux.record_remote_check(install).unwrap();
-    let client = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let client = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     fixture.mux.bind_remote_peer(client, &peer(install, user)).unwrap();
     client
 }
@@ -77,11 +80,11 @@ fn remote(fixture: &Fixture, install: &str, user: &str) -> u64 {
 /// owner's pairing principal; the capability alone is never enough.
 fn cloud_mobile(fixture: &Fixture, install: &str, user: &str) -> u64 {
     fixture.mux.record_remote_check(install).unwrap();
-    let client = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let client = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     fixture.mux.bind_remote_peer_checked(client, &peer(install, user), true).unwrap();
     fixture
         .mux
-        .control_clients
+        .control_clients()
         .set_info(
             client,
             Some("ios".into()),
@@ -200,9 +203,9 @@ fn assert_code(reply: &Value, code: &str) {
 fn a_remote_connection_is_never_a_trusted_local_connection() {
     let fixture = fixture();
     let client = remote(&fixture, "inst_1", OWNER);
-    assert!(!fixture.mux.control_clients.is_unix(client));
-    assert!(fixture.mux.control_clients.is_remote(client));
-    assert!(!fixture.mux.control_clients.is_remote(fixture.local));
+    assert!(!fixture.mux.control_clients().is_unix(client));
+    assert!(fixture.mux.control_clients().is_remote(client));
+    assert!(!fixture.mux.control_clients().is_remote(fixture.local));
 }
 
 #[test]
@@ -324,7 +327,7 @@ fn set_client_info_takes_only_conversation_capabilities_and_ignores_identity() {
     // dropped: a remote never takes a frontend kind such as native-browser.
     let kind = json!({"id":1,"cmd":"set-client-info","kind":"native-browser"});
     assert_eq!(send(&fixture.mux, client, kind)["ok"], json!(true));
-    assert_eq!(fixture.mux.control_clients.state.lock().unwrap().clients[&client].kind, None);
+    assert_eq!(fixture.mux.control_clients().state.lock().unwrap().clients[&client].kind, None);
     let reply = send(
         &fixture.mux,
         client,
@@ -334,7 +337,7 @@ fn set_client_info_takes_only_conversation_capabilities_and_ignores_identity() {
     );
     assert_eq!(reply["ok"], json!(true), "{reply}");
     assert_eq!(fixture.mux.conversation_principal(client), "remote_inst_1");
-    let state = fixture.mux.control_clients.state.lock().unwrap();
+    let state = fixture.mux.control_clients().state.lock().unwrap();
     assert!(state.clients[&client].identity.is_empty(), "identity is only the stamp");
 }
 
@@ -424,7 +427,7 @@ fn only_text_parts_and_the_remote_op_kinds_pass() {
 #[test]
 fn a_remote_connection_without_a_peer_record_is_refused_not_local_user() {
     let fixture = fixture();
-    let client = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let client = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     assert_eq!(fixture.mux.principal(client), None);
     for frame in [json!({"id":1,"cmd":"conversation-list"}), json!({"id":1,"cmd":"subscribe"})] {
         assert_code(&send(&fixture.mux, client, frame), "remote_denied");
@@ -663,17 +666,17 @@ fn offline_limits_follow_the_injected_clock() {
         "an unreachable cloud closes nothing"
     );
     clock.advance(Duration::from_secs(2 * 3600));
-    let late = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let late = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     assert_eq!(
         fixture.mux.bind_remote_peer(late, &peer("inst_1", OWNER)),
         Err(BindRefused::Policy)
     );
     assert_eq!(fixture.mux.principal(late), None, "24 h: new streams refused");
-    assert!(fixture.mux.control_clients.is_remote(existing), "24 h: existing streams stay");
+    assert!(fixture.mux.control_clients().is_remote(existing), "24 h: existing streams stay");
     assert!(fixture.mux.enforce_remote_limits().unwrap().is_empty());
     clock.advance(Duration::from_secs(48 * 3600));
     assert_eq!(fixture.mux.enforce_remote_limits().unwrap(), ["inst_1"]);
-    assert!(!fixture.mux.control_clients.is_remote(existing), "72 h: existing streams closed");
+    assert!(!fixture.mux.control_clients().is_remote(existing), "72 h: existing streams closed");
 }
 
 #[test]
@@ -682,11 +685,11 @@ fn a_revoke_acts_in_one_step() {
     let one = remote(&fixture, "inst_1", OWNER);
     let other = remote(&fixture, "inst_2", OWNER);
     fixture.mux.revoke_remote_install("inst_1").unwrap();
-    assert!(!fixture.mux.control_clients.is_remote(one));
+    assert!(!fixture.mux.control_clients().is_remote(one));
     assert_eq!(fixture.mux.principal(one), None);
-    assert!(fixture.mux.control_clients.is_remote(other));
+    assert!(fixture.mux.control_clients().is_remote(other));
     assert_eq!(*fixture.records.deleted.lock().unwrap(), ["inst_1"]);
-    let again = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let again = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     fixture.mux.record_remote_check("inst_1").unwrap();
     assert_eq!(
         fixture.mux.bind_remote_peer(again, &peer("inst_1", OWNER)),
@@ -698,7 +701,7 @@ fn a_revoke_acts_in_one_step() {
 #[test]
 fn an_install_never_checked_opens_no_stream() {
     let fixture = fixture();
-    let client = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let client = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     assert_eq!(
         fixture.mux.bind_remote_peer(client, &peer("inst_new", OWNER)),
         Err(BindRefused::Policy)
@@ -771,14 +774,14 @@ fn create_plain(fixture: &Fixture) -> String {
 #[test]
 fn a_remote_connection_never_falls_back_to_the_local_user() {
     let fixture = fixture();
-    let client = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let client = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     fixture.mux.bind_conversation_principal(client, "remote_inst_1".into()).unwrap();
     assert_eq!(fixture.mux.principal(client), None);
     assert_ne!(fixture.mux.conversation_principal(client), "user_local");
     fixture.mux.unbind_conversation_principal(client);
     assert_ne!(fixture.mux.conversation_principal(client), "user_local");
     // An authenticated WebSocket client is the person (`ws-conversations-v1`).
-    let websocket = fixture.mux.control_clients.register(ClientTransport::WebSocket, writer().0);
+    let websocket = fixture.mux.control_clients().register(ClientTransport::WebSocket, writer().0);
     assert_eq!(fixture.mux.conversation_principal(websocket), "user_local");
 }
 
@@ -823,7 +826,7 @@ fn a_revoked_install_is_refused_on_its_next_frame() {
     assert_eq!(send(&fixture.mux, client, list.clone())["ok"], json!(true));
     fixture.mux.remote_relay().revocation.lock().unwrap().record_revoked("inst_1");
     assert_code(&send(&fixture.mux, client, list), "remote_denied");
-    let late = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let late = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     assert_eq!(
         fixture.mux.bind_remote_peer(late, &peer("inst_1", OWNER)),
         Err(BindRefused::Policy)
@@ -838,7 +841,7 @@ fn a_revoke_racing_a_bind_leaves_no_served_stream() {
     for _ in 0..200 {
         let fixture = fixture();
         fixture.mux.record_remote_check("inst_1").unwrap();
-        let client = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+        let client = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
         let binder = {
             let mux = fixture.mux.clone();
             std::thread::spawn(move || mux.bind_remote_peer(client, &peer("inst_1", OWNER)))
@@ -846,7 +849,7 @@ fn a_revoke_racing_a_bind_leaves_no_served_stream() {
         fixture.mux.revoke_remote_install("inst_1").unwrap();
         let bound = binder.join().unwrap();
         let served = fixture.mux.remote_relay().peer(client).is_some()
-            && fixture.mux.control_clients.is_remote(client);
+            && fixture.mux.control_clients().is_remote(client);
         assert!(!served, "bound={bound:?}: a revoked install kept a served stream");
     }
 }
@@ -856,7 +859,7 @@ fn a_revoke_racing_a_bind_leaves_no_served_stream() {
 #[test]
 fn a_peer_record_makes_a_client_remote() {
     let fixture = fixture();
-    let client = fixture.mux.control_clients.register(ClientTransport::Unix, writer().0);
+    let client = fixture.mux.control_clients().register(ClientTransport::Unix, writer().0);
     fixture.mux.remote_relay().peers.lock().unwrap().insert(client, peer("inst_1", OWNER));
     let identify = send(&fixture.mux, client, json!({"id":1,"cmd":"identify"}));
     assert!(identify["data"].get("pid").is_none(), "{identify}");
@@ -923,7 +926,7 @@ fn connection_frame(mux: &Arc<Mux>, client: u64, transport: ClientTransport, fra
 fn an_unregistered_client_id_fails_closed() {
     let fixture = fixture();
     let stray = 987_654;
-    assert!(fixture.mux.control_clients.transport_of(stray).is_none());
+    assert!(fixture.mux.control_clients().transport_of(stray).is_none());
     for request in [json!({"cmd":"ping"}), json!({"cmd":"list-workspaces"})] {
         let command: Command = serde_json::from_value(request.clone()).unwrap();
         let error = handle_command(&fixture.mux, stray, command, &writer().0).unwrap_err();
@@ -948,7 +951,7 @@ fn a_remote_entry_connection_keeps_the_remote_path_after_disconnect() {
     let fixture = fixture();
     let client = remote(&fixture, "inst_1", OWNER);
     assert!(disconnect_client(&fixture.mux, client, false));
-    assert!(fixture.mux.control_clients.transport_of(client).is_none());
+    assert!(fixture.mux.control_clients().transport_of(client).is_none());
     let frame = r#"{"id":1,"cmd":"url-open","terminal_id":"t","url":"https://x"}"#;
     let reply = connection_frame(&fixture.mux, client, ClientTransport::Remote, frame);
     assert_code(&reply, "remote_denied");
@@ -988,7 +991,7 @@ fn a_poisoned_revocation_lock_records_no_check_and_binds_no_stream() {
     let fixture = fixture();
     poison(&fixture.mux.remote_relay().revocation);
     assert_eq!(fixture.mux.record_remote_check("inst_1"), Err(POISONED_REVOCATION));
-    let client = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let client = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     assert_eq!(
         fixture.mux.bind_remote_peer(client, &peer("inst_1", OWNER)),
         Err(BindRefused::State(POISONED_REVOCATION))
@@ -1033,7 +1036,7 @@ fn a_poisoned_peers_lock_gives_no_principal_and_no_local_trust() {
         assert_eq!(fixture.mux.principal(client), None, "lane {lane}");
         assert!(fixture.mux.is_remote_client(fixture.local), "lane {lane}");
         assert_eq!(fixture.mux.principal(fixture.local), None, "lane {lane}");
-        let late = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+        let late = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
         assert_eq!(
             fixture.mux.bind_remote_peer(late, &peer("inst_1", OWNER)),
             Err(BindRefused::State(POISONED_PEERS)),
@@ -1065,8 +1068,8 @@ fn a_poisoned_registry_lock_trusts_no_client_as_local() {
     for lane in [false, true] {
         let fixture = fixture();
         fixture.mux.set_input_lane_for_test(lane);
-        poison_published(&fixture.mux.control_clients.state);
-        assert!(fixture.mux.control_clients.transport_of(fixture.local).is_none(), "lane {lane}");
+        poison_published(&fixture.mux.control_clients().state);
+        assert!(fixture.mux.control_clients().transport_of(fixture.local).is_none(), "lane {lane}");
         assert!(fixture.mux.is_remote_client(fixture.local), "lane {lane}");
     }
 }
@@ -1080,10 +1083,10 @@ fn a_revoke_on_a_poisoned_lock_closes_every_remote_stream() {
     let other = remote(&fixture, "inst_2", OWNER);
     poison_published(&fixture.mux.remote_relay().peers);
     assert_eq!(fixture.mux.revoke_remote_install("inst_1"), Err(POISONED_PEERS));
-    assert!(!fixture.mux.control_clients.is_remote(one));
-    assert!(!fixture.mux.control_clients.is_remote(other));
+    assert!(!fixture.mux.control_clients().is_remote(one));
+    assert!(!fixture.mux.control_clients().is_remote(other));
     assert!(matches!(
-        fixture.mux.control_clients.transport_of(fixture.local),
+        fixture.mux.control_clients().transport_of(fixture.local),
         Some(ClientTransport::Unix)
     ));
     assert_eq!(*fixture.records.deleted.lock().unwrap(), ["inst_1"]);
@@ -1095,7 +1098,7 @@ fn the_offline_limits_on_a_poisoned_lock_close_every_remote_stream() {
     let one = remote(&fixture, "inst_1", OWNER);
     poison(&fixture.mux.remote_relay().revocation);
     assert_eq!(fixture.mux.enforce_remote_limits(), Err(POISONED_REVOCATION));
-    assert!(!fixture.mux.control_clients.is_remote(one));
+    assert!(!fixture.mux.control_clients().is_remote(one));
 }
 
 /// 24 h offline (RefuseNew): an open stream still gets its frames served.
@@ -1122,8 +1125,8 @@ fn a_revoke_with_a_poisoned_pairing_lock_still_closes_the_install() {
         fixture.mux.revoke_remote_install("inst_1"),
         Err(RelayStateError::Poisoned(RelayLock::Pairing))
     );
-    assert!(!fixture.mux.control_clients.is_remote(one));
-    assert!(fixture.mux.control_clients.is_remote(other));
+    assert!(!fixture.mux.control_clients().is_remote(one));
+    assert!(fixture.mux.control_clients().is_remote(other));
     assert!(fixture.records.deleted.lock().unwrap().is_empty());
 }
 
@@ -1136,7 +1139,7 @@ const POISONED_BINDINGS: RelayStateError = RelayStateError::Poisoned(RelayLock::
 #[test]
 fn a_poisoned_bindings_lock_gives_a_local_connection_no_principal() {
     let fixture = fixture();
-    let agent = fixture.mux.control_clients.register(ClientTransport::Unix, writer().0);
+    let agent = fixture.mux.control_clients().register(ClientTransport::Unix, writer().0);
     fixture.mux.bind_conversation_principal(agent, "agent_a".into()).unwrap();
     assert_eq!(fixture.mux.principal(agent), Some(Principal::Agent("agent_a".into())));
     assert_eq!(fixture.mux.principal(fixture.local), Some(Principal::Local));
@@ -1158,7 +1161,7 @@ fn a_remote_bind_on_a_poisoned_bindings_lock_refuses_without_a_panic() {
     let fixture = fixture();
     fixture.mux.record_remote_check("inst_1").unwrap();
     poison(fixture.mux.conversation_bindings());
-    let client = fixture.mux.control_clients.register(ClientTransport::Remote, writer().0);
+    let client = fixture.mux.control_clients().register(ClientTransport::Remote, writer().0);
     assert_eq!(
         fixture.mux.bind_remote_peer(client, &peer("inst_1", OWNER)),
         Err(BindRefused::State(POISONED_BINDINGS))
@@ -1177,10 +1180,10 @@ fn a_remote_bind_on_a_poisoned_bindings_lock_refuses_without_a_panic() {
 fn a_poisoned_registry_trusts_no_unix_client_and_still_removes_a_record() {
     let fixture = fixture();
     let one = remote(&fixture, "inst_1", OWNER);
-    poison_published(&fixture.mux.control_clients.state);
-    assert!(!fixture.mux.control_clients.is_unix(fixture.local));
+    poison_published(&fixture.mux.control_clients().state);
+    assert!(!fixture.mux.control_clients().is_unix(fixture.local));
     assert_eq!(fixture.mux.principal(fixture.local), None);
-    assert!(fixture.mux.control_clients.remove(one).is_some());
+    assert!(fixture.mux.control_clients().remove(one).is_some());
 }
 
 // conversation-import (plans/cmux-next/home-state-ownership.md section 6).
@@ -1222,15 +1225,15 @@ fn conversation_import_is_refused_for_every_caller_but_the_local_user() {
     let frame = import_frame(&conversation, "agent_mux");
     let link = remote(&fixture, "inst_1", OWNER);
     assert_code(&send(mux, link, frame.clone()), "remote_denied");
-    let paired_unix = mux.control_clients.register(ClientTransport::Unix, writer().0);
+    let paired_unix = mux.control_clients().register(ClientTransport::Unix, writer().0);
     mux.bind_remote_peer(paired_unix, &peer("inst_1", OWNER)).unwrap();
-    let web = mux.control_clients.register(ClientTransport::WebSocket, writer().0);
+    let web = mux.control_clients().register(ClientTransport::WebSocket, writer().0);
     let minted = local(
         mux,
         fixture.local,
         json!({"cmd":"conversation-agent-token","participant":"agent_mux"}),
     );
-    let agent = mux.control_clients.register(ClientTransport::Unix, writer().0);
+    let agent = mux.control_clients().register(ClientTransport::Unix, writer().0);
     local(
         mux,
         agent,

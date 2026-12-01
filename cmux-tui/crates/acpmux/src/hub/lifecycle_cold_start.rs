@@ -139,7 +139,7 @@ impl Hub {
         let profile = &crate::subrouter_priority::profile_with(profile, priority);
         let tap = self.session_tap(session);
         let is_claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
-        let mut existing_sid = session.meta().agent_session_id.clone();
+        let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
         let fork_from = session.fork_from.lock().unwrap().clone();
         // Resume a Claude conversation only from a store that has it: one
@@ -266,7 +266,7 @@ impl Hub {
             plan.args.extend(super::additional_dirs::claude_args(&meta));
             // Its stop condition, at every start (a resume or respawn too: `stop_condition.rs`).
             if !super::spawn::launch_requires_claude_machine_login(&meta) {
-                plan.args.extend(super::stop_condition::claude_args(&meta));
+                super::stop_condition::add_claude_args(&mut plan.args, &meta);
             }
             // A restricted chat's folder settings and MCP servers stay off (`restricted.rs`).
             plan.args.extend(super::restricted::claude_args(&meta));
@@ -351,7 +351,7 @@ impl Hub {
         } else if self.agent_hosts_enabled() {
             self.spawn_hosted_child(session, profile, &meta, None, None, tap).await?
         } else {
-            ChildAgent::spawn_with(
+            ChildAgent::spawn_with_codex(
                 &meta.harness,
                 profile,
                 &meta.cwd,
@@ -360,6 +360,7 @@ impl Hub {
                 None,
                 None,
                 Some((&session.id, &meta.name)),
+                self.for_a_person(session),
             )
             .await
             .map_err(|e| {
@@ -399,6 +400,16 @@ impl Hub {
         self.harness_sandbox_recovered(session, "respawn");
         self.wake_idle_reaper();
 
+        // A sandboxed Claude Code that writes nothing is stopped, not left hanging.
+        if meta.remote_origin && is_claude {
+            let tap = session.taps.load(Ordering::SeqCst);
+            self.watch_remote_start(
+                session,
+                &child,
+                tap,
+                super::remote_start_bound::REMOTE_START_BOUND,
+            );
+        }
         // Start the inbound loop for this session once.
         self.spawn_inbound_loop(session).await;
 
@@ -417,7 +428,9 @@ impl Hub {
                     .and_then(crate::agent_credentials::AgentCredential::key_provider)
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
                 {
-                    crate::recovery::start_sign_in(&mut e, &meta.harness);
+                    if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                        self.record_probe_error(&meta.harness, e.message.clone()).await;
+                    }
                 }
                 return Err(e);
             }
@@ -430,7 +443,9 @@ impl Hub {
         }) && let Err(e) = child.request(method::AUTHENTICATE, params).await
         {
             let mut e = Self::explain_start_failure(session, e).await;
-            crate::recovery::start_sign_in(&mut e, &meta.harness);
+            if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                self.record_probe_error(&meta.harness, e.message.clone()).await;
+            }
             return Err(e);
         }
         let supports_load = init
@@ -540,10 +555,11 @@ impl Hub {
             self.note_start_level(session, &child, true);
             self.save_meta(session);
             let meta_now = session.meta();
+            self.clear_probe_error(&meta_now.harness).await;
             self.remember_models(&meta_now.harness, &meta_now);
             return Ok(child);
         }
-        let existing = session.meta().agent_session_id;
+        let existing = session.read_meta(|m| m.agent_session_id.clone());
         // This start's answer for the person's own `cmux` entry (`record_spawn_inputs`).
         let codex_answer = session.codex_answer.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // What the user had chosen before; replayed after load or new.
@@ -642,7 +658,7 @@ impl Hub {
         };
         let loaded = forked_here || loaded;
         if !loaded {
-            let had_history = session.meta().agent_session_id.is_some();
+            let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
             let res = match child
                 .request(
                     method::SESSION_NEW,
@@ -673,7 +689,9 @@ impl Hub {
                             crate::recovery::start_connection_key(&mut e, provider)
                         })
                     {
-                        crate::recovery::start_sign_in(&mut e, &meta.harness);
+                        if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                            self.record_probe_error(&meta.harness, e.message.clone()).await;
+                        }
                     }
                     return Err(e);
                 }
@@ -727,6 +745,7 @@ impl Hub {
         self.note_start_level(session, &child, true);
         self.save_meta(session);
         let meta_now = session.meta();
+        self.clear_probe_error(&meta_now.harness).await;
         self.remember_models(&meta_now.harness, &meta_now);
         Ok(child)
     }
@@ -752,7 +771,7 @@ impl Hub {
         saved: &SessionMeta,
         off: &super::full_access_bound::OffLatch,
     ) {
-        let Some(sid) = session.meta().agent_session_id else { return };
+        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return };
         // A resumed chat saved in a full-access mode does not get it back while the setting is off.
         if let Some(mode) = saved
             .modes
@@ -761,8 +780,15 @@ impl Hub {
             .and_then(Value::as_str)
             .filter(|mode| !super::start_mode::is_full_access(mode) || off.allows_full_access())
         {
+            let wire = {
+                let meta = session.meta();
+                let family = crate::web_modes::family_of(&meta);
+                super::start_mode::standin_wire_mode(&family, &meta, mode)
+                    .unwrap_or(mode)
+                    .to_owned()
+            };
             if let Err(e) = child
-                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": mode}))
+                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
                 .await
             {
                 tracing::warn!(session = %session.id, "replay mode {mode}: {}", e.message);

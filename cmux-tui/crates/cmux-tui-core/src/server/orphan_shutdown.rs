@@ -104,33 +104,36 @@ impl ClientRegistry {
     }
 }
 
-impl Mux {
-    /// Number of connected clients, of any role.
-    pub fn client_count(&self) -> usize {
-        self.control_clients.client_count()
-    }
-
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxOrphanShutdownExt {
     /// Number of connected clients other than the owner's own journal
     /// plugin: the clients the orphan exit waits on.
-    pub fn user_client_count(&self) -> usize {
-        self.control_clients.user_client_count()
-    }
-
+    fn user_client_count(&self) -> usize;
     /// Calls `observer` (with no registry lock held) each time a client
     /// connects or leaves, along with every observer added before it.
-    pub fn add_client_presence_observer(&self, observer: impl Fn() + Send + Sync + 'static) {
-        self.control_clients.add_client_presence_observer(observer);
-    }
-
+    fn add_client_presence_observer(&self, observer: impl Fn() + Send + Sync + 'static);
     /// Whether the app's frontend (a role-main hello) connected since this
     /// owner started: proof its tag's app ran (dev_orphan_exit's closed-app
     /// rule).
-    pub fn control_clients_frontend_seen(&self) -> bool {
-        self.control_clients.frontend_seen()
+    fn control_clients_frontend_seen(&self) -> bool;
+    /// Live hosted terminals (launching, adopting or running).
+    fn live_terminal_count(&self) -> anyhow::Result<usize>;
+}
+
+impl MuxOrphanShutdownExt for Mux {
+    fn user_client_count(&self) -> usize {
+        self.control_clients().user_client_count()
     }
 
-    /// Live hosted terminals (launching, adopting or running).
-    pub fn live_terminal_count(&self) -> anyhow::Result<usize> {
+    fn add_client_presence_observer(&self, observer: impl Fn() + Send + Sync + 'static) {
+        self.control_clients().add_client_presence_observer(observer);
+    }
+
+    fn control_clients_frontend_seen(&self) -> bool {
+        self.control_clients().frontend_seen()
+    }
+
+    fn live_terminal_count(&self) -> anyhow::Result<usize> {
         Ok(self
             .terminal_registry_snapshot()?
             .terminals
@@ -192,15 +195,15 @@ impl Drop for OrphanFence<'_> {
 /// caller looked keeps the owner. `false` changes nothing: a client is
 /// connected, another handoff runs, or the check no longer holds.
 pub fn stop_orphaned_owner(mux: &Arc<Mux>, still_orphaned: impl FnOnce() -> bool) -> bool {
-    if !mux.control_clients.begin_orphan_shutdown() {
+    if !mux.control_clients().begin_orphan_shutdown() {
         return false;
     }
-    let mut fence = OrphanFence { clients: &mux.control_clients, committed: false };
+    let mut fence = OrphanFence { clients: mux.control_clients(), committed: false };
     if !still_orphaned() {
         return false;
     }
     if mux
-        .control_clients
+        .control_clients()
         .commit_daemon_handoff_after_ack(ORPHAN_SHUTDOWN_REQUESTER, || Ok(()))
         .is_err()
     {

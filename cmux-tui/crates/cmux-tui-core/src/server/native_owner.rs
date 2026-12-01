@@ -1,6 +1,9 @@
 //! A signed Native owner may use the agent carrier without becoming a local
 //! connection. Every other command retains the remote entry's original policy.
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use cmux_link::token::VmKind;
 use serde::Deserialize;
 
@@ -63,6 +66,9 @@ const COMMANDS: &[&str] = &[
     "agent-session-share-request-decline",
     // The owner's `/btw` on its Cloud chat (`agent-session-btw-v1`): owner-only in its handler.
     "agent-session-btw",
+    // The owner's app answers a call an agent in its Cloud chat made (`agent-session-host-call-v1`,
+    // cmux#66086). The call itself (`agent-session-host-call`) is this machine's processes' only.
+    "agent-session-host-reply",
     "agent-transfer-receive",
     "agent-transfer-write",
     "agent-transfer-finish",
@@ -158,15 +164,16 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::AGENT_SESSION_LOGIN_SETTINGS_CAPABILITY,
     agent_session_attach::AGENT_SESSION_CONTENT_CAPABILITY,
     AGENT_SESSION_START_CAPABILITY,
-    agent_session_attach::agent_session_start::AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY,
-    agent_session_attach::agent_session_start::AGENT_SESSION_START_CREDENTIALS_CAPABILITY,
-    agent_session_attach::agent_session_start::AGENT_SESSION_START_CODEX_CREDENTIALS_CAPABILITY,
+    AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY,
+    AGENT_SESSION_START_CREDENTIALS_CAPABILITY,
+    AGENT_SESSION_START_CODEX_CREDENTIALS_CAPABILITY,
     agent_session_attach::agent_session_start::AGENT_SESSION_START_SUBSCRIPTION_CREDENTIALS_CAPABILITY,
     agent_session_attach::agent_session_start::CREDENTIAL_REATTACH_CAPABILITY,
     agent_session_attach::agent_session_start::BOUND_CREDENTIALS_CAPABILITY,
     agent_session_attach::CREDENTIAL_WITHDRAWAL_CAPABILITY,
     agent_session_attach::agent_session_start::CLAUDE_MACHINE_LOGIN_CAPABILITY,
     agent_session_attach::agent_session_start::CLAUDE_TEAM_ROUTE_CAPABILITY,
+    agent_session_attach::agent_session_start::HOSTED_MCP_CAPABILITY,
     // A start with no folder (`agent-session-start`, already admitted): the machine makes
     // `~/chats/<id>`. Without it here the app refuses a no-folder start before sending it.
     AGENT_SESSION_START_NO_CWD_CAPABILITY,
@@ -180,18 +187,21 @@ const CAPABILITIES: &[&str] = &[
     agent_session_attach::AGENT_SESSION_ATTENTION_CAPABILITY,
     agent_session_attach::AGENT_SESSION_CONTEXT_CAPABILITY,
     agent_session_attach::AGENT_SESSION_BTW_CAPABILITY,
+    agent_session_attach::AGENT_SESSION_HOST_CALL_CAPABILITY,
     agent_session_attach::AGENT_SESSION_PAGE_BYTES_CAPABILITY,
     agent_session_attach::agent_session_children::AGENT_SESSION_CHILDREN_CAPABILITY,
     agent_session_attach::member::AGENT_SESSION_MEMBER_CAPABILITY,
     agent_session_attach::member::AGENT_SESSION_STEER_CAPABILITY,
     agent_session_attach::member::AGENT_SESSION_QUEUE_DECISION_CAPABILITY,
     AGENT_SESSION_FORK_CAPABILITY,
+    agent_session_attach::AGENT_SESSION_FORK_LIVE_CAPABILITY,
     agent_session_attach::AGENT_SESSION_SIDE_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_VM_KIND_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_CREDENTIALS_CAPABILITY,
     agent_transfer::AGENT_TRANSFER_BUNDLE_FILE_CAPABILITIES[0],
     agent_transfer::AGENT_TRANSFER_BUNDLE_FILE_CAPABILITIES[1],
+    agent_transfer::AGENT_TRANSFER_UPLOADS_CAPABILITY,
     agent_inventory::CAPABILITY,
     agent_inventory::OWNER_CAPABILITY,
     agent_inventory::REFRESH_CAPABILITY,
@@ -218,6 +228,8 @@ const CAPABILITIES: &[&str] = &[
     // A projected folder on the owner's own machine: its stream dial passes
     // `fs_wire::remote_dial_admits` for the owner's Native dial only.
     crate::projection::PROJECTION_CAPABILITY,
+    // An AutoCloud chat's live folder sync (`sync.live`): a data frame, owner's dial only.
+    crate::live_sync::CAPABILITY,
     crate::shell_runs::CAPABILITY,
 ];
 
@@ -241,12 +253,18 @@ pub(super) fn admits(frame: &str) -> bool {
         })
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxNativeOwnerExt {
     /// Signed connection metadata only; no request or local guest marker can
     /// manufacture this authority. Revocation and host policy are read again
     /// on every request, including read/attach/transfer continuation requests.
-    pub(super) fn is_native_agent_owner(&self, client: u64) -> bool {
-        let signed_owner = self.control_clients.state.lock().ok().is_some_and(|state| {
+    fn is_native_agent_owner(&self, client: u64) -> bool;
+    fn agent_carrier_allowed(&self, client: u64) -> bool;
+}
+
+impl MuxNativeOwnerExt for Mux {
+    fn is_native_agent_owner(&self, client: u64) -> bool {
+        let signed_owner = self.control_clients().state.lock().ok().is_some_and(|state| {
             state.clients.get(&client).is_some_and(|record| {
                 matches!(record.transport, ClientTransport::Remote)
                     && record.native_vm_kind == Some(Some(VmKind::Owner))
@@ -257,8 +275,8 @@ impl Mux {
             && self.agent_host_gate(client, None).is_ok()
     }
 
-    pub(super) fn agent_carrier_allowed(&self, client: u64) -> bool {
-        (self.control_clients.is_unix(client) && !self.is_remote_client(client))
+    fn agent_carrier_allowed(&self, client: u64) -> bool {
+        (self.control_clients().is_unix(client) && !self.is_remote_client(client))
             || self.is_native_agent_owner(client)
     }
 }
@@ -327,13 +345,16 @@ fn handshake(mux: &Arc<Mux>, client: u64, command: &str, fields: Value) -> anyho
         let params: Identify = serde_json::from_value(fields)?;
         let mut identity =
             identify_reply::identify(mux, params.machine_metadata, params.revisions)?;
-        identity["capabilities"] = json!(
+        let capabilities = json!(
             identify_capabilities(mux)
                 .into_iter()
                 .filter(|cap| CAPABILITIES.contains(cap)
                     || mux.endpoint_start_harnesses().contains(cap))
                 .collect::<Vec<_>>()
         );
+        if let Some(fields) = identity.as_object_mut() {
+            fields.insert("capabilities".into(), capabilities);
+        }
         return Ok(identity);
     }
     let params: ClientInfo = serde_json::from_value(fields)?;
@@ -342,7 +363,7 @@ fn handshake(mux: &Arc<Mux>, client: u64, command: &str, fields: Value) -> anyho
     let capabilities = params
         .capabilities
         .map(|caps| caps.into_iter().filter(|cap| CAPABILITIES.contains(&cap.as_str())).collect());
-    mux.control_clients.set_info(client, params.name, params.kind, capabilities)?;
+    mux.control_clients().set_info(client, params.name, params.kind, capabilities)?;
     Ok(json!({}))
 }
 

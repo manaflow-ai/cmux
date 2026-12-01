@@ -1,8 +1,8 @@
 {
   "cmuxSetup": 1,
   "id": "manaflow-ai/studio-app-profile",
-  "name": "Thread workspace, keys and motion",
-  "description": "The thread workspace look with every feature look's settings, the app's keyboard flows (Command-K palette, Command-J terminal, Command-D diff, Shift-Command-M/E/A composer chords) and its instant panels.",
+  "name": "Onyx",
+  "description": "Black page, compact rows.",
   "version": "1.0.0",
   "license": "MIT",
   "screenshots": [
@@ -10,6 +10,9 @@
   ],
   "cmuxProfile": 1,
   "settings": {
+    // Settings (parity table, settings): the reference app draws Settings as a full page with its
+    // sections in a left nav, not as a tab in a pane; open it over the whole window.
+    "window.settingsPresentation": "page",
     // The whole look (examples/looks/studio-app/whole), which already unions the sidebar, display,
     // composer, archive, project-picker, open-in-editor and model-picker feature looks.
     "appearance.themeFile": "studio-app-workspace",
@@ -91,11 +94,15 @@
     "ui.animations.sidebar": false,
     // A working thread shows a pulsing dot (ThreadStatusIndicators.tsx, animate-status-pulse 2s), not an arc.
     "appearance.statusIndicator.style": "dot",
+    // Its pulse holds, falls to half in 6 steps, holds and rises in 6 steps every 2 s
+    // (index.css status-pulse: 0-40% 1, 50-90% 0.5, steps(6)).
+    "appearance.statusIndicator.pulse": "stepped",
     // The running tool label shines without pause: one 72 px band (4.5rem) every 2.2 s
-    // (index.css live-activity-focus, 2.2s steps(30) infinite).
+    // (index.css live-activity-focus, 2.2s steps(30) infinite), in its 30 even jumps.
     "agentPane.display.thinking.shimmer": "continuous",
     "agentPane.display.thinking.shimmerPeriod": 2200,
-    "agentPane.display.thinking.shimmerBand": 72
+    "agentPane.display.thinking.shimmerBand": 72,
+    "agentPane.display.thinking.shimmerSteps": 30
     // Popovers, menus and tooltips (150 ms, cubic-bezier(0.4, 0, 0.2, 1)) and folds (200 ms) are timed
     // by agent-pane/theme.css's motion tokens. Not set: the 0.97 press scale (a chip press draws nothing in cmux).
   }

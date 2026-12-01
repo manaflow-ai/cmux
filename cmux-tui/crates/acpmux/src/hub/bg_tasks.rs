@@ -241,6 +241,7 @@ impl Hub {
             segment,
             retain_all: fixed_id.is_some(),
             generation,
+            gate: false,
             description: description.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty()),
             notify,
             result_line,
@@ -299,7 +300,11 @@ impl Hub {
                 "GitHub Copilot credentials require an agent launch",
             ));
         }
-        Ok(crate::agent::command_env(&cmd).into_iter().collect())
+        let mut env = crate::agent::command_env(&cmd).into_iter().collect();
+        // Its Go and cargo values sized to the tasks slice it runs in, not the harness's tool
+        // cgroup (`heavy_tool_env.rs`).
+        crate::heavy_tool_env::retarget_for_tasks(&mut env);
+        Ok(env)
     }
 
     /// The folder's tasks, oldest first: only records of its own generation, so a runner that
@@ -319,9 +324,7 @@ impl Hub {
         self.bg_records(dir)
             .tasks
             .iter()
-            .filter(|t| {
-                t.record.ended_at.is_none() && want(&t.record) && !bg_gone(dir, &t.record.id)
-            })
+            .filter(|t| t.record.ended_at.is_none() && want(&t.record) && !t.gone(dir))
             .count()
     }
 
@@ -331,7 +334,7 @@ impl Hub {
         self.bg_records(&dir)
             .tasks
             .iter()
-            .filter(|t| t.record.ended_at.is_none() && !bg_gone(&dir, &t.record.id))
+            .filter(|t| t.record.ended_at.is_none() && !t.gone(&dir))
             .map(|t| (t.record.id.clone(), t.record.cwd.clone()))
             .collect()
     }
@@ -342,7 +345,7 @@ impl Hub {
         self.bg_records(&dir)
             .tasks
             .iter()
-            .filter(|t| t.record.ended_at.is_none() && !bg_gone(&dir, &t.record.id))
+            .filter(|t| t.record.ended_at.is_none() && !t.gone(&dir))
             .map(|t| t.record.clone())
             .collect()
     }
@@ -355,7 +358,7 @@ impl Hub {
         self.bg_records(&dir)
             .tasks
             .iter()
-            .filter(|t| t.record.ended_at.is_none() && !bg_gone(&dir, &t.record.id))
+            .filter(|t| t.record.ended_at.is_none() && !t.gone(&dir))
             .filter_map(|t| {
                 let r = &t.record;
                 let mut row = crate::rearm::parse(&r.command, r.started_at)?.to_json();
@@ -375,7 +378,7 @@ impl Hub {
         let dir = self.bg_dir(session);
         let folder = self.bg_records(&dir);
         let t = folder.tasks.iter().find(|t| t.record.id == id)?;
-        if t.record.ended_at.is_some() || bg_gone(&dir, id) {
+        if t.record.ended_at.is_some() || t.gone(&dir) {
             return None;
         }
         crate::rearm::parse(&t.record.command, t.record.started_at)
@@ -405,9 +408,8 @@ impl Hub {
         self.bg_records(&dir)
             .tasks
             .iter()
-            .map(|t| &t.record)
-            .filter(|r| r.ended_at.is_none() && r.pid > 0 && !bg_gone(&dir, &r.id))
-            .map(|r| r.pid)
+            .filter(|t| t.record.ended_at.is_none() && t.record.pid > 0 && !t.gone(&dir))
+            .map(|t| t.record.pid)
             .collect()
     }
 
@@ -783,8 +785,9 @@ const STOP_WAIT: std::time::Duration =
 const STOP_LOOK: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Whether the task's runner is surely gone: its lock is free or missing. A lock that cannot be
-/// probed proves nothing, so it never counts.
-fn bg_gone(dir: &std::path::Path, id: &str) -> bool {
+/// probed proves nothing, so it never counts. Counts and lists ask the folder's look instead
+/// (`BgTask::gone`, `bg_folder.rs`), which keeps the answer; a stop's wait and a sweep ask here.
+pub(super) fn bg_gone(dir: &std::path::Path, id: &str) -> bool {
     #[cfg(unix)]
     {
         matches!(
@@ -860,8 +863,19 @@ pub(super) fn bg_view_at(
     tail: u64,
     segments: Option<&[u64]>,
 ) -> Value {
+    bg_view_with(dir, r, tail, segments, || bg_gone(dir, &r.id))
+}
+
+/// [`bg_view_at`], with `gone` saying whether the task's runner is surely gone.
+pub(super) fn bg_view_with(
+    dir: &std::path::Path,
+    r: &Record,
+    tail: u64,
+    segments: Option<&[u64]>,
+    gone: impl FnOnce() -> bool,
+) -> Value {
     // An exit the runner wrote is final; without one, only a free lock says the runner is gone.
-    let running = r.ended_at.is_none() && !bg_gone(dir, &r.id);
+    let running = r.ended_at.is_none() && !gone();
     let state = match (running, r.ended_at, r.stopped, r.signal) {
         (true, ..) => "running",
         (_, None, ..) => "lost",
@@ -902,6 +916,16 @@ async fn bg_spawn(
     class: crate::session_budget::TaskClass,
 ) -> Result<()> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    // This build's one supervisor runs every task (`bg_supervisor.rs`); a start that reaches
+    // none runs under a runner of its own, as before.
+    #[cfg(unix)]
+    match crate::bg_supervisor::start_on_supervisor(runner, spec, class, START_WAIT).await {
+        Ok(()) => return Ok(()),
+        Err(Err(e)) => return Err(e),
+        Err(Ok(crate::bg_supervisor::Unreached(e))) => {
+            tracing::debug!("bg task {}: no supervisor, its own runner: {e:#}", spec.id);
+        }
+    }
     let mut cmd = tokio::process::Command::from(runner.command(&[bg_run::RUN_ARG]));
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -962,7 +986,7 @@ async fn bg_spawn(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod workflow_output_tests {
     use super::*;
     use base64::Engine;
@@ -1049,7 +1073,7 @@ mod workflow_output_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod wait_lock_tests {
     use super::*;
 
