@@ -165,6 +165,11 @@
       "class": "read",
       "digest": "26233692f33bc45e"
     },
+    "cloud.machine.chat_secrets": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "8f07da4ef8804275"
+    },
     "cloud.machine.chief_resize": {
       "source": "local",
       "class": "mutation",
