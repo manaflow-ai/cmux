@@ -279,6 +279,12 @@ fn kill(_pid: u32) -> bool {
     false
 }
 
+/// The daemon's start: ssh hops a daemon before this one left running (it went without dropping
+/// them) end by their recorded pid and start time, now (before any peer dials) and every minute.
+pub(crate) fn sweep(scope: &cmux_scope::Scope) {
+    spawn_sweeps(ledger_dir(&crate::config::home()), scope);
+}
+
 /// The start sweep, then one every [`SWEEP_EVERY`], until `scope` (the hub's) closes.
 pub(crate) fn spawn_sweeps(ledger: PathBuf, scope: &cmux_scope::Scope) {
     scope.spawn_until_cancelled("ssh-hop sweeps", async move {

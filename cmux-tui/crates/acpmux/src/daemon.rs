@@ -1277,9 +1277,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // The turn count as a file, for `host load` on a machine too busy to answer (`turns_file.rs`).
     #[cfg(target_os = "linux")]
     hub.start_turns_file();
-    // ssh hops a daemon before this one left running (it went without dropping them): ended by
-    // their recorded pid and start time, now (before any peer dials) and every minute (`ssh_hops.rs`).
-    crate::ssh_hops::spawn_sweeps(crate::ssh_hops::ledger_dir(&home()), &hub.scope);
+    crate::ssh_hops::sweep(&hub.scope);
     {
         let peers = hub.clone();
         hub.scope.spawn_until_cancelled("peer-start-gate", async move {
