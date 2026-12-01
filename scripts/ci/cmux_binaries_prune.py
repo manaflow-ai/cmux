@@ -50,7 +50,9 @@ at most MAX_DELETES objects a run. A write-once upload only checks that the key 
 prefix can be published again. Trees are kept until their owner's rule lands. The run stops before
 any delete when the listing is incomplete, the trunk list looks truncated, or a `latest` manifest or
 tree's metadata cannot be read, or the pin history names no commit. A deployment pinned through
-CMUX_VM_CMUX_TUI_MANIFEST_URL is not visible here; point it at a trunk commit.
+CMUX_VM_CMUX_TUI_MANIFEST_URL is not visible here; point it at a trunk commit. R2 requests run
+PARALLEL at a time, and one that fails transiently (5xx, 429, timeout, dropped connection) is tried
+again up to R2_TRIES times before the run stops.
 
 Without --delete this is a dry run. Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
 """
@@ -58,15 +60,18 @@ from __future__ import annotations
 
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import datetime as dt
 import hashlib
 import hmac
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import time
 from typing import Callable
 import urllib.error
 import urllib.parse
@@ -84,6 +89,14 @@ WINDOW_KEEP = 3  # newest published commits kept per --windows line, per family
 COLD_MAX_BYTES = 20 * 1024**3  # queued for the SSDs per run; the rest wait a day
 PRESIGN_SECONDS = 7 * 86400
 MAX_DELETES = 5000
+# R2 requests in flight at once. Every read and delete was one at a time: the 2026-10-16 run listed
+# 476,231 objects and read 7,612 trees' metadata in 55 of its 75 minutes, and as the bucket grew
+# no daily run from 2026-10-17 on finished: most hit the timeout (run 46123449617).
+PARALLEL = 16
+# Tries for one R2 request that fails transiently (a 5xx, a 429, a timeout, a dropped connection);
+# a 4xx such as a 404 is an answer and is never tried again.
+R2_TRIES = 4
+R2_BACKOFF_SECONDS = 2.0
 MIN_TRUNK_COMMITS = 1000  # fewer means the checkout was shallow: every commit would look like a branch
 SHA = re.compile(r"\b[0-9a-f]{40}\b")
 METADATA = re.compile(r"^(manifest|source|completion[^/]*)\.json$")
@@ -209,15 +222,38 @@ def latest_commits(bucket, keys: set[str]) -> set[str]:
     return commits
 
 
+def in_parallel(fn: Callable, items: list) -> list:
+    """fn over items, PARALLEL at a time, results in items' order. The first failure cancels every
+    call not yet started and is raised once those in flight finish, so a run still stops on any
+    unreadable object or failed delete."""
+    if len(items) <= 1:
+        return [fn(item) for item in items]
+    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+        futures = [pool.submit(fn, item) for item in items]
+        try:
+            return [future.result() for future in futures]
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
+
+
+def progress(message: str) -> None:
+    """A timestamped phase line on stderr: stdout is the summary, printed only at the end."""
+    print(f"{dt.datetime.now(dt.timezone.utc).strftime('%H:%M:%SZ')} {message}", file=sys.stderr, flush=True)
+
+
 def tree_commits(bucket, trees: list[Group]) -> set[str]:
-    commits = set()
+    reads = []
     for tree in trees:
         names = {item["key"].rsplit("/", 1)[1] for item in tree.objects}
         # An unfinished publish has no source.json yet: nothing to protect.
         for name, field_name in (("source.json", "commit"), ("completion-windows.json", "sourceCommit")):
             if name in names:
-                data = read_json(bucket, tree.prefix + name) or {}
-                commits.update(SHA.findall(str(data.get(field_name, ""))))
+                reads.append((tree.prefix + name, field_name))
+    commits = set()
+    for (_, field_name), data in zip(reads, in_parallel(lambda read: read_json(bucket, read[0]), reads)):
+        commits.update(SHA.findall(str((data or {}).get(field_name, ""))))
     return commits
 
 
@@ -303,17 +339,26 @@ def presign(method: str, endpoint_url: str, bucket: str, key: str, *, now: dt.da
 def write_cold_queue(bucket, cold: list[Group], out: Path, now: dt.datetime, signer) -> tuple[int, int]:
     """queue.json for the host and deletes.json (secret: the workflow encrypts it, never uploads it
     plain). Returns the groups and bytes queued."""
-    groups, deletes, queued = [], {}, 0
+    chosen, queued = [], 0
     for group in cold:
         if queued and queued + group.size > COLD_MAX_BYTES:
             break
+        chosen.append(group)
+        queued += group.size
+
+    def digest(key: str) -> dict:
+        data = bucket.read_bytes(key)
+        return {"key": key, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+    keys = [(group, key) for group in chosen for key in delete_order(group)]
+    digests = dict(zip((key for _, key in keys), in_parallel(lambda pair: digest(pair[1]), keys)))
+    groups, deletes = [], {}
+    for group in chosen:
         objects = []
         for key in delete_order(group):
-            data = bucket.read_bytes(key)
-            objects.append({"key": key, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
+            objects.append(digests[key])
             deletes[key] = signer("DELETE", key)
         groups.append({"family": group.family, "commit": group.id, "objects": objects})
-        queued += group.size
     out.mkdir(parents=True, exist_ok=True)
     (out / "queue.json").write_text(json.dumps(
         {"generated": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "bucket": BUCKET,
@@ -328,16 +373,19 @@ def prune(bucket, now: dt.datetime, *, trunk: set[str], pins: set[str], delete: 
           windows: list[list[str]] | None = None, cold_out: Path | None = None, signer=None) -> dict:
     if len(trunk) < MIN_TRUNK_COMMITS:
         raise RuntimeError(f"only {len(trunk)} trunk commits; refusing to prune from a shallow history")
+    progress("listing the bucket")
     objects, complete = bucket.list()
     if not complete:
         raise RuntimeError("bucket listing is incomplete; refusing to prune")
     by_family = group_objects(objects)
+    progress(f"listed {len(objects)} objects; reading {len(by_family['cmux-tui-tree'])} trees' metadata")
     ctx = Context(now=now, trunk=trunk, pins=pins,
                   latest=latest_commits(bucket, {item["key"] for item in objects}),
                   tree_commits=tree_commits(bucket, by_family["cmux-tui-tree"]),
                   windows=window_keeps(by_family, windows or []),
                   snapshots=daily_snapshots(by_family, trunk, now))
     deletes, kept, cold = plan(by_family, ctx)
+    progress(f"planned: {len(deletes)} prefixes to delete, {len(cold)} cold snapshots")
     summary = {"objects": len(objects), "kept": kept, "candidates": {}, "deleted_objects": 0,
                "deleted_bytes": 0, "capped": False, "cold": {}, "cold_queued": (0, 0)}
     for group in cold:
@@ -352,14 +400,23 @@ def prune(bucket, now: dt.datetime, *, trunk: set[str], pins: set[str], delete: 
         row[1] += group.size
     if not delete:
         return summary
+    chosen, planned = [], 0
     for group in deletes:
-        if summary["deleted_objects"] + len(group.objects) > MAX_DELETES:
+        if planned + len(group.objects) > MAX_DELETES:
             summary["capped"] = True
             break
+        chosen.append(group)
+        planned += len(group.objects)
+
+    # Prefixes go PARALLEL at a time; inside one prefix the keys stay in delete_order (metadata first).
+    def delete_group(group: Group) -> None:
         for key in delete_order(group):
             bucket.delete(key)
-            summary["deleted_objects"] += 1
-        summary["deleted_bytes"] += group.size
+
+    progress(f"deleting {planned} objects in {len(chosen)} prefixes")
+    in_parallel(delete_group, chosen)
+    summary["deleted_objects"] = planned
+    summary["deleted_bytes"] = sum(group.size for group in chosen)
     return summary
 
 
@@ -381,15 +438,43 @@ def render(summary: dict, delete: bool) -> str:
     return "\n".join(lines)
 
 
+def transient(error: BaseException) -> bool:
+    """R2 failed to answer (a 5xx, a 429, a timeout, a dropped connection), as opposed to answering."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500 or error.code == 429
+    return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException))
+
+
+def retrying(fn: Callable, *args, sleep: Callable[[float], None] | None = None):
+    """fn(*args), tried again after a transient failure, R2_TRIES times in all with a doubling
+    backoff; the last failure, or any answer such as a 404, is raised as it came. One 500 or one
+    read timeout among a run's ~20,000 requests stopped the whole run (runs 44262972486, 44483583581)."""
+    for attempt in range(1, R2_TRIES + 1):
+        try:
+            return fn(*args)
+        except Exception as error:  # noqa: BLE001 - re-raised unless transient
+            if attempt == R2_TRIES or not transient(error):
+                raise
+            print(f"warning: R2 {type(error).__name__} ({error}); try {attempt + 1} of {R2_TRIES}",
+                  file=sys.stderr, flush=True)
+            (sleep or time.sleep)(R2_BACKOFF_SECONDS * 2 ** (attempt - 1))
+    raise AssertionError("unreachable")
+
+
 class Bucket(r2_cache_prune.Bucket):
     def list(self) -> tuple[list[dict], bool]:
-        return census.collect(self.endpoint_url, self.bucket, lister=r2_storage_census.list_page)
+        return census.collect(self.endpoint_url, self.bucket,
+                              lister=lambda *args: retrying(r2_storage_census.list_page, *args))
 
     def read(self, key: str) -> str:
         return self.read_bytes(key).decode("utf-8", "replace")
 
     def read_bytes(self, key: str) -> bytes:
-        return r2_cache_prune.signed("GET", self.endpoint_url, self.bucket, key, timeout=300)
+        return retrying(lambda: r2_cache_prune.signed("GET", self.endpoint_url, self.bucket, key, timeout=300))
+
+    def delete(self, key: str) -> None:
+        # A DELETE of a missing key answers 204, so a retried delete that already landed is harmless.
+        retrying(lambda: r2_cache_prune.signed("DELETE", self.endpoint_url, self.bucket, key))
 
 
 def presign_works(signer) -> bool:

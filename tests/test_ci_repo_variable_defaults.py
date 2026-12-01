@@ -91,6 +91,9 @@ GATE_EXEMPT_REPORTING_READS = {
         "checks each runs-on variable's value for one machine; gating would check empty",
     ("ci-cloud-overflow-probe.yml", "CMUX_CI_RUNNER_VARIABLES"):
         "the overflow switch records each value to put back; gating would record empty",
+    # #63586 added the macOS half of the same record (cloud_overflow_switch.MACOS_CLOUD_LABELS --rescue-dead).
+    ("ci-cloud-overflow-probe.yml", "MACOS_RUNNER_VARIABLES"):
+        "the overflow switch records each macOS value to put back; gating would record empty",
 }
 
 
@@ -298,7 +301,7 @@ def self_test_gate_matcher(errors: list[str]) -> None:
 
 def self_test_pool_reads(errors: list[str]) -> None:
     fork = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
-            "github.repository && 'blacksmith-32vcpu-ubuntu-2404' || ")
+            "github.repository && 'ubuntu-24.04' || ")
     good = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || " + fork + "fromJSON(vars.RUNNER_POOLS).linux }}"
     bad = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.RUNNER_POOLS).linux }}"
     for text, expected in ((good, True), (bad, False)):

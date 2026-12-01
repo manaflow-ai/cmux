@@ -17,10 +17,17 @@ import yaml
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The watch's own bounded CI_TRUSTED_RUNNER selector: ephemeral labels only, never a probed size.
+# The watch's own selector: the repair one-job JIT label first (no Blacksmith minutes, and it keeps working while the
+# probed sizes stall), then its own bounded CI_TRUSTED_RUNNER pick: ephemeral labels only, never a probed size.
+REPAIR_LABEL = "cmux-gcp-repair-jit-x64"
+SECRET_JIT_LABEL = "cmux-gcp-secret-jit-x64"
+# The selector written out as the label it resolves to today (CI_REPAIR_SKIP_FLEET=1, CI_TRUSTED_RUNNER outside its
+# list): no variable can move the watch at all.
+WATCH_FROZEN = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}"
 WATCH_SELECTOR = (
-    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('"
-    '["blacksmith-2vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404"]'
+    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+    "vars.CI_REPAIR_SKIP_FLEET != '1' && '" + REPAIR_LABEL + "' || contains(fromJSON('"
+    '["blacksmith-2vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","cmux-gcp-secret-jit-x64"]'
     "'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-2vcpu-ubuntu-2404' }}"
 )
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -81,9 +88,10 @@ class FakeActions:
             return [{**self.probe, "name": switch.probe_job_name(label)} for label in labels] if self.probe else []
         return self.run_jobs.get(run_id, [])
 
-    def runs(self, status: str, event: str | None = None) -> list[dict]:
+    def runs(self, status: str, event: str | None = None, *, created_before: dt.datetime | None = None) -> list[dict]:
         return [run for run in self.in_flight
-                if run.get("status") == status and (event is None or run.get("event") == event)]
+                if run.get("status") == status and (event is None or run.get("event") == event)
+                and (created_before is None or switch.parse_time(run.get("created_at")) <= created_before)]
 
     def run(self, run_id: int) -> dict:
         return {"id": run_id, "status": self.status.get(run_id, "in_progress")}
@@ -183,7 +191,7 @@ class SigningDerivationTests(unittest.TestCase):
     def test_the_switch_and_checker_read_feat_cmux_next(self) -> None:
         for name in ("ci-cloud-overflow-probe.yml", "ci-repo-variables.yml"):
             text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
-            self.assertIn("ref: feat-cmux-next", text, name)
+            self.assertIn("ref: refs/heads/feat-cmux-next", text, name)
             self.assertIn(f"{signing.DIRS_ENV}: .signing-workflows/feat-cmux-next/.github/workflows", text, name)
 
     def test_a_derived_variable_never_gets_an_owned_failover(self) -> None:
@@ -259,7 +267,7 @@ class FailoverTests(unittest.TestCase):
         self.assertEqual(values["LINUX_RUNNER"], "blacksmith-32vcpu-ubuntu-2404")
         self.assertEqual(values["CI_TRUSTED_RUNNER"], "blacksmith-2vcpu-ubuntu-2404")
         self.assertEqual(len(problems), 1)
-        # CI_TRUSTED_RUNNER's readers accept only the 2 and 4 vCPU labels.
+        # CI_TRUSTED_RUNNER's readers accept the 2 and 4 vCPU labels and the one-job GCP JIT label.
         values, problems = switch.failover_values(PIN, json.dumps({"CI_TRUSTED_RUNNER": "blacksmith-16vcpu-ubuntu-2404"}))
         self.assertEqual(values["CI_TRUSTED_RUNNER"], "blacksmith-2vcpu-ubuntu-2404")
         self.assertEqual(len(problems), 1)
@@ -267,6 +275,28 @@ class FailoverTests(unittest.TestCase):
         self.assertEqual((values["CI_TRUSTED_RUNNER"], len(problems)), ("blacksmith-2vcpu-ubuntu-2404", 1))
         values, problems = switch.failover_values(PIN, json.dumps({"CI_TRUSTED_RUNNER": "blacksmith-4vcpu-ubuntu-2404"}))
         self.assertEqual((values["CI_TRUSTED_RUNNER"], problems), ("blacksmith-4vcpu-ubuntu-2404", []))
+        values, problems = switch.failover_values(PIN, json.dumps({"CI_TRUSTED_RUNNER": SECRET_JIT_LABEL}))
+        self.assertEqual((values["CI_TRUSTED_RUNNER"], problems), (SECRET_JIT_LABEL, []))
+
+    def test_trusted_runner_on_the_gcp_jit_label_never_follows_probe_health(self) -> None:
+        # Leo, 2026-11-19, on Blacksmith: "stop ... relying on it". No probe asks for the one-job GCP JIT label and
+        # a Blacksmith outage does not stall it: the switch never moves CI_TRUSTED_RUNNER off it, keeps an override
+        # to it, and puts a recorded value of it back whichever Blacksmith sizes started.
+        failover = {"LINUX_RUNNER": switch.LINUX_FAILOVER, "CI_TRUSTED_RUNNER": switch.TRUSTED_FAILOVER}
+        self.assertNotIn("CI_TRUSTED_RUNNER", switch.plan_off({"CI_TRUSTED_RUNNER": SECRET_JIT_LABEL}, failover))
+        kept = switch.toward_started({"CI_TRUSTED_RUNNER": SECRET_JIT_LABEL}, [])
+        self.assertEqual(kept, {"CI_TRUSTED_RUNNER": SECRET_JIT_LABEL})
+        # LINUX_RUNNER is not the trusted variable: the label earns it no pass.
+        self.assertEqual(switch.toward_started({"LINUX_RUNNER": SECRET_JIT_LABEL}, []), {})
+        record = {"changed": {"CI_TRUSTED_RUNNER": {"before": SECRET_JIT_LABEL,
+                                                    "after": "blacksmith-2vcpu-ubuntu-2404"}}}
+        restores = switch.plan_on(record, {"CI_TRUSTED_RUNNER": "blacksmith-2vcpu-ubuntu-2404"},
+                                  ["blacksmith-16vcpu-ubuntu-2404"])
+        self.assertEqual(restores, [switch.Restore("CI_TRUSTED_RUNNER", SECRET_JIT_LABEL)])
+        record = {"changed": {"CI_TRUSTED_RUNNER": {"before": None, "after": SECRET_JIT_LABEL}}}
+        resumes = switch.plan_resume(record, {"CI_TRUSTED_RUNNER": None}, [], failover)
+        self.assertEqual([(item.name, item.value, item.skipped) for item in resumes],
+                         [("CI_TRUSTED_RUNNER", SECRET_JIT_LABEL, "")])
 
     def test_no_pin_leaves_macos_alone(self) -> None:
         values, problems = switch.failover_values("", "")
@@ -285,7 +315,8 @@ class SigningVariableTests(unittest.TestCase):
         # Read from the workflows: this tree's signing jobs, and the feat-cmux-next one the fixture stands in for.
         derived = signing.signing_variables()
         self.assertIn("MACOS_RUNNER_26", derived)
-        self.assertIn("LINUX_RUNNER", derived)
+        # main's signing jobs name their Linux runner as a literal now, so LINUX_RUNNER is no signing variable here.
+        self.assertNotIn("LINUX_RUNNER", derived)
         self.assertNotIn("CI_CLOUD_OVERFLOW_SAVED", derived)
 
     def test_no_failover_names_a_reused_machine_for_a_signing_variable(self) -> None:
@@ -299,7 +330,6 @@ class SigningVariableTests(unittest.TestCase):
                         self.assertTrue(signing.ephemeral_label(values[name]), (pin, override, name, values[name]))
                 if override:
                     self.assertTrue(any("MACOS_RUNNER_26" in p and "ignored" in p for p in problems))
-                    self.assertTrue(any("signing jobs run on LINUX_RUNNER" in p for p in problems))
         self.assertNotIn("MACOS_RUNNER_26", switch.failover_values(PIN, "")[0])
 
     def test_no_override_moves_macos_runner_26(self) -> None:
@@ -337,7 +367,10 @@ class SigningVariableTests(unittest.TestCase):
                               "Linux_Runner": {"before": None, "after": "cmux-linux-owned"}}}
         resumes = switch.plan_resume(record, {})
         self.assertEqual(len(resumes), 2)
-        self.assertTrue(all(item.skipped for item in resumes))
+        # No signing job on main reads LINUX_RUNNER any more (its runs-on values are written out), so only the
+        # macOS key is held back.
+        self.assertEqual({item.name.upper(): bool(item.skipped) for item in resumes},
+                         {"MACOS_RUNNER_26": True, "LINUX_RUNNER": False})
         self.assertFalse(signing.allowed_value("macos_runner_26", "glaeda-std-xcode-26.6"))
 
     def test_restore_still_puts_back_a_recorded_value(self) -> None:
@@ -664,6 +697,34 @@ class MainTests(unittest.TestCase):
         self.assertEqual(writer.writes, [("MACOS_RUNNER_PR", "blacksmith-6vcpu-macos-26"),
                                          ("CI_CLOUD_OVERFLOW_SAVED", None)])
 
+    def test_a_record_clears_when_the_smallest_size_serves_and_a_larger_one_stalls(self) -> None:
+        # 2026-11-17: a record from 19:48Z stayed set past 00:48Z. Every pass was partial (4 vCPU started,
+        # 16 vCPU no runner) while ~216 overflow readers sat on 16 and 32 vCPU because the record was set.
+        self.assertEqual(switch.SERVING_PROBE, "blacksmith-4vcpu-ubuntu-2404")
+        small = {**probe_job(6, runner_name="bs-1", status="in_progress"),
+                 "name": switch.probe_job_name(switch.SERVING_PROBE)}
+        large = [{**probe_job(6), "name": switch.probe_job_name(label)}
+                 for label in switch.PROBE_LABELS if label != switch.SERVING_PROBE]
+        self.assertEqual(switch.probe_set_outcome([small, *large], switch.PROBE_LABELS, NOW, 5)[0], "partial")
+        record = {"since": ago(300), "probe": ", ".join(switch.PROBE_LABELS), "changed": {
+            "MACOS_RUNNER_PR": {"before": "blacksmith-6vcpu-macos-26", "after": "glaeda-std-xcode-26.6"},
+            "LINUX_RUNNER": {"before": switch.SERVING_PROBE, "after": "blacksmith-16vcpu-ubuntu-2404"}}}
+        env = {"VAR_CI_CLOUD_OVERFLOW_SAVED": json.dumps(record), "VAR_MACOS_RUNNER_PR": "glaeda-std-xcode-26.6",
+               "VAR_LINUX_RUNNER": "blacksmith-16vcpu-ubuntu-2404", "VAR_CMUX_CI_XCODE_APP_PR": PIN}
+        writer = FakeSwitch()
+        code, out, _ = run_main(env, FakeActions([small, *large]), writer)
+        self.assertEqual(code, 0)
+        self.assertIn("outcome=partial", out)
+        # LINUX_RUNNER goes back onto the size that started, never the stalled one, and the record is deleted.
+        self.assertEqual(writer.writes, [("LINUX_RUNNER", switch.SERVING_PROBE),
+                                         ("MACOS_RUNNER_PR", "blacksmith-6vcpu-macos-26"),
+                                         ("CI_CLOUD_OVERFLOW_SAVED", None)])
+        # With no record the same partial result writes nothing but health: overflow never turns off on it.
+        writer = FakeSwitch()
+        code, _, _ = run_main(BLACKSMITH_STEADY, FakeActions([small, *large]), writer)
+        self.assertEqual((code, writer.writes), (0, []))
+        self.assertEqual(writer.health[-1]["labels"][switch.SERVING_PROBE], "started")
+
     def test_health_only_probes_report_but_never_decide(self) -> None:
         # 2026-11-18: 32 vCPU started nothing from about 23:12Z while RUNNER_POOLS kept linux_16 and linux_32
         # on it, because no probe asked for it. The extra sizes are probed for CI_CLOUD_LABEL_HEALTH only:
@@ -700,6 +761,34 @@ class MainTests(unittest.TestCase):
         self.assertIn("outcome=started", out)
         self.assertIn("all_started=false", out)
         self.assertEqual(set(writer.health[-1]["labels"]), set(switch.PROBE_LABELS))
+
+    def test_a_record_clears_when_the_smallest_size_serves_and_a_larger_one_stalls(self) -> None:
+        # 2026-11-17: a record from 19:48Z stayed set past 00:48Z. Every pass was partial (4 vCPU started,
+        # 16 vCPU no runner) while ~216 overflow readers sat on 16 and 32 vCPU because the record was set.
+        self.assertEqual(switch.SERVING_PROBE, "blacksmith-4vcpu-ubuntu-2404")
+        small = {**probe_job(6, runner_name="bs-1", status="in_progress"),
+                 "name": switch.probe_job_name(switch.SERVING_PROBE)}
+        large = [{**probe_job(6), "name": switch.probe_job_name(label)}
+                 for label in switch.PROBE_LABELS if label != switch.SERVING_PROBE]
+        self.assertEqual(switch.probe_set_outcome([small, *large], switch.PROBE_LABELS, NOW, 5)[0], "partial")
+        record = {"since": ago(300), "probe": ", ".join(switch.PROBE_LABELS), "changed": {
+            "MACOS_RUNNER_PR": {"before": "blacksmith-6vcpu-macos-26", "after": "glaeda-std-xcode-26.6"},
+            "LINUX_RUNNER": {"before": switch.SERVING_PROBE, "after": "blacksmith-16vcpu-ubuntu-2404"}}}
+        env = {"VAR_CI_CLOUD_OVERFLOW_SAVED": json.dumps(record), "VAR_MACOS_RUNNER_PR": "glaeda-std-xcode-26.6",
+               "VAR_LINUX_RUNNER": "blacksmith-16vcpu-ubuntu-2404", "VAR_CMUX_CI_XCODE_APP_PR": PIN}
+        writer = FakeSwitch()
+        code, out, _ = run_main(env, FakeActions([small, *large]), writer)
+        self.assertEqual(code, 0)
+        self.assertIn("outcome=partial", out)
+        # LINUX_RUNNER goes back onto the size that started, never the stalled one, and the record is deleted.
+        self.assertEqual(writer.writes, [("LINUX_RUNNER", switch.SERVING_PROBE),
+                                         ("MACOS_RUNNER_PR", "blacksmith-6vcpu-macos-26"),
+                                         ("CI_CLOUD_OVERFLOW_SAVED", None)])
+        # With no record the same partial result writes nothing but health: overflow never turns off on it.
+        writer = FakeSwitch()
+        code, _, _ = run_main(BLACKSMITH_STEADY, FakeActions([small, *large]), writer)
+        self.assertEqual((code, writer.writes), (0, []))
+        self.assertEqual(writer.health[-1]["labels"][switch.SERVING_PROBE], "started")
 
     def test_a_partial_result_writes_nothing_but_health(self) -> None:
         # Review at 437df955 and edbbce33: per-size moves belong to the RUNNER_POOLS reconciler, which
@@ -959,6 +1048,55 @@ class DeadLabelRescueTests(unittest.TestCase):
         self.rescue(actions)
         self.assertEqual(actions.calls, [("force-cancel", 500), ("rerun", 500)])
 
+    SEED_POOLS = {"_dead": {"blacksmith-6vcpu-macos-15": "2026-11-28T12:55:00Z"},
+                  "linux": "blacksmith-2vcpu-ubuntu-2404", "macos_15": "blacksmith-6vcpu-macos-15"}
+    SEED = {"status": "queued", "runner_name": None, "created_at": ago(70),
+            "labels": ["blacksmith-6vcpu-macos-15"], "name": "seed"}
+
+    def scheduled_runs(self) -> FakeActions:
+        runs = [{"id": 30, "status": "queued", "event": "schedule", "name": "Seed SwiftPM manifests",
+                 "created_at": ago(70), "run_attempt": 1},
+                {"id": 31, "status": "queued", "event": "pull_request", "name": "CI", "created_at": ago(70)},
+                {"id": 32, "status": "queued", "event": "schedule", "name": "Nightly build", "created_at": ago(70)},
+                {"id": 33, "status": "queued", "event": "schedule", "name": "Dev build", "created_at": ago(70)},
+                {"id": 34, "status": "queued", "event": "schedule", "name": "Cloud image promote",
+                 "created_at": ago(70)},
+                {"id": 35, "status": "in_progress", "event": "schedule", "name": "Sweep", "created_at": ago(70)}]
+        running = {**self.SEED, "status": "in_progress", "runner_name": "bs-1"}
+        jobs = {30: [self.SEED], 31: [self.SEED], 32: [self.SEED], 33: [self.SEED], 34: [self.SEED],
+                35: [self.SEED, running]}
+        return FakeActions(None, runs, jobs)
+
+    def test_a_scheduled_run_queued_on_a_dead_pooled_macos_label_is_re_run_once(self) -> None:
+        actions = self.scheduled_runs()
+        self.rescue(actions, self.SEED_POOLS)
+        # Only the scheduled seed: a PR run would queue on the same dead label again, nightly, dev and promote runs
+        # are protected, and a run with a running job is never cut.
+        self.assertEqual(actions.calls, [("force-cancel", 30), ("rerun", 30)])
+
+    def test_scheduled_dead_labels_need_a_mark_and_no_variable_naming_them(self) -> None:
+        self.assertEqual(switch.scheduled_dead_labels(self.SEED_POOLS, minutes=5), {"blacksmith-6vcpu-macos-15": 5})
+        self.assertEqual(switch.scheduled_dead_labels(self.SEED_POOLS, {"blacksmith-6vcpu-macos-15"}), {})
+        self.assertEqual(switch.scheduled_dead_labels({"macos_15": "blacksmith-6vcpu-macos-15"}), {})
+        self.assertEqual(switch.scheduled_dead_labels({"_dead": {"blacksmith-16vcpu-ubuntu-2404": "x"}}), {})
+
+    def test_a_listing_that_is_incomplete_leaves_a_scheduled_run_alone(self) -> None:
+        actions = self.scheduled_runs()
+        before = actions.jobs
+
+        def jobs(run_id: int, attempt: int | None = None) -> list[dict]:
+            if run_id == 30:
+                raise switch.GitHubError("incomplete (100 of 140 jobs)")
+            return before(run_id, attempt)
+
+        actions.jobs = jobs  # type: ignore[method-assign]
+        self.rescue(actions, self.SEED_POOLS)
+        self.assertEqual(actions.calls, [])
+
+    def test_the_seed_workflow_skips_while_its_label_is_marked_dead(self) -> None:
+        text = (ROOT / ".github/workflows/seed-swiftpm-manifests.yml").read_text(encoding="utf-8")
+        self.assertIn("!contains(toJSON(fromJSON(vars.RUNNER_POOLS || '{}')._dead), 'blacksmith-6vcpu-macos-15')", text)
+
     def test_a_macos_label_is_never_rescued(self) -> None:
         # MACOS_RUNNER_* variables, which no pool step moves, can still name it.
         self.assertNotIn("blacksmith-6vcpu-macos-26",
@@ -975,7 +1113,9 @@ class DeadLabelRescueTests(unittest.TestCase):
     def test_a_dry_run_bad_value_or_no_dead_label_touch_nothing(self) -> None:
         actions = self.stranded()
         self.rescue(actions, DRY_RUN="true")
-        self.rescue(actions, {**self.POOLS, "_dead": {}})
+        # No dead mark and every label a pool can point at still named by one: nothing is stranded.
+        every = {f"p{n}": label for n, label in enumerate(switch.HEALTH_LABELS)}
+        self.rescue(actions, {**self.POOLS, "_dead": {}, **every})
         writer = FakeSwitch({"RUNNER_POOLS": "not json"})
         self.assertEqual(run_main({"GH_TOKEN": "t"}, actions, writer, argv=["--rescue-dead"])[0], 0)
         self.assertEqual(actions.calls, [])
@@ -1001,6 +1141,54 @@ class DeadLabelRescueTests(unittest.TestCase):
         summary = self.rescue(actions)
         self.assertEqual(actions.calls, [])
         self.assertIn("`publish to R2` is running", summary)
+
+    def test_a_run_with_any_running_job_is_never_cancelled(self) -> None:
+        # Review BLOCK on cmux#27114: a force-cancel ends every job of the run, so any running job (not only a
+        # publish) would lose its work. Both rescues leave such a run for a later pass.
+        running = {"name": "unit tests", "status": "in_progress", "runner_name": "bs-9", "labels": []}
+        actions = self.stranded()
+        actions.run_jobs[10] = [self.DEAD_16, running]
+        summary = self.rescue(actions)
+        self.assertEqual(actions.calls, [])
+        self.assertIn("`unit tests` is running", summary)
+        runs = [{"id": 20, "status": "in_progress", "event": "push", "name": "CI", "created_at": ago(30)}]
+        actions = FakeActions(None, runs, {20: [self.DEAD_16, running]})
+        clock = Clock()
+        lines = switch.rescue_stuck_runs(actions, own_run_id=1, minutes=5, now=clock.now, sleep=clock.sleep,
+                                         log=lambda _: None, dry_run=False)
+        self.assertEqual(actions.calls, [])
+        self.assertTrue(any("`unit tests` is running" in line for line in lines), lines)
+
+    def test_a_job_that_started_after_the_listing_holds_the_cancel(self) -> None:
+        actions = self.stranded()
+        listed = {"n": 0}
+        before = actions.jobs
+
+        def jobs(run_id: int, attempt: int | None = None) -> list[dict]:
+            if run_id != 10:
+                return before(run_id, attempt)
+            listed["n"] += 1
+            started = {"name": "lint", "status": "in_progress", "runner_name": "bs-3", "labels": []}
+            return [self.DEAD_16] + ([started] if listed["n"] > 1 else [])
+
+        actions.jobs = jobs  # type: ignore[method-assign]
+        summary = self.rescue(actions)
+        self.assertEqual(actions.calls, [])
+        self.assertIn("run 10: changed since it was listed", summary)
+
+    def test_an_incomplete_job_listing_is_never_acted_on(self) -> None:
+        actions = self.stranded()
+        before = actions.jobs
+
+        def jobs(run_id: int, attempt: int | None = None) -> list[dict]:
+            if run_id == 10:
+                raise switch.GitHubError("GET /actions/runs/10/jobs incomplete (100 of 140 jobs)")
+            return before(run_id, attempt)
+
+        actions.jobs = jobs  # type: ignore[method-assign]
+        summary = self.rescue(actions)
+        self.assertEqual(actions.calls, [])
+        self.assertIn("run 10: could not list jobs", summary)
 
     def test_a_run_that_changed_since_the_listing_is_left_alone(self) -> None:
         actions = self.stranded()
@@ -1064,6 +1252,93 @@ class DeadLabelRescueTests(unittest.TestCase):
                                  now=clock.now, sleep=clock.sleep, log=logged.append, dry_run=False)
         self.assertEqual(logged, [])  # the overflow rescue's output is unchanged
 
+    def test_a_label_a_move_left_strands_its_jobs_too(self) -> None:
+        # 2026-11-19: linux spilled to 16 vCPU and came back to 4, linux_16 moved to 8 vCPU; 16 vCPU carries no dead
+        # mark, and cmux#45502's `changes` (run 44476854382) sat queued there from 07:04Z.
+        pools = {"_dead": {}, "linux": "blacksmith-4vcpu-ubuntu-2404", "linux_16": "blacksmith-8vcpu-ubuntu-2404",
+                 "linux_4": "blacksmith-4vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404",
+                 "linux_2": "blacksmith-2vcpu-ubuntu-2404"}
+        self.assertEqual(switch.stranded_labels(pools, minutes=5),
+                         {"blacksmith-16vcpu-ubuntu-2404": switch.MOVED_MINUTES})
+        # A raw runner variable that names it keeps it routed: a re-run would come back to it.
+        self.assertEqual(switch.stranded_labels(pools, {"blacksmith-16vcpu-ubuntu-2404"}), {})
+        # An unset or empty value names no pool: nothing reads as left.
+        self.assertEqual(switch.stranded_labels({}), {})
+        self.assertEqual(switch.stranded_labels({"_dead": {}}), {})
+        # A dead mark keeps the probe's wait; a label a pool names is never stranded.
+        moved = switch.MOVED_MINUTES
+        self.assertEqual(switch.stranded_labels(self.POOLS, minutes=5),
+                         {"blacksmith-16vcpu-ubuntu-2404": 5, "blacksmith-4vcpu-ubuntu-2404": 5,
+                          "blacksmith-8vcpu-ubuntu-2404": moved, "blacksmith-12vcpu-macos-26": moved,
+                          "blacksmith-6vcpu-macos-15": moved, "blacksmith-6vcpu-macos-latest": moved})
+        changes = {**self.DEAD_16, "name": "changes", "created_at": ago(360)}
+        fresh = {**self.DEAD_16, "created_at": ago(10)}
+        runs = [{"id": 44476854382, "status": "queued", "event": "pull_request", "name": "cmux-tui spec inventory",
+                 "created_at": ago(360)},
+                {"id": 31, "status": "queued", "event": "pull_request", "name": "CI", "created_at": ago(10)}]
+        actions = FakeActions(None, runs, {44476854382: [changes], 31: [fresh]})
+        summary = self.rescue(actions, pools)
+        self.assertEqual(actions.calls, [("force-cancel", 44476854382), ("rerun", 44476854382)])
+        self.assertIn("blacksmith-16vcpu-ubuntu-2404 (30+ min)", summary)
+        # Named by a raw runner variable: nothing moves.
+        actions = FakeActions(None, runs, {44476854382: [changes], 31: [fresh]})
+        self.rescue(actions, pools, RAW_RUNNER_VARIABLES="LINUX_BUILD_RUNNER=blacksmith-16vcpu-ubuntu-2404\nX=\n")
+        self.assertEqual(actions.calls, [])
+
+    def test_a_macos_label_no_pool_or_variable_names_strands_its_jobs(self) -> None:
+        # 2026-11-27 23:4xZ: blacksmith-12vcpu-macos-26 held 18 queued jobs, oldest 238 min, 0 started in 1 h, while
+        # macos_26 and macos_26_large named 6 vCPU; this rescue listed only Linux sizes, so it never saw them.
+        pools = {"_dead": {}, "linux": "blacksmith-4vcpu-ubuntu-2404", "macos_15": "blacksmith-6vcpu-macos-15",
+                 "macos_26": "blacksmith-6vcpu-macos-26", "macos_26_large": "blacksmith-6vcpu-macos-26",
+                 "macos_latest": "blacksmith-6vcpu-macos-latest"}
+        moved = switch.MOVED_MINUTES
+        self.assertEqual({label: wait for label, wait in switch.stranded_labels(pools).items() if "macos" in label},
+                         {"blacksmith-12vcpu-macos-26": moved})
+        # A MACOS_RUNNER_* value that names it keeps it routed: a re-run would go back to it.
+        self.assertNotIn("blacksmith-12vcpu-macos-26",
+                         switch.stranded_labels(pools, {"blacksmith-12vcpu-macos-26"}))
+        # A RUNNER_POOLS value without the macOS pools (an older writer) strands no macOS label.
+        self.assertFalse([label for label in switch.stranded_labels({"linux": "blacksmith-4vcpu-ubuntu-2404"})
+                          if "macos" in label])
+        # A pool that moved to GitHub's macos-15 leaves Blacksmith's macOS 15 stranded.
+        hosted = {**pools, "macos_15": "macos-15"}
+        self.assertEqual(switch.stranded_labels(hosted).get("blacksmith-6vcpu-macos-15"), moved)
+        compile_job = {"status": "queued", "runner_name": None, "created_at": ago(238),
+                       "labels": ["blacksmith-12vcpu-macos-26"], "name": "cmux NEXT DEV Release compile"}
+        runs = [{"id": 46056807213, "status": "queued", "event": "workflow_dispatch", "name": "cmux NEXT DEV daily",
+                 "created_at": ago(238)}]
+        actions = FakeActions(None, runs, {46056807213: [compile_job]})
+        summary = self.rescue(actions, pools)
+        self.assertEqual(actions.calls, [("force-cancel", 46056807213), ("rerun", 46056807213)])
+        self.assertIn("blacksmith-12vcpu-macos-26 (30+ min)", summary)
+        actions = FakeActions(None, runs, {46056807213: [compile_job]})
+        self.rescue(actions, pools, MACOS_RUNNER_VARIABLES="MACOS_RUNNER_26_LARGE=blacksmith-12vcpu-macos-26\nX=\n")
+        self.assertEqual(actions.calls, [])
+
+    def test_a_run_stranded_for_hours_is_listed_past_the_newest_page(self) -> None:
+        pools = {"_dead": {}, "linux": "blacksmith-4vcpu-ubuntu-2404", "linux_16": "blacksmith-8vcpu-ubuntu-2404"}
+        old = {"id": 900, "status": "queued", "event": "pull_request", "name": "CI", "created_at": ago(360)}
+        actions = FakeActions(None, [old], {900: [{**self.DEAD_16, "created_at": ago(360)}]})
+        newest_only = actions.runs
+        # The newest page holds only newer runs; the old one is listed by the created-before slices alone.
+        actions.runs = lambda status, event=None, *, created_before=None: (  # type: ignore[method-assign]
+            newest_only(status, event, created_before=created_before) if created_before else [])
+        self.rescue(actions, pools)
+        self.assertEqual(actions.calls, [("force-cancel", 900), ("rerun", 900)])
+
+    def test_the_rescue_step_reads_every_raw_runner_variable(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import runner_pools  # noqa: E402
+        step = WORKFLOW.read_text(encoding="utf-8").split("- name: Re-run runs stranded on a dead label", 1)[1]
+        step = step.split("- name:", 1)[0]
+        raw, macos = step.split("MACOS_RUNNER_VARIABLES: |", 1)
+        listed = set(re.findall(r"^\s+([A-Z0-9_]+)=\$\{\{ vars\.\1 \}\}$", raw, re.MULTILINE))
+        self.assertEqual(listed, {*runner_pools.RAW_LABEL_VARS, *runner_pools.MIRRORS})
+        # The macOS picks a re-run would go back to, so a label they name is not stranded.
+        listed = set(re.findall(r"^\s+([A-Z0-9_]+)=\$\{\{ vars\.\1 \}\}$", macos, re.MULTILINE))
+        self.assertIn("MACOS_RUNNER_26_LARGE", listed)
+        self.assertTrue(all(name.startswith("MACOS_RUNNER_") for name in listed))
+
     def test_the_workflow_runs_it_after_the_pools_step(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
         pools = text.index("- name: Point the runner pools at live members")
@@ -1092,12 +1367,35 @@ class WorkflowTests(unittest.TestCase):
         # Unless every probe started, the run ends itself, so a queued probe frees the group.
         self.assertIn("if: always() && steps.switch.outputs.all_started != 'true'", self.text)
 
+    def test_stuck_probe_cancel_outlasts_a_spent_workflow_token_hour(self) -> None:
+        # Run 46225681488 (2026-11-29): the workflow token's hour was spent, its reset 965 s away,
+        # past the job's 900 s wait, so the lone force-cancel failed main. It falls back to the
+        # route App's pool, then waits the reset out inside a job timeout that covers an hour.
+        document = yaml.safe_load(self.text)
+        watch = document["jobs"]["watch"]
+        step = next(s for s in watch["steps"] if s.get("name") == "End this run's stuck probe")
+        self.assertEqual(step["env"]["SWITCH_TOKEN"], "${{ steps.switch-token.outputs.token }}")
+        run = step["run"]
+        first, fallback, wait = (run.index(part) for part in (
+            'GH_BUDGET_WAIT_ATTEMPTS=1 gh api -X POST "$CANCEL_PATH" && exit 0',
+            'GH_TOKEN="$SWITCH_TOKEN" GH_BUDGET_WAIT_ATTEMPTS=1 gh api -X POST "$CANCEL_PATH" && exit 0',
+            'GH_BUDGET_WAIT_MAX_SECONDS=3600 gh api -X POST "$CANCEL_PATH"'))
+        self.assertLess(first, fallback)
+        self.assertLess(fallback, wait)
+        self.assertGreaterEqual(watch["timeout-minutes"], 40 + 60)
+
     def test_watch_runs_off_blacksmith_and_passes_every_switched_variable(self) -> None:
         # Its own bounded selector, never a single label: on 2026-11-03 the literal
         # blacksmith-6vcpu-macos-26 was dead and the watch queued 19 minutes (run 41688532704),
         # so the hosted light rescue it carries ran every 20-25 minutes (cmuxterm-hq#6671).
         runs_on = re.search(r"name: Watch the probe and switch overflow\n(?:.*\n)*?\s+runs-on: (.*)", self.text).group(1)
         runs_on, _, comment = runs_on.partition(" # ")
+        if runs_on == WATCH_FROZEN:
+            # Written out: one ephemeral label, never a probed size, read from no variable.
+            self.assertTrue(comment.startswith("ephemeral-required:"), comment)
+            self.assertEqual(runner_label_errors(runs_on), [])
+            self.assertNotIn("blacksmith-2vcpu-ubuntu-2404", switch.PROBE_LABELS)
+            return
         self.assertEqual(runs_on, WATCH_SELECTOR)
         self.assertTrue(comment.startswith("ephemeral-required:"), comment)
         self.assertEqual(runner_label_errors(runs_on), [])
@@ -1111,7 +1409,12 @@ class WorkflowTests(unittest.TestCase):
                   *switch.ALTERNATE_FAILOVERS.values(), "blacksmith-2vcpu-ubuntu-2404",
                   "blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"}
         for value in sorted(values):
+            # The repair label leads, whatever CI_TRUSTED_RUNNER holds; CI_REPAIR_SKIP_FLEET=1 leaves the pick.
+            self.assertEqual(evaluate_runs_on(tree, {"github.repository_owner": "manaflow-ai",
+                                                     "vars.CI_REPAIR_SKIP_FLEET": "",
+                                                     "vars.CI_TRUSTED_RUNNER": value}), REPAIR_LABEL)
             label = evaluate_runs_on(tree, {"github.repository_owner": "manaflow-ai",
+                                            "vars.CI_REPAIR_SKIP_FLEET": "1",
                                             "vars.CI_TRUSTED_RUNNER": value})
             with self.subTest(CI_TRUSTED_RUNNER=value):
                 self.assertNotIn(label, switch.PROBE_LABELS)
@@ -1132,7 +1435,7 @@ class WorkflowTests(unittest.TestCase):
         for name, job in yaml.safe_load(self.text)["jobs"].items():
             if "secrets." not in json.dumps(job) and "create-github-app-token" not in json.dumps(job):
                 continue
-            if job["runs-on"] == WATCH_SELECTOR:
+            if job["runs-on"] in (WATCH_SELECTOR, WATCH_FROZEN):
                 continue
             self.assertNotIn("${{", job["runs-on"], name)
             self.assertTrue(job["runs-on"].startswith(switch.CLOUD_PREFIX), name)
@@ -1148,7 +1451,8 @@ class WorkflowTests(unittest.TestCase):
                 moved.append(f"{path.name}:{name}")
                 self.assertNotIn("secrets.", json.dumps(job), f"{path.name}:{name}")
                 self.assertNotIn("create-github-app-token", json.dumps(job), f"{path.name}:{name}")
-        self.assertIn("nightly-next-tick.yml:request", moved)
+        # nightly-next-feed-watch's watch, its last reader on main, names its runner as a literal now, so `moved`
+        # may be empty.
 
     def test_one_fixed_group_so_two_watches_never_write_at_once(self) -> None:
         # The switch's variable writes and record delete are separate calls; a group keyed by anything a
@@ -1165,7 +1469,19 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("environment: ci-overflow-switch", self.text)
 
     def test_never_reads_a_lane_switch(self) -> None:
-        code = "\n".join(line for line in self.text.splitlines() if not line.lstrip().startswith("#"))
+        # The switch never reads or changes a lane switch. One exception, read-only and outside the switch: the
+        # pools step hands CI_OWNED_POOL_SLOTS to expected_wait.py, which judges an owned family's expected wait
+        # by its slots (cmuxterm-hq#16113 step 3) and never writes it. The fast watch after it reruns that same pass
+        # (runner_pools.fast_watch()), so it hands the same value on.
+        steps = yaml.safe_load(self.text)["jobs"]["watch"]["steps"]
+        [pools] = [step for step in steps if step.get("id") == "pools"]
+        [watch] = [step for step in steps if "--fast-watch" in str(step.get("run", ""))]
+        self.assertEqual(pools["env"].get("CI_OWNED_POOL_SLOTS"), "${{ vars.CI_OWNED_POOL_SLOTS }}")
+        self.assertEqual(watch["env"].get("CI_OWNED_POOL_SLOTS"), "${{ vars.CI_OWNED_POOL_SLOTS }}")
+        slots_line = "          CI_OWNED_POOL_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}"
+        self.assertEqual(self.text.splitlines().count(slots_line), 2)
+        code = "\n".join(line for line in self.text.splitlines()
+                         if not line.lstrip().startswith("#") and line != slots_line)
         for name in LANE_SWITCHES:
             self.assertNotIn(name, code)
 
@@ -1179,9 +1495,16 @@ class WorkflowTests(unittest.TestCase):
 
 
 class RepoVariableCheckTests(unittest.TestCase):
-    def env(self, **extra: str) -> dict[str, str]:
-        return {"CMUX_CI_RUNNER_VARIABLES": "MACOS_RUNNER_PR=glaeda-std-xcode-26.6\nLINUX_RUNNER=ubuntu-24.04\n",
+    # A label the drift policy refuses in MACOS_RUNNER_PR (a side lane's); an owned pull request pool label
+    # (glaeda-std-xcode-26.6) is no drift there, record or not.
+    REFUSED = "glaeda-side-std-xcode-26.6"
+
+    def env(self, label: str = REFUSED, **extra: str) -> dict[str, str]:
+        return {"CMUX_CI_RUNNER_VARIABLES": f"MACOS_RUNNER_PR={label}\nLINUX_RUNNER=blacksmith-4vcpu-ubuntu-2404\n",
                 "CI_OWNED_POOL_SLOTS": "", "CMUX_CI_XCODE_APP_PR": PIN, **extra}
+
+    def test_an_owned_pull_request_pool_is_no_drift_without_the_record(self) -> None:
+        self.assertEqual(check.problems(self.env("glaeda-std-xcode-26.6")), [])
 
     def test_a_signing_variable_the_drift_policy_accepts_is_still_reported(self) -> None:
         env = {"CMUX_CI_RUNNER_VARIABLES": "MACOS_RUNNER_26=warp-macos-15-arm64-6x\n", "CI_OWNED_POOL_SLOTS": "",
@@ -1196,12 +1519,14 @@ class RepoVariableCheckTests(unittest.TestCase):
                     "CMUX_CI_XCODE_APP_PR": PIN}
         self.assertTrue(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("blacksmith-16vcpu-ubuntu-2404"))))
         self.assertFalse(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("blacksmith-2vcpu-ubuntu-2404"))))
+        self.assertFalse(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env(SECRET_JIT_LABEL))))
+        self.assertTrue(any("CI_TRUSTED_RUNNER" in p for p in check.problems(env("cmux-gcp-lane-x64"))))
 
     def test_an_owned_label_is_drift_without_the_record(self) -> None:
         self.assertTrue(check.problems(self.env()))
 
     def test_the_switch_failover_is_expected_while_the_record_exists(self) -> None:
-        record = {"changed": {"MACOS_RUNNER_PR": {"before": None, "after": "glaeda-std-xcode-26.6"}}}
+        record = {"changed": {"MACOS_RUNNER_PR": {"before": None, "after": self.REFUSED}}}
         self.assertEqual(check.problems(self.env(CI_CLOUD_OVERFLOW_SAVED=json.dumps(record))), [])
         other = {"changed": {"MACOS_RUNNER_PR": {"before": None, "after": "glaeda-light-xcode-26.6"}}}
         self.assertTrue(check.problems(self.env(CI_CLOUD_OVERFLOW_SAVED=json.dumps(other))))
@@ -1239,17 +1564,66 @@ class ReadTokenTests(unittest.TestCase):
         api.rerun(8)
         self.assertEqual([token for *_, token in sent], ["bot", "bot", "workflow", "workflow"])
 
-    def test_a_refused_read_is_asked_once_on_the_workflow_token(self) -> None:
-        for code in (401, 403, 429):
-            api, sent = self.client(refuse=code)
-            self.assertEqual(api.jobs(7, 1), [])
-            self.assertEqual([token for *_, token in sent], ["bot", "workflow"], code)
+    def test_a_job_listing_is_complete_or_an_error(self) -> None:
+        def paged(pages: list[dict]) -> tuple[switch.GitHub, list[str]]:
+            api = switch.GitHub("bot", "manaflow-ai/cmux")
+            asked: list[str] = []
 
-    def test_other_read_errors_are_not_retried(self) -> None:
-        api, sent = self.client(refuse=404)
-        with self.assertRaises(RuntimeError):
-            api.jobs(7, 1)
-        self.assertEqual(len(sent), 1)
+            def send(method: str, path: str, data: bytes | None, token: str) -> dict:
+                asked.append(path)
+                return pages[len(asked) - 1]
+            api._send = send  # type: ignore[method-assign]
+            return api, asked
+
+        full = [{"id": n} for n in range(100)]
+        # Read across pages until a short one.
+        api, asked = paged([{"total_count": 140, "jobs": full}, {"total_count": 140, "jobs": full[:40]}])
+        self.assertEqual(len(api.jobs(7)), 140)
+        self.assertEqual(asked, ["/actions/runs/7/jobs?per_page=100&page=1", "/actions/runs/7/jobs?per_page=100&page=2"])
+        # A short page while total_count says more: some jobs went unread.
+        api, _ = paged([{"total_count": 140, "jobs": full[:90]}])
+        with self.assertRaisesRegex(switch.GitHubError, "incomplete .90 of 140 jobs."):
+            api.jobs(7)
+        # Every page full: the rest past MAX_JOB_PAGES is unread.
+        api, asked = paged([{"jobs": full}] * switch.MAX_JOB_PAGES)
+        with self.assertRaisesRegex(switch.GitHubError, "incomplete"):
+            api.jobs(7, 2)
+        self.assertEqual(len(asked), switch.MAX_JOB_PAGES)
+
+    def test_a_refused_read_is_not_asked_again_on_the_workflow_token(self) -> None:
+        # The workflow token can never read a variable: its 403 hid the first refusal's cause.
+        for code in (401, 403, 404, 429):
+            api, sent = self.client(refuse=code)
+            with self.assertRaises(switch.GitHubError) as caught:
+                api.jobs(7, 1)
+            self.assertEqual(caught.exception.status, code)
+            self.assertEqual([token for *_, token in sent], ["bot"], code)
+
+    def test_a_refusal_names_githubs_message_and_the_rate_limit(self) -> None:
+        import email.message
+        import io
+        import urllib.error
+        headers = email.message.Message()
+        headers["x-ratelimit-remaining"] = "0"
+        headers["x-ratelimit-resource"] = "core"
+        headers["x-ratelimit-reset"] = "1795575600"  # 2026-11-25T03:00:00Z
+        body = io.BytesIO(json.dumps({"message": "API rate limit exceeded for installation ID 1."}).encode())
+        api = switch.GitHub("only", "manaflow-ai/cmux")
+
+        def send(method: str, path: str, data: bytes | None, token: str) -> dict:
+            raise urllib.error.HTTPError(path, 403, "Forbidden", headers, body)
+
+        api._send = send  # type: ignore[method-assign]
+        with self.assertRaises(switch.GitHubError) as caught:
+            api.get_variable("RUNNER_POOLS")
+        self.assertEqual(str(caught.exception),
+                         "GET /actions/variables/RUNNER_POOLS failed (403: API rate limit exceeded for installation "
+                         "ID 1.; rate limit 0 left (resource core), resets 03:00:00Z)")
+
+    def test_a_missing_variable_still_reads_as_unset(self) -> None:
+        api, _ = self.client(refuse=404)
+        api.token = "bot"
+        self.assertIsNone(api.get_variable("CI_CLOUD_OVERFLOW_SAVED"))
 
     def test_without_a_fallback_everything_uses_the_one_token(self) -> None:
         api = switch.GitHub("only", "manaflow-ai/cmux")
@@ -1269,11 +1643,87 @@ class ReadTokenTests(unittest.TestCase):
                          {"permission-actions": "read"})
         self.assertTrue(mint["continue-on-error"])
         [step] = [s for s in steps if s.get("id") == "switch"]
-        self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.cmux-bot-token.outputs.token || github.token }}")
+        # Under the cmux-bot budget floor the switch reads on the workflow token (scripts/ci/app_spend_mark.py).
+        self.assertEqual(step["env"]["GH_TOKEN"], "${{ steps.app-spend.outputs.low != 'true' && "
+                                                  "steps.cmux-bot-token.outputs.token || github.token }}")
         self.assertEqual(step["env"]["GH_FALLBACK_TOKEN"], "${{ github.token }}")
         self.assertEqual(step["env"]["SWITCH_TOKEN"], "${{ steps.switch-token.outputs.token }}")
         self.assertNotIn("GLAEDA_ROUTE", step["env"]["GH_TOKEN"])
         self.assertLess(steps.index(mint), steps.index(step))
+
+
+    def test_the_pools_step_reads_online_runners_with_a_read_only_administration_token(self) -> None:
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["watch"]["steps"]
+        [mint] = [s for s in steps if s.get("id") == "runners-token"]
+        self.assertEqual({k: v for k, v in mint["with"].items() if k.startswith("permission-")},
+                         {"permission-administration": "read"})
+        self.assertEqual(mint["with"]["repositories"], "${{ github.event.repository.name }}")
+        self.assertTrue(mint["continue-on-error"])
+        [pools] = [s for s in steps if s.get("id") == "pools"]
+        self.assertEqual(pools["env"]["RUNNER_ADMISSION_RUNNERS_TOKEN"], "${{ steps.runners-token.outputs.token }}")
+        self.assertLess(steps.index(mint), steps.index(pools))
+        # The fast watch reruns the pools step's pass (runner_pools.fast_watch()) with the same read.
+        [watch] = [s for s in steps if "--fast-watch" in str(s.get("run", ""))]
+        self.assertEqual(watch["env"]["RUNNER_ADMISSION_RUNNERS_TOKEN"], pools["env"]["RUNNER_ADMISSION_RUNNERS_TOKEN"])
+        for other in steps:
+            if other is not pools and other is not watch:
+                self.assertNotIn("runners-token", json.dumps(other.get("env", {})), other.get("name"))
+        [spill] = [s for s in steps if s.get("id") == "spill-tooling"]
+        self.assertIn("f95bc766b1fc840ab8817e4d9bb61348a2084b07", spill["with"]["ref"])
+
+
+class SpentPoolWatchTests(unittest.TestCase):
+    """A watch whose read pool is spent waits for the reset, or stops, instead of re-asking every POLL_SECONDS."""
+
+    START = dt.datetime(2026, 11, 28, 15, 37, tzinfo=dt.timezone.utc)
+
+    def run_watch(self, reset_minutes: float | None, *, recover: bool = False) -> tuple[str, int, list[float], list[str]]:
+        import email.message
+        import urllib.error
+        clock = [self.START]
+        pauses: list[float] = []
+        logs: list[str] = []
+        asked = [0]
+        api = switch.GitHub("bot", "manaflow-ai/cmux")
+
+        def send(method: str, path: str, data: bytes | None, token: str) -> dict:
+            asked[0] += 1
+            if recover and clock[0] >= self.START + dt.timedelta(minutes=reset_minutes or 0):
+                return {"jobs": [{"name": switch.probe_job_name("lbl"), "status": "in_progress",
+                                  "created_at": switch.iso(self.START), "started_at": switch.iso(clock[0])}]}
+            headers = email.message.Message()
+            if reset_minutes is not None:
+                headers["x-ratelimit-remaining"] = "0"
+                headers["x-ratelimit-reset"] = str(int(
+                    (self.START + dt.timedelta(minutes=reset_minutes)).timestamp()))
+            raise urllib.error.HTTPError(path, 403, "Forbidden", headers, None)  # type: ignore[arg-type]
+
+        def sleep(seconds: float) -> None:
+            pauses.append(seconds)
+            clock[0] += dt.timedelta(seconds=seconds)
+
+        api._send = send  # type: ignore[method-assign]
+        outcome, _ = switch.wait_for_probe(api, 1, 1, 5, ["lbl"], now=lambda: clock[0], sleep=sleep,
+                                           log=logs.append)
+        return outcome, asked[0], pauses, logs
+
+    def test_pool_spent_past_the_deadline_asks_once(self) -> None:
+        # Run 46160799649: reset after the 10 min watch ended; 42 refused reads before, one now.
+        outcome, asked, pauses, logs = self.run_watch(14.8)
+        self.assertEqual((outcome, asked, pauses), ("unknown", 1, []))
+        self.assertIn("nothing is asked again", logs[0])
+
+    def test_pool_spent_until_inside_the_deadline_waits_for_the_reset(self) -> None:
+        outcome, asked, pauses, _ = self.run_watch(4, recover=True)
+        self.assertEqual(outcome, "started")
+        self.assertEqual(asked, 2)
+        self.assertGreater(pauses[0], 200)
+
+    def test_any_other_refusal_still_retries_every_poll(self) -> None:
+        outcome, asked, pauses, _ = self.run_watch(None)
+        self.assertEqual(outcome, "unknown")
+        self.assertGreater(asked, 10)
+        self.assertEqual(set(pauses), {switch.POLL_SECONDS})
 
 
 if __name__ == "__main__":

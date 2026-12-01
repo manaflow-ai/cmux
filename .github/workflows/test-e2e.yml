@@ -38,7 +38,7 @@ on:
         default: true
         type: boolean
       runner:
-        description: "Runner OS (auto follows MACOS_RUNNER_TESTS; on the 6vcpu macOS 26 default it takes the pool pull request CI would: an owned Mac with a free slot when CI_PR_POOL_OWNED is 1, else 12vcpu while it has headroom, else 6vcpu; glaeda-* are the owned Macs and record no video)"
+        description: "Runner OS (auto follows MACOS_RUNNER_TESTS; on the 6vcpu macOS 26 default it takes the pool pull request CI would: an owned Mac with a free slot when CI_PR_POOL_OWNED is 1, else 6vcpu (auto never picks 12vcpu; choose it explicitly); glaeda-* are the owned Macs and record no video)"
         required: false
         default: "auto"
         type: choice
@@ -52,7 +52,7 @@ on:
 
 # run-name and the concurrency group cannot read job outputs, so they spell
 # `auto` as the 6vcpu default even when the runner job routes the run to
-# the 12vcpu pool. Every auto dispatch of one ref and filter still shares a
+# an owned Mac. Every auto dispatch of one ref and filter still shares a
 # group, so a newer one still cancels the older wherever it landed. run-e2e.sh
 # names the pool it chose explicitly, so its titles are exact. A dogfood
 # scenario run adds its dispatch id: agents dispatch several tours of one
@@ -68,6 +68,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   resolve-ref:
     uses: ./.github/workflows/resolve-dispatch-ref.yml
@@ -76,19 +80,18 @@ jobs:
 
   runner:
     # The macOS pool build and test run on. `auto` follows MACOS_RUNNER_TESTS.
-    # On the 6vcpu macOS 26 default an E2E run takes a macOS 26 pool by pull
-    # request CI's rule (pr_runner_pool.py): the first pool in CI_PR_POOL_ORDER
-    # (12vcpu, then 6vcpu) with a machine free and no release or nightly job
-    # queued on it, else the shorter queue in rounds. Every Blacksmith
-    # pool is sponsored; only a queued release or nightly job holds 12vcpu
-    # back. Any error reading the queue stays on 6vcpu, and
+    # On the 6vcpu macOS 26 default an E2E run takes a pool by pull request
+    # CI's rule (pr_runner_pool.py) over CI_PR_POOL_ORDER limited to 6vcpu and
+    # the owned Macs: 12vcpu left E2E's auto pick on 2026-11-28 (it started
+    # nothing for 50 min) and is only an explicit choice now. Any error
+    # reading the queue stays on 6vcpu, and
     # CI_E2E_LARGE_POOL_OVERFLOW=0 turns the choice off. run-e2e.sh applies the
     # same rule from the same script. With CI_PR_POOL_OWNED=1 an owned Mac
     # (glaeda-*) comes first while its job starts within CI_PR_POOL_QUEUE_ROUNDS
     # job lengths, whatever Blacksmith's wait, as for pull requests. A job an owned Mac leaves queued or refuses is re-run by
     # ci-owned-pool-rescue.yml, and every re-run attempt of build or test takes
     # retry_label (Blacksmith) instead, so a busy Mac never strands a run.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 5
     # Reads the queue janitor's pool snapshot and the runs created since it
     # (four or five API calls; see e2e_runner_pool.py for the budget), and the
@@ -111,12 +114,13 @@ jobs:
       # The helper comes from this workflow's revision, not the tested one,
       # which may predate it.
       - name: Checkout pool helper
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: |
             scripts/ci/e2e_runner_pool.py
             scripts/ci/pr_runner_pool.py
             scripts/ci/simple_pool_picker.py
+            .github/actions/app-token-spread/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -131,10 +135,12 @@ jobs:
         if: github.repository_owner == 'manaflow-ai' && (inputs.runner == '' || inputs.runner == 'auto') && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -146,10 +152,12 @@ jobs:
         if: steps.route-token.outcome == 'failure'
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-administration: read
 
       - name: Pick the macOS pool
@@ -239,7 +247,7 @@ jobs:
     # otherwise surface only once a full compile had already been paid for.
     # It reads the pool only to turn video off on owned Macs.
     needs: [runner]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     outputs:
       target: ${{ steps.filter.outputs.target }}
       filter: ${{ steps.filter.outputs.filter }}
@@ -412,7 +420,7 @@ jobs:
     # Linux, so this run holds no macOS runner meanwhile; the build job then
     # adopts that product through its reuse step. See e2e_sibling_build.py.
     needs: [resolve-ref, runner]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 35
     permissions:
       contents: read
@@ -421,7 +429,7 @@ jobs:
       # The helper comes from this workflow's revision, not the tested one,
       # which may predate it.
       - name: Checkout sibling helper
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           sparse-checkout: scripts/ci/e2e_sibling_build.py
           sparse-checkout-cone-mode: false
@@ -463,7 +471,11 @@ jobs:
       xcode_app: ${{ env.CMUX_CI_XCODE_APP }}
     env:
       TEST_REF: ${{ needs.resolve-ref.outputs.sha }}
-      CMUX_CI_MAX_MACOS_SDK_MAJOR: "26"
+      # The cap follows the pin below: CMUX_CI_XCODE_APP_PR names Xcode 27.2
+      # (SDK 27) since 2026-11-27, and a fixed "26" refused that pin.
+      # Where the job is unpinned (the macOS 15 image) no Xcode 27 can run, so
+      # 27 caps nothing there.
+      CMUX_CI_MAX_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_PR, 'Xcode_27') && '27' || '26' }}
       # The DerivedData seed key hashes `xcodebuild -version`, and
       # seed-derived-data.yml builds seeds on the macOS 26 pull-request pool
       # with CMUX_CI_XCODE_APP_PR. On a macOS 26 runner take that pin so a seed
@@ -533,7 +545,7 @@ jobs:
       - name: Checkout
         id: checkout
         continue-on-error: true
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-ref.outputs.sha }}
           submodules: recursive
@@ -546,7 +558,7 @@ jobs:
 
       - name: Retry checkout without the git object seed
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-ref.outputs.sha }}
           submodules: recursive
@@ -1160,7 +1172,7 @@ jobs:
       # they always were.
       - name: Checkout the E2E test steps
         if: ${{ steps.test-here.outputs.tested == 'true' }}
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.workflow_sha }}
           path: .e2e-workflow
@@ -1253,7 +1265,7 @@ jobs:
     runs-on: ${{ needs.runner.outputs.picked_attempt == github.run_attempt && needs.runner.outputs.label || needs.runner.outputs.retry_label }}
     timeout-minutes: ${{ fromJSON(inputs.job_timeout || '45') }}
     env:
-      CMUX_CI_MAX_MACOS_SDK_MAJOR: "26"
+      CMUX_CI_MAX_MACOS_SDK_MAJOR: ${{ contains(needs.build.outputs.xcode_app, 'Xcode_27') && '27' || '26' }}
       # The build job's pin, so this job selects the Xcode that linked the
       # product it runs. The app-host test environment is set by the
       # e2e-run-tests action wherever the tests run.
@@ -1309,7 +1321,7 @@ jobs:
       - name: Checkout
         id: checkout
         continue-on-error: true
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-ref.outputs.sha }}
           submodules: recursive
@@ -1322,7 +1334,7 @@ jobs:
 
       - name: Retry checkout without the git object seed
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-ref.outputs.sha }}
           submodules: recursive
@@ -1339,16 +1351,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
           ARTIFACT_PROVIDER_DIGEST: ${{ needs.build.outputs.artifact_digest }}
-        run: python3 scripts/ci/parallel_artifact_download.py
+        # A JavaScript action receives the Actions runtime token, so the
+        # transport resolves the artifact without spending the installation
+        # REST quota (all consumers got HTTP 403 when it ran out, run 45890106663).
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            require('child_process').execFileSync('python3', ['scripts/ci/parallel_artifact_download.py'], { stdio: 'inherit' })
 
       # actions/download-artifact reads the provider blob over one connection,
       # which sustains about 2 MB/s on the Blacksmith macOS fleet. It stays as
       # the fallback so a transport miss costs minutes, not the whole run.
 
       - name: Download the compiled test product
+        id: download-product
         if: ${{ steps.parallel-product.outputs.hit != 'true' }}
-        # Keep a dead or crawling fallback from consuming the whole job.
-        timeout-minutes: 15
+        # A stalled blob stream holds this step until its timeout (run
+        # 45890106663 sat 15 min on one dead connection): bound the first
+        # stream and give one fresh stream instead of one long wait.
+        timeout-minutes: 9
+        continue-on-error: true
+        uses: ./.github/actions/download-test-product
+        with:
+          artifact-id: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/app-host-products
+
+      - name: Retry download the compiled test product on a fresh stream
+        if: steps.download-product.outcome == 'failure'
+        timeout-minutes: 6
         uses: ./.github/actions/download-test-product
         with:
           artifact-id: ${{ needs.build.outputs.artifact_id }}
@@ -1381,7 +1411,7 @@ jobs:
       # The steps come from this workflow's revision, not the tested one, which
       # may predate them.
       - name: Checkout the E2E test steps
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.workflow_sha }}
           path: .e2e-workflow

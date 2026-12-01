@@ -42,6 +42,9 @@ PAID_MACOS = re.compile(r"blacksmith-\d+vcpu-macos-[a-z0-9]+|\bvars\.MACOS_RUNNE
 # The fork branches: `github.repository_owner != 'manaflow-ai' && '<hosted>'` (a fork's own
 # repository) and a fork pull request's `... head.repo.full_name != github.repository [&& !contains(...)]
 # && '<label>'`. Only these short-circuits are taken out; anything after them still counts.
+# The shared Mac pool a plain-Mac job names behind vars.CI_OVERFLOW_MAC (docs/design/ci-v2.md). Leo:
+# "unfuck the labels. idk why you guys named them such stupid things in the first place."
+CMUX_MAC = "'cmux-mac'"
 FORK_BRANCHES = (
     re.compile(r"github\.repository_owner != 'manaflow-ai' && '[^']+'"),
     re.compile(r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name "
@@ -53,6 +56,12 @@ SIGNING = ("holds a release signing, notary or App Store key; an owned Mac takes
            "SIGNING_JOBS entry (exclusive claim, scripts/ci/signing-runner-claim.sh), which this job is not")
 # Jobs that stay on an ephemeral Mac, each with why. Keyed (workflow file name, job key).
 PAID_ONLY_JOBS: dict[tuple[str, str], str] = {
+    ("nightly-next-update-e2e.yml", "update"): (
+        "installs the published Nightly into /Applications and has Sparkle replace and relaunch it; a persistent Mac "
+        "keeps the last run's app, its update state and other jobs' installs, so only a fresh image proves an update"),
+    ("stable-next-update-e2e.yml", "update"): (
+        "installs the published Stable into /Applications and has Sparkle replace and relaunch it; a persistent Mac "
+        "keeps the last run's app, its update state and other jobs' installs, so only a fresh image proves an update"),
     ("auto-resume-nightly-notarization.yml", "wait-and-staple"): SIGNING,
     ("auto-resume-nightly-notarization.yml", "staple-outer"): SIGNING,
     ("auto-resume-nightly-notarization.yml", "staple-stapled"): SIGNING,
@@ -73,12 +82,12 @@ PAID_ONLY_JOBS: dict[tuple[str, str], str] = {
     ("rcodesign-parity-proof.yml", "gatekeeper-reference"): SIGNING,
     ("rcodesign-parity-proof.yml", "sparkle"): SIGNING,
     ("signing-keychain-macos.yml", "real-import"): "imports a real certificate into a keychain to test the import itself",
+    ("cloud-mvp-nightly-readback.yml", "readback"):
+        "signs the production agent Stack account in; a secret-bearing job runs only on a throwaway VM",
     ("relay-tls.yml", "system-keychain"): "writes the System keychain's trust settings, which only a throwaway VM may",
     ("build-ghosttykit.yml", "build-ghosttykit"):
         "builds the published GhosttyKit against the macOS 15 SDK image and holds the Ghostty release token",
     ("release.yml", "build-ghostty-cli-helper"): "builds the release Ghostty CLI helper against the macOS 15 SDK image",
-    ("nightly.yml", "build-nightly-ghostty-cli-helper"):
-        "builds the nightly Ghostty CLI helper against the macOS 15 SDK image",
     ("plain-paste-worker.yml", "paste-worker-macos-15"): "exists to exercise the paste worker on the macOS 15 image",
     ("seed-swiftpm-manifests.yml", "seed"): "seeds the Blacksmith macOS 15 pool's own SwiftPM manifest cache",
     ("nightly.yml", "refresh-compilation-cache"): "refreshes the Blacksmith macOS pool's own compilation cache",
@@ -100,7 +109,6 @@ PAID_ONLY_JOBS: dict[tuple[str, str], str] = {
     ("ios-streamed-validate.yml", "validate"):
         "needs a simulator runner and dogfood account secrets; ios_runner_pool.py follow-up",
     ("iroh-release-gate.yml", "simulator-e2e"): "a release-environment simulator gate; ios_runner_pool.py follow-up",
-    ("pr-media-privacy.yml", "scan"): "holds the private terms list; the scan is seconds of work, a follow-up",
 }
 
 
@@ -152,7 +160,7 @@ def pinned_jobs(tree: sources.Tree) -> dict[tuple[str, str], str]:
             runs_on = str(job.get("runs-on") or "")
             if not PAID_MACOS.search(strip_fork_branches(runs_on)):
                 continue
-            if workflow.why(runs_on, key, set()):
+            if workflow.why(runs_on, key, set()) or CMUX_MAC in runs_on:
                 continue
             if read_inputs(workflow, key, runs_on) & passed.get(path, set()):
                 continue

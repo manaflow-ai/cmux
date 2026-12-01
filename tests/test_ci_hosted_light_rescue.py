@@ -1052,12 +1052,12 @@ def backlog_run(run_id: int, *, age_min: float = 200, event: str = "pull_request
 
 
 def backlog(fake: BacklogFake, *, dry_run=False, declared=("pr-checks.yml",), actions=rescue.BACKLOG_ACTIONS,
-            now=NOW, since=None):
+            now=NOW, since=None, routes=None):
     """One pass. Like the workflow, it starts from the earlier passes' logs and leaves its own for the next."""
     if not fake.passes:
         fake.record_pass(rescue.journal_lines({}), minutes_ago=20)
     lines, counts = rescue.backlog_sweep(fake, now=now, dry_run=dry_run, declared=declared, actions=actions,
-                                         since=since, sleep=lambda _s: None, clock=lambda: 0.0)
+                                         since=since, sleep=lambda _s: None, clock=lambda: 0.0, routes=routes)
     fake.record_pass(lines)
     return lines, counts
 
@@ -1280,6 +1280,33 @@ class Backlog(unittest.TestCase):
         backlog(fake, now=NOW + dt.timedelta(minutes=10))
         self.assertEqual(backlog_mutations(fake), [("rerun", 780), ("cancel", 781)])
 
+    def test_a_newer_pass_cancelled_before_a_runner_took_it_holds_nothing(self):
+        # 2026-11-20: every pass queued behind a starved label was cancelled while pending; its job never got a
+        # runner, so GitHub serves no log for it (404). It ran nothing and journalled nothing, so the walk reads past
+        # it to the older whole journal instead of holding every current-head cancel on it.
+        runs = [backlog_run(795, pr=1)]
+        fake = BacklogFake(runs, {795: [job("x", waited=6000)]}, pulls=own_heads(runs))
+        fake.record_pass(rescue.journal_lines({}), minutes_ago=30)
+        fake.record_pass([])
+        unstarted = fake.passes[-1][0]
+        real_jobs, real_log = fake.jobs, fake.job_log
+
+        def jobs(run_id):
+            if run_id == unstarted:
+                fake.reads += 1
+                return [{"id": run_id + 1, "name": "backlog", "status": "completed", "conclusion": "cancelled",
+                         "runner_id": 0, "steps": []}]
+            return real_jobs(run_id)
+
+        def job_log(job_id):
+            if job_id == unstarted + 1:
+                raise RuntimeError("HTTP Error 404: The specified blob does not exist.")
+            return real_log(job_id)
+        fake.jobs, fake.job_log = jobs, job_log
+        lines, _ = backlog(fake)
+        self.assertEqual(backlog_mutations(fake), [("cancel", 795)])
+        self.assertFalse(any("could not read backlog pass" in line for line in lines))
+
     def test_a_cancel_whose_answer_was_lost_is_journalled(self):
         runs = [backlog_run(790, pr=1)]
         fake = BacklogFake(runs, {790: [job("x", waited=6000)]}, pulls=own_heads(runs))
@@ -1468,6 +1495,50 @@ class Backlog(unittest.TestCase):
         self.assertEqual(cancelled, [2099, 2098, 2097])
         self.assertLessEqual(counts["requests"], rescue.BACKLOG_READS)
 
+    def test_a_pending_run_whose_job_waits_on_hosted_ubuntu_is_cancelled_and_re_run(self):
+        # 2026-11-19: cmux#47559's required React Doctor run 44604684959 sat `pending` (held behind its concurrency
+        # group) with its one job queued on ubuntu-24.04 for 8 h. The pass listed queued and in_progress runs only.
+        fake = BacklogFake([backlog_run(44604684959, status="pending", pr=47559,
+                                        workflow="cmux-next-react-doctor.yml")],
+                           {44604684959: [job("React Doctor (changed React projects)", waited=8 * 3600)]},
+                           pulls={47559: OPEN_AT_HEAD})
+        first, second = two_passes(fake)
+        self.assertEqual(backlog_mutations(fake), [("cancel", 44604684959), ("rerun", 44604684959)])
+        self.assertEqual((first["cancelled"], second["recovered"]), (1, 1))
+
+    def test_a_run_waiting_on_an_environment_is_never_listed(self):
+        fake = BacklogFake([backlog_run(61, status="waiting", pr=1)], {61: [job("x", waited=7200)]},
+                           pulls={1: OPEN_AT_HEAD})
+        backlog(fake)
+        self.assertEqual(backlog_mutations(fake), [])
+        self.assertNotIn(("jobs", 61), fake.calls)
+
+    def test_a_stalled_run_behind_many_old_runs_on_blacksmith_is_reached_within_a_few_passes(self):
+        # 2026-11-20: 489 candidates a pass, the same 116 oldest read every time (all queued on Blacksmith, none
+        # stalled), so the hosted-bound runs created after them were never read.
+        old = [backlog_run(5000 + i, age_min=600 + i, pr=1) for i in range(400)]
+        stuck = backlog_run(9000, age_min=300, pr=2)
+        fake = BacklogFake(old + [stuck],
+                           {**{r["id"]: [job("x", labels=("blacksmith-4vcpu-ubuntu-2404",), waited=36000)]
+                               for r in old}, 9000: [job("x", waited=300 * 60)]},
+                           pulls={1: OPEN_AT_HEAD, 2: OPEN_AT_HEAD})
+        passes = 0
+        for passes in range(1, 9):
+            _, counts = backlog(fake, now=NOW + dt.timedelta(minutes=10 * (passes - 1)))
+            self.assertLessEqual(counts["requests"], rescue.BACKLOG_READS)
+            if ("cancel", 9000) in backlog_mutations(fake):
+                break
+        self.assertIn(("cancel", 9000), backlog_mutations(fake))
+        self.assertLessEqual(passes, 8)
+
+    def test_the_rotation_keeps_the_oldest_waiting_runs_first(self):
+        waiting = [{"id": i} for i in range(rescue.BACKLOG_OLDEST_FIRST + 100)]
+        for minutes in (0, 10, 20, 30):
+            rotated = rescue.backlog_rotate(waiting, NOW + dt.timedelta(minutes=minutes))
+            self.assertEqual(rotated[:rescue.BACKLOG_OLDEST_FIRST], waiting[:rescue.BACKLOG_OLDEST_FIRST])
+            self.assertEqual(sorted(r["id"] for r in rotated), list(range(len(waiting))))
+        self.assertEqual(rescue.backlog_rotate(waiting[:5], NOW), waiting[:5])
+
     def test_main_reads_tokens_and_the_action_bound_from_the_environment(self):
         fake = BacklogFake([backlog_run(50, pr=1), backlog_run(51, age_min=210, pr=1)],
                            {50: [job("x", waited=7200)], 51: [job("x", waited=7200)]}, pulls={1: OPEN_AT_HEAD})
@@ -1504,7 +1575,7 @@ class Backlog(unittest.TestCase):
         self.assertIn("CI_HOSTED_LIGHT_RESCUE_DISABLED", job_["if"])
         self.assertEqual(job_["permissions"], {"actions": "write", "contents": "read", "pull-requests": "read"})
         self.assertNotIn("ubuntu-24.04\",", job_["runs-on"])  # never queues behind the hosted backlog it drains
-        [checkout] = [s for s in job_["steps"] if s.get("with", {}).get("ref") == "main"]
+        [checkout] = [s for s in job_["steps"] if s.get("with", {}).get("ref") == "refs/heads/main"]
         self.assertFalse(checkout["with"]["persist-credentials"])
         [step] = [s for s in job_["steps"] if "hosted_light_rescue.py" in str(s.get("run", ""))]
         self.assertIn("--backlog", step["run"])
@@ -1514,5 +1585,193 @@ class Backlog(unittest.TestCase):
         self.assertIn(rescue.BACKLOG_WORKFLOW, str(path))
 
 
+PR_CONTROL_JIT = "cmux-gcp-pr-control-jit-x64"
+GATE_JIT = "cmux-gcp-gate-jit-x64"
+
+
+class BacklogMovedJit(unittest.TestCase):
+    """--backlog also moves jobs left queued on a one-job JIT label after their route moved off it (cmux#49216)."""
+
+    def test_a_cmux_next_run_at_its_head_on_the_pr_control_label_is_cancelled_then_re_run(self):
+        # cmux-next.yml names the label on attempt 1 only, so the re-run (attempt 2) takes RUNNER_POOLS instead.
+        fake = BacklogFake([backlog_run(1, pr=11, workflow="cmux-next.yml")],
+                           {1: [job("cmux-next push head preflight", labels=(PR_CONTROL_JIT,), waited=3 * 3600)]},
+                           pulls={11: OPEN_AT_HEAD})
+        first, second = two_passes(fake, declared=())
+        self.assertEqual(backlog_mutations(fake), [("cancel", 1), ("rerun", 1)])
+        self.assertEqual((first["cancelled"], first["journalled"], second["recovered"]), (1, 1, 1))
+
+    def test_a_superseded_run_on_either_label_is_only_cancelled_whatever_its_workflow(self):
+        runs = [backlog_run(2, pr=12, workflow="pr-status.yml"), backlog_run(3, pr=13, workflow="backend-migrations.yml")]
+        moved = {"state": "open", "head": {"sha": "b" * 40}}
+        fake = BacklogFake(runs, {2: [job("status", labels=(PR_CONTROL_JIT,), waited=6000)],
+                                  3: [job("migrate", labels=(GATE_JIT,), waited=6000)]}, pulls={12: moved, 13: moved})
+        first, second = two_passes(fake, declared=())
+        self.assertEqual(sorted(backlog_mutations(fake)), [("cancel", 2), ("cancel", 3)])
+        self.assertEqual((first["cancelled"], first["superseded"], second["recovered"]), (2, 2, 0))
+
+    def test_a_run_at_its_head_whose_re_run_takes_the_same_label_stays_queued(self):
+        # pr-status.yml and backend-migrations.yml name their JIT label on every attempt: a re-run only loses its place.
+        runs = [backlog_run(4, pr=14, workflow="pr-status.yml"), backlog_run(5, pr=15, workflow="backend-migrations.yml"),
+                backlog_run(6, pr=16, workflow="cmux-next.yml")]
+        fake = BacklogFake(runs, {4: [job("status", labels=(PR_CONTROL_JIT,), waited=6000)],
+                                  5: [job("migrate", labels=(GATE_JIT,), waited=6000)],
+                                  6: [job("compile", labels=(GATE_JIT,), waited=6000)]},
+                           pulls={14: OPEN_AT_HEAD, 15: OPEN_AT_HEAD, 16: OPEN_AT_HEAD})
+        lines, counts = backlog(fake, declared=())
+        self.assertEqual(backlog_mutations(fake), [])
+        self.assertEqual((counts["stalled"], counts["stays"], counts["cancelled"]), (3, 3, 0))
+        self.assertTrue(any("run 4 " in line and f"would queue on {PR_CONTROL_JIT} again" in line for line in lines))
+
+    def test_a_jit_job_beside_another_label_or_under_thirty_minutes_is_not_stalled(self):
+        self.assertFalse(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT, "cmux-has-docker"), waited=6000), NOW))
+        self.assertFalse(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT,), waited=600), NOW))
+        self.assertFalse(rescue.backlog_stalled(job("x", labels=("cmux-gcp-nightly-jit-x64",), waited=6000), NOW))
+        self.assertTrue(rescue.backlog_stalled(job("x", labels=(GATE_JIT,), waited=6000), NOW))
+
+    def test_push_and_nightly_runs_on_the_label_are_never_touched(self):
+        runs = [backlog_run(7, event="push", pr=17, workflow="cmux-next.yml"),
+                backlog_run(8, pr=18, workflow="nightly.yml")]
+        fake = BacklogFake(runs, {r["id"]: [job("x", labels=(PR_CONTROL_JIT,), waited=6000)] for r in runs},
+                           pulls={17: OPEN_AT_HEAD, 18: {"state": "open", "head": {"sha": "b" * 40}}})
+        _, counts = backlog(fake, declared=())
+        self.assertEqual((backlog_mutations(fake), counts["read"]), ([], 0))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+# A feat-cmux-next-style workflow: two jobs re-read LINUX_RUNNER on a re-run, one is pinned to Blacksmith.
+ROUTED_WORKFLOW = """name: lane checks
+on:
+  pull_request:
+jobs:
+  build:
+    name: build (${{ matrix.part }})
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    steps:
+      - run: true
+  lint:
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || !startsWith(vars.LINUX_RUNNER, 'blacksmith-') && vars.LINUX_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }} # owned first
+    steps:
+      - run: true
+  pinned:
+    name: "pinned guard"
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && 'blacksmith-16vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    steps:
+      - run: true
+  main-style:
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    steps:
+      - run: true
+"""
+
+
+class BacklogBlacksmith(unittest.TestCase):
+    """--backlog also moves a job queued on Blacksmith Ubuntu, but only when its re-run takes the owned LINUX_RUNNER."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        (self.dir / "lane-checks.yml").write_text(ROUTED_WORKFLOW, encoding="utf-8")
+
+    def routes(self, linux_runner="cmux-linux"):
+        return rescue.RerunRoutes({"feat-cmux-next": self.dir}, linux_runner)
+
+    def based(self, run_id, *, base="feat-cmux-next", pr=None):
+        found = backlog_run(run_id, workflow="lane-checks.yml", pr=pr or run_id + 10)
+        for pull in found["pull_requests"]:
+            pull["base"] = {"ref": base}
+        return found
+
+    def blacksmith(self, name, label="blacksmith-4vcpu-ubuntu-2404", waited=3 * 3600):
+        return job(name, labels=(label,), waited=waited)
+
+    def test_the_label_pattern_takes_every_blacksmith_ubuntu_form_the_workflows_use(self):
+        for label in ("blacksmith-2vcpu-ubuntu-2404", "blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404",
+                      "blacksmith-32vcpu-ubuntu-2404", "blacksmith-4vcpu-ubuntu-2404-arm"):
+            self.assertTrue(rescue.BLACKSMITH_LINUX_LABEL.match(label), label)
+        for label in ("blacksmith-6vcpu-macos-26", "blacksmith-4vcpu-windows-2025", "ubuntu-24.04", "cmux-linux"):
+            self.assertFalse(rescue.BLACKSMITH_LINUX_LABEL.match(label), label)
+
+    def test_a_blacksmith_job_whose_re_run_takes_the_owned_route_is_cancelled_and_re_run(self):
+        fake = BacklogFake([self.based(1)], {1: [self.blacksmith("build (a)"),
+                                                 self.blacksmith("lint", "blacksmith-16vcpu-ubuntu-2404")]},
+                           pulls={11: OPEN_AT_HEAD})
+        lines, counts = backlog(fake, routes=self.routes())
+        self.assertEqual(backlog_mutations(fake), [("cancel", 1)])
+        self.assertTrue(any("2 on Blacksmith Ubuntu, re-run on cmux-linux" in line for line in lines), lines)
+        backlog(fake, now=NOW + dt.timedelta(minutes=10), routes=self.routes())
+        self.assertEqual(backlog_mutations(fake), [("cancel", 1), ("rerun", 1)])
+
+    def test_mixed_hosted_and_movable_blacksmith_jobs_move_together(self):
+        fake = BacklogFake([self.based(1)], {1: [job("report", waited=3 * 3600), self.blacksmith("build (a)")]},
+                           pulls={11: OPEN_AT_HEAD})
+        backlog(fake, routes=self.routes())
+        self.assertEqual(backlog_mutations(fake), [("cancel", 1)])
+
+    def test_a_job_pinned_to_blacksmith_holds_its_run_as_today(self):
+        # Its re-run would take a Blacksmith label again (the queue's tail), so the run, hosted job and all, stays.
+        for jobs in ([self.blacksmith("pinned guard")], [job("report", waited=3 * 3600), self.blacksmith("pinned guard")],
+                     [self.blacksmith("main-style")], [self.blacksmith("build (a)"), self.blacksmith("pinned guard")]):
+            fake = BacklogFake([self.based(1)], {1: jobs}, pulls={11: OPEN_AT_HEAD})
+            backlog(fake, routes=self.routes())
+            self.assertEqual(backlog_mutations(fake), [], jobs)
+
+    def test_no_owned_linux_route_means_no_blacksmith_move(self):
+        # vars.LINUX_RUNNER unset, Blacksmith or hosted: the re-run would not land on an owned label.
+        for linux_runner in (None, "", "blacksmith-8vcpu-ubuntu-2404", "ubuntu-24.04"):
+            fake = BacklogFake([self.based(1)], {1: [self.blacksmith("build (a)")]}, pulls={11: OPEN_AT_HEAD})
+            backlog(fake, routes=self.routes(linux_runner))
+            self.assertEqual(backlog_mutations(fake), [], linux_runner)
+
+    def test_an_unknown_base_job_or_workflow_is_left_alone(self):
+        cases = [(self.based(1, base="lane/stack"), [self.blacksmith("build (a)")]),
+                 (self.based(1), [self.blacksmith("not in the workflow")]),
+                 (backlog_run(1, workflow="lane-checks.yml", pr=11), [self.blacksmith("build (a)")])]
+        for run_, jobs in cases:
+            fake = BacklogFake([run_], {1: jobs}, pulls={11: OPEN_AT_HEAD})
+            backlog(fake, routes=self.routes())
+            self.assertEqual(backlog_mutations(fake), [], (run_, jobs))
+
+    def test_without_routes_blacksmith_jobs_stay_as_before(self):
+        fake = BacklogFake([self.based(1)], {1: [self.blacksmith("build (a)")]}, pulls={11: OPEN_AT_HEAD})
+        backlog(fake)
+        self.assertEqual(backlog_mutations(fake), [])
+
+    def test_a_fresh_or_assigned_blacksmith_job_is_not_touched(self):
+        for jobs in ([self.blacksmith("build (a)", waited=29 * 60)],
+                     [job("build (a)", labels=("blacksmith-4vcpu-ubuntu-2404",), runner_id=9, waited=3 * 3600)]):
+            fake = BacklogFake([self.based(1)], {1: jobs}, pulls={11: OPEN_AT_HEAD})
+            backlog(fake, routes=self.routes())
+            self.assertEqual(backlog_mutations(fake), [])
+
+    def test_the_minute_pass_still_never_moves_a_blacksmith_job(self):
+        self.assertFalse(rescue.stalled(self.blacksmith("build (a)"), NOW))
+
+    def test_the_rerun_route_is_read_from_the_job_runs_on(self):
+        self.assertTrue(rescue.rerun_reads_linux_runner(
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
+        self.assertFalse(rescue.rerun_reads_linux_runner("blacksmith-4vcpu-ubuntu-2404"))
+        self.assertFalse(rescue.rerun_reads_linux_runner(
+            "${{ github.run_attempt == 1 && 'blacksmith-4vcpu-ubuntu-2404' || vars.LINUX_RUNNER || 'x' }}"))
+
+    def test_the_workflow_passes_the_route_and_both_bases(self):
+        text = (ROOT / ".github" / "workflows" / "ci-hosted-backlog-rescue.yml").read_text(encoding="utf-8")
+        self.assertIn("BACKLOG_LINUX_RUNNER: ${{ vars.LINUX_RUNNER }}", text)
+        self.assertIn("--route-workflows main=.github/workflows", text)
+        self.assertIn("--route-workflows feat-cmux-next=.rescue-workflows/.github/workflows", text)
+
+    def test_main_reads_the_route_workflows_and_the_variable(self):
+        seen = {}
+
+        def fake_sweep(client, **kwargs):
+            seen.update(kwargs)
+            return [], {}
+        with mock.patch.object(rescue, "backlog_sweep", fake_sweep):
+            rescue.main(["--backlog", "--route-workflows", f"feat-cmux-next={self.dir}"],
+                        {"BACKLOG_LINUX_RUNNER": "cmux-linux", "GH_REPO": "manaflow-ai/cmux"}, client=object(), now=NOW)
+        self.assertEqual(seen["routes"].workflows, {"feat-cmux-next": self.dir})
+        self.assertEqual(seen["routes"].linux_runner, "cmux-linux")

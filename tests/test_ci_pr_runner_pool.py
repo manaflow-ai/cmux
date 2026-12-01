@@ -660,6 +660,9 @@ class ShardSpread(unittest.TestCase):
 
 # The picker's token: the org-permission mint's, else the repository-only fallback's.
 BOTH_TOKENS = "${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}"
+# ci.yml reads the App on cmux-bot's budget on even run ids, the routing App's on odd ones.
+BOTH_TOKENS_SPLIT = ("${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) || "
+                     "(steps.route-token-repo-bot.outputs.token || steps.route-token-repo.outputs.token) }}")
 
 
 class OwnedPools(unittest.TestCase):
@@ -762,12 +765,14 @@ class OwnedPools(unittest.TestCase):
         self.assertIn("contains(fromJSON(env.CI_OWNED_HEAD_REPOS)", mint["if"])
         self.assertIn("teamleaderleo/cmux", yaml.safe_load((WORKFLOWS / "ci.yml").read_text()).get("env", {}).get("CI_OWNED_HEAD_REPOS", ""))
         self.assertIs(mint["continue-on-error"], True)
-        self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
+        # Minted on both Apps; the one with more budget left is spent (.github/actions/app-token-spread).
+        self.assertEqual(mint["uses"], "./.github/actions/app-token-spread")
         self.assertEqual(mint["with"]["permission-administration"], "read")
         # The minis are org runners (glaeda-minis), listed with the org permission.
         self.assertEqual(mint["with"]["permission-organization-self-hosted-runners"], "read")
-        self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
-        self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
+        self.assertEqual(mint["with"]["route-private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
+        self.assertEqual(mint["with"]["bot-private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
+        self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS_SPLIT)
         self.assert_repo_fallback_mint(steps, "read")
         late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
         late_jobs = [job["steps"] for job in late["jobs"].values()
@@ -790,8 +795,10 @@ class OwnedPools(unittest.TestCase):
         """A second mint, only when the first failed, with the repository permission alone."""
         ids = [step.get("id") for step in steps]
         first, fallback = steps[ids.index("route-token")], steps[ids.index("route-token-repo")]
-        self.assertEqual(ids.index("route-token-repo"), ids.index("route-token") + 1)
-        self.assertEqual(fallback["if"], "steps.route-token.outcome == 'failure'")
+        # A read-only split puts a cmux-bot mint (id ...-bot) ahead of each routing mint.
+        gap = 2 if "route-token-repo-bot" in ids else 1
+        self.assertEqual(ids.index("route-token-repo"), ids.index("route-token") + gap)
+        self.assertIn("steps.route-token.outcome == 'failure'", fallback["if"])
         self.assertIs(fallback["continue-on-error"], True)
         self.assertEqual(fallback["uses"], first["uses"])
         self.assertEqual(fallback["with"], {key: value for key, value in first["with"].items()
@@ -1122,6 +1129,36 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(owned_choice(fleet(), owned_slots="").runner, LARGE)
         self.assertEqual(owned_choice(fleet(), machines=0).runner, LARGE)
 
+    def test_a_pool_the_janitor_saw_starved_is_skipped_when_the_runners_are_unread(self):
+        # 2026-11-25 (cmux#55844): the routing token got HTTP 403 listing runners, the slots still counted
+        # the offline minis, and compile admission waited 66 min on a root label the janitor had listed starved.
+        slots = json.dumps({MINI: 11, "glaeda-root-std-xcode-26.6": 4, LIGHT: 4})
+        snap = fleet()
+        snap["starved"] = [{"label": "glaeda-root-std-xcode-26.6", "oldest_queued_minutes": 60, "queued": 4}]
+        self.assertEqual(pool.starved_pools(snap, NOW), {MINI: 60})
+        choice = owned_choice(snap, owned_slots=slots)
+        self.assertEqual(choice.runner, LIGHT)
+        self.assertIn("skipped starved owned pool(s) glaeda-std-xcode-26.6 (oldest job waiting 60 min)", choice.reason)
+        # Both owned pools starved (a joined key names each part): the run overflows to Blacksmith.
+        snap["starved"].append({"label": "glaeda-side-light-xcode-26.6+glaeda-ram-16", "oldest_queued_minutes": 12})
+        self.assertEqual(pool.starved_pools(snap, NOW), {MINI: 60, LIGHT: 12})
+        self.assertEqual(owned_choice(snap, owned_slots=slots).runner, LARGE)
+        # Only Blacksmith labels starved, an empty list, or no list (an older janitor): nothing is skipped.
+        for starved in ([{"label": SMALL, "oldest_queued_minutes": 30}], [], None):
+            other = fleet()
+            if starved is not None:
+                other["starved"] = starved
+            self.assertEqual(pool.starved_pools(other, NOW), {})
+            self.assertEqual(owned_choice(other, owned_slots=slots).runner, MINI)
+        # A stale snapshot proves nothing about the label now.
+        stale = fleet(age=pool.MAX_SNAPSHOT_MINUTES + 1)
+        stale["starved"] = snap["starved"]
+        self.assertEqual(pool.starved_pools(stale, NOW), {})
+        # With the runners read live, the online runners decide; the snapshot's starved list does not.
+        live = owned_choice(snap, owned_slots=slots, live_owned={MINI: 11, "glaeda-root-std-xcode-26.6": 4})
+        self.assertEqual(live.runner, MINI)
+        self.assertNotIn("starved", live.reason)
+
     def test_a_pool_the_janitor_saw_no_job_on_is_idle(self):
         self.assertEqual(owned_choice(backlog()).runner, MINI)
 
@@ -1184,6 +1221,16 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(pool.slots("0", pin), {})
         self.assertEqual(pool.slots("true", pin), {})
         self.assertEqual(owned_choice(fleet(), owned_slots="40").runner, MINI)
+
+    def test_slot_problems_name_a_pin_no_slot_label_matches(self):
+        # 2026-11-28: the pin moved to 27.2 while every slot still named 26.6, so nothing routed.
+        raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
+        problems = pool.slot_problems(raw, "/Applications/Xcode_27.2.app")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("only for Xcode 26.6", problems[0])
+        self.assertIn("pins Xcode 27.2", problems[0])
+        self.assertEqual(pool.slot_problems(raw, "/Applications/Xcode_26.6.app"), [])
+        self.assertEqual(pool.slot_problems(json.dumps({"glaeda-ios-sim": 36}), "/Applications/Xcode_27.2.app"), [])
 
     def test_slots_ignore_anything_malformed(self):
         self.assertEqual(pool.slots('{"%s": 11, "blacksmith-6vcpu-macos-26": 5, "glaeda-std-xcode-26.3": 0,'
@@ -2911,6 +2958,8 @@ class Wiring(unittest.TestCase):
         shards = self.workflow("ci-macos.yml")["jobs"]["app-host-unit-tests"]
         self.assertEqual(shards["runs-on"], "${{ needs.late-placement.outputs.attempt == github.run_attempt && fromJSON(needs.late-placement.outputs.runners || '{}')"
                                             "[format('shard-{0}', matrix.shard)] "
+                                            # The Mac grant (cmuxterm-hq#16502): "" while scripts/ci/mac-grants.json is off.
+                                            "|| github.event_name == 'pull_request' && inputs.pr_grant != '' && fromJSON(inputs.pr_grant) "
                                             "|| (github.run_attempt > 2 && (github.triggering_actor == 'github-actions[bot]' || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, "
                                             "format(' shard-{0} ', matrix.shard))) && inputs.pr_retry_runner "
                                             "|| inputs.pr_shard_runner || inputs.pr_gui_runner || needs.macos-compile-admission.outputs.runner }}")
@@ -3110,7 +3159,10 @@ class Wiring(unittest.TestCase):
                  "contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner)")
         self.assertIn("fromJSON(inputs.owned_head_repos)", job["runs-on"])
         self.assertIn("contains(inputs.pr_owned_jobs, ' release-build ')", job["runs-on"])
-        self.assertEqual(job["runs-on"], job["env"]["CMUX_PRODUCT_RUNNER"])
+        # The mirror names the Mac grant's own label (cmuxterm-hq#16502): an env value holds no array.
+        grant = "github.event_name == 'pull_request' && inputs.pr_grant != '' && fromJSON(inputs.pr_grant)"
+        self.assertIn(grant + " || ", job["runs-on"])
+        self.assertEqual(job["runs-on"].replace(grant, grant + "[0]"), job["env"]["CMUX_PRODUCT_RUNNER"])
         # The Xcode follows the same condition: the lane pin on the owned label.
         self.assertIn("inputs.owned_head_repos", job["env"]["CMUX_CI_XCODE_APP"])
         self.assertIn("inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR", job["env"]["CMUX_CI_XCODE_APP"])
@@ -4066,6 +4118,65 @@ class IOSRouting(unittest.TestCase):
         self.assertFalse(live(2, 0, 2, variable="blacksmith-12vcpu-macos-26").persistent)
         self.assertFalse(live(2, 0, 2, ios_version="26.4").persistent)
         self.assertFalse(live(2, 0, 2, fork=True).persistent)
+        # Without the slots label on a sim-first runner the build never leaves the pool.
+        self.assertEqual(json.loads(route.build_runs_on), [MINI, IOS_SIM])
+
+    def test_live_free_counts_simulator_slots_per_mini(self):
+        def runner(host, k, *labels, busy=False):
+            return {"name": f"{host}-glaeda" + (f"-{k}" if k else ""), "status": "online", "busy": busy,
+                    "labels": [{"name": label} for label in labels]}
+
+        slots2 = "glaeda-sim-slots-2"
+        # mini-a advertises two slots on one of its runners; mini-b none (one slot).
+        runners = [runner("mini-a", 0, MINI, IOS_SIM, slots2), runner("mini-a", 1, MINI, IOS_SIM),
+                   runner("mini-b", 0, MINI, IOS_SIM)]
+        self.assertEqual(ios_pool.live_free(runners, MINI, [], now=NOW, capacity=8).sim, 3)
+        # The capacity entry still caps the simulator jobs at once.
+        self.assertEqual(ios_pool.live_free(runners, MINI, [], now=NOW, capacity=2).sim, 2)
+        # Without any slots label: one per mini, as before.
+        plain = [runner("mini-a", 0, MINI, IOS_SIM), runner("mini-a", 1, MINI, IOS_SIM),
+                 runner("mini-b", 0, MINI, IOS_SIM)]
+        self.assertEqual(ios_pool.live_free(plain, MINI, [], now=NOW, capacity=8).sim, 2)
+        # One simulator job running on mini-a leaves its second slot free.
+        title = "iOS tests · main · simulator · all · iphone · default · on auto"
+        run = {"id": 7, "display_title": title, "created_at": pool.iso(NOW - dt.timedelta(minutes=1))}
+        picker = {"name": "runner", "status": "completed", "conclusion": "success",
+                  "labels": ["blacksmith-4vcpu-ubuntu-2404"]}
+        jobs = {7: [picker, {"name": "ios-simulator-build", "status": "completed", "conclusion": "success",
+                             "labels": [MINI, IOS_SIM], "runner_name": "mini-b-glaeda"},
+                    {"name": "ios-simulator (iphone)", "status": "in_progress", "labels": [MINI, IOS_SIM],
+                     "runner_name": "mini-a-glaeda-1"}]}
+        placed = ios_pool.Placements(frozenset({7}))
+        busy = [runner("mini-a", 0, MINI, IOS_SIM, slots2), runner("mini-a", 1, MINI, IOS_SIM, busy=True),
+                runner("mini-b", 0, MINI, IOS_SIM)]
+        self.assertEqual(ios_pool.live_free(busy, MINI, [run], now=NOW, capacity=8, jobs=jobs,
+                                            placements=placed).sim, 2)
+        self.assertEqual(ios_pool.live_free(plain, MINI, [run], now=NOW, capacity=8, jobs=jobs,
+                                            placements=placed).sim, 1)
+        # A mini with a free slot stays listed for the sim-first route while one of its simulator jobs runs.
+        first = self.sim_first_runner("mini-a", label=self.SIM_FIRST)
+        first["labels"].append({"name": slots2})
+        free = ios_pool.live_free(busy + [first], MINI, [run], now=NOW, capacity=8, jobs=jobs,
+                                  placements=placed, sim_first_label=self.SIM_FIRST)
+        self.assertEqual(free.sim_first, 1)
+        self.assertEqual(ios_pool.sim_slots({"labels": [{"name": "glaeda-sim-slots-0"}]}), None)
+        self.assertEqual(ios_pool.sim_slots({"labels": [{"name": IOS_SIM}]}), None)
+
+    def test_a_build_on_the_sim_first_label_holds_a_slot(self):
+        title = "iOS tests · main · simulator · all · iphone · default · on auto"
+        run = {"id": 7, "display_title": title, "created_at": pool.iso(NOW - dt.timedelta(minutes=1))}
+        picker = {"name": "runner", "status": "completed", "conclusion": "success",
+                  "labels": ["blacksmith-4vcpu-ubuntu-2404"]}
+        placed = ios_pool.Placements(frozenset({7}))
+        running = [picker, {"name": "ios-simulator-build", "status": "in_progress", "labels": [self.SIM_FIRST],
+                            "runner_name": "mini-a-glaeda-3"}]
+        held = ios_pool.hold(run, running, MINI, placed, NOW)
+        # Its matrix still reads sim_runs_on, so it is charged a pool machine (Build placement).
+        self.assertEqual((held.machines, held.sims, held.sim_jobs_on), (1, 1, ("mini-a",)))
+        # A failed build there means no simulator matrix will follow.
+        failed = [picker, {"name": "ios-simulator-build", "status": "completed", "conclusion": "failure",
+                           "labels": [self.SIM_FIRST]}]
+        self.assertEqual(ios_pool.hold(run, failed, MINI, placed, NOW), ios_pool.Hold())
 
     def test_build_route_takes_the_sim_first_label_for_an_owned_test_ios_run(self):
         # 2026-11-17: cmux#44053's ios-simulator-build (job 133824519208) queued from 04:44Z on
@@ -4366,16 +4477,17 @@ class E2EQueueRounds(unittest.TestCase):
             self.assertFalse(pool.persistent(within.runner))
             self.assertEqual(within.runner, without.runner, pull_requests_since)
             self.assertIn("no owned pool within 2 queue round(s)", within.reason)
-        # A free 12vcpu machine still wins on the headroom rule, not the least expected wait.
+        # With the owned pools full the Blacksmith pick is 6vcpu: a free 12vcpu
+        # machine no longer takes E2E (12vcpu left E2E_POOLS on 2026-11-28).
         snap = backlog(small=0, large=0)
         snap["pools"][LARGE]["running"] = 4
         for label in (MINI, ROOT_MINI, self.LIGHT, self.ROOT_LIGHT):
             snap["pools"][label] = {"queued": 60, "running": 40, "committed": 99}
-        self.assertEqual(self.choice("2", 0, snap).runner, LARGE)
+        self.assertEqual(self.choice("2", 0, snap).runner, SMALL)
         # With owned pools off the reason names no owned pool.
         choice = e2e_pool.decide(e2e_pool.PoolLoad(snap, {}, 0), e2e_pool.settings("", "", "", PR_XCODE, "2"),
                                  now=NOW, owned_slots=self.SLOTS)
-        self.assertEqual(choice.runner, LARGE)
+        self.assertEqual(choice.runner, SMALL)
         self.assertNotIn("owned", choice.reason)
         # A stale snapshot's empty pick passes through.
         stale = self.snapshot()
@@ -4528,15 +4640,13 @@ class IOSWiring(unittest.TestCase):
                                                  "compile_seconds", "package_seconds", "upload_seconds"})
 
         seed = jobs["ios-simulator-cache-seed"]
-        # An ephemeral Blacksmith Linux VM: the bounded LINUX_RUNNER pick (4, 8, 16 or 32 vCPU, else 4; 8 since #31031), so a
+        # A fork pull request takes GitHub-hosted (the persistent pool registers every Blacksmith label); otherwise the
+        # bounded LINUX_RUNNER pick (4, 8, 16 or 32 vCPU, else 4; 8 since #31031), so a
         # 4 vCPU stall moves it and no variable value reaches a reused machine.
         self.assertEqual(seed["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                          "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-                         "'blacksmith-4vcpu-ubuntu-2404' || contains(fromJSON('[\"blacksmith-4vcpu-ubuntu-2404\","
-                         "\"blacksmith-8vcpu-ubuntu-2404\",\"blacksmith-16vcpu-ubuntu-2404\",\"blacksmith-32vcpu-ubuntu-2404\"]'), "
-                         "vars.LINUX_RUNNER) "
-                         "&& vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}")
+                         "'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}")
         self.assertEqual(seed["environment"], "${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || '' }}")
         self.assertEqual(seed["needs"], ["ios-simulator-build"])
         # As the step ran: only after a successful build, only on a main seed_cache run.
@@ -4860,3 +4970,69 @@ class TruncatedSnapshotTests(unittest.TestCase):
 
         self.assertIsNotNone(e2e_pool.measure_load(Client(backlog()), now=NOW, exclude_run_id=None))
         self.assertIsNone(e2e_pool.measure_load(Client(dict(backlog(), truncated=True)), now=NOW, exclude_run_id=None))
+
+
+class VersionFreeLabels(unittest.TestCase):
+    """glaeda's version-free labels (mac-std, mac-light, mac-gui, ...): owned runners, no pool of this picker."""
+
+    FREE = ("mac-std", "mac-light", "mac-gui", "mac-gateway", "mac-sim", "mac-trusted-std", "mac-trusted-light",
+            "mac-trusted-xl", "mac-trusted-gui", "mac-nightly", "mac-nightly-xl", "mac-nightly-light", "mac-dev",
+            "mac-dev-light", "mac-fast", "mac-fast-xl")
+
+    def test_the_version_free_labels_are_known_and_nothing_near_them_is(self):
+        for label in self.FREE:
+            self.assertTrue(pool.version_free(label), label)
+            self.assertFalse(pool.persistent(label), f"{label} is no pool of the picker")
+        for label in ("", None, "mac", "mac-", "mac-std-xcode-26.6", "mac-std-x", "xmac-std", "mac-xl", "mac-trusted",
+                      "mac-trusted-nightly", "mac-trusted-signing", "mac-ios-sim", "mac-nightly-std", "mac-runner-cmux9",
+                      "macos-26", "blacksmith-6vcpu-macos-26", "glaeda-std-xcode-26.6", "MAC-STD", "mac-std\n"):
+            self.assertFalse(pool.version_free(label), label)
+
+    def test_the_versioned_labels_are_what_they_were(self):
+        for label in (MINI, LIGHT, "glaeda-gui-std-xcode-26.6", "glaeda-root-std-xcode-26.6", "glaeda-xl-xcode-27.2"):
+            self.assertTrue(pool.persistent(label), label)
+            self.assertFalse(pool.version_free(label), label)
+
+    def test_a_class_only_for_the_four_class_labels(self):
+        self.assertEqual({label: pool.version_free_class(label) for label in self.FREE if pool.version_free_class(label)},
+                         {"mac-std": "std", "mac-light": "light", "mac-gui": "gui-std", "mac-gateway": "gateway"})
+        for label in ("", None, MINI, "mac-xl"):
+            self.assertEqual(pool.version_free_class(label), "", label)
+
+    def test_slots_take_version_free_keys_beside_the_versioned_ones(self):
+        pin = "/Applications/Xcode_26.6.app"
+        old = {MINI: 60, "glaeda-gui-std-xcode-26.6": 10, LIGHT: 4}
+        self.assertEqual(pool.slots(json.dumps(old), pin), old)
+        both = {**old, "mac-std": 238, "mac-light": 12, "mac-gui": 14, "mac-gateway": 3}
+        self.assertEqual(pool.slots(json.dumps(both), pin), both)
+        self.assertEqual(pool.slot_problems(json.dumps(both), pin), [])
+        # Alone, and under a pin no versioned key names: counted as given, and no pin mismatch to report.
+        free = {"mac-std": 238, "mac-gui": 14}
+        for xcode in (pin, "/Applications/Xcode_27.2.app", ""):
+            self.assertEqual(pool.slots(json.dumps(free), xcode), free, xcode)
+            self.assertEqual(pool.slot_problems(json.dumps(free), xcode), [], xcode)
+        # The versioned keys' pin check is what it was.
+        self.assertIn("pins Xcode 27.2", pool.slot_problems(json.dumps(both), "/Applications/Xcode_27.2.app")[0])
+
+    def test_slots_refuse_a_version_free_label_with_no_class_and_a_bad_count(self):
+        for raw in ('{"mac-sim": 3}', '{"mac-trusted-std": 2}', '{"mac-xl": 2}', '{"mac-nightly": 1}'):
+            self.assertEqual(pool.slots(raw, "/Applications/Xcode_26.6.app"), {}, raw)
+            self.assertIn("version-free label", pool.slot_problems(raw, "/Applications/Xcode_26.6.app")[0], raw)
+        for raw in ('{"mac-std": 0}', '{"mac-std": true}', '{"mac-std": "3"}', '{"mac-std": -1}'):
+            self.assertEqual(pool.slots(raw, "/Applications/Xcode_26.6.app"), {}, raw)
+
+    def test_version_free_slots_route_nothing_while_the_runners_are_read(self):
+        raw = json.dumps({MINI: 2, "mac-std": 9})
+        runners = [live_runner(1, MINI, "mac-std"), live_runner(2, "mac-std")]
+        routed = pool.routing_slots(raw, "/Applications/Xcode_26.6.app", runners)
+        self.assertEqual(routed[MINI], 1)
+        self.assertFalse([label for label in routed if pool.version_free(label)], routed)
+        self.assertEqual(routed, pool.routing_slots(json.dumps({MINI: 2}), "/Applications/Xcode_26.6.app", runners))
+        self.assertEqual(pool.owned_pools("/Applications/Xcode_26.6.app"),
+                         pool.owned_pools("/Applications/Xcode_26.6.app", None))
+        self.assertFalse([name for name in pool.owned_pools("/Applications/Xcode_26.6.app") if pool.version_free(name)])
+
+    def test_a_version_free_label_reads_its_capacity_from_its_slots(self):
+        snap = backlog()
+        self.assertEqual(pool.pool(snap, "mac-std", {"mac-std": 238})["capacity"], 238)
+        self.assertEqual(pool.pool(snap, MINI, {MINI: 60, "mac-std": 238})["capacity"], 60)

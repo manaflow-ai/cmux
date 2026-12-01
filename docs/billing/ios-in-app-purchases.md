@@ -1,28 +1,40 @@
 # iOS in-app purchases
 
-The iOS app sells cmux personal plans through StoreKit 2. RevenueCat is not used. The web server is the source of truth: it verifies every Apple transaction, records every App Store Server Notification, applies the plan entitlement, and feeds analytics.
+The iOS apps sell cmux personal plans through StoreKit 2. RevenueCat is not used. The web server is the source of truth: it verifies every Apple transaction, records every App Store Server Notification, applies the plan entitlement, and feeds analytics.
 
 ## Products
 
-Personal plans only. Team stays web-only (per-seat, invoiced to a team).
+Personal plans only. Team stays web-only (per-seat, invoiced to a team). One price book for the web and the App Store (cmuxterm-hq RFD 0037a). The cmux-next apps (`com.cmux.app`, `dev.cmux.app.internal`) sell the cmux NEXT plans; each product grants exactly its own NEXT plan:
 
-| Plan | Web (Stripe) | iOS (App Store, USD base) | Net at 30% | Net at 15% |
-| --- | --- | --- | --- | --- |
-| Go | $10/mo | $14.99/mo | $10.49 | $12.74 |
-| Pro | $50/mo | $74.99/mo | $52.49 | $63.74 |
-| Max | $200/mo | $299.99/mo | $209.99 | $254.99 |
+| Plan | Plan ID | Web (Stripe) | iOS (App Store, USD base) | Net at 30% | Net at 15% | Allowance |
+| --- | --- | --- | --- | --- | --- | --- |
+| Plus | `next_plus` | $20/mo | $29.99/mo | $20.99 | $25.49 | 30,000 machine-minutes, 1 Chief |
+| Pro | `next_pro` | $50/mo | $74.99/mo | $52.49 | $63.74 | 75,000 machine-minutes, 2 Chiefs |
+| Max | `next_max` | $200/mo | $299.99/mo | $209.99 | $254.99 | 300,000 machine-minutes, 5 Chiefs |
+| Team | `team` | $60/seat/mo | web only | - | - | $25 pool a seat |
+
+The classic beta (`dev.cmux.app.beta`) sells the classic plans, which grant classic entitlements:
+
+| Plan | Plan ID | Web (Stripe) | iOS (App Store, USD base) | Net at 30% | Net at 15% |
+| --- | --- | --- | --- | --- | --- |
+| Go | `go` | $15/mo | $21.99/mo | $15.39 | $18.69 |
+| Pro | `pro` | $50/mo | $74.99/mo | $52.49 | $63.74 |
+| Max | `max` | $200/mo | $299.99/mo | $209.99 | $254.99 |
 
 The iOS price is the web price divided by 0.7 (Apple's first-year commission), rounded up to the next `.99` price point with a few dollars of margin. This matches what YouTube Premium, Spotify (historically), Tinder, and Bumble do: iOS buyers pay more so net revenue per plan is never below web. After a subscriber's first year, or under the Small Business Program, Apple takes 15% and the margin grows. Other storefronts use Apple's automatic equalization from the US base price.
 
-All products are auto-renewable, monthly, in one subscription group so upgrades and downgrades are Apple-managed (Max > Pro > Go, level 1 highest). No introductory offers or free trials.
+All products are auto-renewable, in one subscription group per app so upgrades and downgrades are Apple-managed (Max > Pro > Plus, or Max > Pro > Go, level 1 highest). NEXT plans are monthly only, as on the web. No introductory offers or free trials.
 
 Product IDs are prefixed with the bundle ID, so the App Store app and each TestFlight app own their products:
 
-- `<bundleId>.go.monthly`, `<bundleId>.pro.monthly`, `<bundleId>.max.monthly`
+- cmux-next apps: `<bundleId>.next_plus.monthly`, `<bundleId>.next_pro.monthly`, `<bundleId>.next_max.monthly`. The server never maps `go` to `next_plus`.
+- Classic app: `<bundleId>.go.monthly`, `<bundleId>.pro.monthly`, `<bundleId>.max.monthly`. These IDs still map to their classic plans in every bundle, so a subscriber renewing one of the old `com.cmux.app` products keeps it; the account-token route no longer lists them to the cmux-next apps.
 - Yearly, like the web prices (Pro $480/yr, Max $1,920/yr; Go is monthly only): `<bundleId>.pro.yearly`, `<bundleId>.max.yearly`. The account-token route lists them only to an app that sends `x-cmux-billing-periods: monthly,yearly`; every product entry carries `billingPeriod` (`monthly` | `yearly`). Older apps get monthly products only. Transactions and notifications map either ID to its plan; the grant runs until `expires_at`. Until the App Store yearly prices are set, a non-USD yearly charge is estimated at the monthly list price x 9.6.
 - App Store app: bundle `com.cmux.app` (Apple ID 6783338052), the App Store home of cmux-next. Beta: `dev.cmux.app.beta`. cmux INTERNAL, the cmux-next TestFlight build: `dev.cmux.app.internal` (Apple ID 6791408425); its products resolve once they exist in App Store Connect, and production answers it `purchases_unavailable` because it buys only in the Sandbox. Dev builds use a local StoreKit configuration file.
 
 Go is listed only when the server reports it enabled (the Go PostHog flag), same as web.
+
+A NEXT product's grant is mirrored in `cmuxNextPlan` (and `cmuxPlan` while no classic plan holds it), combined with a Stripe NEXT subscription, the higher plan winning; a classic product's grant goes to `cmuxPlan` as before. The two families are picked separately, so a NEXT subscription never counts as a classic plan or the reverse.
 
 ## Account linking
 
@@ -35,7 +47,7 @@ The token on the newest transaction decides the owner. When the same Apple ID si
 All authenticated routes use the same Stack auth as the other `/api/billing/*` routes (cookie or native bearer + refresh token headers).
 
 - `POST /api/billing/apple/account-token` (auth). Response: `{ appAccountToken, eligible, reason, currentPlan: { planId, source: "stripe" | "apple" | "none", manageUrl? }, products: [{ productId, planId }] }`. `eligible` is false when the user already has an active Stripe subscription, is billed through a team, or this build's purchases would grant no plan; `reason` is a stable code (`stripe_subscription_active`, `team_billing`, `purchases_unavailable`, in that precedence) the app localizes. `products` lists only plans currently sold (Go hidden when its flag is off), for the bundle ID in the `x-cmux-bundle-id` header, and is empty for `purchases_unavailable`. The app sends `x-cmux-storekit-environment` (`Sandbox` or `Production`, read from the signed `AppTransaction`); the server applies the Sandbox entitlement policy (see Entitlement) to that bundle and environment and answers `purchases_unavailable` when a purchase would grant nothing, so a TestFlight build against production never shows a completed purchase with no plan. Without the header, the App Store bundle is assumed Production and every other bundle Sandbox (TestFlight builds always buy in the Sandbox).
-- `POST /api/billing/apple/transactions` (auth). Body: `{ signedTransactionInfo: string }` (the StoreKit 2 `jwsRepresentation`). Verifies the JWS chain against Apple's root CA, checks bundle ID, environment, and `appAccountToken` ownership, fetches the current subscription status from the App Store Server API, upserts, applies the entitlement. Response: `{ planId, status, expiresAt }`. Idempotent. Errors: 400 `invalid_transaction` (bad signature, unknown bundle, Xcode/LocalTesting environment), `not_subscription`, `unknown_product`; 403 `account_mismatch`; 409 `family_shared` (a Family Sharing copy of someone else's purchase; see Family Sharing); 503 `verification_unavailable` when Apple's OCSP check is unreachable. Without an App Store Server API key, or when Apple is unreachable or has no status for it, the verified client transaction is used as is, and every such fallback logs `apple_iap.client_transaction_fallback` with a `reason` (`server_api_not_configured`, `unsigned_environment`, `no_status`, `transaction_mismatch`, `lookup_failed`) for a log metric.
+- `POST /api/billing/apple/transactions` (auth). Body: `{ signedTransactionInfo: string }` (the StoreKit 2 `jwsRepresentation`). Verifies the JWS chain against Apple's root CA, checks bundle ID, environment, and `appAccountToken` ownership, fetches the current subscription status from the App Store Server API, upserts, applies the entitlement. Response: `{ planId, status, expiresAt }`. Idempotent. Errors: 400 `invalid_transaction` (bad signature, unknown bundle, Xcode/LocalTesting environment), `not_subscription`, `unknown_product`; 403 `account_mismatch`; 409 `family_shared` (a Family Sharing copy of someone else's purchase; see Family Sharing); 503 `verification_unavailable` when Apple's OCSP check is unreachable. Without an App Store Server API key, or when Apple is unreachable or has no status for it, the verified client transaction is used as is, and every such fallback logs `apple_iap.client_transaction_fallback` with a `reason` (`server_api_not_configured`, `unsigned_environment`, `no_status`, `transaction_mismatch`, `lookup_failed`, `production_api_locked_until_release`) for a log metric. The last is expected before the first App Store release (see Production API before the first release) and should be left out of an alert.
 
   The app finishes a transaction only after a 2xx. Transport errors, 5xx, and 401 (signed out) are retried at launch, sign-in, foreground, and on the plans screen. 400, 403, 404, 409, and 422 are permanent: the purchase shows a terminal error (403 `account_mismatch` says the subscription belongs to another cmux account and to sign in with it), and the app stops re-posting that transaction automatically until the account changes. It never finishes it, so signing in to the owning account still delivers it. Restore Purchases posts it again because the user asked.
 - `POST /api/billing/apple/notifications` (public, called by Apple). Body: `{ signedPayload }` (App Store Server Notifications V2). Verifies the envelope and its nested transaction and renewal JWS, writes the ledger row first (idempotent on `notificationUUID`), then upserts subscription state and applies the entitlement. A notification about an older transaction than the row's latest (`REFUND`, `REFUND_DECLINED`, or `REFUND_REVERSED` for a past period) records only its `apple_transactions` row, with the revocation; the subscription row keeps the current period. With an App Store Server API key, the server instead fetches Apple's current status for the subscription and writes that. A refund of the current transaction revokes the subscription. Returns 200 once the ledger row is durable, even if entitlement application fails (a retry job re-applies). Returns 4xx only for payloads that fail verification, and 503 when the ledger write itself failed so Apple redelivers.
@@ -45,7 +57,19 @@ All authenticated routes use the same Stack auth as the other `/api/billing/*` r
   3. **Lapse sweep**: rows still `active`, `grace_period`, or `billing_retry` whose access end, `greatest(expires_at, grace_period_expires_at)`, is more than one hour past and later than the row's `updated_at` (no write or sweep since the lapse), oldest lapse first, 200 per run. With the Server API configured, Apple is asked first (unless it already answered after the lapse in the last 25 minutes): a state that still grants is written and the row is kept (`lapsesRecovered`); Apple agreeing (expired, billing retry without grace, revoked) or having no status lets the sweep expire it. When Apple cannot be asked (an error, or the run's budget is spent), the user is deferred to the next run, for at most 24 hours past the access end, after which the row expires on Apple's last signed state. Without the Server API key the row expires on Apple's last signed state, as before. For each user the sweep re-derives the plan, then marks that user's rows swept: `active` becomes `expired`, `grace_period` becomes `billing_retry` (Apple may still recover it), and `updated_at` moves to the sweep time, so a row matches once per lapse. A failed re-derive leaves the rows unmarked for the next run.
   4. **Backfill** lost notifications through the App Store Server API's Get Notification History, for Production of every accepted bundle and Sandbox of every bundle whose Sandbox purchases can grant here (in production only `com.cmux.app`; see Entitlement). A notification not yet in the ledger goes through the webhook's own path (verify, ledger row idempotent on `notificationUUID`, apply); one already in the ledger is left to the retry job and its backoff. A payload that fails verification is counted as rejected and skipped. A retryable failure (Apple's certificate check unreachable) instead stops that history so the page is read again next run (`apple_iap.history_backfill_stalled`, counted in `retryable_runs`); after 48 such runs in a row (about a day) the still-unverifiable payloads on that page are counted as rejected and logged with their `notificationUUID`, but only when another payload on the same page verified, so one bad payload cannot stall the history while a page where nothing verifies (an outage) keeps stalling. A window runs from the cursor (`apple_notification_history_cursors`, per bundle and environment) minus a one-hour overlap, and spans at most one day, ending no later than now. The first run starts 178 days back (Apple keeps 180), so everything Apple still keeps is covered once; the catch-up moves window by window, each one finishing and moving the cursor long before its start ages out of Apple's 180 days, and a run that finishes a window starts the next one. Up to 5 pages of 20 per history per run, and no page is requested after 200 s of the run; a partly read window saves its pagination token and continues next run, and the cursor moves only after a page is fully ingested. A token Apple rejects (or a start Apple calls too far in the past) restarts the window.
 
-  The re-check and the sweep share 150 status lookups per run. The response reports every count (`notifications`, `deadLettered`, `renewalsChecked`, `renewalsExtended`, `renewalCheckFailures`, `lapsedUsers`, `lapsedFailures`, `lapsedDeferred`, `lapsesRecovered`, `carriesEnded`, `history`, `serverApi`). It answers 503 when a retry or lapse re-derive failed, a history read failed, or a production deployment (`VERCEL_ENV=production`) has no App Store Server API key; the last also logs `apple_iap.server_api_not_configured` with the missing env names and reports to error tracking. Other deployments without the key only warn. The key's presence is also checkable without the cron: every server start logs `apple_iap.server_api_not_configured` (`source: "startup"`, an error in production) when it is missing, and the admin `GET /api/admin/subscriptions/analytics` response carries `billingHealth: { appleServerApi: "configured" | "missing", required, missingEnv }`.
+  The re-check and the sweep share 150 status lookups per run. The response reports every count (`notifications`, `deadLettered`, `renewalsChecked`, `renewalsExtended`, `renewalCheckFailures`, `lapsedUsers`, `lapsedFailures`, `lapsedDeferred`, `lapsesRecovered`, `carriesEnded`, `history`, `serverApi`, `productionApi`). It answers 503 when a retry or lapse re-derive failed, a history read failed, both App Store environments refused the key, or a production deployment (`VERCEL_ENV=production`) has no App Store Server API key; the last also logs `apple_iap.server_api_not_configured` with the missing env names and reports to error tracking. Other deployments without the key only warn. The key's presence is also checkable without the cron: every server start logs `apple_iap.server_api_not_configured` (`source: "startup"`, an error in production) when it is missing, and the admin `GET /api/admin/subscriptions/analytics` response carries `billingHealth: { appleServerApi: "configured" | "missing", required, missingEnv }`.
+
+### Production API before the first App Store release
+
+Apple's Production App Store Server API host (`api.storekit.itunes.apple.com`) answers a bodyless HTTP 401 to every call until the app has a production release, even with a key the Sandbox host accepts (Apple developer forums threads 742923, 807236 and 796073: "If your app does not have a production release, you will receive 401 from production endpoints"). For `com.cmux.app` this holds until 1.0.0 is released, and it holds permanently for the TestFlight-only bundles (`dev.cmux.app.beta`, `dev.cmux.app.internal`). It is not a key problem.
+
+The server tells the two cases apart with one Sandbox probe per bundle per cron run, or per request on the client and notification paths (`services/billing/apple/productionAccess.ts`): after a Production 401 it reads the last hour of that bundle's Sandbox notification history with the same key.
+
+- **`locked_until_release`**: Production 401, the Sandbox answers. Quiet: `apple_iap.production_api_locked_until_release` is logged at info, nothing goes to error tracking, and the cron stays 200. The backfill skips that bundle's Production history and leaves its cursor alone (`history.sources[].locked: true`, not a failure), so it starts where it was once Production answers. A client-posted Production transaction (or an older-transaction notification) uses its own verified payload (`reason: production_api_locked_until_release`), as without the Server API. None of these paths ever grants from the locked state. The renewal re-check and the lapse sweep act only on stored Production subscriptions, which cannot exist before a release, so for them the lock is a contradiction: it is logged as `apple_iap.production_api_locked_with_subscription` (an error), the bundle is recorded `unauthorized` for the run (the cron answers 503 and the backfill fails loudly), the re-check counts a failure without writing, and the sweep defers the lapse like an outage, for at most 24 hours. A Production 401 after Production already answered in the same run is never taken for the lock, and a failed Sandbox probe leaves the 401 an ordinary failure (`apple_iap.production_api_probe_failed`, probed once per bundle per run).
+- **`unauthorized`**: the Sandbox refuses the key too. A credential error, loud: `apple_iap.server_api_unauthorized` is logged as an error, the backfill fails, the cron answers 503 and reports "App Store Server API refused the key in Production and Sandbox" to error tracking, and the lapse sweep keeps its outage behavior (defer up to 24 hours).
+- **`ok`**: Production answered.
+
+The cron response carries `productionApi: { <bundleId>: "ok" | "locked_until_release" | "unauthorized" }` for every bundle it asked Production about. The admin `GET /api/admin/subscriptions/analytics` adds `billingHealth.appleServerApiProduction` for `com.cmux.app`, probed live (the report waits at most 3 s for it) and cached for 5 minutes: `ok`, `locked_until_release`, `unauthorized`, `not_configured` (no key) or `unknown` (Apple could not be asked).
 
 `GET /api/billing/plan` adds `billingSource` (`stripe` | `apple` | `none`) and `manageUrl` (`https://apps.apple.com/account/subscriptions` for Apple). For an App Store subscriber with no recoverable Stripe subscription, `billingManagement` is `external`, a value every installed client already decodes. Personal Stripe checkout redirects an App Store subscriber to `/dashboard/billing`, and the pricing and billing pages show "Manage in the App Store" instead of Stripe checkout.
 
@@ -105,7 +129,7 @@ The iOS app sends client events (`ios_paywall_viewed`, `ios_purchase_started`, `
 
 ## Plan allowances
 
-App Store and web subscribers get the same allowances, each reset by its own subscription period (App Store: newest transaction's purchase date to expiry, extended by a grace period; a yearly subscription resets monthly from its start date). Go: 40 VM-hours, one running machine, two saved; always enforced.
+App Store and web subscribers get the same allowances, each reset by its own subscription period (App Store: newest transaction's purchase date to expiry, extended by a grace period; a yearly subscription resets monthly from its start date). Go: one saved Cloud VM (running or paused), up to 8 vCPU / 16 GiB, no monthly hour cap (`web/services/vms/README.md`). NEXT plans: the machine-minutes in the table above.
 
 The Pro and Max allowances below are **off by default**: https://cmux.com/pricing promises no hour limits, so without `CMUX_VM_PLAN_BUDGETS=on` no Pro or Max user gets a compute-hour or disk limit and the 402 refusals never fire. With the switch on: Pro: 375 compute-hours and 160 GB of disk across saved machines. Max: 1,500 compute-hours and 640 GB. A compute-hour is 1 vCPU with 2 GB of memory running for one hour (a machine draws `max(vCPUs, memory GB / 2)` units). Create, resume, fork, and restore refuse with 402 `vm_compute_budget_reached` (with the reset date) when the compute-hours are used up, and create or disk growth refuses with 402 `vm_storage_budget_reached`; the minute job pauses running Pro and Max machines at the limit. Founder's Edition, operator plan grants, and Team have no allowance (an operator grant to a user who also holds a Pro or Max subscription is metered by that subscription). A machine is metered at its current recorded shape, so resizing a machine also re-rates its earlier runtime in the period. `CMUX_VM_PLAN_BUDGETS=on` turns them on.
 
@@ -121,14 +145,20 @@ Subscription group "cmux Plans" (localized name "cmux", en-US and ja) per app, a
 
 | Product ID | ASC ID | Level | USD |
 | --- | --- | --- | --- |
-| `com.cmux.app.max.monthly` | 6818444182 | 1 | 299.99 |
-| `com.cmux.app.pro.monthly` | 6818444960 | 2 | 74.99 |
-| `com.cmux.app.go.monthly` | 6818445194 | 3 | 14.99 |
+| `com.cmux.app.next_max.monthly` | to create | 1 | 299.99 |
+| `com.cmux.app.next_pro.monthly` | to create | 2 | 74.99 |
+| `com.cmux.app.next_plus.monthly` | to create | 3 | 29.99 |
+| `dev.cmux.app.internal.next_max.monthly` | to create | 1 | 299.99 |
+| `dev.cmux.app.internal.next_pro.monthly` | to create | 2 | 74.99 |
+| `dev.cmux.app.internal.next_plus.monthly` | to create | 3 | 29.99 |
+| `com.cmux.app.max.monthly` | 6818444182 | 1 | 299.99 (to take off sale) |
+| `com.cmux.app.pro.monthly` | 6818444960 | 2 | 74.99 (to take off sale) |
+| `com.cmux.app.go.monthly` | 6818445194 | 3 | 14.99 (to take off sale) |
 | `dev.cmux.app.beta.max.monthly` | 6818446208 | 1 | 299.99 |
 | `dev.cmux.app.beta.pro.monthly` | 6818447766 | 2 | 74.99 |
-| `dev.cmux.app.beta.go.monthly` | 6818447955 | 3 | 14.99 |
+| `dev.cmux.app.beta.go.monthly` | 6818447955 | 3 | 21.99 (App Store Connect still at 14.99 until changed) |
 
-Group IDs: `com.cmux.app` 22433557, `dev.cmux.app.beta` 22433386. Display names "cmux Max", "cmux Pro", "cmux Go" (en-US and ja). Descriptions, en-US / ja: Max "Up to 5 Cloud VMs sharing 80 vCPUs and 160 GB RAM" / "クラウドVM最大5台で80 vCPU・160 GB RAMを共有"; Pro "Up to 5 Cloud VMs sharing 20 vCPUs and 40 GB RAM" / "クラウドVM最大5台で20 vCPU・40 GB RAMを共有"; Go "1 Cloud VM with 40 VM-hours a month" / "クラウドVM 1台、月40 VM時間". The VM resources are one pool shared by the plan's VMs, not a per-VM allowance; App Store Connect descriptions must use this pooled wording.
+Group IDs: `com.cmux.app` 22433557, `dev.cmux.app.beta` 22433386. Display names "cmux Max", "cmux Pro", "cmux Go" (en-US and ja). Descriptions, en-US / ja: Max "Up to 5 Cloud VMs sharing 80 vCPUs and 160 GB RAM" / "クラウドVM最大5台で80 vCPU・160 GB RAMを共有"; Pro "Up to 5 Cloud VMs sharing 20 vCPUs and 40 GB RAM" / "クラウドVM最大5台で20 vCPU・40 GB RAMを共有"; Go "1 Cloud VM with up to 8 vCPUs and 16 GB RAM" / "クラウドVM 1台、最大8 vCPU・16 GB RAM" (App Store Connect still shows the old "40 VM-hours" text until changed). NEXT, to create: Plus "30,000 machine-minutes a month and 1 Chief" / "毎月30,000マシン分とChief 1体"; Pro "75,000 machine-minutes a month and 2 Chiefs" / "毎月75,000マシン分とChief 2体"; Max "300,000 machine-minutes a month and 5 Chiefs" / "毎月300,000マシン分とChief 5体", display names "cmux Plus", "cmux Pro", "cmux Max". The VM resources are one pool shared by the plan's VMs, not a per-VM allowance; App Store Connect descriptions must use this pooled wording.
 
 The products are in `MISSING_METADATA` until each gets an App Review screenshot of the paywall. The first subscriptions for an app must be submitted with an app version.
 
@@ -140,10 +170,33 @@ The Billing nightly (`.github/workflows/billing-nightly.yml`, 09:41 UTC on main)
 
 - the whole Billing lane on main's HEAD, whatever changed;
 - an Apple delivery round trip for `com.cmux.app` in Sandbox and Production: the App Store Server API sends a TEST notification, the job waits until Apple reports it delivered to `/api/billing/apple/notifications`, then reads `GET /api/cron/apple-notifications/health?uuid=<notificationUUID>` (`Authorization: Bearer $APPLE_NOTIFICATIONS_HEALTH_TOKEN`) to confirm the ledger recorded it. The read answers only for TEST notifications, with `found`, `environment`, `receivedAt`, `processed` and `processedAt`; without `APPLE_NOTIFICATIONS_HEALTH_TOKEN` in the deployment it answers 503;
+  Before the first App Store release the Production request answers HTTP 401 (see Production API before the first release). The job then probes the Sandbox with the same key: when the Sandbox answers and the repository variable `APPLE_IAP_PRODUCTION_RELEASED` is not `1`, the Production job passes with a neutral note ("locked until the first App Store release") in its summary and a `::notice` annotation, so the night stays green. When the Sandbox refuses the key too, or once `APPLE_IAP_PRODUCTION_RELEASED=1`, the 401 is red. The nightly's key is an In-App Purchase key, which cannot read App Store Connect, so the release is recorded by hand in that variable;
 - an App Store Server API status lookup of a known Sandbox subscription (`vars.APPLE_IAP_HEALTH_ORIGINAL_TRANSACTION_ID`);
 - the StoreKit simulator suite (`BillingStoreKitTests`), dispatched on feat-cmux-next, where the iOS billing client lives.
 
 A red night opens or updates the issue "Billing nightly is red" and posts to #cmux-automations on a state change. The Apple checks skip, green, until the `billing-nightly` GitHub environment (deployment branches: main) has `APPLE_IAP_KEY_ID`, `APPLE_IAP_ISSUER_ID`, `APPLE_IAP_PRIVATE_KEY` (the server values above), `APPLE_NOTIFICATIONS_HEALTH_TOKEN` (the production deployment's value) and `CMUX_NOTIFY_TOKEN`.
+
+### After the first App Store release
+
+Once `com.cmux.app` has its first App Store release (1.0.0 is manual release; do this the day it goes live), run the post-release check:
+
+```bash
+gh workflow run billing-nightly.yml -R manaflow-ai/cmux --ref main -f post_release_check=true
+```
+
+Its `apple-post-release` job (the `billing-nightly` environment's secrets, so main only) runs `bun scripts/billing/apple-nightly-check.ts post-release --bundle-id com.cmux.app --health-url https://cmux.com/api/cron/apple-notifications/health`, all in Production with no lock fallback, and prints pass or fail per step in the job summary:
+
+1. **delivery**: the App Store Server API sends a Production TEST notification and reports a `SUCCESS` send attempt to `/api/billing/apple/notifications`.
+2. **stored**: `GET /api/cron/apple-notifications/health?uuid=` shows cmux.com recorded it as `Production`.
+3. **history**: a Production Get Notification History call for the last day answers.
+4. **cursor**: `GET /api/cron/apple-notifications/health?cursor=Production&bundle=com.cmux.app` (same token; timestamps, the stall count and an opaque `position`, never Apple's pagination token) shows the Production backfill cursor move: a first cursor, a new window, or a new page. The cron runs every 30 minutes, so this step waits up to 35.
+
+The same command runs from a shell with the four `APPLE_IAP_*` / `APPLE_NOTIFICATIONS_HEALTH_TOKEN` values in the environment. When every step passes:
+
+1. Set the variable so a Production 401 is red from now on: `gh variable set APPLE_IAP_PRODUCTION_RELEASED --body 1 -R manaflow-ai/cmux`.
+2. Check that `billingHealth.appleServerApiProduction` in the admin analytics response reads `ok`, and that the cron's `productionApi["com.cmux.app"]` is `ok`.
+
+A failed **delivery** with HTTP 401 means Production still refuses the key: confirm the release is live in App Store Connect and that the key's team owns the app. The first backfill runs catch up from 178 days back, one day window at a time.
 
 ### Manual release checklist
 
