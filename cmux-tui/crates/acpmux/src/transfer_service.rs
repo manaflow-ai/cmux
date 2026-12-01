@@ -83,6 +83,7 @@ pub async fn serve_pages<S: AsyncRead + AsyncWrite + Unpin>(hub: &Arc<Hub>, from
             crate::hub::transfer_move_out::MOVE_OUT_METHOD => {
                 crate::hub::transfer_move_out::answer(hub, from, params).await
             }
+            "staged" => transfer_park::note_staged(from, &params),
             _ => hub.transfer_source_page(from, method, &params).await,
         };
         let answer = match answered {
