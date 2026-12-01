@@ -1,4 +1,5 @@
 import CmuxConversationCore
+import enum CmuxMobileModel.MacPresence
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -234,10 +235,10 @@ public struct MacHomeList: Equatable, Sendable {
 /// What Home says under its rows while the Mac's own list is not in (the user, 2026-11-09:
 /// "never show an empty UI for data that exists but is still loading").
 public enum HomeListNote: Equatable, Sendable {
-    /// Nothing to say: the Mac's list shows, or a search or a failure note speaks instead.
+    /// Nothing to say: the Mac's list shows, or the rows kept from an earlier read show while
+    /// the Mac's is on its way (Leo, 2026-11-24: "they dont need to know that it's updating
+    /// before they KNOW it's updating"), or a search or a failure note speaks instead.
     case none
-    /// The rows kept from an earlier read show; the Mac's list is on its way.
-    case updating
     /// A Mac is chosen and nothing is kept for it: its list is on its way.
     case connecting
     /// No Mac is chosen yet, while the account lists Macs (or they are still loading).
@@ -245,19 +246,28 @@ public enum HomeListNote: Equatable, Sendable {
 
     /// The note for Home's state. `macsMayExist`: the account lists a Mac, or its Macs are
     /// not known yet. `failing`: the retry note shows (the list failed or the Mac is offline).
-    public static func make(rows: [MacHomeRow]?, showingKept: Bool, homeMacID: String?, macsMayExist: Bool,
+    public static func make(rows: [MacHomeRow]?, homeMacID: String?, macsMayExist: Bool,
                             searching: Bool, failing: Bool) -> HomeListNote {
-        guard !searching, !failing else { return .none }
-        if rows != nil { return showingKept ? .updating : .none }
+        guard !searching, !failing, rows == nil else { return .none }
         if homeMacID != nil { return .connecting }
         return macsMayExist ? .loading : .none
+    }
+
+    /// `make`'s `macsMayExist`: a Mac's list can still come with no Mac chosen. Only while Macs
+    /// are tracked live (`live`; the mock and a demo without a Mac link never answer), and the
+    /// account's Macs are not known yet or one of them is online. Before, a mock Home, or an
+    /// account whose every Mac is offline, said "Loading conversations…" forever (iOS release
+    /// bar read-back, 2026-11-22, shot 04).
+    public static func macsMayAnswer(live: Bool, macsKnown: Bool, anyOnline: Bool) -> Bool {
+        live && (!macsKnown || anyOnline)
     }
 }
 
 /// What Home says while its Mac's list is not live (CMUX-489), in the Workspaces tab's words
 /// (the user, 2026-11-13: no card over the list, "make them similar, no different messaging
 /// paradigms"). With rows on screen the list stays exactly as normal under Workspaces' connection
-/// toast ("Offline" and Retry); with none, Home shows Workspaces' empty state for that Mac.
+/// toast ("Offline"); with none, Home shows Workspaces' empty state for that Mac. Neither offers
+/// Retry: Home reads again on its own (``AutoRetry``; Leo, 2026-11-22).
 public struct HomeConnectionStatus: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
         /// The Mac is offline (its presence says so): nothing to dial.
@@ -275,7 +285,7 @@ public struct HomeConnectionStatus: Equatable, Sendable {
         public let symbol: String
         public let title: String
         public let message: String
-        /// Offers Retry (not for an offline Mac: there is nothing to dial, as on Workspaces).
+        /// Home dials and reads again on its own (not for an offline Mac: there is nothing to dial).
         public let canRetry: Bool
     }
 
@@ -292,12 +302,20 @@ public struct HomeConnectionStatus: Equatable, Sendable {
     /// `failed`: the last read failed. `retrying`: a retry runs.
     public static func make(linkDown: Bool, macOnline: Bool?, failed: Bool, retrying: Bool,
                             macName: String?) -> HomeConnectionStatus? {
+        make(presence: linkDown ? .down(listedOnline: macOnline) : .up, failed: failed, retrying: retrying,
+             macName: macName)
+    }
+
+    /// Home's status from the Mac's shared ``MacPresence`` (``AppStore/macPresence(_:)``), the one
+    /// answer every screen reads: "offline" only where that says the Mac is offline.
+    public static func make(presence: MacPresence, failed: Bool, retrying: Bool,
+                            macName: String?) -> HomeConnectionStatus? {
         // The Mac's name, or "your Mac" ("Your Mac" where it starts a sentence).
         let mac = macName ?? String(localized: "your Mac")
         let macAtStart = macName ?? String(localized: "Your Mac")
         let kind: Kind
-        if linkDown {
-            kind = macOnline == false ? .macOffline : .unreachable
+        if presence.isDown {
+            kind = presence.isMacOffline ? .macOffline : .unreachable
         } else if failed {
             kind = .failed
         } else if retrying {
@@ -454,6 +472,8 @@ public final class MacHomeFeed {
 
     /// The `retry-home-failed` demo: the last read failed on a live link.
     public func setProblemForDemo(_ text: String) { problem = text }
+    /// The `retry-home-updating` demo: the rows show as the ones this phone kept, the Mac's not in yet.
+    public func setKeptForDemo() { isShowingKeptRows = true }
 
     /// New Message's demo (verify/new-message): a Mac's Home with its Chief, two more Chiefs and
     /// a few other conversations, with no link.
@@ -639,9 +659,7 @@ public final class MacHomeFeed {
     /// The open session when there is one; nil when nothing can be kept (no account or Mac),
     /// unless `orEmpty`: then an empty one (its title and composer) for a conversation whose
     /// first open failed, so its screen never falls back to a full-screen error.
-    /// Its screen shows it only once it has a message (``ChiefSession/lastMessage``), with no bar:
-    /// a normal reconnect says nothing, and its loader marks it only past the quiet bound
-    /// (``MacConversationLoader``; Leo, 2026-11-16).
+    /// Its screen shows it only once it has a message (``ChiefSession/lastMessage``).
     public func keptSession(for route: MacConversationRoute, orEmpty: Bool = false) -> ChiefSession? {
         if let session = sessions[route.conversationID] ?? keptSessions[route.conversationID] { return session }
         let key = transcripts == nil ? nil : transcriptKey(route.conversationID)
@@ -651,12 +669,15 @@ public final class MacHomeFeed {
                                     participants: [identity.me, identity.chief])
         let session = ChiefSession(backend: ChiefOfflineBackend(reason: Self.keptReason, info: info), identity: identity,
                                    transcripts: key == nil ? nil : transcripts, transcriptKey: key)
+        session.unavailableTitle = Self.keptTitle
+        session.status = Self.keptReason
         session.macID = macID
         keptSessions[route.conversationID] = session
         return session
     }
 
-    /// Why a conversation shown from what the phone kept is not live (its offline backend's reason).
+    /// The bar over a conversation shown from what the phone kept while its channel opens.
+    static var keptTitle: String { String(localized: "Connecting to your Mac…") }
     static var keptReason: String { String(localized: "Showing the last messages. New ones load when it connects.") }
 
     /// Bumped each time the opened conversations close (a new link or another Mac):
@@ -878,7 +899,7 @@ public final class MacHomeFeed {
                 } catch {
                     guard mine == self.generation else { return }
                     self.problem = Self.reason(error)
-                    // The next event or Retry reads again.
+                    // The next event, or Home's automatic retry (``AutoRetry``), reads again.
                     self.wantsWindow = false
                     self.wantsAll = false
                     self.wantedIDs = []

@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -27,6 +27,55 @@ class PublishedInTests(unittest.TestCase):
     def test_pr_numbers_from_subject_suffix_once_each(self):
         subjects = ["fix: a (#12)", "feat: b (#11)", "revert fix: a (#12)", "safe-push train", "mentions (#9) mid subject", "c (#10) "]
         self.assertEqual(module.pr_numbers(subjects), [12, 11, 10])
+
+    FEED = """<?xml version="1.0"?><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
+<item><sparkle:version>4572038238101</sparkle:version><pubDate>Thu, 26 Nov 2026 01:40:12 +0000</pubDate></item>
+<item><sparkle:version>4569392993001</sparkle:version><pubDate>Wed, 25 Nov 2026 22:05:00 +0000</pubDate></item>
+</channel></rss>"""
+
+    def test_the_line_names_the_build_and_when_the_feed_served_it(self):
+        # Leo 2026-11-26: "do we display which prs go into which nightly maybe that'd be useful per thing?"
+        line = module.build_line("NIGHTLY 4572038238101", "https://x/n", "a" * 40, at="2026-11-26 01:40 UTC")
+        self.assertEqual(line, "- [NIGHTLY 4572038238101](https://x/n) at 2026-11-26 01:40 UTC (`aaaaaaaaaa`)")
+        self.assertEqual(module.build_line("v1", "https://x/v", "b" * 40), "- [v1](https://x/v) (`bbbbbbbbbb`)")
+
+    def test_a_build_is_shipped_only_once_the_feed_moved_to_it(self):
+        self.assertEqual(module.shipped_at(self.FEED, "4572038238101"), "2026-11-26 01:40 UTC")
+        self.assertEqual(module.shipped_at(self.FEED, "4569392993001"), "2026-11-25 22:05 UTC")
+        # Not yet served: the feed still ends at an older build.
+        self.assertIsNone(module.shipped_at(self.FEED, "4580000000001"))
+        # Served, then replaced past the feed's two items: shipped, at an unknown time.
+        self.assertEqual(module.shipped_at(self.FEED, "4560000000001"), "")
+
+    def test_read_feed_sends_its_own_user_agent(self):
+        # Python's default user agent gets 403 from the files-next CDN (run 46363374454).
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"<rss/>"
+        with patch.object(module.urllib.request, "urlopen", return_value=response) as urlopen:
+            self.assertEqual(module.read_feed("https://feed/appcast-arm64.xml"), "<rss/>")
+        request = urlopen.call_args.args[0]
+        self.assertNotIn("Python-urllib", request.get_header("User-agent") or "Python-urllib")
+
+    def test_main_skips_a_build_the_feed_does_not_serve(self):
+        with patch.object(module, "read_feed", return_value=self.FEED), \
+                patch.object(module, "git_subjects") as subjects, \
+                patch.object(sys, "argv", ["x", "--repo", "o/r", "--since", "a" * 40, "--head", "b" * 40,
+                                           "--name", "NIGHTLY 4580000000001", "--url", "https://x/n",
+                                           "--feed", "https://feed/appcast-arm64.xml", "--build", "4580000000001"]):
+            self.assertEqual(module.main(), 0)
+        subjects.assert_not_called()
+
+    def test_main_stops_starting_prs_past_its_budget(self):
+        # Tail run 46363374454 held its run 42 min for 40 PRs: past --budget no new PR starts, and the PRs left are named.
+        clock = iter([0.0, 1.0, 999.0, 999.0])
+        with patch.object(module, "git_subjects", return_value=["a (#1)", "b (#2)", "c (#3)"]), \
+                patch.object(module, "existing_comments", return_value=({}, set())), \
+                patch.object(module, "publish", return_value="written") as publish, \
+                patch.object(module.time, "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(sys, "argv", ["x", "--repo", "o/r", "--since", "a" * 40, "--head", "b" * 40,
+                                           "--name", "NIGHTLY 1", "--url", "https://x/n", "--budget", "60"]):
+            self.assertEqual(module.main(), 0)
+        self.assertEqual([call.args[1] for call in publish.call_args_list], [1])
 
     def test_publication_lines_preserved_in_shared_status(self):
         nightly = module.build_line("nightly-next 2026101901", "https://x/n", "a" * 40)

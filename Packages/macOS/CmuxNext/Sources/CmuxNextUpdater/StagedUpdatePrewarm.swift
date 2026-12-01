@@ -18,7 +18,8 @@ public import Foundation
 /// ``argument`` (`CmuxNextApp.main()` exits on it before anything else, so exec, dyld and static
 /// initializers run and nothing more), the bundled `cmux` and `cmux-tui` with `--version`, and
 /// each Chromium helper app with `--version` (the first loads the CEF framework, about 1.4 s); once those
-/// ended, the app's Chromium start (``chromiumArgument``); then every page of `Contents/Frameworks` read once
+/// ended, the app's Chromium start (``chromiumArgument``); once its code-sign clone's link is gone, the app's executable
+/// with ``argument`` again (``runs(bundle:)`` says why); then every page of `Contents/Frameworks` read once
 /// (``readPages(under:)``), the framework code the helpers never ran.
 /// Nothing is written, verified or skipped: Gatekeeper, quarantine and the code signature checks
 /// run as they always do, only earlier.
@@ -50,27 +51,37 @@ public nonisolated struct StagedUpdatePrewarm: Equatable, Sendable {
         public var arguments: [String]
     }
 
-    /// Sparkle's staged installation folder (``UpdateInstallPreflight/stagedInstallation(bundleIdentifier:)``).
-    public let installation: URL
+    /// Sparkle's staged installation folders, the app's own first
+    /// (``UpdateInstallPreflight/stagedInstallations(bundleIdentifier:accountHome:)``).
+    public let installations: [URL]
+    /// The app's own staged installation folder (``UpdateInstallPreflight/stagedInstallation(bundleIdentifier:)``);
+    /// nil when ``installations`` is empty.
+    public var installation: URL? { installations.first }
     public let bundleIdentifier: String
     /// The staged build (`CFBundleVersion`).
     public let build: String
 
     public init(installation: URL, bundleIdentifier: String, build: String) {
-        self.installation = installation
+        self.init(installations: [installation], bundleIdentifier: bundleIdentifier, build: build)
+    }
+
+    /// An empty `installations` finds no staged bundle, so the pre-warm runs nothing.
+    public init(installations: [URL], bundleIdentifier: String, build: String) {
+        self.installations = installations
         self.bundleIdentifier = bundleIdentifier
         self.build = build
     }
 
     /// The staged bundle of ``build``, or nil. Sparkle 2's installer extracts each update two
     /// folders under the installation folder (`Installation/<unique>/<unique>/<name>.app`,
-    /// `AppInstaller`); the newest bundle with this bundle id and build wins. Blocking: reads folders.
+    /// `AppInstaller`); the newest bundle with this bundle id and build, in any of ``installations``,
+    /// wins. Blocking: reads folders.
     public func stagedBundle() -> URL? {
         let files = FileManager.checked, keys: [URLResourceKey] = [.contentModificationDateKey]
         func children(_ url: URL) -> [URL] {
             (try? files.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
         }
-        let candidates = children(installation).flatMap(children).flatMap(children).filter { url in
+        let candidates = installations.flatMap(children).flatMap(children).flatMap(children).filter { url in
             guard url.pathExtension == "app", let info = Self.info(url) else { return false }
             return info["CFBundleIdentifier"] as? String == bundleIdentifier && info["CFBundleVersion"] as? String == build
         }
@@ -110,10 +121,15 @@ public nonisolated struct StagedUpdatePrewarm: Equatable, Sendable {
         // Last, with the framework's first load paid: the app starts Chromium in a throwaway profile with one hidden
         // page on about:blank, so the renderer, GPU and network helpers' first starts are paid here too.
         if let app { runs.append(Run(executable: app, arguments: [Self.chromiumArgument])) }
+        // Then the app's exec to main once more, after ``awaitUnlinked(_:links:timeout:)``: the Chromium start keeps
+        // the code-sign clone on (CEFSwitches), which hard-links the executable and unlinks it about 1 s after quit,
+        // and macOS holds the next exec of that file before its first instruction, about 1.4 s (launch-tti's update
+        // row: premain 1386 ms, 2026-11-29). This run pays it, not the first launch after the update.
+        if let app { runs.append(Run(executable: app, arguments: [Self.argument])) }
         return runs
     }
 
-    /// Raised once someone waits for the pre-warm (an install click, ``UpdaterService/installAfterPrewarm(_:)``):
+    /// Raised by an install click (``UpdaterService/send(_:)``) while the pre-warm runs:
     /// a run that starts from then on runs at ``WorkPriority/userBlocking``, not best effort. A run already
     /// started keeps its priority.
     public final class Urgency: Sendable {
@@ -134,37 +150,61 @@ public nonisolated struct StagedUpdatePrewarm: Equatable, Sendable {
     /// behind them ran after the person's click or never (Leo's NIGHTLY: staged 22:38:18Z, kept 22:38:45Z,
     /// clicked 22:39:16Z, no pre-warm line). The scan reads three folder levels and some Info.plists.
     ///
-    /// With `marker`, a pre-warm that found the staged bundle leaves ``build`` there for that build's first
-    /// launch (``consumeLaunchMarker(build:at:)``), which records itself as pre-warmed (`cmux app launch-times`).
-    /// The marker write runs at ``WorkPriority/userVisible`` too, for the same reason as the scan.
+    /// With `marker`, a pre-warm that found the staged bundle replaces it at each ``Step``: ``Step/started`` before
+    /// the first run, ``Step/main`` once the staged app's executable ran, ``Step/full`` at the end. That build's first
+    /// launch reads it (``consumeLaunchVerdict(build:at:)``) and records whether it was pre-warmed and how far
+    /// (`cmux app launch-times`), so a pre-warm the relaunch cut short says where. Each write runs at
+    /// ``WorkPriority/userVisible`` too, for the same reason as the scan.
     ///
     /// The runs start together, each stopped at `timeout`, and all of them at `total` (a stop ends the child's own
     /// process group, ``AsyncProcess``). One after another under a load like Leo's (about 150-200), they took 95 s
     /// and three passed a 20 s cap, the first helper among them, which pays the CEF framework's cold load for the
     /// others (desktop-leo's third read-back). A helper started with no `--type` loads the framework, then
     /// `CefExecuteProcess` returns -1 (CEFShim/src/helper_main.mm): exit 255 is a helper that ran to its end.
-    /// Each run starts at `urgency`'s priority: best effort until an install click waits for the pre-warm.
+    /// Each run starts at `urgency`'s priority: best effort until an install click waits for the pre-warm. `launched`
+    /// gets each run's pid, the leader of its process group, so a stop can kill and wait for the group
+    /// (``PrewarmProcessGroups``).
     public func perform(work: BackgroundWork, processes: AsyncProcess = AsyncProcess(),
                         timeout: Duration = Self.runTimeout, total: Duration = Self.totalTimeout,
                         clock: any Clock<Duration> = ContinuousClock(), marker: URL? = nil, urgency: Urgency = Urgency(),
-                        progress: (@Sendable (String) -> Void)? = nil) async -> String {
+                        launched: (@Sendable (Int32) -> Void)? = nil, progress: (@Sendable (String) -> Void)? = nil) async -> String {
         let asked = ContinuousClock.now
         let scanned = try? await work.run(.userVisible, mayBlock: .files) { [self] () -> (URL, [Run])? in
             stagedBundle().map { ($0, runs(bundle: $0)) }
         }
         let scan = Self.milliseconds(ContinuousClock.now - asked)
         guard let staged = scanned ?? nil else {
-            return "launch pre-warm: no staged bundle of \(build) in \(installation.path) (scan \(scan) ms)"
+            return "launch pre-warm: no staged bundle of \(build) in \(installations.map(\.path).joined(separator: " or ")) (scan \(scan) ms)"
         }
         let bundle = staged.0, planned = staged.1
         progress?("launch pre-warm of \(build): \(planned.count) runs in \(bundle.lastPathComponent) (scan \(scan) ms)")
         var parts: [Int: String] = [:]
         let build = build, runsStarted = ContinuousClock.now
-        // Two waves under one cap: every `--version` run and the app's own exec together, then the app's Chromium
-        // start, which needs the CEF framework's first load (the helpers') already paid.
-        let chromium = planned.indices.filter { planned[$0].arguments == [Self.chromiumArgument] }
-        let first = planned.indices.filter { !chromium.contains($0) }
-        for wave in [first, chromium] where !wave.isEmpty {
+        func mark(_ step: Step) async {
+            guard let marker else { return }
+            try? await work.run(.userVisible, mayBlock: .files) { Self.writeLaunchMarker(build: build, step: step, at: marker) }
+        }
+        await mark(.started)
+        // Three waves under one cap: every `--version` run and the app's own exec together; then the app's Chromium
+        // start, which needs the CEF framework's first load (the helpers') already paid; then, once the Chromium
+        // start's code-sign clone link is gone, the runs after it (the app's exec once more, ``runs(bundle:)``).
+        let chromiumAt = planned.firstIndex { $0.arguments == [Self.chromiumArgument] }
+        let chromium = chromiumAt.map { [$0] } ?? []
+        let last = chromiumAt.map { Array(planned.indices[($0 + 1)...]) } ?? []
+        let first = planned.indices.filter { !chromium.contains($0) && !last.contains($0) }
+        let links = chromiumAt.flatMap { Self.links(planned[$0].executable) } ?? 1
+        for (number, wave) in [first, chromium, last].enumerated() where !wave.isEmpty {
+            if Task.isCancelled { break }  // stopped for the install: no further run starts
+            if number == 2, let at = chromiumAt {
+                let executable = planned[at].executable, wait = Self.unlinkTimeout
+                let seen = (try? await work.run(.userVisible, mayBlock: .files) {
+                    Self.awaitUnlinked(executable, links: links, timeout: wait)
+                }) ?? nil
+                let part = "clone link " + (seen.map { $0.unlinked ? "gone \($0.waitedMs) ms" : "kept (\($0.links) links) \($0.waitedMs) ms" } ?? "unread")
+                progress?("launch pre-warm of \(build): \(part)")
+                parts[planned.count] = part  // keyed past every run: it reads after them in the summary
+                if Task.isCancelled { break }
+            }
             let remaining = total - (ContinuousClock.now - runsStarted)
             await withTaskGroup(of: (Int, String)?.self) { group in
                 for index in wave {
@@ -177,7 +217,8 @@ public nonisolated struct StagedUpdatePrewarm: Equatable, Sendable {
                             // A stop reaches the run's whole process group: the Chromium start's renderer and GPU
                             // helpers would outlive a stop of the app alone.
                             let outcome = try await processes.run(ProcessRequest(run.executable, run.arguments, timeout: timeout,
-                                                                                 terminationScope: .processGroup))
+                                                                                 terminationScope: .processGroup,
+                                                                                 onLaunch: launched))
                             // A crash reads as its signal, not as an exit status ("cmux exit 11" was a SIGSEGV).
                             status = !outcome.exited ? "signal \(outcome.status)" : Self.describe(exit: outcome.status, of: run)
                         } catch {
@@ -199,12 +240,21 @@ public nonisolated struct StagedUpdatePrewarm: Equatable, Sendable {
                     }
                     progress?("launch pre-warm of \(build): \(part)")
                     parts[index] = part
+                    // The main executable's run alone takes almost all of the first launch's check (measured: 201/138/132 ms
+                    // against 2258/2067/2039 ms cold, and 136/143/136 ms after every run), so a pre-warm cut short after it counts.
+                    if planned[index].arguments == [Self.argument] { await mark(.main) }
                     ended += 1
                     if ended == wave.count { group.cancelAll() }
                 }
             }
         }
         var ran = parts.keys.sorted().compactMap { parts[$0] }
+        // Stopped (``UpdaterService/stopPrewarm(_:)``): an install moves these files now, or a cancel removes them, so
+        // nothing more of them is read, and the marker keeps the step it reached.
+        if Task.isCancelled {
+            return "launch pre-warm of \(build) (\(bundle.lastPathComponent)): stopped"
+                + (ran.isEmpty ? "" : " after " + ran.joined(separator: ", "))
+        }
         // The framework's pages a renderer and the GPU process run, which the helpers' --version never touched
         // (``readPages(under:)``). Its own idle slot on the files lane: the best-effort one may still hold the
         // rollback keep, and nobody waits for this.
@@ -214,9 +264,7 @@ public nonisolated struct StagedUpdatePrewarm: Equatable, Sendable {
             progress?("launch pre-warm of \(build): \(part)")
             ran.append(part)
         }
-        if let marker {
-            try? await work.run(.userVisible, mayBlock: .files) { Self.writeLaunchMarker(build: build, at: marker) }
-        }
+        await mark(.full)
         return "launch pre-warm of \(build) (\(bundle.lastPathComponent)): "
             + (ran.isEmpty ? "nothing to run" : ran.joined(separator: ", ") + "; \(Self.milliseconds(ContinuousClock.now - asked)) ms in all")
     }
@@ -279,33 +327,59 @@ public nonisolated struct StagedUpdatePrewarm: Equatable, Sendable {
         return Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
     }
 
-    /// `~/Library/Application Support/<bundle id>/launch-prewarm`: the build the last pre-warm ran, until
-    /// that build's first launch consumes it. One line, rewritten by each pre-warm.
+    /// How far a pre-warm of a build got, as its marker says: ``started`` before the first run, ``main`` once the
+    /// staged app's own executable ran, ``full`` after every run, or ``skipped(_:)`` with why it never ran.
+    public enum Step: Equatable, Sendable {
+        case started, main, full
+        case skipped(String)
+    }
+
+    /// What a build's launch reads from the marker (Rust's `marker.verdict`): whether it was pre-warmed and why
+    /// (`main`, `full`, `full_legacy`, `started_not_finished`, `skipped:<why>`, `other_build:<b>`, `no_record`, `no_build`).
+    public struct Verdict: Equatable, Sendable {
+        public var preWarmed: Bool
+        public var reason: String
+        /// The marker is this build's: the launch removes it.
+        public var consume: Bool
+        /// What `launch-times.jsonl` records: `prewarmed` and `prewarm_reason`.
+        public var record: (preWarmed: Bool, reason: String) { (preWarmed, reason) }
+
+        public init(preWarmed: Bool, reason: String, consume: Bool) {
+            self.preWarmed = preWarmed
+            self.reason = reason
+            self.consume = consume
+        }
+    }
+
+    /// `~/Library/Application Support/<bundle id>/launch-prewarm`: how far the last pre-warm of a build got,
+    /// until that build's first launch consumes it. One line, replaced by each step.
     public static func launchMarkerURL(bundleIdentifier: String) -> URL {
         let support = FileManager().urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager().homeDirectoryForCurrentUser.appending(path: "Library/Application Support", directoryHint: .isDirectory)
         return support.appending(path: bundleIdentifier, directoryHint: .isDirectory).appending(path: "launch-prewarm")
     }
 
-    /// Leaves `build` at `marker`. Blocking. A failure leaves no marker: that launch records itself as not pre-warmed.
-    static func writeLaunchMarker(build: String, at marker: URL) {
+    /// Replaces `marker` with `build`'s line at `step`, atomically: a cut write leaves the step before, never part
+    /// of a line. Blocking. A failure leaves the marker as it was.
+    static func writeLaunchMarker(build: String, step: Step, at marker: URL) {
+        guard let line = UpdatePrewarmRules.markerLine(build: build, step: step) else { return }
         try? FileManager.checked.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data("\(build)\n".utf8).blockingWrite(to: marker, options: .atomic)
+        try? Data(line.utf8).blockingWrite(to: marker, options: .atomic)
     }
 
-    /// Whether the marker names `build` (a pre-warm ran this build before this, its first launch); it is
-    /// then removed, so a relaunch of the same build is not pre-warmed. A marker of another build (a staged
-    /// update not installed yet) stays. Blocking.
-    public static func consumeLaunchMarker(build: String, at marker: URL) -> Bool {
-        guard !build.isEmpty, let data = try? Data(blockingContentsOf: marker),
-              String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == build else { return false }
-        try? FileManager.checked.removeItem(at: marker)
-        return true
+    /// What the marker says of `build`'s launch (``Verdict``); a marker of this build is then removed, so a
+    /// relaunch of the same build reads `no_record`. A marker of another build (a staged update not installed
+    /// yet) stays. Blocking.
+    public static func consumeLaunchVerdict(build: String, at marker: URL) -> Verdict {
+        let text = (try? Data(blockingContentsOf: marker)).map { String(decoding: $0, as: UTF8.self) }
+        let verdict = UpdatePrewarmRules.verdict(build: build, marker: text)
+        if verdict.consume { try? FileManager.checked.removeItem(at: marker) }
+        return verdict
     }
 
-    /// ``consumeLaunchMarker(build:at:)`` at the app's own marker (``launchMarkerURL(bundleIdentifier:)``).
-    public static func consumeLaunchMarker(build: String, bundleIdentifier: String) -> Bool {
-        consumeLaunchMarker(build: build, at: launchMarkerURL(bundleIdentifier: bundleIdentifier))
+    /// ``consumeLaunchVerdict(build:at:)`` at the app's own marker (``launchMarkerURL(bundleIdentifier:)``).
+    public static func consumeLaunchVerdict(build: String, bundleIdentifier: String) -> Verdict {
+        consumeLaunchVerdict(build: build, at: launchMarkerURL(bundleIdentifier: bundleIdentifier))
     }
 
     /// A bundle's Info.plist, or nil.
