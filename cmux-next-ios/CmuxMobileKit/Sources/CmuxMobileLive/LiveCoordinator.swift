@@ -26,7 +26,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "live")
 /// live from presence, finds the account's Macs in every other team and the
 /// personal space (`GET /v1/me/macs`) and moves to the one where a Mac is,
 /// holds a link to the selected online Mac over the Settings transport, and
-/// feeds the daemon's workspaces, acpmux chats, the Feed and Chief from that
+/// feeds the daemon's workspaces, the Feed and Chief from that
 /// link.
 @MainActor
 @Observable
@@ -98,8 +98,6 @@ public final class LiveCoordinator {
     public var link: LinkController { focused.link }
     /// The focused Mac's workspace sync.
     public var workspaces: WorkspaceSync { focused.workspaces }
-    /// The focused Mac's acpmux client.
-    public var acpmux: AcpmuxHub { focused.acpmux }
     /// This phone's APNs registration (the token goes on the link device id).
     public let push = PushRegistration.shared
     /// Whether the service could include a TURN relay in `GET /v1/ice` (nil
@@ -168,20 +166,6 @@ public final class LiveCoordinator {
     /// Macs a link was connected to: a failed redial to one says
     /// "Reconnecting", not "Can't reach" (the link keeps retrying).
     @ObservationIgnored var connectedMacIDs: Set<String> = []
-    /// The acpmux session (and Mac) each cached chat store was built for (nil: unbound).
-    /// `provisional`: built before the Mac's tree listed the tab (a relaunch, a link still
-    /// coming up), from the session the phone kept, or loading; rebuilt once the tree comes,
-    /// whatever it says.
-    @ObservationIgnored var sourcedSessions: [String: (tabID: String, macID: String, session: String?, provisional: Bool)] = [:]
-    /// Where agent chats keep their newest records on this phone (each Mac's acpmux sources use it).
-    @ObservationIgnored public var transcriptCache: AgentTranscriptCache? = .standard
-    /// The session each provisional chat's kept records name, once read from disk
-    /// (``PendingAgentSource``): the rebuild opens it even if the cache's memory let the entry go.
-    @ObservationIgnored var keptSessionIDs: [String: String] = [:]
-    /// The loading chat source of each tab whose Mac has not sent its tree yet: the prompts it
-    /// holds go to the tab's real source once that is built (``handOverHeldPrompts(key:to:)``).
-    /// Held strongly: the store that owned it is dropped before the new one asks for its source.
-    @ObservationIgnored var pendingSources: [String: PendingAgentSource] = [:]
     /// The account was deleted: sign-out keeps nothing of it.
     @ObservationIgnored public internal(set) var accountDeleted = false
     /// Signed out: nothing more is saved for the account.
@@ -331,129 +315,8 @@ public final class LiveCoordinator {
         store.macData = [:]
         store.macConnection = [:]
         store.teamDataState = .loading
-        let buildSource: (AgentSessionSummary) -> any AgentSessionSource = { [weak self] summary in
-            guard let self else { return UnboundAgentSource(summary: summary, macName: nil) }
-            // The tab's own Mac (tab ids repeat across Macs); a chat of a Mac
-            // whose link is closed opens it, and is rebuilt once its tree lists the tab.
-            let owner = self.session(tabID: summary.id, macID: summary.macID.isEmpty ? nil : summary.macID)
-            if !summary.macID.isEmpty, owner?.link.target == nil { self.touch(summary.macID) }
-            var scoped = summary
-            scoped.accountID = self.userID
-            // A terminal tab's chat face names its acpmux session itself (Toggle Terminal and Chat).
-            if let owner, let session = summary.acpmuxSessionID {
-                return self.agentSource(owner, session: session, summary: scoped)
-            }
-            let key = AgentSessionDirectory.key(id: summary.id, macID: summary.macID)
-            // A tab of a workspace this phone is still creating (New Task, New Agent Chat): the Mac
-            // is starting its chat, which opens under the Mac's own tab id once listed. It loads
-            // meanwhile; it has not "not started".
-            if self.store.pendingWorkspaceIDs.contains(where: { self.store.workspace(id: $0)?.tabs.contains { $0.id == summary.id } == true }) {
-                return StartingAgentSource(summary: scoped)
-            }
-            // The Mac's tree has not come yet (a relaunch, the link still opening): the tab is not
-            // known to be unbound. Its kept session opens at once (and catches up when the link
-            // comes); with none kept, the chat loads instead of saying it hasn't started.
-            if let owner, owner.tree == nil {
-                let keptKey = AgentTranscriptCache.key(accountID: scoped.accountID, macID: summary.macID, tabID: summary.id)
-                // The kept session from memory, else the chat's small head file in this turn (no
-                // "Loading chat…" first frame for a chat this phone holds).
-                if let keptKey, let keptSession = self.transcriptCache?.cached(keptKey)?.sessionID ?? self.keptSessionIDs[key]
-                    ?? self.transcriptCache?.firstScreen(keptKey)?.sessionID {
-                    self.sourcedSessions[key] = (tabID: summary.id, macID: summary.macID, session: keptSession, provisional: true)
-                    return self.agentSource(owner, session: keptSession, summary: scoped)
-                }
-                self.sourcedSessions[key] = (tabID: summary.id, macID: summary.macID, session: nil, provisional: true)
-                return PendingAgentSource(summary: scoped, cache: self.transcriptCache, keptKey: keptKey) { [weak self, weak owner] sessionID in
-                    // Its kept records are read: the chat opens on its session's source.
-                    guard self?.sourcedSessions[key]?.provisional == true, let owner, owner.tree == nil else { return }
-                    self?.keptSessionIDs[key] = sessionID
-                    self?.sourcedSessions[key] = nil
-                    self?.chatSessionChanged(id: summary.id, macID: summary.macID)
-                }
-            }
-            // A tab this phone just bound opens on its chat before the tree lists the bind (which then changes nothing).
-            let listed = owner?.tree?.agentTabs[summary.id]?.session
-            if listed != nil { self.boundHere[key] = nil }
-            let session = listed ?? self.boundHere[key]
-            self.sourcedSessions[key] = (tabID: summary.id, macID: summary.macID, session: session, provisional: false)
-            guard let owner, let session else {
-                // The first send starts the chat in this tab, on the tab's own Mac.
-                let macName: String? = owner?.name ?? self.link.target?.name
-                let start: UnboundAgentSource.Start? = owner.map { self.unboundStart($0, summary: summary, key: key) }
-                return UnboundAgentSource(summary: summary, macName: macName, start: start)
-            }
-            return self.agentSource(owner, session: session, summary: scoped)
-        }
-        AgentSessionDirectory.shared.makeSource = { [weak self] summary in
-            let source = buildSource(summary)
-            self?.handOverHeldPrompts(key: AgentSessionDirectory.key(id: summary.id, macID: summary.macID), to: source)
-            return source
-        }
         restoreSnapshot()
-        // Which chat each terminal agent shows, read now: an offline relaunch opens on its kept turns.
-        if let kept = transcriptCache?.terminalChats { Task { await kept.load() } }
         watchNetwork()
-    }
-
-    /// A tab this phone just bound to the chat it started (its first send), until the Mac's tree
-    /// lists the bind: its chat opens on that session meanwhile. Gone with the tab's store.
-    @ObservationIgnored var boundHere: [String: String] = [:]
-
-    /// The first message of a chat this phone just started in tab `summary`: the tab's chat is
-    /// rebuilt on `session` now (its store reads the session's source), and the message goes as
-    /// that chat's own Send, so a failure to send it hands the draft back in the chat on screen.
-    private func unboundStart(_ owner: MacSession, summary: AgentSessionSummary, key: String) -> UnboundAgentSource.Start {
-        { [weak self, weak owner] (text: String, attachments: [AgentAttachment]) async throws in
-            guard let self, let owner else { throw WorkspaceCreationError("Not connected", isForPerson: true) }
-            let session = try await owner.creation.startUnboundChat(tabID: summary.id, harness: summary.harness)
-            self.sendFirst(text, attachments: attachments, session: session, summary: summary, key: key)
-        }
-    }
-
-    private func sendFirst(_ text: String, attachments: [AgentAttachment], session: String,
-                           summary: AgentSessionSummary, key: String) {
-        boundHere[key] = session
-        sourcedSessions[key] = nil
-        AgentSessionDirectory.shared.invalidate(id: summary.id, macID: summary.macID)
-        AgentSessionDirectory.shared.store(for: summary).send(prompt: text, attachments: attachments)
-    }
-
-    /// A tab's new chat source: a loading one keeps the earlier loading source's held prompts; a
-    /// real one gets them, sent in order after its store subscribes (a send while the chat
-    /// loaded is not bounced back with "Send again"; the real source holds it for a blip as
-    /// usual, and returns it to the composer with why if the Mac stays away).
-    func handOverHeldPrompts(key: String, to source: any AgentSessionSource) {
-        let earlier = pendingSources.removeValue(forKey: key)
-        let held = earlier?.takeHeld() ?? []
-        if let pending = source as? PendingAgentSource {
-            pendingSources[key] = pending
-            for (intent, at) in held { pending.hold(intent, since: at) }
-            return
-        }
-        guard !held.isEmpty else { return }
-        Task { @MainActor in
-            for (intent, _) in held { source.send(intent) }
-        }
-    }
-
-    /// The tab's chat opens on another source (the Mac's tree bound it, its kept records were
-    /// read): its store is built again from `makeSource`. A chat still holding prompts sent while
-    /// it loaded gets that store now, not when it is next opened: the prompts go to its new
-    /// source (sent, or back in its composer with why) instead of expiring into a store that
-    /// is gone, which would lose them.
-    func chatSessionChanged(id: String, macID: String) {
-        AgentSessionDirectory.shared.invalidate(id: id, macID: macID)
-        let key = AgentSessionDirectory.key(id: id, macID: macID)
-        guard let pending = pendingSources[key], !pending.held.isEmpty else { return }
-        _ = AgentSessionDirectory.shared.store(for: pending.summary)
-    }
-
-    /// The Mac's acpmux source for `session`; one that drops a kept copy too old to catch up from
-    /// gets its chat's store built again (``AcpmuxSessionSource/onReset``).
-    private func agentSource(_ owner: MacSession, session: String, summary: AgentSessionSummary) -> AcpmuxSessionSource {
-        let source = owner.acpmux.source(sessionID: session, summary: summary)
-        source.onReset = { AgentSessionDirectory.shared.invalidate(id: summary.id, macID: summary.macID) }
-        return source
     }
 
     // MARK: Network changes
@@ -1178,9 +1041,6 @@ public final class LiveCoordinator {
         if isBackgrounded { controller.send(.background) }
         let session = MacSession(macID: mac.id, name: mac.name, link: controller, deviceID: identity.link,
                                  deviceName: deviceName, feedStore: feedStore)
-        session.acpmux.transcriptCache = transcriptCache
-        let macID = mac.id
-        session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
         wire(session)
         sessions[mac.id] = session
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {
@@ -1196,8 +1056,6 @@ public final class LiveCoordinator {
         let kept = session.terminals.filter { $0.session != nil }
         if !kept.isEmpty { parkedTerminals[id] = kept }
         session.pairingRetry?.cancel()
-        for relay in session.cloudChats.values { relay.retire() }
-        session.cloudChats.removeAll()
         session.link.send(.target(nil))
         // Its data on screen is last-known now, and nothing says it is connected.
         if session.fedData { store.handleMacData(.disconnected(at: Date()), macID: id) }
@@ -1210,14 +1068,7 @@ public final class LiveCoordinator {
         // Here, not only through the link's close (`linkChanged`): a Mac removed while its link
         // proves itself (a missed probe) holds that link as standby, and no close is said for it.
         endWorkspacesRebind(session)
-        session.acpmux.cancelWaiters()
-        // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
-        // of the account may be written back after sign-out deleted it.
-        if stopped { session.acpmux.transcriptCache = nil }
-        Task {
-            await session.workspaces.bind(nil, macID: "")
-            await session.acpmux.bind(nil)
-        }
+        Task { await session.workspaces.bind(nil, macID: "") }
     }
 
     /// Closes every link (another team, sign-out).
@@ -1384,9 +1235,6 @@ public final class LiveCoordinator {
         stopped = true
         restTask?.cancel()
         restTask = nil
-        transcriptCache = nil
-        keptSessionIDs = [:]
-        pendingSources = [:]
         ChiefSources.shared.stop()
         incidents.stop()
         networkTask?.cancel()
@@ -1580,235 +1428,3 @@ public final class LiveCoordinator {
     }
 
 }
-
-/// An agent tab whose Mac has not sent its tree yet (a relaunch, the link still opening), so
-/// whether it has a session is not known: the chat loads (``AgentSessionSource/loadsHistory``)
-/// instead of showing the new-chat screen or saying the agent hasn't started. When the phone
-/// kept the chat's records on disk, `onKept` runs once they are read (the coordinator then opens
-/// the chat on that session's source, which shows them); the Mac's tree rebuilds it either way.
-@MainActor
-final class PendingAgentSource: AgentSessionSource {
-    let summary: AgentSessionSummary
-    private let cache: AgentTranscriptCache?
-    private let keptKey: String?
-    private var onKept: (@MainActor (String) -> Void)?
-    private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
-
-    init(summary: AgentSessionSummary, cache: AgentTranscriptCache?, keptKey: String?, onKept: @escaping @MainActor (String) -> Void) {
-        self.summary = summary
-        self.cache = cache
-        self.keptKey = keptKey
-        self.onKept = onKept
-        guard let cache, let keptKey else { return }
-        Task { [weak self] in
-            guard let entry = await cache.load(keptKey), let self, let onKept = self.onKept else { return }
-            self.onKept = nil
-            onKept(entry.sessionID)
-        }
-    }
-
-    var loadsHistory: Bool { true }
-
-    func events() -> AsyncStream<AgentSessionEvent> {
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
-        continuations.append(continuation)
-        return stream
-    }
-
-    /// How long a prompt waits for the chat's real source before it comes back to the composer:
-    /// `AcpmuxSessionSource.heldPromptWindow`, so a send while the chat loads rides out a blip
-    /// the way a send on a loaded chat does (Leo, 2026-11-14: "i also want all our connectivity
-    /// stuff to shut the fuck up and load faster").
-    var holdWindow: Duration = AcpmuxSessionSource.defaultHeldPromptWindow {
-        didSet {
-            #if canImport(CmuxMobileLinkFFI)
-            outbox.setHoldMs(holdMs: ChatPromptClock.milliseconds(holdWindow))
-            #endif
-        }
-    }
-    /// Each held prompt's intent, by its `promptId`.
-    private var intents: [String: AgentClientIntent] = [:]
-
-    #if canImport(CmuxMobileLinkFFI)
-    /// The prompts sent before the chat loaded (Rust, `cmux_composer_send::chat`, its link never
-    /// up): their order, their hold, and the ones given back past it.
-    private let outbox = ChatPromptOutbox(holdMs: chatPromptDefaultHoldMs(), seed: 0)
-    private var wake: Task<Void, Never>?
-
-    /// Prompts sent before the chat loaded, oldest first, with when each was sent.
-    var held: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] {
-        var held: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] = []
-        for id in outbox.unwritten() {
-            guard let intent = intents[id] else { continue }
-            held.append((intent: intent, at: tapped[id] ?? ContinuousClock.now))
-        }
-        return held
-    }
-    private var tapped: [String: ContinuousClock.Instant] = [:]
-    #else
-    private(set) var held: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] = []
-    #endif
-
-    /// A prompt is held for the chat's real source (``takeHeld()``); anything else has nothing
-    /// to act on yet and says why.
-    func send(_ intent: AgentClientIntent) {
-        hold(intent, since: ContinuousClock.now)
-    }
-
-    /// Holds `intent`, aged from `since` (a prompt handed over from an earlier loading source
-    /// keeps its first send's time, so the hold is one window in all).
-    func hold(_ intent: AgentClientIntent, since at: ContinuousClock.Instant) {
-        guard case .prompt(let text, _, _, let promptID, let resend) = intent else {
-            let reason = "Connecting to \(summary.macName)…"
-            for continuation in continuations { continuation.yield(.clientError(reason)) }
-            return
-        }
-        #if canImport(CmuxMobileLinkFFI)
-        guard outbox.push(promptId: promptID, text: text, uploadIds: [], resend: resend,
-                          tappedMs: ChatPromptClock.milliseconds(at),
-                          nowMs: ChatPromptClock.milliseconds(at)) else { return }
-        intents[promptID] = intent
-        tapped[promptID] = at
-        expireDue()
-        #else
-        _ = (text, promptID, resend)
-        held.append((intent, at))
-        #endif
-    }
-
-    /// The held prompts with their send times, for the chat's next source (the coordinator, as
-    /// it builds it). They are no longer this source's to return.
-    func takeHeld() -> [(intent: AgentClientIntent, at: ContinuousClock.Instant)] {
-        #if canImport(CmuxMobileLinkFFI)
-        var taken: [(intent: AgentClientIntent, at: ContinuousClock.Instant)] = []
-        for prompt in outbox.drainUnwritten() {
-            guard let intent = intents[prompt.promptId] else { continue }
-            taken.append((intent: intent, at: tapped[prompt.promptId] ?? ChatPromptClock.instant(prompt.tappedMs)))
-        }
-        intents = [:]
-        tapped = [:]
-        wake?.cancel()
-        return taken
-        #else
-        defer { held = [] }
-        return held
-        #endif
-    }
-
-    /// The prompt sent at `sentAt` waited out the window: it and every prompt after it come back
-    /// to the composer (none goes after an earlier one that did not), as `AcpmuxSessionSource` does.
-    func expire(sentAt: ContinuousClock.Instant) {
-        #if canImport(CmuxMobileLinkFFI)
-        guard let id = outbox.unwritten().first(where: { tapped[$0] == sentAt }) else { return }
-        gaveBack(ids: outbox.giveUpFrom(promptId: id).map(\.promptId))
-        #else
-        guard let index = held.firstIndex(where: { $0.at == sentAt }) else { return }
-        let dropped = held[index...]
-        held.removeSubrange(index...)
-        gaveBack(dropped.map(\.intent))
-        #endif
-    }
-
-    #if canImport(CmuxMobileLinkFFI)
-    /// Gives back what is past the hold now, and wakes for the next hold.
-    private func expireDue() {
-        let nowMs = ChatPromptClock.milliseconds(ContinuousClock.now)
-        gaveBack(ids: outbox.expire(nowMs: nowMs).map(\.promptId))
-        wake?.cancel()
-        guard let wait = outbox.nextWakeMs(nowMs: nowMs) else { wake = nil; return }
-        wake = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(Int64(clamping: wait)))
-            guard !Task.isCancelled else { return }
-            self?.expireDue()
-        }
-    }
-
-    private func gaveBack(ids: [String]) {
-        var dropped: [AgentClientIntent] = []
-        for id in ids {
-            tapped[id] = nil
-            if let intent = intents.removeValue(forKey: id) { dropped.append(intent) }
-        }
-        gaveBack(dropped)
-    }
-    #endif
-
-    private func gaveBack(_ dropped: [AgentClientIntent]) {
-        // Short, with nothing to decode: the draft is back in the composer and Send is the action
-        // (Leo 2026-11-23: the old copy was "way too long and unactionable").
-        let reason = "Not sent: \(summary.macName) is offline."
-        for intent in dropped {
-            guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { continue }
-            for continuation in continuations {
-                continuation.yield(.promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: reason))
-            }
-        }
-    }
-}
-
-/// An agent tab with no acpmux session yet: a new chat on the Mac that has
-/// not had its first message. It shows as a new chat, and its first send starts
-/// the chat from the phone, in this tab (``LiveWorkspaceCreationBackend/startUnboundChat``;
-/// Leo, 2026-11-18: "you should be able to just start the chat right there");
-/// once the tab is bound the coordinator rebuilds the store live on its session.
-@MainActor
-final class UnboundAgentSource: AgentSessionSource {
-    /// Starts the tab's chat and sends it the first message (through the bound chat, which then shows);
-    /// nil when the phone cannot (no link to the tab's Mac). Throws, with nothing sent, when the chat did not start.
-    typealias Start = @MainActor (_ text: String, _ attachments: [AgentAttachment]) async throws -> Void
-
-    let summary: AgentSessionSummary
-    let macName: String
-    private let start: Start?
-    /// A start is running: a second send waits for it rather than starting another chat.
-    private var starting = false
-
-    init(summary: AgentSessionSummary, macName: String?, start: Start? = nil) {
-        self.summary = summary
-        self.macName = macName ?? summary.macName
-        self.start = start
-    }
-
-    /// Why a send could not start the chat, with no link to the tab's Mac.
-    static func notConnected(mac: String) -> String {
-        "Connect to \(mac) to start this chat."
-    }
-
-    private var continuations: [AsyncStream<AgentSessionEvent>.Continuation] = []
-
-    func events() -> AsyncStream<AgentSessionEvent> {
-        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream()
-        continuations.append(continuation)
-        return stream
-    }
-
-    /// The first message starts the chat; a start that fails hands the draft back here with why
-    /// (once bound, the chat on screen is the session's, which hands back a failed send itself).
-    func send(_ intent: AgentClientIntent) {
-        guard case .prompt(let text, let attachments, _, let promptID, _) = intent else { return }
-        let notSent = { [weak self] (reason: String) in
-            for continuation in self?.continuations ?? [] {
-                continuation.yield(.promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: reason))
-            }
-        }
-        guard let start else { return notSent(Self.notConnected(mac: macName)) }
-        guard !starting else { return notSent("\(summary.agentName) is still starting. Send again in a moment.") }
-        starting = true
-        for continuation in continuations { continuation.yield(.historyLoading(true)) }
-        // task-owner: one start; the bound chat replaces this one on screen
-        Task { [weak self] in
-            do {
-                try await start(text, attachments)
-            } catch {
-                notSent((error as? WorkspaceCreationError)?.message ?? String(describing: error))
-                for continuation in self?.continuations ?? [] { continuation.yield(.historyLoading(false)) }
-            }
-            self?.starting = false
-        }
-    }
-
-    var artifactSource: any ArtifactSource {
-        LinkFileArtifactSource(macName: summary.macName, baseDirectory: summary.cwd) { nil }
-    }
-}
-#endif

@@ -57,7 +57,7 @@ public struct AccountSignOut {
                     MacHomeFeed.shared.discardForSignOut()
                     AgentChatsMemory.shared.removeAll()
                     AgentCatalogCache.shared.removeAll()
-                    AgentTranscriptCache.standard.removeAll()
+                    AccountSignOut.removeKeptAgentTranscripts()
                 }) {
         self.lastKnownLists = lastKnownLists
         self.snapshots = snapshots
@@ -67,6 +67,18 @@ public struct AccountSignOut {
         self.preferences = preferences
         self.discardChiefTranscripts = discardChiefTranscripts
         self.discardKeptChats = discardKeptChats
+    }
+
+    /// The agent chat transcripts an earlier build kept on this device (and their terminal
+    /// pairings file): this build keeps none, and sign-out still deletes what is left.
+    nonisolated static func removeKeptAgentTranscripts() {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let folder = base.appending(path: "agent-chat-transcripts", directoryHint: .isDirectory)
+        let pairings = base.appending(path: "agent-chat-transcripts-pairings.json")
+        Task.detached(priority: .utility) {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: pairings)
+        }
     }
 
     /// The hook that runs before the session ends: only pushes stop. It does

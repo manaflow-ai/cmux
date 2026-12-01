@@ -127,77 +127,6 @@ import SwiftUI
         #expect(source.toastText?.contains("no pane") == false)
     }
 
-    /// User report (build 38484): + then New Claude Chat made the grid reflow around a
-    /// placeholder card, and a refusal snapped it back. Pending, then refused, the tab
-    /// list and every card label stay exactly as they were.
-    @Test func aPendingThenRefusedNewTabLeavesTheGridUntouched() async {
-        let refusing = MockWorkspaceCreationBackend(latency: .milliseconds(50))
-        let (_, source) = make(backend: refusing)
-        refusing.failNext = "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder"
-        let before = source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] }
-        let option = source.newTabOptions.first { $0.id == "agent" }!
-        // TabsKit gets no tab back, so its placeholder never stays; the request runs here.
-        let returned = await source.createTab(option)
-        #expect(returned == nil)
-        #expect(source.pendingTabTitle == option.title)
-        #expect(source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] } == before)
-        // A second + while one is pending does nothing.
-        #expect(await source.createTab(option) == nil)
-        for _ in 0..<200 where source.pendingTabTitle != nil { try? await Task.sleep(for: .milliseconds(10)) }
-        #expect(source.pendingTabTitle == nil)
-        #expect(source.openedTab == nil)
-        #expect(source.tabs.map { [$0.id, $0.title, $0.subtitle ?? ""] } == before)
-        #expect(source.toastText?.hasSuffix("doesn't allow agent chats in this folder from your iPhone.") == true)
-    }
-
-    /// Leo, 2026-11-22: "vacuous decisions like that should be just done". Another + while a
-    /// tab is opening opens right after it, never "Still opening … Try again once it's open."
-    @Test func aSecondNewTabWhileOneIsOpeningOpensAfterIt() async throws {
-        let backend = MockWorkspaceCreationBackend(latency: .milliseconds(50))
-        let (_, source) = make(backend: backend)
-        let count = source.tabs.count
-        let agent = try #require(source.newTabOptions.first { $0.id == "agent" })
-        let terminal = try #require(source.newTabOptions.first { $0.title == "New Terminal" })
-        _ = await source.createTab(agent)
-        #expect(source.pendingTabTitle == agent.title)
-        _ = await source.createTab(terminal)
-        #expect(source.toastText?.contains("Try again") != true)
-        for _ in 0..<300 where source.tabs.count < count + 2 { try? await Task.sleep(for: .milliseconds(10)) }
-        #expect(source.tabs.count == count + 2)
-        #expect(source.pendingTabTitle == nil)
-    }
-
-    /// User report 2026-10-14: GUI sessions must open model-agnostic, as the Mac's New Agent
-    /// Chat (its default agent), never one "New Claude Chat" per harness; another agent or
-    /// model is one step away (New Agent Chat With…).
-    @Test func agentChatsAreOneModelAgnosticEntry() {
-        let (_, source) = make()
-        let titles = source.newTabOptions.map(\.title)
-        #expect(titles == ["New Agent Chat", "New Agent Chat With…", "New Terminal", "New Browser Tab"])
-        #expect(!titles.contains { $0.contains("Claude") || $0.contains("Codex") })
-        #expect(WorkspaceTabsSource.kind(of: source.newTabOptions[0]) == .agentChat)
-    }
-
-    @Test func newAgentChatWithOpensTheChooser() async throws {
-        let (_, source) = make()
-        let count = source.tabs.count
-        _ = await source.createTab(try #require(source.newTabOptions.first { $0.title == "New Agent Chat With…" }))
-        #expect(source.choosingAgent)
-        #expect(source.pendingTabTitle == nil)
-        #expect(source.tabs.count == count)
-        let catalog = try? await source.agentCatalog()
-        #expect(catalog?.defaultChoice?.id == "claude")
-        #expect(catalog?.harness("codex")?.unavailableReason == AgentCatalog.refusedReason)
-        // Start Chat with another model: one chat, its harness and model in the request.
-        let start = AgentChatStart(harness: "claude", model: "sonnet")
-        #expect(WorkspaceTabsSource.kind(of: WorkspaceTabsSource.option(.agent(start))) == .agent(start))
-        source.startAgentChat(start)
-        #expect(!source.choosingAgent)
-        #expect(source.pendingTabTitle == "New Agent Chat")
-        for _ in 0..<200 where source.openedTab == nil { try? await Task.sleep(for: .milliseconds(10)) }
-        #expect(source.tabs.count == count + 1)
-    }
-
     /// User report 2026-11-03: "how can i create a mac screen sharing tab in ios? … i dont see
     /// screen sharing". Signed in, + offers Screen Sharing; it opens the Macs sheet, asks the
     /// Mac for no tab and adds none. Signed out (no service), + has no such entry.
@@ -268,10 +197,10 @@ import SwiftUI
         #expect(source.tabs.count == count)
         #expect(source.toastText?.hasPrefix("Update cmux on ") == true)
         #expect(source.toastText?.contains("your Mac") == false)
-        // Agents not connected yet: the entry stays, the chooser does not.
-        older.kinds = [.terminal]
+        // An agent chat is never offered, listed or not: agent chats are not on this iPhone.
+        older.kinds = [.agentChat, .terminal]
         older.unavailable = [(.agentChat, "Agents on this Mac aren't connected yet.")]
-        #expect(source.newTabOptions.map(\.title) == ["New Terminal", "New Agent Chat"])
+        #expect(source.newTabOptions.map(\.title) == ["New Terminal"])
     }
 
     /// Parity with the Mac's Rename Tab…, Duplicate Tab and tab drag (verify/parity-mac.md).

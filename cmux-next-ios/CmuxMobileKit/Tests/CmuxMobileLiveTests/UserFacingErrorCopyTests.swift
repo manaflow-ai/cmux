@@ -42,21 +42,6 @@ import Testing
         #expect(LinkPairing.refusalText(LinkError(code: "busy", message: "")) == "the Mac is already pairing this iPhone")
     }
 
-    @MainActor @Test func rpcErrorsSayTheReasonOrTheMacsSentence() {
-        typealias RPC = AcpmuxConnection.RPCError
-        #expect(RPC(code: -32000, message: "x", reason: "trust.pending").errorDescription == "Trust this folder on your Mac first.")
-        #expect(RPC(code: -32004, message: "no pending permission p1", reason: nil).errorDescription == "Already answered on your Mac.")
-        #expect(RPC(code: 0, message: "Not connected to your Mac", reason: nil).errorDescription == "Not connected to your Mac")
-        #expect(RPC(code: -32603, message: "internal error", reason: nil).errorDescription == "Your Mac couldn't do that.")
-        #expect(RPC(code: -32000, message: "paced", reason: "list.paced", retryAfterMs: 500).errorDescription
-            == "Your Mac is busy right now.")
-        // In the chat, an agent's own refusal says what is wrong; a dump never shows.
-        #expect(AcpmuxSessionSource.message(RPC(code: -32000, message: "model unavailable", reason: nil)) == "model unavailable")
-        #expect(AcpmuxSessionSource.message(RPC(code: -32000, message: "LinkError(code: x)", reason: nil))
-            == "Your Mac couldn't do that.")
-        #expect(UserFacingError.message(RPC(code: -32603, message: "internal error", reason: nil)) == "Your Mac couldn't do that.")
-    }
-
     @Test func serviceFailuresNeverShowAStatusOrACode() {
         typealias Failure = LiveAPI.Failure
         #expect(Failure(status: 401, code: "unauthorized", message: "token refresh failed").errorDescription

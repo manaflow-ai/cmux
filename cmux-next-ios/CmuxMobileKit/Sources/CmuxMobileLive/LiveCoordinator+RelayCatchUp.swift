@@ -60,8 +60,7 @@ extension LiveCoordinator {
               let mac = trust.macs[macID.lowercased()], let source = PushSignature.hexData(mac.identityKey)
         else { return false }
         let phone = catchUps.cursors(for: macID)
-        var chats = pushChat.map { [$0] } ?? []
-        for chat in session.acpmux.catchUpChats() where !chats.contains(chat.sessionID) { chats.append(chat.sessionID) }
+        let chats = pushChat.map { [$0] } ?? []
         guard let call = phone.relayRequest(
             sourceDevice: macID, viewerDevice: identity.link, chats: chats, budgetBytes: 0) else { return false }
         let answer: RelayCatchUpAnswer
@@ -80,7 +79,6 @@ extension LiveCoordinator {
             log.info("relay catch-up: \(macID, privacy: .public) cut \(cut.name, privacy: .public): \(cut.reason, privacy: .public)")
         }
         for delta in answer.answers {
-            await session.acpmux.applyCatchUp(chatListJSON: delta.chatListJson, chats: delta.chats, cut: [])
             if delta.tree == .whole || delta.tree == .unchanged, let start = await session.workspaces.catchUpStart() {
                 _ = await session.workspaces.applyCatchUp(
                     Data((delta.workspacesJson ?? "{}").utf8), unchanged: delta.tree == .unchanged,

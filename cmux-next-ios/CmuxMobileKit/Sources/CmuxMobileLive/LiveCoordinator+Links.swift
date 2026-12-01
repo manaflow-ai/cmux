@@ -150,32 +150,6 @@ extension LiveCoordinator {
         session.workspaces.onNotification = { [weak session] post in session?.terminalFeed.notificationPosted(post) }
         let outputMac = session.macID
         session.workspaces.onTerminalOutput = { [weak self] tab in self?.onTerminalOutput?(tab, outputMac) }
-        session.acpmux.onWatchEvent = { [weak self, weak session] event in
-            guard let session else { return }
-            let hub = session.acpmux
-            // The chats are ready the moment the list is in, which is before `bind` returns (it
-            // still seeds the pending prompts): a failure the bind before left says nothing from
-            // here on, not only once this bind returns (#46669's follow made that gap a read).
-            if hub.isReady, session.chatsError != nil {
-                session.chatsError = nil
-                self?.phaseChanged(session)
-            }
-            session.feed.handle(event, sessions: hub.sessions)
-            // One chat's event updates that chat's entries; only a whole list rebuilds them (each
-            // event used to rebuild both maps over every chat on the main actor: about 30,000
-            // dictionary operations per event at 10,000 chats, 4 events a second). The rows are
-            // mapped once a display frame, however many events the frame brought.
-            switch event {
-            case .sessionsLoaded:
-                session.schedulePendingSync()
-            case .sessionChanged(let changed, _, _):
-                session.schedulePendingSync(chats: [changed.id])
-            case .sessionsChanged(let followed):
-                session.schedulePendingSync(chats: Set(followed.changed.keys).union(followed.gone))
-            case .permissionPending(let id, _, _), .permissionResolved(let id):
-                session.schedulePendingSync(chats: [id])
-            }
-        }
         session.creation.capabilities = { [weak self] mac in self?.store.macCapabilities[mac] }
         observe(session)
     }
@@ -227,11 +201,9 @@ extension LiveCoordinator {
     // MARK: Link
 
     func linkChanged(_ session: MacSession, _ link: (any MacLink)?) {
-        for relay in session.cloudChats.values { relay.disconnect() }
         #if DEBUG
         if let link { runNetworkProbeIfAsked(link) }
         #endif
-        session.acpmux.macLink = nil
         session.currentLink = link
         // A link up is progress for every wait on this Mac (a reply waiting for it, held keys).
         if link != nil { session.progress.progressed() }
@@ -246,8 +218,6 @@ extension LiveCoordinator {
         endWorkspacesRebind(session)
         resetWorkspacesRebindTries(session)
         session.workspacesLost = false
-        session.acpmux.approver = nil
-        session.chatsError = nil
         session.daemonError = nil
         // Pairing belongs to one link (review M1): a banner for another Mac, or a
         // stale "waiting" that holds back the workspaces deadline, never carries over.
@@ -256,7 +226,6 @@ extension LiveCoordinator {
         guard let link else {
             Task {
                 await session.workspaces.bind(nil, macID: "")
-                await session.acpmux.bind(nil)
             }
             if chiefMacID == macID { chiefOffline() }
             ChiefComputer.shared.macChanged()
@@ -316,7 +285,6 @@ extension LiveCoordinator {
             return nil
         }
         session.servedLink = link
-        session.acpmux.macLink = link
         session.progress.progressed()
         bindWorkspaces(session, link, prepared: daemon)
         Task { [weak self] in await self?.checkVersion(session, link) }
@@ -328,22 +296,16 @@ extension LiveCoordinator {
     private func finishServing(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>?) async {
         guard let passed else { return }
         let macID = session.macID
-        // The chats' channel opens now, behind `auth`: the Mac holds it until the pairing passes,
-        // so `initialize` and the first page of chats ride beside the pairing's last round trip
-        // instead of after it (ask-48f698fc26). The hub applies nothing before `passed`.
-        let chats = Task { [weak self] in await self?.bindChats(session, link, passed: passed) }
         guard await passed.value else {
             // Nothing on this link is served now: terminals, files and uploads say
             // "not connected" instead of `unpaired`, and Retry pairs again.
             if session.currentLink === link {
                 session.servedLink = nil
-                session.acpmux.macLink = nil
             }
             return
         }
         guard session.currentLink === link, sessions[macID] === session else { return }
         session.progress.progressed()  // paired: the link moved a step
-        for relay in session.cloudChats.values { relay.bind(link) }
         #if DEBUG
         UploadProbe.start(on: link, macName: session.name)  // the pair-e2e rig's upload leg; inert without its launch argument
         #endif
@@ -388,58 +350,11 @@ extension LiveCoordinator {
         // Swift live code patches from the Mac, in cmux Dev launched by scripts/live-code/ios-device.sh.
         Task.detached(priority: .utility) { await LiveCodeLinkFeed.read(on: link) }
         #endif
-        await chats.value
         guard session.currentLink === link else { return }
-        // A failed chat channel is shown, not only logged.
-        session.chatsError = session.acpmux.isReady ? nil : (session.acpmux.lastError ?? "chats are unavailable")
-        // A failed bind on a link that stays up is tried again by itself, bounded (before, only
-        // the Feed's Retry or a new link bound the chats again).
-        if !session.acpmux.isReady { rebindChats(session, link) }
+        // No agent chats channel any more: the Feed is live once the link is served and paired.
+        feedStore.syncState = .live
         phaseChanged(session)
         if session === focused { await startChief(link) }
-    }
-
-    /// Opens `link`'s `acpmux` channel and binds the chats to it, gated on `passed`.
-    private func bindChats(_ session: MacSession, _ link: any MacLink, passed: Task<Bool, Never>) async {
-        do {
-            let channel = try await link.openChannel(service: "acpmux", args: AcpmuxConnection.channelArgs)
-            // The link closed while the channel opened: nothing more on it.
-            guard session.currentLink === link else {
-                await channel.close(code: "eof", reason: "link replaced")
-                return
-            }
-            await session.acpmux.bind(channel, until: { await passed.value })
-            if session.acpmux.isReady { feedStore.syncState = .live }
-        } catch {
-            log.error("acpmux channel: \(String(describing: error), privacy: .public)")
-        }
-    }
-
-    /// Binds the chats again on `link` after a failed bind: 1 s, 2 s, 4 s, 8 s, 15 s apart
-    /// (`RetryBounds.chatsRebindDelay`), while `link` stays this Mac's served link and the chats
-    /// are not ready. After the last the failure stays (`chatsError`) and the Feed's Retry binds.
-    private func rebindChats(_ session: MacSession, _ link: any MacLink) {
-        session.chatsRebind?.cancel()
-        let macID = session.macID
-        // task-owner: stored in `session.chatsRebind`; a newer failed bind replaces it
-        session.chatsRebind = Task { [weak self, weak session, clock] in
-            var attempt = 0
-            while let delay = RetryBounds.chatsRebindDelay(attempt: attempt) {
-                attempt += 1
-                do { try await clock.sleep(for: delay) } catch { return }
-                guard let self, let session, self.sessions[macID] === session, session.currentLink === link,
-                      session.servedLink === link, !session.acpmux.isReady else { return }
-                // Another bind under way (the Feed's Retry, a stall's recovery) is left alone.
-                guard session.acpmux.lastError != nil || session.acpmux.connection == nil else { continue }
-                log.info("acpmux: binding the chats again (attempt \(attempt, privacy: .public))")
-                await self.bindChats(session, link, passed: Task { true })
-                guard session.currentLink === link else { return }
-                session.chatsError = session.acpmux.isReady ? nil : (session.acpmux.lastError ?? "chats are unavailable")
-                self.phaseChanged(session)
-                if session.acpmux.isReady { return }
-            }
-            log.error("acpmux: chats didn't bind after \(attempt, privacy: .public) tries: waiting for Retry")
-        }
     }
 
     /// `session`'s link once its pairing passed, for channels that may overtake
@@ -819,12 +734,9 @@ extension LiveCoordinator {
             let outcome = await outcome.value
             guard let self, let session, session.currentLink === link else { return false }
             switch outcome {
-            case .paired(let macDevice):
+            case .paired:
                 self.setPairing(.paired, for: session)
                 session.pairingRetries = 0
-                session.acpmux.approver = AcpmuxHub.Approver(phoneID: pairing.phoneID, macDevice: macDevice) { _ in
-                    try keys.approvalSigner()
-                }
                 return true
             case .legacy:
                 self.setPairing(.idle, for: session)
@@ -1032,15 +944,6 @@ extension LiveCoordinator {
         for session in sessions.values where session.workspaces.daemon != nil {
             await session.workspaces.refresh()
         }
-    }
-
-    /// Opens the Mac's link if it was idle and waits for its agents (acpmux) to answer, up to
-    /// `timeout`: New Agent Chat from Shortcuts may run before anything linked that Mac.
-    public func agentsReady(on macID: String, timeout: Duration = .seconds(20)) async -> Bool {
-        guard canLink(macID: macID) else { return false }
-        touch(macID)
-        guard let session = sessions[macID] else { return false }
-        return await session.acpmux.waitUntilReady(timeout: timeout, clock: clock)
     }
 
     /// The Mac was used now: its link opens if it was closed, and stays while recent.
@@ -1331,14 +1234,6 @@ extension LiveCoordinator {
 
     // MARK: Trees and the Feed
 
-    /// Whether a chat store built on session `built` is stale for the tree's `listed` session. Only
-    /// a session the tree names and that differs: a tab missing from one publish (a reconnect's
-    /// partial resync) lists none, and dropping the store then resets the transcript's scroll place.
-    nonisolated static func chatSessionChanged(built: String?, listed: String?) -> Bool {
-        guard let listed else { return false }
-        return listed != built
-    }
-
     /// The Mac sent its workspaces: a "didn't send its workspaces" left by the deadline on a slow
     /// first load no longer stands, so Diagnostics drops it with no Retry (Leo, 2026-11-27: "An error
     /// set by a timeout clears when the next good data arrives").
@@ -1352,22 +1247,6 @@ extension LiveCoordinator {
         let macID = session.macID
         guard sessions[macID] === session else { return }
         session.tree = tree
-        // A chat opened before its tab had a session (a new chat the Mac
-        // started later, or a tab shown from the list before the tree came)
-        // was built unbound and cached; rebuild it on the bound session.
-        for (key, used) in sourcedSessions where (used.macID == macID || used.macID.isEmpty)
-            && (Self.chatSessionChanged(built: used.session, listed: tree.agentTabs[used.tabID]?.session) || used.provisional) {
-            // A store built without its Mac (macID empty) is rebuilt when any Mac's tab changes.
-            if used.macID.isEmpty, tree.agentTabs[used.tabID] == nil { continue }
-            sourcedSessions[key] = nil
-            // A provisional chat on the session the tree names stays: its source is the one the
-            // rebuilt store gets (`AcpmuxHub.source` keeps one per session), so nothing redraws.
-            if used.provisional, let bound = used.session, tree.agentTabs[used.tabID]?.session == bound {
-                sourcedSessions[key] = (tabID: used.tabID, macID: used.macID, session: bound, provisional: false)
-                continue
-            }
-            chatSessionChanged(id: used.tabID, macID: used.macID)
-        }
         store.replaceWorkspaces(macID: macID, with: tree.workspaces)
         store.handleMacData(.received(count: tree.workspaces.count), macID: macID)
         workspacesArrived(session)
@@ -1385,12 +1264,10 @@ extension LiveCoordinator {
         })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         scheduleSnapshotSave()
-        // History items name their workspace and tab once the tree places their session.
-        if session.acpmux.isReady { session.feed.hydrate(Array(session.acpmux.sessions.values)) }
         session.terminalFeed.treeChanged(tree, macID: macID, connection: session.workspaces.connectionSerial)
     }
 
-    /// Where an acpmux session lives (acpmux session ids are unique across Macs).
+    /// Where an agent session lives (agent session ids are unique across Macs).
     func place(sessionID: String) -> LiveFeed.Place? {
         if let place = focused.place(sessionID: sessionID) { return place }
         for session in sessions.values where session !== focused {
@@ -1544,7 +1421,6 @@ extension LiveCoordinator {
         }
         var parts = [session.link.phase.diagnosticLine(macName: session.name, media: session.link.media,
                                                        block: session.link.networkBlock)]
-        if let error = session.chatsError { parts.append("Chats: \(error)") }
         if let error = session.daemonError ?? session.workspaces.lastError { parts.append("Workspaces: \(error)") }
         let detail = parts.compactMap { $0 }.joined(separator: "\n")
         let value = detail.isEmpty ? nil : detail
@@ -1661,83 +1537,39 @@ final class MultiMacFeedActions: FeedActions {
     func macID(of item: FeedItem) -> String? {
         guard let coordinator else { return nil }
         if let macID = item.macID, !macID.isEmpty { return macID }
-        if let owner = coordinator.sessions.values.first(where: { $0.feed.owns(item.id) }) { return owner.macID }
         let macID = coordinator.store.workspace(id: item.workspaceID)?.macID
         return macID?.isEmpty == false ? macID : nil
     }
 
-    /// The feed that answers `item`, on its Mac's ready link: an idle link opens,
-    /// and an ask the feed has not read on this link is read again first.
-    private func owner(_ item: FeedItem) async throws -> LiveFeed {
-        guard let coordinator, let macID = macID(of: item) else {
-            throw Unsent(message: FeedStore.notConnectedMessage)
-        }
-        let name = coordinator.store.teams.flatMap(\.macs).first { $0.id == macID }?.name ?? "your Mac"
-        guard coordinator.canLink(macID: macID) else {
-            throw Unsent(message: "Only the owner of \(name) can answer from a phone. Nothing was sent.")
-        }
-        // Opens the Mac's link if it was idle, and keeps it (it is recent now)
-        // while the answer goes out.
-        coordinator.touch(macID)
-        guard let session = coordinator.sessions[macID] else {
-            throw Unsent(message: "\(name) is offline. Nothing was sent.")
-        }
-        guard await session.acpmux.waitUntilReady(timeout: linkTimeout, clock: coordinator.clock) else {
-            throw Unsent(message: "Couldn't connect to \(name). Nothing was sent.")
-        }
-        if !session.feed.owns(item.id) { try await session.feed.refresh() }
-        // The Mac no longer has the ask: it was answered on the Mac or elsewhere.
-        guard session.feed.owns(item.id) else {
-            throw AcpmuxConnection.RPCError(code: 0, message: "no pending permission \(item.id)", reason: nil)
-        }
-        return session.feed
+    /// Reads every linked Mac's Feed (their terminal agents' events).
+    func refresh() async throws {
+        for feed in feeds { await feed.refresh() }
     }
 
-    /// Reads every linked Mac's Feed. Fails only when no Mac could be read.
-    func refresh() async throws {
-        let ready = feeds.filter { $0.hub?.isReady == true }
-        guard !ready.isEmpty else {
-            // Nothing linked: the focused Mac's feed says why (and reads terminal events).
-            try await coordinator?.focused.feed.refresh()
-            return
-        }
-        var firstError: (any Error)?
-        var refreshed = false
-        for feed in ready {
-            do {
-                try await feed.refresh()
-                refreshed = true
-            } catch {
-                firstError = firstError ?? error
-            }
-        }
-        if !refreshed, let firstError { throw firstError }
+    /// An ask that is not a terminal agent's came from an agent chat, which this iPhone no longer has.
+    private var noAgentChats: Unsent {
+        Unsent(message: "Agent chats aren't on this iPhone. Answer it on the Mac. Nothing was sent.")
     }
 
     func answer(_ item: FeedItem, question: AgentQuestion, with answer: AgentQuestionAnswer) async throws {
-        if item.opensTerminal { return try await terminalOwner(item).answer(item, question: question, with: answer) }
-        try await owner(item).answer(item, question: question, with: answer)
+        guard item.opensTerminal else { throw noAgentChats }
+        try await terminalOwner(item).answer(item, question: question, with: answer)
     }
 
     func decline(_ item: FeedItem, question: AgentQuestion) async throws {
-        if item.opensTerminal { return try await terminalOwner(item).decline(item, question: question) }
-        try await owner(item).decline(item, question: question)
+        guard item.opensTerminal else { throw noAgentChats }
+        try await terminalOwner(item).decline(item, question: question)
     }
 
     func respond(_ item: FeedItem, request: ACPPermissionRequest, option: ACPPermissionOption) async throws {
-        if item.opensTerminal { return try await terminalOwner(item).respond(item, request: request, option: option) }
-        try await owner(item).respond(item, request: request, option: option)
+        guard item.opensTerminal else { throw noAgentChats }
+        try await terminalOwner(item).respond(item, request: request, option: option)
     }
 
     func message(for error: any Error) -> String {
         if let unsent = error as? Unsent { return unsent.message }
         if let refused = error as? TerminalFeed.QuestionRefused { return refused.message }
-        return AcpmuxSessionSource.message(error)
-    }
-
-    func isAlreadyAnswered(_ error: any Error) -> Bool {
-        guard let error = error as? AcpmuxConnection.RPCError else { return false }
-        return error.message.hasPrefix("no pending permission")
+        return UserFacingError.message(error)
     }
 }
 

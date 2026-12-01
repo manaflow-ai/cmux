@@ -23,7 +23,8 @@ private let terminalChatLog = Logger(subsystem: "dev.cmux.mobile", category: "te
 /// session) is Rust's: cmux-mobile-link-ffi `terminal_chat.rs`, over the Mac's own route
 /// (`cmux-window-rules` `tabs::terminal_chat_toggle`). This file reads the facts and binds.
 extension WorkspaceTabsSource {
-    var terminalChatBackend: (any TerminalChatBackend)? { creator?.backend as? any TerminalChatBackend }
+    /// None: agent chats are not on this iPhone, so a terminal offers no chat face.
+    var terminalChatBackend: (any TerminalChatBackend)? { nil }
 
     /// The Mac's chats the pairing reads (observed: a chat the Mac opens shows here).
     private func terminalChatCandidates(_ macID: String) -> [TerminalChatCandidate] {
