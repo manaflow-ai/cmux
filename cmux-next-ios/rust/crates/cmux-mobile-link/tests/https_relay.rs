@@ -1818,7 +1818,13 @@ async fn direct_path_dies(
             .await
             .expect("dial");
     echo(&connected.link, 1).await;
-    assert_eq!(*connected.path.borrow(), LinkPath::Direct);
+    // Both sides dial the relay first, so the dial can return on the relay and
+    // move to the direct path a moment later (later still on a loaded host).
+    let mut path = connected.path.clone();
+    tokio::time::timeout(Duration::from_secs(10), path.wait_for(|path| *path == LinkPath::Direct))
+        .await
+        .expect("the direct path within 10 s")
+        .expect("path watch");
     let session = connected.session_id.clone();
     // Past the leave time, with the link busy.
     let until = std::time::Instant::now() + Duration::from_secs(5);
