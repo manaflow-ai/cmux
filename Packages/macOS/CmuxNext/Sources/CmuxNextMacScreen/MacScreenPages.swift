@@ -112,6 +112,9 @@ public final class MacScreenPages {
     }
     /// The hub as views observe it.
     let hubBox = MacScreenHubBox()
+    /// `mac_screen.state`'s last full answer, read off the main actor when the main actor does not answer
+    /// within ``stateAnswerBound`` (MacScreenStateControl).
+    nonisolated let stateCache = MacScreenStateCache()
     /// Scopes a person chose for a device on the home page, until its tab asks the hub.
     var pendingScopes: [String: SessionScope] = [:]
     /// Device id -> the agent that started viewing it (`MacScreenActions`), until its tab is prepared.

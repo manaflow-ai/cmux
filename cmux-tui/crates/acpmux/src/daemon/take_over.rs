@@ -99,6 +99,15 @@ pub(super) async fn acquire_daemon_lock(
     // it must own the home, or the unit is left failed while a detached daemon serves it.
     let yields_since = (!unit).then(crate::store::now_ms);
     let stands_by = !unit && launchd_standby::this_start_stands_by(take_over);
+    // The build a standby runs: once an update replaces it, the standby exits instead of standing
+    // by on (or later taking the home with) the old build (`launchd_standby::Build`).
+    let standby_build = stands_by.then(launchd_standby::Build::now).flatten();
+    let superseded = || {
+        standby_build
+            .as_ref()
+            .and_then(launchd_standby::Build::superseded)
+            .map(launchd_standby::SupersededStandby)
+    };
     #[cfg(unix)]
     let bounds = hung_holder::Bounds::current();
     #[cfg(not(unix))]
@@ -118,9 +127,15 @@ pub(super) async fn acquire_daemon_lock(
                 // respawn loop on a home the app's daemon serves. Stand by until it is free.
                 tracing::info!("{error} launchd started this daemon: standing by until it ends");
                 while lock_has_live_holder(path) {
+                    if let Some(old) = superseded() {
+                        return Err(old.into());
+                    }
                     tokio::time::sleep(launchd_standby::STANDBY_LOOK).await;
                 }
                 tokio::time::sleep(launchd_standby::STANDBY_GRACE).await;
+                if let Some(old) = superseded() {
+                    return Err(old.into());
+                }
             }
             Err(error) if waits && error.downcast_ref::<LockHeld>().is_some() => {
                 #[cfg(unix)]
