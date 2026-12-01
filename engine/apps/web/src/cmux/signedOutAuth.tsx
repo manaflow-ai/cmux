@@ -35,8 +35,10 @@ export function useAuth(_options?: { readonly treatPendingAsSignedOut?: boolean 
 }
 
 interface SignedOutClerk {
-  readonly status: "ready";
-  readonly session: null;
+  /** Typed as the SDK's states so callers keep their branches; always "ready" here. */
+  readonly status: "loading" | "ready" | "degraded" | "error";
+  readonly session: { readonly getToken: (options?: unknown) => Promise<string | null> } | null;
+  readonly addListener: (listener: (resources: { readonly client?: null; readonly user?: null }) => void) => () => void;
   readonly openSignIn: (props?: unknown) => void;
   readonly openUserProfile: (props?: unknown) => void;
   readonly signOut: (options?: unknown) => Promise<void>;
@@ -45,6 +47,7 @@ interface SignedOutClerk {
 const signedOutClerk: SignedOutClerk = {
   status: "ready",
   session: null,
+  addListener: () => () => undefined,
   openSignIn: () => undefined,
   openUserProfile: () => undefined,
   signOut: async () => undefined,

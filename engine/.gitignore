@@ -13,3 +13,4 @@ packages/*/dist
 # build-bundle.sh output
 /out/
 /.bundle-cache/
+/artifacts/
