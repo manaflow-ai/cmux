@@ -71,7 +71,7 @@ public struct AccountSignOut {
 
     /// The agent chat transcripts an earlier build kept on this device (and their terminal
     /// pairings file): this build keeps none, and sign-out still deletes what is left.
-    nonisolated static func removeKeptAgentTranscripts() {
+    public nonisolated static func removeKeptAgentTranscripts() {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
         let folder = base.appending(path: "agent-chat-transcripts", directoryHint: .isDirectory)
         let pairings = base.appending(path: "agent-chat-transcripts-pairings.json")
