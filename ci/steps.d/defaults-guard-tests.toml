@@ -1,0 +1,13 @@
+# cmux-next-guards' static-checks or own-change-checks runs this, a job a feat-cmux-next pull request skips, so a change
+# that broke it merged with it skipped (hosted#1651's class). It runs here on the pull request whose change it reads;
+# a `**` input routes on a pull request only with pr_scope = false (#57511).
+[step.defaults-guard-tests]
+job = "linux"
+timeout = 900
+title = "The defaults snapshot tests"
+about = "tests/test_defaults_guard.py: defaults_guard.py's snapshot of user-visible defaults, on fixture repos"
+inputs = [
+  "scripts/ci/defaults_guard.py",
+  "tests/test_defaults_guard.py",
+]
+run = "python3 tests/test_defaults_guard.py"
