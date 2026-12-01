@@ -128,6 +128,8 @@ public final class RetryWake: Sendable {
     public func watch(file path: String, companions: [String] = []) {
         let path = Self.absolute(path)
         let companions = companions.map(Self.absolute)
+        // A re-watch of the same files (each attempt makes one) changes nothing: skip its stats.
+        guard state.withLock({ $0.file != path || $0.companions != companions }) else { return }
         let watched = [path] + companions
         // The files are read outside the lock: a stat can block on a slow volume, and the lock is the waits' too.
         let baseline = Self.identities(of: watched)
