@@ -80,7 +80,7 @@ pub(super) async fn check(
         let family = resolve_family(hub, harness).await;
         return folder_answered(
             paths.clone(),
-            source.meta().cwd.to_string_lossy().into_owned(),
+            source.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned(),
             family,
             web,
         )
@@ -127,7 +127,7 @@ pub(super) async fn check(
     .map(str::trim);
     let family = match target.filter(|h| !h.is_empty()) {
         Some(target) => resolve_family(hub, target).await,
-        None => meta.family.clone().unwrap_or_else(|| meta.harness.clone()),
+        None => hub.session_trust_family(&meta).await,
     };
     let answered = folder_answered(paths, cwd, family, web).await;
     // A fork, a side session and a handoff start an agent of their own: not a running chat's.
@@ -166,7 +166,7 @@ fn is_untrusted(e: &RpcError) -> bool {
 /// prompt yet) is not one, nor are the turns of a conversation it adopted (replayed, not run, so
 /// no `last_turn`) or a fork's copy of its parent's: the pane's first prompt still waits.
 fn running(session: &crate::hub::Session) -> bool {
-    session.meta().last_turn.is_some() || session.turn().is_some()
+    session.read_meta(|m| m.last_turn.clone()).is_some() || session.turn().is_some()
 }
 
 /// A chat whose agent already runs is never held up by an open trust question (a lane a
@@ -199,13 +199,9 @@ pub(crate) async fn check_dispatch(
     }
     let Some(paths) = hub.trust_gate() else { return Ok(()) };
     let meta = session.meta();
-    let answered = folder_answered(
-        paths,
-        meta.cwd.to_string_lossy().into_owned(),
-        meta.family.clone().unwrap_or(meta.harness.clone()),
-        web,
-    )
-    .await;
+    let family = hub.session_trust_family(&meta).await;
+    let answered =
+        folder_answered(paths, meta.cwd.to_string_lossy().into_owned(), family, web).await;
     if !web && meta.restricted {
         return restricted_passes(answered);
     }
@@ -249,7 +245,9 @@ async fn check_new(
     let (profile, family) = if family.is_empty() {
         (String::new(), String::new())
     } else {
-        resolve_harness(hub, &family).await
+        let (profile, family) = resolve_harness(hub, &family).await;
+        let family = hub.trust_family_of(&profile, family).await;
+        (profile, family)
     };
     let answered = folder_answered(paths.clone(), cwd, family, web).await;
     if restricted && !web {
@@ -300,7 +298,7 @@ async fn resolve_family(hub: &Arc<Hub>, name: &str) -> String {
     if name.is_empty() {
         return String::new();
     }
-    resolve_harness(hub, name).await.1
+    hub.trust_family(name).await
 }
 
 /// The profile a harness name (a family or profile name, as `session/new` takes it) resolves to,
@@ -402,12 +400,26 @@ pub(super) async fn answer(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
         // A sub-session start waiting on this folder's card goes on (`hub/trust_wait.rs`).
         hub.trust_changed();
     }
+    // A read for a chat (`sessionId`) names the agent whose level the gate takes for it
+    // (`Hub::session_trust_family`), so the pane asks what the gate asks: a launcher such as
+    // `claude-sr2` is Claude here, never the stricter of Claude's and Codex's (cmux#66062).
+    let reply = match reply {
+        Ok(mut value) if !setting => {
+            let session = super::session_key(params).ok().and_then(|key| hub.resolve(key).ok());
+            if let (Some(session), Some(fields)) = (session, value.as_object_mut()) {
+                let family = hub.session_trust_family(&session.meta()).await;
+                fields.insert("family".into(), json!(family));
+            }
+            Ok(value)
+        }
+        reply => reply,
+    };
     reply.map_err(|failure| match failure {
         crate::trust::Failure::Invalid(message) => RpcError::invalid_params(message),
         crate::trust::Failure::Record(message) => RpcError::internal(message),
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "trust_gate_tests.rs"]
 mod tests;

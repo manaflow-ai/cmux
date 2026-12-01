@@ -349,24 +349,36 @@ class WorkflowTest(unittest.TestCase):
         jobs = wf["jobs"]
         self.assertEqual(jobs["find"]["permissions"], {"contents": "read"})
         self.assertNotIn("environment", jobs["find"])
-        self.assertIn("vars.FIXIT_HANDOFF != '0'", jobs["find"]["if"])
+        self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", jobs["find"]["if"])
         self.assertEqual(jobs["land"]["environment"], "ci-routing-agent")
         self.assertIn("GLAEDA_ROUTE_APP_KEY", json.dumps(jobs["land"]))
         self.assertIn("feat-cmux-next", jobs["land"]["if"])
+
+    def test_cargo_option(self) -> None:
+        # Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+        wf = self.load(fh.WORKFLOW)
+        dispatch = (wf.get("on") or wf.get(True))["workflow_dispatch"]["inputs"]["check"]
+        self.assertEqual(sorted(dispatch["options"]), sorted(fh.CHECKS))
+        find_steps = json.dumps(wf["jobs"]["find"]["steps"])
+        self.assertIn("setup-cmux-tui-rust", find_steps)
+        self.assertIn("install-zig-ci.sh", find_steps)
+        self.assertIn("fixit-handoff-patch", find_steps)
+        self.assertIn("needs.find.outputs.patched == 'true'", wf["jobs"]["land"]["if"])
+        self.assertIn("--patch", json.dumps(wf["jobs"]["land"]["steps"]))
 
     def test_callers_dispatch_from_a_job_of_their_own(self) -> None:
         for name, check_jobs in (("nightly.yml", ("check-nightly-webviews", "nightly-next-one")),):
             jobs = self.load(name)["jobs"]
             dispatch = jobs["fixit-handoff"]
             self.assertEqual(dispatch["permissions"], {"actions": "write"})
-            self.assertIn("vars.FIXIT_HANDOFF != '0'", dispatch["if"])
+            self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", dispatch["if"])
             self.assertIn(fh.WORKFLOW, json.dumps(dispatch["steps"]))
             for job in check_jobs:
                 self.assertIn("fixit_nofix", jobs[job]["outputs"])
             self.assertEqual(jobs["check-nightly-webviews"]["permissions"], {"contents": "read"})
         post = self.load("cmux-next-post-merge.yml")["jobs"]["fixit-handoff"]
         self.assertEqual(post["permissions"], {"actions": "write"})
-        self.assertIn("vars.FIXIT_HANDOFF != '0'", post["if"])
+        self.assertIn("(vars.FIXIT_HANDOFF || '1') != '0'", post["if"])
         web = self.load("ci-web.yml")
         self.assertIn("fixit_nofix", (web.get("on") or web[True])["workflow_call"]["outputs"])
         for job in ("web-typecheck", "webviews-typecheck"):

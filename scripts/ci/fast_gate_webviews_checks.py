@@ -41,6 +41,7 @@ nightly on? what about the fixit/ignoring and fixing forward for things?" Withou
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 from collections import Counter
@@ -51,11 +52,15 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_scratch  # noqa: E402
+
 CHECKS = (
     "check:effect-cleanup",
     "check:browser-lanes",
     "check:fixed-waits",
     "check:whole-list-rows",
+    "check:unbounded-list-maps",
     "check:design-tokens",
     "check:ui-review",
     "typecheck",
@@ -63,7 +68,24 @@ CHECKS = (
     "check:catalog-unused",
     "check:popup-hover-reveals",
     "check:surface-bypass",
+    "check:status-outside-dot",
+    "check:bundle-matrix",
+    "check:refresh-exports",
+    "check:stable-ref-reads",
+    # Generated-block drift (GENERATED_DRIFT): the generator rewrites its block from its schema on every build.
+    "check:design-scale",
+    "check:motion-scale",
+    "check:instrument-tokens",
+    "check:status-glyphs",
 )
+# A hand edit inside a generated block (desktop.css's design-scale block, a *.generated.* file) passes every other
+# check and is undone by the next build. #66644 hand-wrote --ds-color-accent-text into desktop.css's design-scale
+# block; build-web-bundles.sh regenerated it, moved the source key mid-build, and every `cmux-next web bundle
+# publish` run failed "the build changed a bundle input" from 13:20Z on 2026-11-29 (40 of 60 push runs). These ran
+# only in ci-web's warn-only loop on the base's pushes, never on a pull request. Each takes under 4 s.
+# check:layout-grid stays in ci-web's warn-only loop: it is red on the base (LayoutGrid.swift lacks 40-odd values),
+# and a push run, compared with no base, would turn red on it.
+GENERATED_DRIFT = ("check:design-scale", "check:motion-scale", "check:instrument-tokens", "check:status-glyphs")
 # Per check: ("lint", "") reports and is fixed forward on the nightly (--advisory-out); ("blocks", why) still fails it.
 LINT = ("lint", "")
 CHECK_CLASSES = {
@@ -71,6 +93,7 @@ CHECK_CLASSES = {
     "check:browser-lanes": LINT,
     "check:fixed-waits": LINT,
     "check:whole-list-rows": LINT,
+    "check:unbounded-list-maps": LINT,
     "check:design-tokens": LINT,
     "check:ui-review": LINT,
     "typecheck": ("blocks", "#32056's TS2448 broke every agent pane and was published 2026-11-02"),
@@ -78,12 +101,21 @@ CHECK_CLASSES = {
     "check:catalog-unused": LINT,
     "check:popup-hover-reveals": LINT,
     "check:surface-bypass": LINT,
+    "check:status-outside-dot": LINT,
+    "check:bundle-matrix": ("blocks", "two pull requests each imported layoutGeometry into VirtualTranscript.tsx: green alone, red merged, 2026-11-27"),
+    "check:refresh-exports": LINT,
+    "check:stable-ref-reads": LINT,
+    **{check: ("blocks", "#66644 hand-edited desktop.css's design-scale block; every web bundle publish failed 13:20-18:35Z, 2026-11-29") for check in GENERATED_DRIFT},
 }
 # Ratchets introduced together with their baseline and package script: a base without the script cannot run them.
 NEW_CHECK_SCRIPTS = {
     "check:design-tokens": "scripts/check-design-tokens.ts",
     "check:ui-review": "scripts/check-ui-review.ts",
     "check:surface-bypass": "scripts/check-surface-bypass.ts",
+    "check:status-outside-dot": "scripts/check-status-outside-dot.ts",
+    "check:bundle-matrix": "../scripts/ci/web-bundle-matrix.sh",
+    "check:refresh-exports": "scripts/check-refresh-exports.mjs",
+    "check:stable-ref-reads": "scripts/check-stable-ref-reads.mjs",
 }
 ADVISORY_EXCERPT = 40  # findings per check in the advisory report; the run log holds them all
 # A typecheck red only in files the app never ships (benches, tests, galleries, the dev server, scripts) says
@@ -113,6 +145,16 @@ TIMING = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
 # config that fails to load prints stack frames that differ between the base's run and the merge's (#46890's fast
 # gate read the base's own `Resources/markdown-viewer` ENOENT as five new findings). The name is kept, the stamp dropped.
 VITE_TEMP = re.compile(r"\.timestamp-\d+-[0-9a-f]+\.(m?js)\b")
+# A Node error object a crashed tool prints (`{ errno: -110, code: 'ETIMEDOUT', pid: 1276995, ... }`) names its own
+# process id, which differs between the base's run and the merge's, so the base's crash read as the merge's new
+# finding `pid: 1276995,` (lane/tmm-list-flip's web lint, 11-27). The field is kept, the number dropped.
+PID = re.compile(r"\b(pid['\"]?\s*[:=]\s*)\d+")
+# A check that writes its logs to a fresh `mktemp -d` dir names that dir (`log: /tmp/web-bundle-matrix.QNX9SC/logs/
+# bundle-pages.log`), whose random suffix differs between the base's run and the merge's, so the base's own bundle red
+# read as the merge's one new finding (cmux#54186's fast gates, run 46043766720, 11-27). The dir's name is kept, its
+# suffix dropped; a dir under a temp root, macOS's /var/folders/../T included.
+TEMP_DIR = re.compile(r"((?:/private)?(?:/tmp|/var/tmp|/var/folders/[^/\s]+/[^/\s]+/T|/home/runner/work/_temp)/"
+                      r"[\w-]+)\.[A-Za-z0-9]{6,}(?=/|\s|$)")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Oxlint's graphical report (the type check, `vp lint`): `  x typescript(TS2339): message`, wrapped lines of the
 # message, `   ,-[path:line:col]`, a code frame and `help:` lines. One finding per diagnostic, its whole message.
@@ -176,8 +218,56 @@ SUMMARY = re.compile(r"^Found \d+ (?:errors? and \d+ warnings?|warnings? and \d+
 FIXIT_COMPILE = Path(__file__).resolve().parent / "oops" / "fixit_compile.py"
 
 
+# The fast-gates job's critical path is the bundle matrix's agent-pane build (105 s alone, ~200 s when the
+# other checks and gates share the runner's cores, 2026-11-28). It starts first and keeps full priority; the
+# shorter checks run at a lower priority so they take the cores it leaves idle. WEBVIEWS_CHECKS_NICE=0 turns it off.
+CRITICAL_CHECKS = ("check:bundle-matrix", "typecheck")
+
+
+def niced(argv: list[str], check: str) -> list[str]:
+    level = os.environ.get("WEBVIEWS_CHECKS_NICE", "10")
+    if check in CRITICAL_CHECKS or level in ("", "0") or not shutil.which("nice"):
+        return argv
+    return ["nice", "-n", level, *argv]
+
+
+def submit_order(checks: list[str] | tuple[str, ...]) -> list[str]:
+    """The critical checks first, then the rest in CHECKS order: a pool slot for the longest check at once."""
+    return [c for c in CRITICAL_CHECKS if c in checks] + [c for c in checks if c not in CRITICAL_CHECKS]
+
+
+def lint_module():
+    """scripts/web_lint_prepush.py: the shared heavy pool and the crash test (heavy_pool_slot(), tool_crashed())."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import web_lint_prepush  # noqa: PLC0415
+
+    return web_lint_prepush
+
+
 def run_check(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
-    argv = ["bun", "run", check]
+    """CHECK's exit and output. The critical checks (the type check's tsgolint, the bundle matrix's esbuild and Vite
+    builds) take a slot of the heavy pool web lint's weighty checks share first: the fast gates run both gates side
+    by side under one cgroup limit (web_lint_prepush.heavy_pool_slot())."""
+    if check not in CRITICAL_CHECKS:
+        return run_check_now(webviews, check, fixit)
+    with lint_module().heavy_pool_slot(f"webviews {check}"):
+        return run_check_now(webviews, check, fixit)
+
+
+def crash_retried(webviews: Path, check: str, code: int, output: str, fixit: bool = False) -> tuple[int, str, bool]:
+    """A red that is a killed tool (web_lint_prepush.tool_crashed()) runs once more, after the side-by-side checks
+    are done; (exit, output, still killed)."""
+    lint = lint_module()
+    if code == 0 or not lint.tool_crashed(output):
+        return code, output, False
+    print(f"::warning title=webviews {check} (crashed)::{check} was killed in {webviews.parent}; it runs again",
+          flush=True)
+    code, output = run_check(webviews, check, fixit)
+    return code, output, code != 0 and lint.tool_crashed(output)
+
+
+def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
+    argv = niced(["bun", "run", check], check)
     if not (fixit and check == "typecheck" and FIXIT_COMPILE.is_file()):
         result = subprocess.run(argv, cwd=webviews, capture_output=True, text=True)
         return result.returncode, result.stdout + result.stderr
@@ -190,8 +280,11 @@ def run_check(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str
 
 
 def key(line: str, root: str = "") -> str:
-    """A line as a finding: stripped, its checkout root, `path:line[:col]` numbers, timings and Vite's temp config stamp dropped."""
-    return TIMING.sub("<time>", LINE_REF.sub(r"\1", VITE_TEMP.sub(r".timestamp.\1", unroot(line, root).strip())))
+    """A line as a finding: stripped, its checkout root, `path:line[:col]` numbers, timings, process ids, Vite's
+    temp config stamp and a mktemp dir's suffix dropped."""
+    text = VITE_TEMP.sub(r".timestamp.\1", PID.sub(r"\1<pid>", unroot(line, root).strip()))
+    text = TEMP_DIR.sub(r"\1.<tmp>", text)
+    return TIMING.sub("<time>", LINE_REF.sub(r"\1", text))
 
 
 def unroot(text: str, root: str) -> str:
@@ -314,6 +407,41 @@ def generate_strings(webviews: Path) -> None:
         subprocess.run(["bun", "scripts/pages/gen-strings.mjs", "--best-effort"], cwd=webviews, capture_output=True)
 
 
+def bun_install(cwd: Path) -> int:
+    """bun install --frozen-lockfile in CWD. bun unpacks into a temporary directory ($BUN_TMPDIR, else the system
+    one) and answers `error: EACCES accessing temporary directory. set $BUN_TMPDIR or $BUN_INSTALL` when it cannot
+    write there: cmux-next fast gates run 46038329362 (hetzner-1-23, 2026-11-27 17:01Z) and run 46050092532
+    (hetzner-2-17, 18:33Z) failed so, a gate red on a base nobody had changed (cmux#60053 stopped on it). A
+    first failure is asked again once with BUN_TMPDIR in a directory this process makes under the runner's own
+    temp ($RUNNER_TEMP), which it owns."""
+    code = subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=cwd).returncode
+    if code == 0 or os.environ.get("BUN_TMPDIR"):
+        return code
+    try:
+        tmp = tempfile.mkdtemp(prefix="bun-tmp-", dir=os.environ.get("RUNNER_TEMP") or None)
+    except OSError:
+        return code
+    try:
+        print(f"webviews checks: bun install failed ({code}); asking again with BUN_TMPDIR={tmp}", flush=True)
+        return subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=cwd,
+                              env={**os.environ, "BUN_TMPDIR": tmp}).returncode
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# The base worktree's holder in the temp folder, ~1.1 GB (webviews and its node_modules). A run killed by a timeout,
+# SIGKILL or a closed session never reaches close(), and acpmux keeps the session TMPDIR it sits in (gcp-codex-lane-5,
+# 2026-11-27: 5.4 GiB of them in one session's TMPDIR, five holders 1.2 to 6.4 h old, none with an owner file, so no
+# sweep could tell a dead run's from a live one). Each holder names its owner (.owner-pid) and the next base checkout
+# removes the holders whose owner is gone, as fast-gates-base-* and ci-receipt-* do (tests/test_ci_holder_sweep.py).
+HOLDER_PREFIX = "fast-gate-webviews-base-"
+
+
+def sweep_dead_holders(prefix: str) -> int:
+    """ci_scratch.sweep (one sweep for every holder of this kind), with its worktree prune."""
+    return ci_scratch.sweep(prefix)
+
+
 class BaseTree:
     """A worktree of BASE, made on first use. Its webviews/node_modules is the merge's only when the two install
     the same thing (web_lint_prepush.shares_deps: package.json, bun.lock, file: dependencies); otherwise it installs
@@ -324,7 +452,8 @@ class BaseTree:
 
     def webviews(self) -> Path | None:
         if self.path is None:
-            holder = Path(tempfile.mkdtemp(prefix="fast-gate-webviews-base-"))
+            ci_scratch.sweep(HOLDER_PREFIX, self.repo)
+            holder = ci_scratch.make_holder(HOLDER_PREFIX, self.repo)
             made = subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "--quiet", "--detach",
                                    str(holder / "base"), self.base], capture_output=True, text=True)
             if made.returncode != 0:
@@ -335,7 +464,7 @@ class BaseTree:
             modules = self.repo / "webviews" / "node_modules"
             if modules.is_dir() and shares_deps(self.repo, self.base, "webviews"):
                 (holder / "base" / "webviews" / "node_modules").symlink_to(modules.resolve())
-            elif subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=holder / "base" / "webviews").returncode:
+            elif bun_install(holder / "base" / "webviews"):
                 print(f"webviews checks: bun install failed on the base {self.base}", flush=True)
                 subprocess.run(["git", "-C", str(self.repo), "worktree", "remove", "--force", str(holder / "base")],
                                capture_output=True)
@@ -367,18 +496,41 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         parser.error(f"not in CHECKS: {', '.join(unknown)}")
     checks = [c for c in CHECKS if (not args.only or c in args.only) and c not in args.skip]
+    if args.advisory_out is not None and "check:bundle-matrix" not in args.only:
+        # The nightly builds every bundle in its next step; the matrix is for the pull request and the push.
+        checks = [c for c in checks if c != "check:bundle-matrix"]
     repo = args.repo.resolve()
     webviews = repo / "webviews"
-    if not args.no_install and subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=webviews).returncode != 0:
+    if not args.no_install and bun_install(webviews) != 0:
         print("webviews checks: bun install --frozen-lockfile failed", flush=True)
         return 1
     base = BaseTree(repo, args.base) if args.base else None
     failed = []
+    infra: list[str] = []  # killed twice (crash_retried()): infra reds, not findings
     shown: dict[str, list[str]] = {}  # a failed check's findings, for --advisory-out
     try:
+        # The checks are independent reads of the one installed tree: run them side by side (the serial sum was
+        # 280 s of 35 checks on 2026-11-28, the longest 63 s), then judge them in CHECKS order so the output and
+        # the base comparison read as before. WEBVIEWS_CHECKS_JOBS=1 restores the serial order.
+        jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(os.cpu_count() or 2, 6)))
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
+        futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(checks)}
+        # A killed check runs again after the rest are done (crash_retried()), so its second run has the memory
+        # the others held; killed again, it is an infra red named as one, never compared as findings.
+        done = {check: futures[check].result() for check in checks}
+        pool.shutdown(wait=True)
         for check in checks:
-            code, output = run_check(webviews, check, fixit=True)
+            code, output = done[check]
             print(output, end="", flush=True)
+            code, output, killed = crash_retried(webviews, check, code, output, True)
+            if code and output is not done[check][1]:
+                print(output, end="", flush=True)
+            if killed:
+                note = lint_module().crash_note(f"webviews {check} (on {'the merge' if base else 'this commit'})")
+                print(f"::error title=webviews {check} (infra)::{note}", flush=True)
+                infra.append(check)
+                failed.append(check)
+                continue
             if code == 0:
                 continue
             base_webviews = base.webviews() if base else None
@@ -394,7 +546,17 @@ def main(argv: list[str] | None = None) -> int:
             if script and not (base_webviews / script).is_file():
                 print(f"webviews checks: {check} is new; base has no command, so this transition is not charged", flush=True)
                 continue
+            if check == "check:refresh-exports" and not (base_webviews / "scripts/check-refresh-exports.mjs").is_file():
+                print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
+                continue
             base_code, base_output = run_check(base_webviews, check)
+            base_code, base_output, base_killed = crash_retried(base_webviews, check, base_code, base_output)
+            if base_killed:
+                note = lint_module().crash_note(f"webviews {check} (on the base {args.base[:12]})")
+                print(f"::error title=webviews {check} (infra)::{note}", flush=True)
+                infra.append(check)
+                failed.append(check)
+                continue
             new, old = (compare(output, base_output, str(repo), str(base_webviews.parent)) if base_code != 0
                         else ([shown for _, shown in findings(output, str(repo))], []))
             if not new and not old:
@@ -422,12 +584,16 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {line}", flush=True)
                 print(f"::{'warning' if advisory else 'error'} title=webviews {check}::{line}", flush=True)
     finally:
+        pool.shutdown(wait=True, cancel_futures=True)
         if base:
             base.close()
     where = "the pull request merged with its base" if args.base else "this commit"
     advisory = ([c for c in failed if advisory_class(c, shown.get(c, []))] if args.advisory_out is not None else [])
     for check in failed:
-        if check in advisory:
+        if check in infra:
+            print(f"::error title=webviews {check} (infra)::{check} was killed twice on {where}; an infra error, "
+                  "not a finding of this change")
+        elif check in advisory:
             kind = "lint-class" if CHECK_CLASSES[check][0] == "lint" else "only in files the app never ships"
             print(f"::warning title=webviews {check} (fix forward)::{check} fails on {where}; {kind}, so it is "
                   "reported and never fails the nightly")

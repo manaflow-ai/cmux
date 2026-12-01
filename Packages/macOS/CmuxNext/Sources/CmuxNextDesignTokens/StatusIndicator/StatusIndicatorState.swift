@@ -95,6 +95,8 @@ public nonisolated struct StatusIndicatorSettings: Hashable, Sendable {
     public var style: StatusIndicatorStyle = .arc
     /// Animated or static indicators (`animation`).
     public var animation: StatusIndicatorAnimation = .animated
+    /// How a pulsing indicator fades (`pulse`): smooth by default, stepped for a look.
+    public var pulse: StatusIndicatorPulse = .smooth
     /// Share of the host's indicator slot the glyph fills.
     public var scale: CGFloat = 1
     /// Stroke width of the arc and the progress ring, in points.
