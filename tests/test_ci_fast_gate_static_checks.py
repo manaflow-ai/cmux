@@ -54,6 +54,22 @@ class Test(unittest.TestCase):
                          ["x.rs has 13 process-scan line(s), baseline 10"])
         self.assertEqual(mod.added_findings("x.rs has 11 process-scan line(s), baseline 10\n", base_out), [])
 
+    def test_a_tally_is_no_finding(self):
+        # 2026-12-01 cmux#70085: a pull request adding one complete string table failed on check-l10n's tally line.
+        base_out = ("x.xcstrings: key missing de\n4677 tables, 14660 keys, 21 languages: 160 errors\n"
+                    "needs_review (machine translated): ar=8260\n")
+        merge_out = ("x.xcstrings: key missing de\n4678 tables, 14672 keys, 21 languages: 160 errors\n"
+                     "needs_review (machine translated): ar=8265\n")
+        self.assertEqual(mod.added_findings(merge_out, base_out), [])
+        self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
+                         ["y.xcstrings: key missing fr"])
+
+    def test_info_matches_the_prepush_gates(self):
+        spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
+        prepush = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepush)
+        self.assertEqual(mod._INFO.pattern, prepush.INFO.pattern)
+
     def test_roots_and_durations_are_masked(self):
         merge = "/home/r/work/cmux/Packages/A.swift: bad (took 3.2s)\n"
         base = "/tmp/static-checks-base-abc/Packages/A.swift: bad (took 9s)\n"
