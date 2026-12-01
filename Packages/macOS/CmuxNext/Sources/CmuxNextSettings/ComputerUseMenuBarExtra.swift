@@ -153,9 +153,9 @@ final class ComputerUseStatusItem: NSObject, NSMenuDelegate {
     /// Focus cmux: brings cmux to the front and reveals the active Computer Use session's calling terminal or chat.
     @objc private func focusCmuxAction(_ sender: Any?) {
         WindowActivation.activateApp()
-        _ = registry.perform("showMainWindow", invocation: ActionInvocation(origin: .menu))
+        _ = registry.perform("showMainWindow", invocation: ActionInvocation(origin: .user))
         if host?.menuBarComputerUseSessions.isEmpty == false {
-            _ = registry.perform("computerUseFocusCallingTerminal", invocation: ActionInvocation(origin: .menu))
+            _ = registry.perform("computerUseFocusCallingTerminal", invocation: ActionInvocation(origin: .user))
         }
     }
 

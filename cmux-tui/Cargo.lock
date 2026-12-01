@@ -3175,6 +3175,7 @@ dependencies = [
  "base64",
  "bytes",
  "cmux-remote-protocol",
+ "cmux-scope",
  "futures-util",
  "getrandom 0.3.4",
  "hmac 0.12.1",
@@ -3257,6 +3258,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower",
  "tower-http",
+ "tracing",
  "url",
  "uuid",
  "x25519-dalek",
@@ -4494,42 +4496,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
-]
-
-[[package]]
-name = "cmux-vmd"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "base64",
- "bytes",
- "chrono",
- "cmux-egress",
- "cmux-process",
- "cmux-scope",
- "cmux-tui-machine-protocol",
- "cmux-vault-egress",
- "futures-util",
- "hex",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "libc",
- "rcgen",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "uuid",
- "zeroize",
- "zstd",
 ]
 
 [[package]]

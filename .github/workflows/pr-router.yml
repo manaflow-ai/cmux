@@ -152,6 +152,7 @@ jobs:
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             ci/steps.toml
             ci/steps.d/
+            ci/test-reads.txt
             .github/workflows/
             .gitmodules
             scripts/ci/github_refusal.py
@@ -670,6 +671,16 @@ jobs:
     permissions:
       contents: read
 
+  first-run-decisions-check:
+    name: first run decisions check
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'first-run-decisions-check.yml') }}
+    uses: ./.github/workflows/first-run-decisions-check.yml
+    # pull-requests: write is the post job's, which puts the count in the PR's cmux status comment.
+    permissions:
+      contents: read
+      pull-requests: write
+
   cmux-next-cef-shim-compile:
     name: cmux next cef shim compile
     needs: route
@@ -845,6 +856,7 @@ jobs:
             scripts/ci/deadline_http.py
             ci/steps.toml
             ci/steps.d/
+            ci/test-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
