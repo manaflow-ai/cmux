@@ -312,35 +312,6 @@ pub(crate) fn may_opt_in(env: &BTreeMap<String, String>, env_name: &str, agent: 
     opted_in(&inputs, env_name, agent)
 }
 
-/// `acpmux harness route ID`'s answer: `team` when a session of `agent` (`claude`, `codex`)
-/// here takes the team's model route, so it needs no sign-in of its own: the launch's choice
-/// ([`may_opt_in`] with no profile env) is `team` and this machine is a cmux Cloud machine or
-/// has a usable join ([`now`]). Else `own`.
-pub(crate) fn route_word(agent: &str) -> &'static str {
-    let var = |k: &str| {
-        crate::login_env::var(k).or_else(|| std::env::var(k).ok()).filter(|v| !v.is_empty())
-    };
-    let home = var("HOME").map(PathBuf::from).or_else(dirs::home_dir).unwrap_or_default();
-    let inputs = Inputs { root: Path::new("/"), home: &home, var: &var, broker: false };
-    if takes_team_route(&inputs, agent, || now().is_some()) { "team" } else { "own" }
-}
-
-/// [`route_word`] over `inputs`: the agent's pin or recorded choice is `team` and the machine is
-/// a cmux Cloud machine (under `inputs.root`) or `joined` says it has a usable join.
-pub(crate) fn takes_team_route(
-    inputs: &Inputs<'_>,
-    agent: &str,
-    joined: impl FnOnce() -> bool,
-) -> bool {
-    let env_name = match agent {
-        "claude" => "CMUX_CLAUDE_AUTH",
-        "codex" => "CMUX_CODEX_AUTH",
-        _ => return false,
-    };
-    opted_in(inputs, env_name, agent)
-        && (crate::codex_cloud_auth::owner_cloud_image_at(inputs.root) || joined())
-}
-
 /// The header's value as the agent holds it: the placeholder the proxy fills.
 pub(crate) fn header_value() -> String {
     format!("Bearer {}", placeholder(CREDENTIAL_NAME))

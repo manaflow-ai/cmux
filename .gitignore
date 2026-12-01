@@ -114,8 +114,6 @@ tmux-*.log
 # The CmuxNextWindowRules FFI wire types: WindowRulesWireTypesPlugin writes them into its work directory from
 # cmux-tui/crates/cmux-window-rules (cmux-tui/bindings/codegen/swift_ffi/generate.py); a copy here would compile twice.
 /Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/*.generated.swift
-# CmuxNextSidebar's, from cmux-tui/crates/cmux-layout-reducer (swift_ffi/sidebar.json), the same way.
-/Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/*.generated.swift
 # The Swift design scale: the DesignScalePlugin build-tool plugin writes it into its work directory from
 # schemas/design-scale (gen-design-scale-swift.py --swift-out); a copy here would compile twice.
 /Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/DesignScale.generated.swift

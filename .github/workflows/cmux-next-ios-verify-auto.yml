@@ -303,27 +303,6 @@ jobs:
             done
             sleep $((try * 20))
           done
-          # Every token spent: wait for the soonest reset instead of failing. Run 46423364923 (11-30 13:01Z) went red
-          # here with all three hours spent, and the reruns that turned it green count as flakes. /rate_limit costs
-          # no quota. The wait is bounded at 15 min and by the job's deadline.
-          if [[ -z "$line" ]]; then
-            now=$(date +%s); soonest=""
-            for token in $TOKENS; do
-              reset="$(GH_TOKEN="$token" gh api rate_limit --jq '.resources.core | select(.remaining == 0) | .reset' 2>/dev/null)" || reset=""
-              [[ "$reset" =~ ^[0-9]+$ ]] && { [[ -z "$soonest" || "$reset" -lt "$soonest" ]] && soonest="$reset"; }
-            done
-            wait_s=$(( ${soonest:-$now} - now + 5 ))
-            if [[ -n "$soonest" && "$wait_s" -le 900 && $(( now + wait_s + 1800 )) -lt "${JOB_END_EPOCH:-0}" ]]; then
-              echo "::notice::every token's hour is spent; waiting ${wait_s}s for the soonest reset"
-              sleep "$wait_s"
-              for token in $TOKENS; do
-                line="$(GH_TOKEN="$token" gh api "repos/$REPO/pulls/$PR" --jq \
-                  '[.state, .head.sha, .base.ref, .head.repo.full_name] | @tsv' 2>/dev/null)" || line=""
-                [[ "$line" =~ ^(open|closed)$'\t'[0-9a-f]{40}$'\t'[^[:space:]]+$'\t'[^[:space:]]+$ ]] && break
-                line=""
-              done
-            fi
-          fi
           [[ -n "$line" ]] || { echo "::error title=cmux ios verify (auto)::pull request #$PR not read with any token; nothing verified, rerun this job"; exit 1; }
           IFS=$'\t' read -r state head base from <<< "$line"
           why=""
@@ -436,7 +415,6 @@ jobs:
           PR: ${{ inputs.pr }}
           SHA: ${{ inputs.sha }}
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN }}
-          IOS_VERIFY_GH_FALLBACK_TOKEN: ${{ github.token }}  # a pool token expires in 1 h; ios_verify retries a 401 on this
           CMUX_IOS_VERIFY_POST_TOKEN: ${{ steps.post-token.outputs.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: 120
           # The CI Stack (dev) agent account (docs/ci/ios-e2e.md), so a pair-e2e step runs with

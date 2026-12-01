@@ -56,11 +56,6 @@ class BindingError(ValueError):
     pass
 
 
-def dedent(body: str) -> str:
-    """A type body rendered for an `extension` (4 spaces in) at file scope."""
-    return "\n".join(line[4:] if line.startswith("    ") else line for line in body.split("\n"))
-
-
 def camel(name: str) -> str:
     """`new_tab_page` and `NewTabPage` as `newTabPage`."""
     if "_" in name:
@@ -147,9 +142,8 @@ class Emitter:
         for key, options in self.types.items():
             if key not in items:
                 raise BindingError(f"{key}: no such struct or enum in the crate")
-            if "swift" not in options or not options["swift"] or options["swift"].startswith(".") or options["swift"].endswith("."):
-                raise BindingError(f"{key}: `swift` must name the type, in its namespace if it has one "
-                                   "(`WindowRules.ClosingTab`, `RustEditGroup`)")
+            if "swift" not in options or "." not in options["swift"]:
+                raise BindingError(f"{key}: `swift` must name the type in its namespace (`WindowRules.ClosingTab`)")
             self.swift_of[key] = options["swift"]
             by_name.setdefault(items[key].name, []).append(key)
         self.by_name = by_name
@@ -233,16 +227,12 @@ class Emitter:
     def render(self, keys: list[str], methods: list[str] | None = None) -> str:
         groups: dict[str, list[str]] = {}
         for key in keys:
-            # A name with no namespace (`RustEditGroup`) is a file-scope type: no `extension` around it.
-            parent = self.swift_of[key].rsplit(".", 1)[0] if "." in self.swift_of[key] else ""
+            parent = self.swift_of[key].rsplit(".", 1)[0]
             groups.setdefault(parent, []).append(self.render_type(key))
         lines = [HEADER_MARK, "// Do not edit: the types are Rust's (cmux-tui/crates); the bindings file says which and how."]
         lines += list(self.bindings.get("imports", []))
         for parent, bodies in groups.items():
-            if parent:
-                lines += ["", f"extension {parent} {{", "\n\n".join(bodies), "}"]
-            else:
-                lines += ["", "\n\n".join(dedent(body) for body in bodies)]
+            lines += ["", f"extension {parent} {{", "\n\n".join(bodies), "}"]
         if methods:
             lines += ["", "extension WindowRules {", "\n\n".join(methods), "}"]
         return "\n".join(lines) + "\n"

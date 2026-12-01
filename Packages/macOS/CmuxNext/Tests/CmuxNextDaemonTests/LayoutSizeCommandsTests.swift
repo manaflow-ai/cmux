@@ -58,8 +58,6 @@ struct LayoutSizeCommandsTests {
     /// The fixture daemon (no daemon of a person starts). Its first argument: it serves `layout-sizes-batch-v1`. Its
     /// second: it refuses, by its reply, a `set-layout-sizes` and the width of pane 5. It keeps every size command
     /// it got, a refused one too.
-    /// Every fixture daemon serves `viewport-column-resize-v1`: `set-viewport-pane-width` requires it (generated from
-    /// sdk-schema.json), and a daemon without the batch still resizes one column at a time.
     private static let fixture = #"""
     import json, sys
     serves, refuses = sys.argv[1] == 'yes', sys.argv[2] == 'yes'
@@ -72,7 +70,7 @@ struct LayoutSizeCommandsTests {
         refused = False
         if cmd == 'identify':
             result = {'app':'cmux-tui','protocol':12,'generation':'sizes-boot',
-                'capabilities':['viewport-column-resize-v1'] + (['layout-sizes-batch-v1'] if serves else [])}
+                'capabilities':['layout-sizes-batch-v1'] if serves else []}
         elif cmd in ('set-layout-sizes', 'set-viewport-pane-width', 'set-split-ratio'):
             calls.append(frame)
             refused = refuses and (cmd == 'set-layout-sizes' or frame.get('pane') == 5)

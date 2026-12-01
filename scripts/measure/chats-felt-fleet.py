@@ -21,8 +21,6 @@ The 120 Hz bounds are judged against the display: on a panel that is not 120 Hz 
 60 Hz) a frame bound is `met: false, why: "unmet: <hz> Hz panel"`, never a pass. Jump-to-bottom and key-to-glyph have
 no Release driver and stay `unreadable` with the reason.
 
-Exits 5 when the run read no frame interval for some size (or none ran): the report is still written, with why.
-
 Refuses (exit 4) off a fleet Mac: it needs CMUX_CI_STEP_KEY (a cmux-ci step) and a host that is not one of Leo's
 (cosmic-gray, air-blue, cmux16). It stops and deletes only what it started: the daemon by its process group, the app
 copy through the smoke harness (its own PIDs under its private root), the scratch dirs.
@@ -183,22 +181,6 @@ def stats(intervals, refresh):
             "over_8_33_ms": sum(1 for x in intervals if x > FRAME_120)}
 
 
-def no_frames(report):
-    """Why this run read no frame at all (exit 5), or None. A run with no frame interval is not a reading: before this
-    the driver exited 0 on it and the NIGHTLY felt probe looked green with nothing measured (2026-11-30)."""
-    if report.get("error"):
-        return f"run failed: {report['error'][:200]}"
-    rows = report.get("rows") or []
-    if not rows:
-        return "no chat rows were measured (the journey never ran)"
-    # A run whose drive never scrolled (drive_unreadable) read idle vsync only: it is no reading either.
-    empty = [r.get("size") for r in rows
-             if not any((x.get("intervals") or 0) > 0 and not x.get("unreadable") for x in r.get("runs") or [])]
-    if empty:
-        return f"no frame intervals read for sizes {empty}"
-    return None
-
-
 def main():
     if "--agent" in sys.argv[1:]:
         return run_agent()
@@ -347,10 +329,6 @@ def main():
         json.dump(report, f, indent=1)
     print(json.dumps({"rows": [{k: r.get(k) for k in ("size", "p99_ms", "missed", "over_8_33_ms", "refresh_ms")} for r in report.get("rows", [])],
                       "bounds": report["bounds"], "error": report.get("error")}, indent=1))
-    why = no_frames(report)
-    if why:
-        print(f"chats-felt-fleet: no reading: {why}", file=sys.stderr)
-        return 5
     return 0
 
 

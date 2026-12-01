@@ -40,13 +40,11 @@ const CODEX_LOGIN_PORT: u16 = 1455;
 /// `loggedIn`, as the app's Claude plan read; it can exit 0 signed out, so an exit 0 with no
 /// `loggedIn` is unknown) and `codex login status` (exit 0, or Codex's own "Not logged in"). Each check is
 /// bounded where the machine has `timeout`. One `agent\tID\tPATH\tSTATUS` line per agent:
-/// STATUS 0 signed in, 1 signed out, anything else unknown, empty when not installed. One not
-/// signed in also asks the machine's acpmux `harness route ID` (ROUTE, a fifth field): `team` when
-/// it takes the team's model route through the hub, so it needs no sign-in of its own.
+/// STATUS 0 signed in, 1 signed out, anything else unknown, empty when not installed.
 /// cmux's managed Codex lives in the machine's acpmux home, [`REMOTE_HOME`].
 pub(crate) fn probe_script() -> String {
     format!(
-        r#"printf 'os\t%s\n' "$(uname -s)"; d="$HOME/.local/bin/acpmux"; [ -x "$d" ] || d=$(command -v acpmux 2>/dev/null); t=; command -v timeout >/dev/null 2>&1 && t="timeout 20"; for a in claude codex; do p=$(command -v "$a" 2>/dev/null); for c in "$HOME/.local/bin/$a" {REMOTE_HOME}/codex-runtime/current/"$a"; do [ -z "$p" ] && [ -x "$c" ] && p=$c; done; s=; if [ -n "$p" ]; then case $a in claude) o=$($t "$p" auth status </dev/null 2>/dev/null); s=$?; case $o in *'"loggedIn":true'*|*'"loggedIn": true'*) s=0 ;; *'"loggedIn":false'*|*'"loggedIn": false'*) s=1 ;; *) [ "$s" -eq 0 ] && s=9 ;; esac ;; codex) o=$($t "$p" login status </dev/null 2>&1); s=$?; if [ "$s" -ne 0 ]; then case $o in *"ot logged in"*) s=1 ;; *) s=9 ;; esac; fi ;; esac; fi; r=; if [ -n "$p" ] && [ "$s" != 0 ] && [ -x "$d" ]; then r=$($t "$d" harness route "$a" </dev/null 2>/dev/null); fi; printf 'agent\t%s\t%s\t%s\t%s\n' "$a" "$p" "$s" "$r"; done"#
+        r#"printf 'os\t%s\n' "$(uname -s)"; t=; command -v timeout >/dev/null 2>&1 && t="timeout 20"; for a in claude codex; do p=$(command -v "$a" 2>/dev/null); for c in "$HOME/.local/bin/$a" {REMOTE_HOME}/codex-runtime/current/"$a"; do [ -z "$p" ] && [ -x "$c" ] && p=$c; done; s=; if [ -n "$p" ]; then case $a in claude) o=$($t "$p" auth status </dev/null 2>/dev/null); s=$?; case $o in *'"loggedIn":true'*|*'"loggedIn": true'*) s=0 ;; *'"loggedIn":false'*|*'"loggedIn": false'*) s=1 ;; *) [ "$s" -eq 0 ] && s=9 ;; esac ;; codex) o=$($t "$p" login status </dev/null 2>&1); s=$?; if [ "$s" -ne 0 ]; then case $o in *"ot logged in"*) s=1 ;; *) s=9 ;; esac; fi ;; esac; fi; printf 'agent\t%s\t%s\t%s\n' "$a" "$p" "$s"; done"#
     )
 }
 
@@ -57,9 +55,6 @@ pub(crate) struct Agent {
     pub path: Option<String>,
     /// None when the check could not tell (or the agent is not installed).
     pub signed_in: Option<bool>,
-    /// Signed in through the team's model route (the machine's join and its `team` choice), not a
-    /// sign-in of its own: usable, so [`Self::signed_in`] reads `Some(true)`.
-    pub team_route: bool,
 }
 
 /// What [`probe_script`] found: the machine's kernel (`uname -s`) and its agents.
@@ -77,24 +72,19 @@ pub(crate) fn parse(stdout: &str) -> Found {
             continue;
         }
         let mut parts = line.strip_prefix("agent\t").unwrap_or_default().split('\t');
-        let (Some(id), path, status, route) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
+        let (Some(id), path, status) = (parts.next(), parts.next(), parts.next()) else {
             continue;
         };
         if !AGENTS.iter().any(|(known, ..)| *known == id) {
             continue;
         }
         let path = path.map(str::trim).filter(|p| p.starts_with('/')).map(str::to_owned);
-        let own = match (path.is_some(), status.map(str::trim)) {
+        let signed_in = match (path.is_some(), status.map(str::trim)) {
             (true, Some("0")) => Some(true),
             (true, Some("1")) => Some(false),
             _ => None,
         };
-        let team_route =
-            path.is_some() && own != Some(true) && route.map(str::trim) == Some("team");
-        let signed_in = if team_route { Some(true) } else { own };
-        found.agents.push(Agent { id: id.to_owned(), path, signed_in, team_route });
+        found.agents.push(Agent { id: id.to_owned(), path, signed_in });
     }
     found
 }
@@ -175,9 +165,6 @@ fn agent_json_for(machine: &str, os: &str, a: &Agent, local: bool) -> Value {
     v.insert("installed".into(), json!(a.path.is_some()));
     v.insert("path".into(), json!(a.path));
     v.insert("signedIn".into(), json!(a.signed_in));
-    if a.team_route {
-        v.insert("route".into(), json!("team"));
-    }
     let machine = crate::harness_health::channel::quote(machine);
     if a.path.is_none() {
         if installable(&a.id, os) {
@@ -218,7 +205,6 @@ pub(crate) fn local_step(machine: &str) -> Option<JoinStep> {
             let name = v.get_str("name").unwrap_or(&a.id);
             match (a.path.is_some(), a.signed_in) {
                 (false, _) => format!("{name} not installed"),
-                (true, Some(true)) if a.team_route => format!("{name} signed in (team route)"),
                 (true, Some(true)) => format!("{name} signed in"),
                 (true, Some(false)) => format!("{name} not signed in"),
                 (true, None) => format!("{name} installed (sign-in unknown)"),
@@ -334,7 +320,6 @@ fn step_of(machine: &str, found: &Found) -> StepResult {
             let name = v.get_str("name").unwrap_or(&a.id);
             match (a.path.is_some(), a.signed_in) {
                 (false, _) => format!("{name} not installed"),
-                (true, Some(true)) if a.team_route => format!("{name} signed in (team route)"),
                 (true, Some(true)) => format!("{name} signed in"),
                 (true, Some(false)) => format!("{name} not signed in"),
                 (true, None) => format!("{name} installed (sign-in unknown)"),

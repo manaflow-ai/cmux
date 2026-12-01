@@ -2754,12 +2754,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             resources: [
                 .process("Resources"),
             ],
-            swiftSettings: uiSwiftSettings,
-            // The FFI wire types cmux-tui/bindings/codegen/swift_ffi/sidebar.json lists, generated from the Rust
-            // crate cmux-layout-reducer by every build (never committed, RFD 0048).
-            plugins: [
-                .plugin(name: "WindowRulesWireTypesPlugin"),
-            ]
+            swiftSettings: uiSwiftSettings
         ),
         .testTarget(
             name: "CmuxNextSidebarTests",
