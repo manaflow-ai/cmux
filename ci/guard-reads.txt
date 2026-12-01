@@ -721,6 +721,7 @@ cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/set-test-notes.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/scripts/try.sh
+cmux-next-ios/verify/agentqa/aq.py
 cmux-next-ios/verify/agentqa/live.py
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/alignment/compare.py
