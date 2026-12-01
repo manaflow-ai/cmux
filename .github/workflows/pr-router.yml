@@ -60,14 +60,15 @@ jobs:
     # A title edit that makes it a fix, or stops it being one, re-judges cmux/ui-proof: its fix-title rule
     # (scripts/ci/ui_proof_verdict.py FIX_TITLE) reads the title, and before this a retitle never reached it
     # (cmux#66469, 2026-11-29). startsWith is case-insensitive in Actions expressions.
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title && (startsWith(github.event.pull_request.title, 'fix') || startsWith(github.event.changes.title.from, 'fix') || startsWith(github.event.pull_request.title, 'hotfix') || startsWith(github.event.changes.title.from, 'hotfix') || startsWith(github.event.pull_request.title, 'bugfix') || startsWith(github.event.changes.title.from, 'bugfix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title && (startsWith(github.event.pull_request.title, 'fix') || startsWith(github.event.changes.title.from, 'fix') || startsWith(github.event.pull_request.title, 'hotfix') || startsWith(github.event.changes.title.from, 'hotfix') || startsWith(github.event.pull_request.title, 'bugfix') || startsWith(github.event.changes.title.from, 'bugfix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
     permissions:
-      # head_tier.py reads the previous head's Actions runs (the green-head base merge rule).
-      actions: read
+      # head_tier.py reads the previous head's Actions runs (the green-head base merge rule); write: the advisory
+      # report's dispatch (below).
+      actions: write
       # head_tier.py reads the head's check runs (the same-head land carry rule).
       checks: read
       contents: read
@@ -466,6 +467,36 @@ jobs:
           STATE: ${{ steps.route.outputs.ui_status }}
           DESCRIPTION: ${{ steps.route.outputs.ui_status_description }}
         run: python3 -I scripts/ci/ui_proof_verdict.py status "$STATE" "$DESCRIPTION"
+
+      # The advisory report (pr-checks.yml: review link, Swift logic, PR size, UI review, split plan and the
+      # description lints) leaves the pull request's head. It ran as its own `PR checks (advisory)` job on every push
+      # and queued for a runner on the head 13 to 29 min on 2026-12-01 (#70549, #70753, #70885), the last thing on
+      # those heads. Now this dispatches it on feat-cmux-next for the events that started it (every push-group event;
+      # an edit only when it moved a `Size:` line, the UI review section or its `Verdict:` line, on a non-draft pull
+      # request outside CI_QUOTA_HOLD): its check runs sit on the base tip, and the head gets only its skipped
+      # pull_request job, complete at once. Its results stay the status comment lines and annotations. Leo,
+      # 2026-11-30: "why do we even have those advisory things as part of ci anyways". A fork's read-only token
+      # cannot dispatch; its pull request gets no advisory report. CI_ADVISORY_DISPATCH=0 turns the dispatch off.
+      # (tests/test_ci_advisory_off_head.py)
+      - name: Hand the advisory report to the base tip
+        if: ${{ github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_ADVISORY_DISPATCH) != '0' && (contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action) || github.event.action == 'edited' && github.event.changes.body && (contains(github.event.pull_request.body, 'Size:') || contains(github.event.changes.body.from, 'Size:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')) && vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft) }}
+        timeout-minutes: 2
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          ACTION: ${{ github.event.action }}
+          BEFORE: ${{ github.event.action == 'synchronize' && github.event.before || '' }}
+          SIZE_EDIT: ${{ github.event.changes.body && (contains(github.event.pull_request.body, 'Size:') || contains(github.event.changes.body.from, 'Size:')) && 'true' || 'false' }}
+          DRAFT: ${{ github.event.pull_request.draft && 'true' || 'false' }}
+          UI_EDIT: ${{ github.event.changes.body && (contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')) && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          python3 -I -c 'import json, os; print(json.dumps({"ref": "feat-cmux-next", "inputs": {"pr": os.environ["PR"], "sha": os.environ["SHA"], "action": os.environ["ACTION"], "before": os.environ["BEFORE"], "size_edit": os.environ["SIZE_EDIT"], "ui_edit": os.environ["UI_EDIT"], "draft": os.environ["DRAFT"]}}))' > "$RUNNER_TEMP/advisory-dispatch.json"
+          gh api -X POST "repos/$REPO/actions/workflows/pr-checks.yml/dispatches" --input "$RUNNER_TEMP/advisory-dispatch.json"
+          echo "advisory report dispatched on feat-cmux-next for #$PR $ACTION at $SHA"
 
   land-tier-status:
     # Runs only when the route job's post did not get through (spent budget, a refused description): when every

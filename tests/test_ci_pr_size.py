@@ -237,7 +237,8 @@ class WorkflowShapeTests(unittest.TestCase):
     def test_pull_request_only_into_feat_cmux_next(self) -> None:
         on = self.workflow.get("on", self.workflow.get(True))
         # workflow_call: docs-only-fallback.yml calls it in a pull request's own context (scripts/ci/docs_only_paths.py).
-        self.assertEqual(list(on), ["pull_request", "workflow_call"])
+        # workflow_dispatch: the run that works, dispatched off the head by pr-router.yml (tests/test_ci_advisory_off_head.py).
+        self.assertEqual(list(on), ["pull_request", "workflow_call", "workflow_dispatch"])
         self.assertEqual(on["pull_request"]["branches"], ["feat-cmux-next"])
         self.assertIn("ready_for_review", on["pull_request"]["types"])
         self.assertNotIn("pull_request_target", self.text)
@@ -269,7 +270,7 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertIn("steps.checkout.outcome", str(run["env"]))
         # The pick step drops it on a draft and under the hold (tests/test_pr_checks_base_only.py runs it).
         self.assertIn("vars.CI_QUOTA_HOLD", str(self.pick["env"]))
-        self.assertIn("github.event.pull_request.draft", str(self.pick["env"]))
+        self.assertIn("steps.ev.outputs.draft", str(self.pick["env"]))
         self.assertIn("review-link|swift-logic|pr-size|ui-review) [ \"$DRAFT\" != true ] || continue", self.pick["run"])
         self.assertIn("review-link|swift-logic|pr-size|ui-review) [ \"$HOLD\" != 1 ] || continue", self.pick["run"])
         self.assertIn(JOB, HOLD_GATED[WORKFLOW.name])
@@ -281,13 +282,14 @@ class WorkflowShapeTests(unittest.TestCase):
         # The `Size:` line is all it reads from the description. Any other edit starts no runner and takes a
         # concurrency group of its own, so it never cancels a body edit's measuring run
         # (tests/test_ci_edit_events_start_no_runner.py simulates the events).
-        condition = str(self.job["if"])
-        self.assertIn("github.event.action == 'edited'", condition)
-        self.assertIn("contains(github.event.changes.body.from, 'Size:')", condition)
-        self.assertIn("contains(github.event.changes.body.from, 'Size:')", self.pick["env"]["SIZE_EDIT"])
+        # The router dispatches the report for an edit only when it moved a `Size:` line (or the UI review section),
+        # and says which in the size_edit input; an edit run takes the `edited` group, never a push's.
+        router = (ROOT / ".github/workflows/pr-router.yml").read_text(encoding="utf-8")
+        self.assertIn("contains(github.event.changes.body.from, 'Size:')", router)
+        self.assertEqual(self.pick["env"]["SIZE_EDIT"], "${{ inputs.size_edit }}")
         self.assertIn('[ "$SIZE_EDIT" != true ] || picked+=(pr-size)', self.pick["run"])
         group = str(self.workflow["concurrency"]["group"])
-        self.assertIn("format('edit-{0}', github.run_id)", group)
+        self.assertIn("inputs.action == 'edited' && 'edited' || 'push'", group)
 
     def run_step(self, script_exit: int | None, gh_exit: int = 0, checkout: str = "success",
                  live_body: str | None = None, event_body: str = "", lines: int = 10) -> int:
