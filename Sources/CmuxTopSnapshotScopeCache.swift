@@ -91,7 +91,13 @@ extension CmuxTopProcessSnapshot {
         guard layout.argumentRanges.count >= 4 else { return false }
         let decodable = layout.argumentRanges.lazy.compactMap { String(bytes: layout.bytes[$0], encoding: .utf8) }
         guard let first = decodable.first else { return false }
-        return first.range(of: "cmux", options: .caseInsensitive) != nil
+        return namesCmuxExecutable(first)
+    }
+
+    /// Resolves a relative path against this process's working directory, as
+    /// `URL(fileURLWithPath:)` does, so "." names cmux inside a cmux directory.
+    private static func namesCmuxExecutable(_ argument: String) -> Bool {
+        URL(fileURLWithPath: argument).lastPathComponent.lowercased() == "cmux"
     }
 
     static func cmuxScope(arguments: [String], environment: [String: String]) -> CmuxTopProcessScope? {
@@ -131,11 +137,8 @@ extension CmuxTopProcessSnapshot {
 
     private static func containsSubcommandPath(_ path: [String], in arguments: [String]) -> Bool {
         let normalizedPath = path.map { $0.lowercased() }
-        guard !normalizedPath.isEmpty, arguments.count >= normalizedPath.count + 1 else { return false }
-        let executableName = URL(fileURLWithPath: arguments[0])
-            .lastPathComponent
-            .lowercased()
-        guard executableName == "cmux" else { return false }
+        guard !normalizedPath.isEmpty, arguments.count >= normalizedPath.count + 1,
+              namesCmuxExecutable(arguments[0]) else { return false }
         let subcommands = arguments
             .dropFirst()
             .prefix(normalizedPath.count)
