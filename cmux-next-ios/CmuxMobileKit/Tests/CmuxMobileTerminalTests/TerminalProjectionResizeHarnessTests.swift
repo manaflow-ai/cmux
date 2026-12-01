@@ -59,7 +59,8 @@ import Testing
     /// The lifecycle, as the page drives its session.
     static func run(columns: Int = 120, rows: Int = 40) -> (steps: [Step], mac: MacPaneMockSession, bytes: Int) {
         let mac = MacPaneMockSession(columns: columns, rows: rows)
-        let session = TerminalSessionChoice.session(live: mac, mockDataEnabled: false, macName: "Mac", programName: "zsh")
+        // Projection is opt-in since #69185 (Fit to Phone on by default): the harness builds it as the opt-in does.
+        let session = TerminalProjectingSession(inner: mac)
         let page = Page()
         // The production delays (whatever the background grace is, or none).
         var claim = Debounce()
