@@ -39,7 +39,7 @@
 # toolchain starts cold instead of linking objects the old one made. Unset, the
 # disk is used as recorded (the thin legs).
 #
-# Pool runners (RUNNER_NAME cmux-runner-pool-*) mount no sticky disk, but keep HOME across
+# Pool runners (RUNNER_NAME cmux-runner-pool-*, or any slot with CMUX_RUNNER_HOME) mount no sticky disk, but keep HOME across
 # jobs. There DISK may be the runner slot's own directory, `pool-dir TRIPLE` prints it
 # ($HOME/.cache/cmux-next-ci/cmux-tui-fat-warm/RUNNER/TRIPLE), and it counts as mounted.
 # Why: the aarch64-apple-darwin cross leg runs on pool hosts and built cold every push,
@@ -69,7 +69,16 @@
 # fingerprint is pinned to the triple, so it keeps this output on every host.
 set -euo pipefail
 
-pool_runner() { [[ "${RUNNER_NAME:-}" =~ ^cmux-runner-pool-[A-Za-z0-9_.-]+$ && "${HOME:-}" == /* ]]; }
+# A pool runner is a cmux-runner-pool-* slot or a slot on our own boxes (hetzner-2-6, ovh-3-4): both
+# are pool.sh slots whose HOME is the slot's own directory, kept across jobs, and whose runner .env
+# sets CMUX_RUNNER_HOME. Why: #71130 (2026-12-01) moved the shipped tree legs to cmux-owned-build-x64,
+# whose slots are named after their host, so the name check alone found no tree and every darwin
+# leg built cold: the build step took 66 min on hetzner-2-6 (job 142573412669, run 46627521622),
+# 61 and 64 min on ovh-3-4 (runs 46621536689, 46631549516).
+pool_runner() {
+  [[ "${HOME:-}" == /* && "${RUNNER_NAME:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || return 1
+  [[ "$RUNNER_NAME" == cmux-runner-pool-* || -n "${CMUX_RUNNER_HOME:-}" ]]
+}
 pool_root() { printf '%s' "$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"; }
 
 if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then
