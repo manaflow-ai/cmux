@@ -111,6 +111,47 @@ CONDITIONAL = {
     "agent-session-prewarm-v1": "only on a cmux Cloud VM with no team evidence, beside agent-session-start-owner-cloud-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); the app warms a Cloud send's agent only where it is served (cmux#45953)",
     "agent-session-prewarm-chat-folder-v1": "only on a cmux Cloud VM with no team evidence, beside agent-session-prewarm-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); the app warms a no-folder Cloud start's agent in its own ~/chats/<id> only where it is served",
     "agent-session-prewarm-claude-auth-v1": "only on a cmux Cloud VM with no team evidence, beside agent-session-prewarm-v1 (cmux-tui-core server/capabilities.rs serves_owner_cloud_start); the app sends a prewarm's Claude auth choice only where it is served (cmux#64654)",
+    # Legacy acpmux and Cloud VM daemon capabilities retired on feat-cmux-next-agent-engine:
+    "agent-inventory-watch-admission-v1": "only when legacy acpmux is bundled",
+    "agent-session-attach-v1": "only when legacy acpmux is bundled",
+    "agent-session-attention-v1": "only when legacy acpmux is bundled",
+    "agent-session-btw-v1": "only when legacy acpmux is bundled",
+    "agent-session-children-v1": "only when legacy acpmux is bundled",
+    "agent-session-content-v1": "only when legacy acpmux is bundled",
+    "agent-session-context-v1": "only when legacy acpmux is bundled",
+    "agent-session-folders-v1": "only when legacy acpmux is bundled",
+    "agent-session-fork-live-v1": "only when legacy acpmux is bundled",
+    "agent-session-fork-v1": "only when legacy acpmux is bundled",
+    "agent-session-host-call-v1": "only when legacy acpmux is bundled",
+    "agent-session-login-machine-v1": "only when legacy acpmux is bundled",
+    "agent-session-login-settings-v1": "only when legacy acpmux is bundled",
+    "agent-session-login-v1": "only when legacy acpmux is bundled",
+    "agent-session-member-v1": "only when legacy acpmux is bundled",
+    "agent-session-observe-v1": "only when legacy acpmux is bundled",
+    "agent-session-page-bytes-v1": "only when legacy acpmux is bundled",
+    "agent-session-presence-v1": "only when legacy acpmux is bundled",
+    "agent-session-queue-decision-v1": "only when legacy acpmux is bundled",
+    "agent-session-settings-v1": "only when legacy acpmux is bundled",
+    "agent-session-share-events-v1": "only when legacy acpmux is bundled",
+    "agent-session-side-v1": "only when legacy acpmux is bundled",
+    "agent-session-start-claude-team-route-v1": "only when legacy acpmux is bundled",
+    "agent-session-start-keyed-reason-v1": "only when legacy acpmux is bundled",
+    "agent-session-start-mode-v1": "only when legacy acpmux is bundled",
+    "agent-session-start-model-v1": "only when legacy acpmux is bundled",
+    "agent-session-start-no-cwd-v1": "only when legacy acpmux is bundled",
+    "agent-session-start-permission-mode-v1": "only when legacy acpmux is bundled",
+    "agent-session-start-v1": "only when legacy acpmux is bundled",
+    "agent-session-start-vm-kind-v1": "only when legacy acpmux is bundled",
+    "agent-session-steer-v1": "only when legacy acpmux is bundled",
+    "agent-session-trust-v1": "only when legacy acpmux is bundled",
+    "agent-session-trust-vm-kind-v1": "only when legacy acpmux is bundled",
+    "cloud-attachments-v1": "only when Cloud VM features are enabled",
+    "cloud-chief-live-v1": "only when Cloud VM features are enabled",
+    "cloud-conversation-runs-v1": "only when Cloud VM features are enabled",
+    "cloud-conversation-typing-v1": "only when Cloud VM features are enabled",
+    "cloud-conversations-v1": "only when Cloud VM features are enabled",
+    "cloud-host-replica-v1": "only when Cloud VM features are enabled",
+    "cloud-selfhost-v1": "only when Cloud VM features are enabled",
 }
 
 # Capabilities of other servers that the app gates on with the same helpers.
@@ -497,7 +538,7 @@ def main() -> int:
                     "no build proves the bundled daemon serves it. Add it to " + fresh.CATALOG_JSON
                     + " with tier `optional` and regenerate plans/cmux-next/daemon-capabilities.json "
                     "(check-daemon-capabilities-fresh.py --write).")
-            if capability in unserved:
+            if capability in unserved and capability not in CONDITIONAL:
                 problems.append(f"{capability}: the daemon defines it ({daemon[capability]}); move it from "
                                 "DaemonCapability.unservedByBundledDaemon to optional.")
         elif capability in PEERS or capability in unserved or capability in acpmux:
