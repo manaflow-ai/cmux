@@ -2317,7 +2317,12 @@ class PipelineTest(unittest.TestCase):
                     found += 1
                     for table_step in steps:
                         with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
-                            self.assertIn(table_step.inputs_from, sparse,
+                            # A listed directory (`ci/`) holds its files: from #70841 shell-guards-reading-changes'
+                            # ci/shell-guard-reads.txt was missing from all five lists again, so they list ci/ whole.
+                            held = [table_step.inputs_from] if any(
+                                entry.endswith("/") and table_step.inputs_from.startswith(entry) for entry in sparse
+                            ) else []
+                            self.assertIn(table_step.inputs_from, sparse + held,
                                           f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
                                           f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
