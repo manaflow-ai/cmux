@@ -30,8 +30,8 @@ public final class PerfJumpDriver {
     public nonisolated static let awayRange = 200.0...20_000.0
     /// Frames `focus: true` waits for the composer's page window to become key.
     static let focusFrames = 90
-    /// Gives the focused pane's chat composer the keyboard; false when no chat is shown there. Set by the app.
-    public var focusComposer: @MainActor () -> Bool = { false }
+    /// Gives the focused pane's chat composer the keyboard; false when no chat is shown there.
+    private let focusComposer: @MainActor () -> Bool
     private var focusing = 0
     private var blur = false
     private lazy var client = FrameClient(owner: "perf.drive.jump", isAnimation: false, on: .app) { [weak self] tick in
@@ -45,7 +45,9 @@ public final class PerfJumpDriver {
     private var target: [String: Any] = [:]
     private var error: String?
 
-    public init() {}
+    public init(focusComposer: @escaping @MainActor () -> Bool = { false }) {
+        self.focusComposer = focusComposer
+    }
 
     /// `action`: "start" with `count` (jumps, 1 to ``maximumJumps``, default 20), `interval_ms` (600 to 10000, default
     /// 1500), `away_px` (200 to 20000, default 4000), `focus` and `blur`; "stop"; anything else reads.
