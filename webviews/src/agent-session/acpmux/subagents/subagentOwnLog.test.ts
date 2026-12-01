@@ -148,20 +148,17 @@ for (const [harness, id, records, words, name] of [
   });
 }
 
-test("a subagent whose own records are still being read shows loading, then empty, never the chat's rows", () => {
+test("a subagent whose own records are still being read has no row, then empty, never the chat's rows", () => {
+  // No row while they are read: the transcript shows its loading mark (transcriptLoading.ts).
   const loading = subagentPaneView(CLAUDE, { rows: chatRows, views: {} }, { loading: true }, new Set());
-  expect(parentRow(loading)).toBe(false);
-  expect(loading).toHaveLength(1);
-  expect(loading[0]?.kind).toBe(SUBAGENT_EMPTY);
-  expect(loading[0]?.status).toBe("loading");
+  expect(loading).toHaveLength(0);
 
-  // The read found nothing (or failed): an empty transcript of the subagent, in the same place.
+  // The read found nothing: an empty transcript of the subagent.
   const none = foldOwnLog(CLAUDE, [], { session: CHAT, harness: "claude" });
   const empty = subagentPaneView(CLAUDE, { rows: chatRows, views: {} }, { log: none, loading: false }, new Set());
   expect(parentRow(empty)).toBe(false);
+  expect(empty).toHaveLength(1);
   expect(empty[0]?.kind).toBe(SUBAGENT_EMPTY);
-  expect(empty[0]?.status).toBeUndefined();
-  expect(empty[0]?.id).toBe(loading[0]?.id);
 });
 
 test("a subagent the chat's rows hold draws from them, as before", () => {
@@ -199,11 +196,8 @@ test("a stopped subagent whose chat page holds only its start and stop reads and
   const page = foldOwnLog(CLAUDE, stopped("cancelled"), { session: CHAT, harness: "claude" });
   const chat = { rows: [...chatRows, ...page.rows], views: page.views };
   expect(needsOwnLog(CLAUDE, chat)).toBe(true);
-  // Before its records arrive: loading, never "No messages yet".
-  const loading = subagentPaneView(CLAUDE, chat, { loading: true }, new Set());
-  expect(loading).toHaveLength(1);
-  expect(loading.at(-1)?.kind).toBe(SUBAGENT_EMPTY);
-  expect(loading.at(-1)?.status).toBe("loading");
+  // Before its records arrive: no row (the transcript's loading mark), never "No messages yet".
+  expect(subagentPaneView(CLAUDE, chat, { loading: true }, new Set())).toHaveLength(0);
   // Its own records: its tool call and its words.
   const log = foldOwnLog(CLAUDE, [...claudeLog.slice(0, 4), ...stopped("cancelled").slice(1)], {
     session: CHAT,
