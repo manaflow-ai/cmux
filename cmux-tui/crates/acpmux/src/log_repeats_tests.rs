@@ -227,13 +227,10 @@ fn top_names_the_call_sites_that_held_back_most_and_fills_the_suppressed_slot() 
     for _ in 0..4 {
         repeats.admit(&b, "acpmux::carrier", None, now);
     }
-    let top = repeats.top(10);
+    let top: Vec<_> = repeats.top(10).into_iter().map(|t| (t.site, t.peer, t.held)).collect();
     assert_eq!(
         top,
-        [
-            Total { site: "acpmux::hub", peer: Some("fs-agent-lane-a".into()), held: 9 },
-            Total { site: "acpmux::carrier", peer: None, held: 3 },
-        ]
+        [("acpmux::hub", Some("fs-agent-lane-a".to_owned()), 9), ("acpmux::carrier", None, 3)]
     );
     assert_eq!(repeats.top(1).len(), 1);
     // Other tests share the slot, so it rose by at least this test's 12.
