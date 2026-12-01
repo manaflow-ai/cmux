@@ -4,7 +4,7 @@ public import Foundation
 
 /// Row metrics. Values come from CmuxNextDesign `Metrics` tokens; see
 /// `standard`. Kept as a plain value so layout stays pure.
-public nonisolated struct SidebarLayoutMetrics: Hashable, Sendable {
+public nonisolated struct SidebarLayoutMetrics: Hashable, Sendable, Encodable {
     public var topPadding: CGFloat
     public var bottomPadding: CGFloat
     public var sectionHeaderHeight: CGFloat
