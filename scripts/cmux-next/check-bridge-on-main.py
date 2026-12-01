@@ -132,9 +132,12 @@ ROW_CLOSURE = re.compile(r"\b(chiefAvatar|rowSource|row|rows|cell|avatar)\s*:\s*
 BODY_VAR = re.compile(r"(?<![\w.])var\s+body\s*:\s*some\s+View\b")
 FOR_EACH = re.compile(r"\bForEach\s*\(")
 # A view's event handlers: they run once per tap, key or submit, not per frame or row, so a bridge call in one
-# inside `body` or `ForEach` is not counted (`Button(...) { ... }`, `.onTapGesture(count: 2) { ... }`, `action: { ... }`).
+# inside row, frame or body code is not counted (`Button(...) { ... }`, `.onTapGesture(count: 2) { ... }`,
+# `action: { ... }`, and an AppKit view's handler property `row.onPress = { ... }`, which a row builder sets once and
+# the view calls per press).
 ACTION_CALL = re.compile(r"(?<![\w.])Button\b|\.(onTapGesture|onLongPressGesture|onSubmit|onKeyPress|onDelete|onMove|onCommand)\b"
-                         r"|\b(action|primaryAction)\s*:\s*(?=\{)")
+                         r"|\b(action|primaryAction)\s*:\s*(?=\{)"
+                         r"|\.on(Press|Click|Tap|Activate)\s*=\s*(?=\{)")
 FILE_ROOT = re.compile(r"\bfileRoot\b(?!\s*[?!]?\s*(\[|\.value\b|\.objectValue\b))")
 AMBIGUOUS_AT = 3
 NOT_FOLLOWED = {"body", "init", "call", "callData", "description", "id", "value", "hash", "encode", "decode", "map", "flatMap",
@@ -442,7 +445,7 @@ def row_hits(sources: list[Source], via: dict[str, str], toks: dict[str, tuple])
             found += [(o, chain(n, via)) for o, n in _slice(toks[s.path], start, end)
                       if n in via and not (n in local.get(s.path, ()) and _unqualified(s.masked, o))]
             for offset, what in sorted(found):
-                if region in ("var body", "ForEach") and any(a < offset < b for a, b in actions):
+                if any(a < offset < b for a, b in actions):
                     continue
                 line = _line_of(s.masked, offset)
                 if line in seen_lines or allowed(s.lines, line - 1):
