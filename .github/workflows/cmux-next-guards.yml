@@ -1532,7 +1532,7 @@ jobs:
   # the land tier and runs only when a merger dispatches it, and the ci guard group's whole-tree test_egress_gate.py
   # step skips there too: #54956 (a771b2ea, 2026-11-27, byo_endpoint.rs and subscriptions/oauth.rs) merged by hand
   # with no cmux-next/fast-gates status and no egress check run at all, and three sites before it (#57271
-  # cmux-vmd provider.rs, #54405 repo_archive.rs, #55035 ChatShareOpener.swift) landed before the fast gate existed
+  # a provider.rs, #54405 repo_archive.rs, #55035 ChatShareOpener.swift) landed before the fast gate existed
   # under a guard step the base already failed. This runs on every pull request head, draft or ready, with no land
   # tier skip (tests/test_head_tier.py KEEP_ON_EVERY_HEAD), when the diff reaches the scanned roots
   # (workflow-start-lint's `egress_sites`); a push is the guard group's whole-tree step. tests/test_cmux_next_guards_route.py.
