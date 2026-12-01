@@ -463,7 +463,7 @@ impl Backend for LiveBackend {
         use super::cloud_host_call::{Answer, carried_session, carry, forwarded};
         let params = forwarded(operation, params)?;
         // An app that answers `system.identify` owns this daemon and places the chat itself.
-        if self.caller_terminal().is_some() || self.identity().is_ok() {
+        if self.caller_terminal().is_some() || matches!(self.identity(), Ok(Some(_))) {
             return None;
         }
         let session = carried_session(|key| std::env::var(key).ok(), false)?;
@@ -1892,8 +1892,33 @@ impl<B: Backend> Server<B> {
             Ok(page) => page,
             Err(error) => return tool_error(envelope(error, "not_run", None)),
         };
-        let machines = self.cloud_machines().unwrap_or_default();
-        match cloud_workspaces::find(&machines, selector) {
+        let reply = self
+            .backend
+            .app("cloud.machines", json!({}), CLOUD_MACHINES_TIMEOUT, None, false)
+            .map_err(|_| "the cmux app did not answer cloud.machines".to_owned());
+        let machines =
+            reply.as_ref().ok().and_then(cloud_workspaces::machines_of).unwrap_or_default();
+        let found = cloud_workspaces::find(&machines, selector);
+        // A degraded or unread list says nothing about a machine missing from it.
+        if let Ok(None) = found
+            && let super::cloud_machines::Lookup::Unknown(why) =
+                super::cloud_machines::lookup(None::<()>, reply.as_ref().map_err(Clone::clone))
+        {
+            return tool_error(envelope(
+                json!({
+                    "code": "cloud.list_unread",
+                    "message": format!(
+                        "can't tell whether {selector:?} is one of your Cloud machines: {why}; \
+                         call workspace_list again in a moment"
+                    ),
+                    "details": {"scope": "machine", "selector": selector},
+                    "retryable": true,
+                }),
+                "not_run",
+                None,
+            ));
+        }
+        match found {
             Ok(Some(machine)) => success(
                 v2_tools::paginate(Value::Array(cloud_workspaces::machine_rows(machine)), page),
                 false,

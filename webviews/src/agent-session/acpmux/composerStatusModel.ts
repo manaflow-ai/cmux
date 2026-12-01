@@ -95,6 +95,36 @@ const WORDS: Record<string, StringKey> = {
   "status.sendsHeld.held": "status.sendsHeld.held",
 };
 
+/// The words key a machine's concrete offline reason draws, for the chat-unavailable state's title
+/// (ChatUnavailableState): the dot's words stay named here, in the dot's own files (RFD 0128).
+export function offlineWhyWordsKey(
+  why:
+    | "authFailed"
+    | "updateRequired"
+    | "credentialUnavailable"
+    | "machineStopped"
+    | "loginNeeded"
+    | "restartBudgetExceeded"
+    | "diskFull",
+): StringKey {
+  switch (why) {
+    case "authFailed":
+      return "status.machineLink.authFailed";
+    case "updateRequired":
+      return "status.machineLink.updateRequired";
+    case "credentialUnavailable":
+      return "status.machineLink.offline.credentialUnavailable";
+    case "machineStopped":
+      return "status.machineLink.offline.machineStopped";
+    case "loginNeeded":
+      return "status.machineLink.offline.loginNeeded";
+    case "restartBudgetExceeded":
+      return "status.machineLink.offline.restartBudgetExceeded";
+    case "diskFull":
+      return "status.machineLink.offline.diskFull";
+  }
+}
+
 /// A link coming back on its own: silent, from the dot as from the machine row (Leo, 2026-11-24:
 /// "let's just keep optimistically connecting and reinforcing the connection"). acpmux sends none of
 /// these now (composer_status.rs `machine_link_item`); an older one still may. A pattern over the

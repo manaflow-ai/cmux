@@ -510,6 +510,8 @@ impl Role for CloudRole {
     fn on_event(&mut self, event: &HostEvent) -> Result<(), RoleError> {
         match event {
             HostEvent::Resumed => {
+                // Before anything asks: the pause's quiet (`cloud_http::pausing`) ends, so the asks below go out.
+                cmux_server::cloud_http::resumed();
                 // First: the carrier ticket thread asks for a fresh ticket while the session host finds its
                 // registration from before the pause dead.
                 if let Some(worker) = &self.worker {
@@ -1230,9 +1232,8 @@ impl Worker {
             }
             Err(e) => log(&format!("vault: {e}")),
         }
-        // The first report carries the updater's block: after an update's restart, its swap.
-        // After a flip's or a rollback's restart, degraded until the restarted session host
-        // answers `identify` (`connect_activity`, `Session::daemon_identified`).
+        // The first report carries the updater's block: after an update's restart, its swap. After a flip's
+        // or a rollback's restart, degraded until the session host answers `identify` (`connect_activity`).
         let restarted = std::mem::take(&mut self.restarted);
         if restarted {
             log("the restart a flip or rollback queued: degraded until the session host answers");
@@ -1241,6 +1242,7 @@ impl Worker {
             .with_updater(crate::updater::look::report(&self.paths))
             .after_restart(restarted);
         let reqs = session.start(self.now());
+        super::wake_sockets::learn_peers(&self.paths, &bound.api_origin);
         self.live = Some(Live { client: CloudClient::new(http, bound, key), session });
         if let Some(bridge) = &self.bootstrap {
             bridge.enrolled();
@@ -1597,6 +1599,9 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     }
     if let Some(ask) = msg.get(super::apps_call::CALL_KEY) {
         return Some(Ask::AppsCall(Box::new(super::apps_call::check_call(ask))));
+    }
+    if let Some(ask) = msg.get(super::keep_warm::REQUEST_KEY) {
+        return Some(Ask::MachineKeepWarm(Box::new(super::keep_warm::check_ask(ask))));
     }
     if let Some(ask) = msg.get(super::machine_request::REQUEST_KEY) {
         let ask = super::machine_request::check_ask(ask);

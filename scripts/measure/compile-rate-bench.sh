@@ -111,8 +111,16 @@ main() {
     for mode in pcores all; do  # one target dir per mode, seeded untimed
       jobs=$ncpu
       [[ "$mode" == pcores ]] && jobs=$pcores
+      # A seed is a cold release build that prints nothing; on a 16 GB M6 two of them ran past the controller's
+      # 45 min silent limit (CMUX_CI_MEASURE_SILENT_MAX), which stopped the step as hung (2026-11-30, cmux19).
+      # One line every 5 min while it builds, and its time when it ends.
+      local seed_start=$SECONDS hb
+      ( while sleep 300; do note "COMPILE-RATE-SEED mode=$mode building $((SECONDS - seed_start))s"; done ) &
+      hb=$!
       cargo build --locked --release --offline -p "$crate" -j "$jobs" >/dev/null 2>"$target.log" ||
-        { tail -n 40 "$target.log" >&2; echo "compile-rate-bench.sh: seeding build failed" >&2; exit 1; }
+        { kill "$hb" 2>/dev/null; tail -n 40 "$target.log" >&2; echo "compile-rate-bench.sh: seeding build failed" >&2; exit 1; }
+      kill "$hb" 2>/dev/null; wait "$hb" 2>/dev/null || true
+      note "COMPILE-RATE-SEED mode=$mode done wall_s=$((SECONDS - seed_start))"
       mv "$target" "$target-$mode"
     done
   fi

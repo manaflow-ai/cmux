@@ -120,6 +120,28 @@ class StackTests(unittest.TestCase):
         self.assertIn("Dispatched to cmux INTERNAL", text)
 
 
+    def test_nothing_stacked_is_a_warning_not_a_red_on_feat_cmux_next(self):
+        # Run 46581173792 (2026-12-01): the only PR conflicted, the job exited 1, and since push runs skip the yolo
+        # job no later run cleared that red on feat-cmux-next. The left-out PR is told; the run stays green.
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", self.base)
+        self.git("update-ref", "refs/ios-yolo/pr/3", self.three)
+        conflicting = self.commit({"cmux-next-ios/a.swift": "base moved\n"}, "base moves a.swift")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", conflicting)
+        real_git, told, dispatched = yolo.git, [], []
+
+        def git(*args, **kw):
+            return real_git("--version") if args[:1] == ("fetch",) else real_git(*args, **kw)
+        with unittest.mock.patch.object(yolo, "git", git), \
+                unittest.mock.patch.object(yolo, "read_prs", lambda _n: [pr(3, sha=self.three)]), \
+                unittest.mock.patch.object(yolo, "dispatch_builder", lambda *a: dispatched.append(a)), \
+                unittest.mock.patch.object(yolo, "push_branch", lambda *a: dispatched.append(a)), \
+                unittest.mock.patch.object(yolo, "tell_dropped", lambda d, _u: told.extend(p.number for p, _ in d)), \
+                unittest.mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+            self.assertEqual(yolo.cmd_run("3", dry_run=False), 0)
+        self.assertEqual(dispatched, [])
+        self.assertEqual(told, [3])
+
+
 class DispatchTests(unittest.TestCase):
     """Run 46103940180 (2026-11-28): the stack was pushed, then one rate-limited `gh workflow run` failed the job."""
 
