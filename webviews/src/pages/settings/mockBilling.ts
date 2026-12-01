@@ -27,8 +27,7 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     test_mode: false,
     missing: [],
   },
-  // A plan the server reports with no billing account behind it yet (a team or granted plan): usage
-  // shows, and there is no Manage button, since no portal exists to open.
+  // A plan the server reports with no billing account behind it yet (a team or granted plan).
   planNoCard: {
     plan_id: "next_team",
     plan_name: "Team",

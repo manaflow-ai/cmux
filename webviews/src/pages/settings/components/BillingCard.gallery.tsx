@@ -1,5 +1,5 @@
 // Settings > Accounts > Billing: the card in each state,
-// drawn from mockBilling.ts, the shapes `cmux billing usage --json` answers. Buttons do nothing here.
+// drawn from mockBilling.ts, the shapes `cmux billing usage --json` answers.
 import { componentEntry } from "../../../gallery/format";
 import type { MockBillingState } from "../mockBilling";
 
@@ -17,8 +17,6 @@ async function load() {
           summary={state === "failed" ? null : mockBilling[state]}
           failed={state === "failed"}
           onRetry={noop}
-          onManage={noop}
-          onChoosePlan={noop}
         />
       </section>
     );
@@ -36,9 +34,9 @@ export default componentEntry<Props>({
   load,
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
   variants: {
-    "no-plan": { note: "No plan: Choose a Plan, no meters.", props: { state: "noPlan" } },
+    "no-plan": { note: "No plan: no meters.", props: { state: "noPlan" } },
     "plan-no-card": {
-      note: "A plan the server reports with no card on file: usage shows, no Manage button.",
+      note: "A plan the server reports with no card on file: usage shows.",
       props: { state: "planNoCard" },
     },
     "mid-usage": {

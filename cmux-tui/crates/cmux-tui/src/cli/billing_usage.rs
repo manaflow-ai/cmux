@@ -79,7 +79,7 @@ pub(super) struct Summary {
     pub plan_id: String,
     /// The plan's name to show (`Pro`, `Max`, ...); the id itself for one this build does not know.
     pub plan_name: String,
-    /// False on the free plan or none: the page shows "No plan" and Choose a Plan.
+    /// False on the free plan or none: the page shows "No plan".
     pub has_plan: bool,
     /// The plan that lifts these limits, when there is one.
     pub upgrade_plan: Option<String>,

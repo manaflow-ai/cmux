@@ -3076,9 +3076,6 @@ export const settingsPageActions = [
   "palette.auth.signIn",
   // A search no setting matches: opens the Customize chat with the words.
   "customize.open",
-  // Settings > Accounts > Billing: Manage Plan and Payment (the billing portal) and Choose a Plan (checkout).
-  "billing.openPortal",
-  "palette.pro.upgrade",
 ] as const;
 
 export type SettingsPageAction = (typeof settingsPageActions)[number];

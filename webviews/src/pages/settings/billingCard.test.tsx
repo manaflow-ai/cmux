@@ -1,7 +1,7 @@
-// Settings > Accounts > Billing, on for everyone: it reads `cmux.settings.billing.summary` once and
-// draws the plan as the server reports it, each meter as the CLI worked it out (used of limit, what is
-// left, the bar), the card on file, and Manage (only with a card on file) or Choose a Plan; a failed
-// read draws one line with Retry, and Retry reads again.
+// Settings > Accounts > Billing, on for everyone and read-only: it reads `cmux.settings.billing.summary`
+// once and draws the plan as the server reports it, each meter as the CLI worked it out (used of limit,
+// what is left, the bar) and the card on file, with no billing buttons; a failed read draws one line
+// with Retry, and Retry reads again.
 import { afterAll, expect, test } from "bun:test";
 import { act } from "react";
 import { mockBilling } from "./mockBilling";
@@ -16,7 +16,7 @@ const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[
 const reads = (log: Array<{ op: string }>) =>
   log.filter((call) => call.op === "cmux.settings.billing.summary").map((call) => call.op);
 
-test("a plan with no card on file shows its usage and no Manage button", async () => {
+test("a plan with no card on file shows its usage", async () => {
   const page = await renderCard(<BillingCard />, {
     setup: (provider) => void (provider.billing = structuredClone(mockBilling.planNoCard)),
   });
@@ -48,21 +48,11 @@ test("on, mid-period: the plan, every meter as the CLI sent it, and the card on 
   expect(memory.querySelector('[role="meter"]')).toBeNull();
   expect(memory.querySelector("[data-billing-note]")!.textContent).toBe("No limit on this plan");
   expect(element.querySelector("[data-billing-payment]")!.textContent).toBe("Visa ending in 4242");
-  expect(element.querySelector('[data-billing-action="manage"]')).not.toBeNull();
+  expect(element.querySelector("[data-billing-action]")).toBeNull();
   page.unmount();
 });
 
-test("Manage Plan and Payment opens the billing portal; no plan offers Choose a Plan", async () => {
-  const page = await renderCard(<BillingCard />);
-  await act(async () => card(page.container)!.querySelector<HTMLElement>('[data-billing-action="manage"]')!.click());
-  expect(
-    page.provider.log.some(
-      (call) =>
-        call.op === "cmux.app.action.run" && (call.params as { action?: string }).action === "billing.openPortal",
-    ),
-  ).toBe(true);
-  page.unmount();
-
+test("no plan: no meters and no billing buttons", async () => {
   const free = await renderCard(<BillingCard />, {
     setup: (provider) => void (provider.billing = structuredClone(mockBilling.noPlan)),
   });
@@ -70,13 +60,7 @@ test("Manage Plan and Payment opens the billing portal; no plan offers Choose a 
   expect(element.dataset.billingPlan).toBe("none");
   expect(element.textContent).toContain("No plan");
   expect(element.querySelectorAll("[data-billing-meter]").length).toBe(0);
-  await act(async () => element.querySelector<HTMLElement>('[data-billing-action="choose"]')!.click());
-  expect(
-    free.provider.log.some(
-      (call) =>
-        call.op === "cmux.app.action.run" && (call.params as { action?: string }).action === "palette.pro.upgrade",
-    ),
-  ).toBe(true);
+  expect(element.querySelector("[data-billing-action]")).toBeNull();
   free.unmount();
 });
 
@@ -101,15 +85,5 @@ test("a failed read draws one line with Try Again, which reads again", async () 
   await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
   expect(reads(page.provider.log).length).toBe(2);
   expect(card(page.container)!.querySelector("[data-billing-plan-name]")!.textContent).toBe("Pro");
-  page.unmount();
-});
-
-test("a billing button that fails says why under the plan, not nothing", async () => {
-  const page = await renderCard(<BillingCard />, {
-    mock: { failing: { "cmux.app.action.run": "cmux.action.failed" } },
-  });
-  await act(async () => card(page.container)!.querySelector<HTMLElement>('[data-billing-action="manage"]')!.click());
-  await act(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(card(page.container)!.querySelector("[data-billing-action-error]")!.textContent!.length).toBeGreaterThan(0);
   page.unmount();
 });
