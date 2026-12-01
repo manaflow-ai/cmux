@@ -82,11 +82,18 @@ fn history_goes_cold() -> bool {
     HISTORY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// A `000000` just renamed into `events` (`Store::history_writer`'s commit, under the writers'
-/// lock, so a move's commit, which checks and removes the segment under it too, never removes the
-/// new one) supersedes a cold archive of the old one: its index goes aside, so the next settle
-/// removes the archive as never committed. A crash before this leaves both; the settle then sets
-/// the archive aside for `000000`, whose rewrite always wins.
+/// `Store::history_writer`'s commit: renames `tmp` to `000000` under the writers' lock, so a move's
+/// commit, which checks and removes the segment under it too, never removes the new one, then
+/// supersedes a cold archive of the old one.
+pub(crate) fn commit_history(writers: &Mutex<Writers>, tmp: &Path, path: &Path, events: &Path) -> Result<()> {
+    let _writers = writers.lock_or_recover();
+    crate::home_fs::rename(tmp, path)?;
+    supersede_history(events)
+}
+
+/// A `000000` just renamed into `events` supersedes a cold archive of the old one: its index goes
+/// aside, so the next settle removes the archive as never committed. A crash before this leaves
+/// both; the settle then sets the archive aside for `000000`, whose rewrite always wins.
 pub(crate) fn supersede_history(events: &Path) -> Result<()> {
     let idx = events.join(format!("{:06}{IDX_SUFFIX}", 0));
     if crate::home_fs::try_exists_nofollow(&idx)? {
