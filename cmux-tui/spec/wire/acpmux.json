@@ -398,6 +398,7 @@
     "notify:_acpmux/chats_lagged",
     "notify:_acpmux/chats_window_changed",
     "notify:_acpmux/machine_join_progress",
+    "notify:_acpmux/rewound",
     "notify:catalog.changed",
     "param:_acpmux/account/remove#account",
     "param:_acpmux/account/sign_in#account",
