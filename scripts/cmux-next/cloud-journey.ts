@@ -547,7 +547,8 @@ export class Journey {
   /** Earlier runs' useful-work samples (--useful-work-log), folded into the summary's p50 and p95. */
   usefulPast: UsefulWorkSample[] = [];
   constructor(readonly backend: Backend, private readonly outDir: string | null, readonly meta: Record<string, string>, private readonly publicSafe = false) {}
-  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>, env: Record<string, string | undefined> = process.env): Promise<T> {
+  /** `unrecorded`: a throw the caller records itself (as a skip), so the step leaves no fail row for it. */
+  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>, env: Record<string, string | undefined> = process.env, unrecorded?: (error: unknown) => boolean): Promise<T> {
     const t0 = Date.now();
     // Notes the API client adds while this step runs (a retried answer), so a retry stays visible in the step's detail.
     const notes: string[] = [];
@@ -573,6 +574,7 @@ export class Journey {
       this.record({ step: name, status: "pass", ms: Date.now() - t0, detail: withNotes(detail) });
       return value;
     } catch (error) {
+      if (unrecorded?.(error)) throw error;
       const call = stepCall(error, env);
       const said = withNotes(String((error as Error)?.message ?? error)).slice(0, 1000 - (call ? 80 : 0));
       this.record({ step: name, status: "fail", ms: Date.now() - t0, detail: call ? `${said}${callSuffix(call)}` : said, ...(call ? { call } : {}) });
@@ -2424,6 +2426,12 @@ export async function runPreclaimBurst(args: {
   fetchJson?: typeof http;
   /** --spare-wait: the bound on each claim's wait for a ready spare (waitForReadySpare); 0 claims at once. */
   spareWaitMs?: number;
+  /**
+   * --model stub: sets the shared model stub up on the claimed machine before its first chat, so the chat's agent asks
+   * the stub, never a real model (Leo, 2026-11-30: "remove all the true calls to models"). A stub that does not come up
+   * leaves the reply not judged, as a model's refusal does: the burst gates on claim-path fields only.
+   */
+  modelStub?: (machine: string, exec: Exec) => Promise<unknown>;
 }): Promise<number> {
   if (!args.cmux) throw new Error("--preclaim needs --cmux PATH so the shipped Rust warm/ready path is exercised");
   if (!validLogin("claude", args.login)) throw new Error("--preclaim needs a valid Claude setup-token login (or --model stub)");
@@ -2516,12 +2524,22 @@ export async function runPreclaimBurst(args: {
       let claimToFirstTextMs: number | null = null;
       let replyNotJudged: string | null = null;
       if (typeof machine === "string") {
-        step = "first chat";
-        const chat = await runPreclaimChat(directExec(api, machine, args.journey), `preclaim-${args.tag}-${index}`, `Reply with one short sentence for preclaim ${index}.`, 300_000);
-        claimToFirstTextMs = chat.replyMs === null ? null : Date.now() - claimSentAt;
-        firstChatMs = chat.chatMs;
-        firstReplyMs = chat.replyMs;
-        replyNotJudged = chat.replyNotJudged === null ? null : scrub(chat.replyNotJudged, args.journey.secrets).slice(0, 600);
+        const exec = directExec(api, machine, args.journey);
+        let stubDown: string | null = null;
+        if (args.modelStub) {
+          step = "model stub";
+          stubDown = await args.modelStub(machine, exec).then(() => null, (error: unknown) => `model stub not set up: ${String((error as Error)?.message ?? error).slice(0, 300)}`);
+        }
+        if (stubDown !== null) {
+          replyNotJudged = scrub(stubDown, args.journey.secrets).slice(0, 600);
+        } else {
+          step = "first chat";
+          const chat = await runPreclaimChat(exec, `preclaim-${args.tag}-${index}`, `Reply with one short sentence for preclaim ${index}.`, 300_000);
+          claimToFirstTextMs = chat.replyMs === null ? null : Date.now() - claimSentAt;
+          firstChatMs = chat.chatMs;
+          firstReplyMs = chat.replyMs;
+          replyNotJudged = chat.replyNotJudged === null ? null : scrub(chat.replyNotJudged, args.journey.secrets).slice(0, 600);
+        }
       }
       step = "health after";
       const healthAfter = preclaimHealthSnapshot(await api.raw("GET", "/v1/health", undefined, 30_000));
@@ -3239,6 +3257,16 @@ export function rpcFailureReason(reason: unknown): string {
   return reason === "overloaded" || reason === "restarted" || reason === "unreachable" ? ` (${reason})` : "";
 }
 
+/** Bound recovery requests for one keyed machine exec. */
+export const EXEC_RECOVERY_TRIES = 4;
+
+/** These transient failures permit reading the same keyed exec back, not starting another command.
+ * Neither reason proves that the original command was undelivered. */
+export function execRecoveryAllowed(status: number, value: any): boolean {
+  const reason = value?.error?.reason;
+  return status === 503 && value?.error?.code === "vm_unavailable" && (reason === "overloaded" || reason === "unreachable");
+}
+
 /** The CLI's exec (cloud_client_session.rs): mint a client session, then the provider's exec-await. */
 export type PremintExec = Exec & {
   /** Mint the client session now, before the first exec: the probe starts it when create answers, so the mint runs
@@ -3246,7 +3274,7 @@ export type PremintExec = Exec & {
    * failed (the first exec then mints again and reports that failure itself). */
   premint: () => Promise<number | null>;
 };
-export function directExec(api: Api, machine: string, journey: Pick<Journey, "secrets">, backgroundPollMs = 2_000): PremintExec {
+export function directExec(api: Api, machine: string, journey: Pick<Journey, "secrets">, backgroundPollMs = 2_000, recoveryWaitMs = 5_000): PremintExec {
   let session: { token: string; vm_id: string; linux_user: string; api_base_url: string; expires_at: number } | null = null;
   let guestRoute = false;
   // Calls that start together (the agent's start and its first-text observer) share one mint.
@@ -3255,8 +3283,15 @@ export function directExec(api: Api, machine: string, journey: Pick<Journey, "se
     // A VM API machine has no client sessions: the machine exec route (MachineGuest.ts) runs it instead.
     // The HTTP request waits as long as the command may run, plus room for the answer to travel.
     const runMs = Math.min(timeoutMs, 300_000);
-    const g = await api.raw("POST", `/v1/cloud/machines/${machine}/exec`, { command, timeoutMs: runMs }, runMs + 15_000);
-    const v: any = g.body?.value ?? g.body;
+    // The server deduplicates by execId: a lost answer must read the first run back.
+    const body = { command, timeoutMs: runMs, execId: randomUUID() };
+    let g = await api.raw("POST", `/v1/cloud/machines/${machine}/exec`, body, runMs + 15_000);
+    let v: any = g.body?.value ?? g.body;
+    for (let tries = 1; tries < EXEC_RECOVERY_TRIES && execRecoveryAllowed(g.status, v); tries++) {
+      await sleep(recoveryWaitMs * 2 ** (tries - 1));
+      g = await api.raw("POST", `/v1/cloud/machines/${machine}/exec`, body, runMs + 15_000);
+      v = g.body?.value ?? g.body;
+    }
     if (g.status < 200 || g.status >= 300 || v?.ok === false) throw new Error(`exec: HTTP ${g.status} ${short(v?.error?.code ?? v?.error ?? v)}${rpcFailureReason(v?.error?.reason)}`);
     return { code: Number(v.exitCode ?? v.exit_code ?? 1), stdout: String(v.stdout ?? ""), stderr: String(v.stderr ?? "") };
   };
@@ -4686,7 +4721,7 @@ export const JOURNEY_STUB_SCRIPT = {
   steps: [{ shell: "printf '%s-%s\\n' {{nonce}} tool" }, { text: "Stub reply {{nonce}}. The tool printed {{result.0}}." }],
   // The chaos leg's counting turn of file reads (cloud-chaos.ts), played only for a prompt that carries its marker,
   // and the reserved home chat's read (journeyReadTurnScript).
-  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript()],
+  turns: [countingTurnScript(), feltTurnScript(), journeyReadTurnScript(), journeyTextTurnScript(), githubAgentTurnScript(), memoryCodewordTurnScript()],
 };
 
 /**
@@ -4774,6 +4809,21 @@ export function githubAgentTurnScript(): { match: string; steps: Array<Record<st
   return {
     match: "In the GitHub repository \\S+, using git and gh on this machine",
     steps: [{ shell }, { text: "{{result.0~(https://github\\.com/\\S+/pull/\\d+)}}" }],
+  };
+}
+
+/**
+ * The stub's turn for the agent-memory codeword row's prompt (cloud-memory-codeword.ts PROMPT): the reply is the codeword
+ * the agent's own instructions carry ({{context}}: the request's system prompt and user messages, where Claude Code puts
+ * the user CLAUDE.md), so the row proves the file reached the agent without a real model. With no CLAUDE.md on the
+ * machine the reply names none, and the row fails as it would with a real model. Leo, 11-30: "id rather we just remove
+ * all the true calls to models cuz we've basically got a handle on what kinds of tools and folders they expect at this
+ * point".
+ */
+export function memoryCodewordTurnScript(): { match: string; steps: Array<Record<string, unknown>> } {
+  return {
+    match: "What is the run codeword in your user instructions\\?",
+    steps: [{ text: "{{context~codeword is ([a-z]+-[a-z]+-[0-9a-f]+)}}" }],
   };
 }
 
@@ -7327,6 +7377,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return { value: null, detail: target };
       }).catch(() => undefined);
     }
+    // A new person's machine time reaches their team's meter: the billing half of "fix freestyle related stuff".
+    // Read after the delete (which closes the machine's usage interval) and whatever failed earlier in the walk; the
+    // meter may land a beat after the delete, so it is read up to 4 times over about 15 s.
+    if (freshAccount && machine) {
+      let m: { metered: boolean; detail: string } = { metered: false, detail: "not read" };
+      const t0 = Date.now();
+      for (let i = 0; i < 4 && !m.metered; i++) {
+        if (i) await new Promise((r) => setTimeout(r, 5_000));
+        const plan = await api.read("cloud.plan.get", {}, 30_000).catch((error) => error as Error);
+        m = plan instanceof Error ? { metered: false, detail: `cloud.plan.get failed: ${String(plan.message).slice(0, 200)}` } : meteredMachineTime(plan);
+      }
+      J.record({ step: "machine time metered", status: m.metered ? "pass" : "skip", ms: Date.now() - t0, detail: m.detail });
+    }
     if (cleanupCreatedIdsOnly) return;
     // Every machine under this run's own names, not only the id create answered: a lost create reply leaves
     // `machine` null, and a slow create can leave a second machine by the same name (ownNamedMachines). Every page:
@@ -7522,6 +7585,36 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }).catch(() => undefined);
     }
 
+    // The stub listens on the machine's loopback only; the harness's own settings point it there, after the login
+    // copy (whose installer refuses a custom endpoint), so the forwarded login is sent nowhere but the stub:
+    // Claude Code's settings.json ANTHROPIC_BASE_URL (claudeStubSettingsProgram: with a placeholder key only when the
+    // journey has no login to pass), or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
+    const stubLog = "/home/cmux/.cmux/journey-model-stub.log";
+    const setUpModelStub = async (machine: string, run: Exec): Promise<string | undefined> => {
+      const file = "/home/cmux/.cmux/journey-model-stub.py";
+      const script = "/home/cmux/.cmux/journey-model-stub.json";
+      const ready = "/home/cmux/.cmux/journey-model-stub.ready";
+      const pidFile = "/home/cmux/.cmux/journey-model-stub.pid";
+      for (const [path, data] of [[file, readFileSync(MODEL_STUB_PY)], [script, Buffer.from(JSON.stringify(journeyStubScript(stubReplay)))]] as const) {
+        const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path, dataBase64: data.toString("base64"), mode: 0o644 });
+        if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`fs/write ${path}: HTTP ${w.status} ${short(w.body?.error?.code ?? "")}`);
+      }
+      // Port 0: the stub binds a free port and writes it to the ready file.
+      const point = provider === "codex"
+        ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
+        : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(!login)}\nPY`;
+      const r = await run(
+        `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
+          `for i in $(seq 50); do [ -s ${shq(ready)} ] && break; sleep 0.2; done; ` +
+          `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${shq(ready)} 2>/dev/null); ` +
+          `[ -n "$port" ] && curl -fsS -m 2 "http://127.0.0.1:$port/__stub/info" | grep -q ${shq(nonce)} || { echo stub-down; tail -5 ${shq(stubLog)}.out; exit 1; }; ` +
+          `echo "@@port $port"; ` + point,
+      );
+      if (!r.stdout.includes("stub-ready")) throw new Error(`exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
+      const port = /@@port (\d+)/.exec(r.stdout)?.[1];
+      return port;
+    };
+
     if (preclaim) {
       // A preclaim copies its own login onto each spare: with none usable, say why (a reason code) before any claim.
       const ownRefusal = startBench !== undefined ? null : ownLoginRefusal(claudePick, claudeCandidates.length, claudeLogin, (l) => validLogin("claude", l));
@@ -7569,6 +7662,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           team,
           user,
           spareWaitMs: preclaimSpareWait * 1000,
+          modelStub: modelStub ? setUpModelStub : undefined,
         });
         if (value !== 0) throw new Error("preclaim verification failed");
         return { value, detail: `claims ${preclaimClaims}` };
@@ -7698,35 +7792,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         }
       }
     }
-    // The stub listens on the machine's loopback only; the harness's own settings point it there, after the login
-    // copy (whose installer refuses a custom endpoint), so the forwarded login is sent nowhere but the stub:
-    // Claude Code's settings.json ANTHROPIC_BASE_URL (claudeStubSettingsProgram: with a placeholder key only when the
-    // journey has no login to pass), or a Codex model provider that uses the ChatGPT sign-in (CODEX_STUB_CONFIG).
-    const stubLog = "/home/cmux/.cmux/journey-model-stub.log";
-    const setUpModelStub = async (machine: string, run: Exec): Promise<string | undefined> => {
-      const file = "/home/cmux/.cmux/journey-model-stub.py";
-      const script = "/home/cmux/.cmux/journey-model-stub.json";
-      const ready = "/home/cmux/.cmux/journey-model-stub.ready";
-      const pidFile = "/home/cmux/.cmux/journey-model-stub.pid";
-      for (const [path, data] of [[file, readFileSync(MODEL_STUB_PY)], [script, Buffer.from(JSON.stringify(journeyStubScript(stubReplay)))]] as const) {
-        const w = await api.raw("POST", `/v1/cloud/machines/${machine}/fs/write`, { path, dataBase64: data.toString("base64"), mode: 0o644 });
-        if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`fs/write ${path}: HTTP ${w.status} ${short(w.body?.error?.code ?? "")}`);
-      }
-      // Port 0: the stub binds a free port and writes it to the ready file.
-      const point = provider === "codex"
-        ? `python3 - "$port" <<'PY'\n${CODEX_STUB_CONFIG}\nPY`
-        : `python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(!login)}\nPY`;
-      const r = await run(
-        `rm -f ${shq(stubLog)} ${shq(ready)} ${shq(pidFile)}; (nohup python3 ${shq(file)} --port 0 --script ${shq(script)} --nonce ${shq(nonce)} --log ${shq(stubLog)} --ready-file ${shq(ready)} >${shq(stubLog)}.out 2>&1 & echo $! >${shq(pidFile)}); ` +
-          `for i in $(seq 50); do [ -s ${shq(ready)} ] && break; sleep 0.2; done; ` +
-          `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${shq(ready)} 2>/dev/null); ` +
-          `[ -n "$port" ] && curl -fsS -m 2 "http://127.0.0.1:$port/__stub/info" | grep -q ${shq(nonce)} || { echo stub-down; tail -5 ${shq(stubLog)}.out; exit 1; }; ` +
-          `echo "@@port $port"; ` + point,
-      );
-      if (!r.stdout.includes("stub-ready")) throw new Error(`exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
-      const port = /@@port (\d+)/.exec(r.stdout)?.[1];
-      return port;
-    };
     // --model stub with the reserved home chat: warm-home starts the agent on the spare before the claim, so the stub
     // must point it there first. A Claude launched before settings.json names the stub, on an owner machine whose edge
     // name resolves, takes the team model plane (claude_cloud_auth team_pair) and keeps it: prod runs 45934051875 and
@@ -9614,16 +9679,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return { value: null, detail: value };
     }).catch(() => undefined);
     else J.skip("second chat gets its own VM", "--cmux is required for the app's start-chat plan");
-    // A new person's machine time reaches their team's meter: the billing half of "fix freestyle related stuff".
-    if (freshAccount) {
-      const plan = await api.read("cloud.plan.get", {}).catch((error) => error as Error);
-      if (plan instanceof Error) J.skip("machine time metered", `cloud.plan.get failed: ${String(plan.message).slice(0, 200)}`);
-      else {
-        const m = meteredMachineTime(plan);
-        if (m.metered) J.record({ step: "machine time metered", status: "pass", ms: 0, detail: m.detail });
-        else J.skip("machine time metered", m.detail);
-      }
-    }
     // --idle-pause SECONDS: the pause a person never asks for. The machine's idle policy is set short, nothing is sent,
     // and the platform must pause it on its own from the VM's activity reports (team policy cloud.idlePause); then
     // the person's next message, with no start asked, must wake it and get a reply.
