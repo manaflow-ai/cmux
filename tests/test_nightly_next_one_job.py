@@ -138,11 +138,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
         self.assertEqual(self.job.get("concurrency"), {
-            # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33.
+            # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
+            # never a shared 'cmux15' one, so no run queues behind one Mac.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
                      "inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
                      "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
-                     "needs.pick-nightly-next-signer.outputs.host || 'cmux15') || 'nightly-next-one-push') || "
+                     "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                      "format('nightly-next-one-{0}', github.run_id) }}",
             "cancel-in-progress": False})
 
