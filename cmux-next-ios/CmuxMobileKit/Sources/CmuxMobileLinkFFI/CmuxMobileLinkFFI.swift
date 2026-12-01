@@ -23478,6 +23478,82 @@ public func FfiConverterTypeProjectionSegment_lower(_ value: ProjectionSegment) 
 
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * Where the cache is read from.
+ */
+
+public enum RelayCacheRoute: Equatable, Hashable {
+    
+    /**
+     * The cmux service (Cloudflare).
+     */
+    case service
+    /**
+     * The override host.
+     */
+    case own
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension RelayCacheRoute: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRelayCacheRoute: FfiConverterRustBuffer {
+    typealias SwiftType = RelayCacheRoute
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RelayCacheRoute {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .service
+        
+        case 2: return .own
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RelayCacheRoute, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .service:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .own:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRelayCacheRoute_lift(_ buf: RustBuffer) throws -> RelayCacheRoute {
+    return try FfiConverterTypeRelayCacheRoute.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRelayCacheRoute_lower(_ value: RelayCacheRoute) -> RustBuffer {
+    return FfiConverterTypeRelayCacheRoute.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 
 public enum RelayHoldOutcome: Equatable, Hashable {
     
@@ -26229,6 +26305,31 @@ fileprivate struct FfiConverterSequenceUInt64: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceDouble: FfiConverterRustBuffer {
+    typealias SwiftType = [Double]
+
+    public static func write(_ value: [Double], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterDouble.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Double] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Double]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterDouble.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceBool: FfiConverterRustBuffer {
     typealias SwiftType = [Bool]
 
@@ -28727,6 +28828,18 @@ public func paneFilterShows(filter: PaneFilter, kind: PaneKind) -> Bool  {
 })
 }
 /**
+ * The route for these ping round trips (milliseconds; a failed ping is left out or sent as a
+ * negative or non-finite value).
+ */
+public func relayCacheRoute(ownMs: [Double], serviceMs: [Double]) -> RelayCacheRoute  {
+    return try!  FfiConverterTypeRelayCacheRoute_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_relay_cache_route(
+        FfiConverterSequenceDouble.lower(ownMs),
+        FfiConverterSequenceDouble.lower(serviceMs),$0
+    )
+})
+}
+/**
  * Turn relay-held sends on or off for links made from now on (default off).
  */
 public func setRelayHoldEnabled(on: Bool)  {try! rustCall() {
@@ -29890,6 +30003,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_pane_filter_shows() != 3846) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_relay_cache_route() != 51234) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_relay_hold_enabled() != 23892) {
