@@ -197,8 +197,14 @@ test("derivedTables maps catalogs to every page that lists them and highlights t
       ["release-notes/next/highlights/prompt-rail-shows.md", ["webviews/src/ui/featureTips/tips.generated.json"]],
     ]),
   );
-  // The real table lists the Settings catalog for the settings page.
-  expect(derivedTables([SETTINGS]).get(SETTINGS)).toContain("webviews/src/pages/settings/generated/strings.json");
+  // A split catalog (a .xcstrings.d folder) routes each of its key files to the pages that list the folder.
+  const split = { out: "webviews/src/c/generated/strings.json", catalogs: [{ file: `${SETTINGS}.d` }] };
+  expect(derivedTables([`${SETTINGS}.d/a.key.xcstrings`], { split })).toEqual(
+    new Map([[`${SETTINGS}.d/a.key.xcstrings`, ["webviews/src/c/generated/strings.json"]]]),
+  );
+  // The real table lists the Settings catalog (split per key) for the settings page.
+  const real = "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/chiefPet.hide.xcstrings";
+  expect(derivedTables([real]).get(real)).toContain("webviews/src/pages/settings/generated/strings.json");
 });
 
 test("a catalog only an ungalleried page reads touches no entry and is reported as derived", () => {

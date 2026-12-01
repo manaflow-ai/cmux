@@ -80,7 +80,8 @@ export function derivedTables(
   const tables = new Map<string, string[]>();
   for (const file of changed) {
     const outs = Object.values(pages)
-      .filter((page) => page.catalogs.some((catalog) => catalog.file === file))
+      // A catalog is one file or, split per key, a `.xcstrings.d` folder: any file in it is that catalog.
+      .filter((page) => page.catalogs.some((catalog) => file === catalog.file || file.startsWith(`${catalog.file}/`)))
       .map((page) => page.out);
     if (file.startsWith(highlights) && file.endsWith(".md")) outs.push(tips);
     if (outs.length) tables.set(file, [...new Set(outs)].sort());
