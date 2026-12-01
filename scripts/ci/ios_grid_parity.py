@@ -298,8 +298,8 @@ def build_phone_grid(root, zig, log):
     return path if os.path.exists(path) else None
 
 
-def phone_state(container):
-    """The newest visible page's probe: `(state, snapshot path)`, or `(None, None)`."""
+def phone_state(container, after=0.0):
+    """The newest visible page's probe written after `after` (epoch s): `(state, snapshot path)`, or `(None, None)`."""
     best = (None, None)
     for path in glob.glob(os.path.join(container, "Documents", "grid-probe", "page-*", "state.json")):
         try:
@@ -307,7 +307,7 @@ def phone_state(container):
                 state = json.load(f)
         except (OSError, ValueError):
             continue
-        if not state.get("visible") or not state.get("snapshot"):
+        if not state.get("visible") or not state.get("snapshot") or state.get("time", 0) < after:
             continue
         if best[0] is None or state.get("time", 0) > best[0].get("time", 0):
             best = (state, os.path.join(os.path.dirname(path), "snapshot.bin"))
@@ -322,16 +322,19 @@ def phone_grid(binary, state, snapshot):
     return json.loads(done.stdout)
 
 
-def settle(mac, container, binary, seconds=30, quiet=1.5):
+def settle(mac, container, binary, seconds=30, quiet=1.5, after=0.0):
     """Until the Mac's grid and the phone's probe both hold still for `quiet` s, then one comparison:
     `(mac_state, phone_state_json, phone_grid, comparison)`; the last pair seen when `seconds` pass."""
     deadline = time.monotonic() + seconds
     last_key, since, last = None, time.monotonic(), None
     while time.monotonic() < deadline:
-        state, snap = phone_state(container)
+        state, snap = phone_state(container, after)
         mac_state, frames = mac.snapshot()
         key = (frames, state and state.get("seq"), state and state.get("debug", "").split(" draws=")[-1][:12])
-        if state and mac_state:
+        if state and mac_state and state.get("session") == "PendingTerminalSession":
+            # The page is still connecting (run 46601864467 compared that empty page): not a phone grid yet.
+            last = (mac_state, state, None, None)
+        elif state and mac_state:
             if key != last_key:
                 last_key, since = key, time.monotonic()
             grid = phone_grid(binary, state, snap)
@@ -379,7 +382,7 @@ def top_number(texts):
 
 
 def leg(*, root, rpc, simctl, udid, bundle_id, phone_env, mac_cli, app_sock, session, tag, mac_env, out, screens,
-        note, zig=None):
+        note, zig=None, phone_log=None):
     """The whole leg. Returns True when every check passed; writes grid-parity.json."""
     report = {"checks": []}
 
@@ -417,18 +420,35 @@ def leg(*, root, rpc, simctl, udid, bundle_id, phone_env, mac_cli, app_sock, ses
     note(f"- grid parity: Mac surface {surface}, daemon socket {os.path.basename(path)}")
     mac = MacGrid(path, surface)
     try:
-        daemon_send(path, surface, COLOR_SCRIPT + "\r")
-        # The phone opens that terminal (a link to its tab), with the grid probe on.
+        # The phone opens the Mac's terminal as the theme leg does (DEBUG demo `live-terminal`: it waits for the
+        # link, opens the first terminal and waits for its attach), with the grid probe on. A `cmux://tab/` link
+        # at launch left the page connecting past 90 s (run 46601864467).
         container = subprocess.run(simctl + ["get_app_container", udid, bundle_id, "data"], capture_output=True,
                                    text=True).stdout.strip()
         subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
-        env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link}")
-        subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-grid-probe"], env=env, check=True,
-                       capture_output=True)
-        settled = settle(mac, container, binary, seconds=90)
-        if not settled:
-            return check("phone terminal", False, f"no probe from the phone's terminal in 90 s (mac frames "
-                                                   f"{mac.snapshot()[1]}, attach {mac.error or 'live'})")
+        since, launched = time.monotonic(), time.time()
+        if phone_log is not None:
+            subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo",
+                                     "live-terminal", "-cmux-mobile-grid-probe"], env=phone_env, check=True,
+                           capture_output=True)
+            shown = phone_log.wait_at(re.compile(r"demo step: live-terminal (shown|no \w+)"), 240, since=since)
+            outcome = shown[1].group(1) if shown else "timed out"
+            note(f"- grid parity: phone live-terminal {outcome} in {time.monotonic() - since:.0f} s")
+            if outcome != "shown":
+                shot("open")
+                return check("phone terminal", False, f"the phone's live-terminal demo: {outcome}")
+        else:
+            env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link}")
+            subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-grid-probe"], env=env, check=True,
+                           capture_output=True)
+        daemon_send(path, surface, COLOR_SCRIPT + "\r")
+        time.sleep(1.5)
+        settled = settle(mac, container, binary, seconds=90, after=launched)
+        if not settled or settled[2] is None:
+            why = (f"the phone's page stayed {settled[1].get('session')}" if settled else "no probe")
+            shot("open")
+            return check("phone terminal", False, f"{why} in 90 s (mac frames {mac.snapshot()[1]}, attach "
+                                                   f"{mac.error or 'live'})")
         mac_state, state, grid, result = settled
         report["shell"] = {"mac": mac_state, "phone": grid, "phone_probe": state, "compare": result}
         sizes = f"Mac {result['size']['mac'][0]}x{result['size']['mac'][1]}, phone {result['size']['phone'][0]}x" \
@@ -444,7 +464,8 @@ def leg(*, root, rpc, simctl, udid, bundle_id, phone_env, mac_cli, app_sock, ses
         # Scroll: a full-screen app (less, alternate screen) at its end; one-row drags on the phone.
         daemon_send(path, surface, f"seq -f 'line %04g' 1 {LESS_LINES} | less +G\r")
         time.sleep(1.5)
-        settled = settle(mac, container, binary, seconds=30)
+        settled = settle(mac, container, binary, seconds=30, after=launched)
+        settled = settled if settled and settled[3] else None
         start_top = top_number(settled[3]["mac_text"]) if settled else None
         steps, ok = [], settled is not None and start_top is not None
         for drag in (1, 1, 1, -1):
@@ -454,7 +475,8 @@ def leg(*, root, rpc, simctl, udid, bundle_id, phone_env, mac_cli, app_sock, ses
             with open(os.path.join(container, "Documents", "grid-probe", "command"), "w") as f:
                 f.write(f"drag {drag}\n")
             time.sleep(1.0)
-            settled = settle(mac, container, binary, seconds=20)
+            settled = settle(mac, container, binary, seconds=20, after=launched)
+            settled = settled if settled and settled[3] else None
             after = top_number(settled[3]["mac_text"]) if settled else None
             moved = None if before is None or after is None else before - after
             same = bool(settled and settled[3]["ok"])

@@ -828,7 +828,7 @@ def main():
                         root=ROOT, rpc=rpc, simctl=simctl, udid=a.udid, bundle_id=a.bundle_id, phone_env=phone_env,
                         mac_cli=os.path.join(a.mac_app, "Contents/Resources/bin/cmux"), app_sock=sock,
                         session=home_session, tag=tag, mac_env=grid_cli_env(sock), out=a.out, screens=screens,
-                        note=note, zig=grid_parity_zig())
+                        note=note, zig=grid_parity_zig(), phone_log=phone_log)
                 except Exception as error:  # noqa: BLE001  the leg fails; teardown still runs
                     grid_ok = False
                     note(f"- grid parity: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
