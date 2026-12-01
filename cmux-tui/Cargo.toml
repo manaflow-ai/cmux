@@ -17,36 +17,22 @@ workspace = true
 resolver = "2"
 members = [
     "crates/cmux-workspace-hack",
-    "crates/acpmux",
     "crates/cmux-bytes",
-    "crates/cmux-pool-pod",
     "crates/cmux-terminal-host-protocol",
-    "crates/acpmux-tui",
     "crates/cmux-egress",
     "crates/cmux-proxy",
-    "crates/acpmux-core",
-    "crates/acpmux-client",
-    "crates/acpmux-list-types",
-    "crates/acpmux-team-space",
     "crates/cmux-agent-cli-render",
     "crates/cmux-tailnet",
     "crates/cmux-tailnet-front",
     "crates/cmux-tailnet-local",
-    "crates/acpmux-build-id",
-    "crates/acpmux-standalone",
-    "crates/acpmux-book",
     "crates/cmux-history",
     "crates/cmux-forum-hosted",
-    "crates/cmux-session-cloud",
     "crates/cmux-imessage",
     "crates/cmux-chat-index",
     "crates/cmux-apps",
-    "crates/cmux-cloud-cli",
-    "crates/cmux-autocloud",
     "crates/cmux-cloud-environment",
     "crates/cmux-conversation",
     "crates/cmux-sync",
-    "crates/cmux-live-sync",
     "crates/cmux-team-messaging",
     "crates/cmux-message-preview",
     "crates/cmux-share-approval",
@@ -89,7 +75,6 @@ members = [
     "crates/cmux-layout-reducer",
     "crates/cmux-focus-core",
     "crates/cmux-follow-cam",
-    "crates/cmux-cloud-start-core",
     "crates/cmux-tab-discard",
     "crates/cmux-app-feed",
     "crates/cmux-phone-core",
@@ -97,20 +82,13 @@ members = [
     "crates/cmux-app-closed-tabs",
     "crates/cmux-app-workspace-creation",
     "crates/cmux-error-journal",
-    "crates/cmux-lifeline",
-    "crates/cmux-cloud-machine",
-    "crates/cmux-auto-session",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
-    "crates/cmux-vm-pool",
     "crates/cmux-auth-coordinator",
-    "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
     "crates/cmux-build-space",
     "crates/cmux-output-paint",
     "crates/cmux-relay-snapshot",
     "crates/cmux-cloud-client",
-    "crates/cmux-cloud-api",
     "crates/cmux-unix-socket",
     "crates/cmux-panic-log",
     "crates/cmux-pty",
@@ -133,11 +111,9 @@ members = [
     "crates/cmux-files-host",
     "crates/cmux-projection",
     "crates/cmux-deadline",
-    "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
-    "crates/cmux-place-cost",
     "crates/cmux-no-checkout",
     "crates/cmux-remote-protocol",
     "crates/cmux-remote-web",
@@ -213,7 +189,6 @@ members = [
     "crates/cmux-pane-pictures",
     "crates/cmux-design-core",
     "crates/cmux-chat-markdown",
-    "crates/cmux-acpmux-remote-wire",
     "crates/cmux-screen-stream",
     "crates/cmux-screenshots",
     "crates/cmux-supervise-core",
@@ -231,7 +206,6 @@ members = [
     "crates/cmux-mobile-ffi",
     "crates/cmux-mobile-host-core",
     "crates/cmux-cloud-wire",
-    "crates/cmux-cloud-disk",
     "crates/cmux-tab-snapshots",
     "crates/cmux-phone-page",
     "crates/cmux-palette-ranker",
@@ -250,7 +224,6 @@ members = [
     "crates/cmux-view-rows",
     "crates/cmux-computer-use",
     "crates/cmux-computer-use-ffi",
-    "crates/acpmux-hot",
     "crates/cmux-command-class",
     "crates/cmux-source-scan",
     "crates/cmux-embed",
@@ -264,20 +237,9 @@ members = [
     "crates/cmux-rollout",
 ]
 default-members = [
-    "crates/acpmux",
-    "crates/acpmux-core",
-    "crates/acpmux-client",
-    "crates/acpmux-list-types",
-    "crates/acpmux-team-space",
-    "crates/acpmux-build-id",
-    "crates/acpmux-standalone",
-    "crates/acpmux-book",
     "crates/cmux-apps",
-    "crates/cmux-cloud-cli",
-    "crates/cmux-autocloud",
     "crates/cmux-conversation",
     "crates/cmux-sync",
-    "crates/cmux-live-sync",
     "crates/cmux-message-preview",
     "crates/cmux-share-approval",
     "bindings/rust",
@@ -310,7 +272,6 @@ default-members = [
     "crates/cmux-tui-remote-access",
     "crates/cmux-layout-reducer",
     "crates/cmux-focus-core",
-    "crates/cmux-cloud-start-core",
     "crates/cmux-tab-discard",
     "crates/cmux-app-feed",
     "crates/cmux-phone-core",
@@ -318,20 +279,13 @@ default-members = [
     "crates/cmux-app-closed-tabs",
     "crates/cmux-app-workspace-creation",
     "crates/cmux-error-journal",
-    "crates/cmux-lifeline",
-    "crates/cmux-cloud-machine",
-    "crates/cmux-auto-session",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
-    "crates/cmux-vm-pool",
     "crates/cmux-auth-coordinator",
-    "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
     "crates/cmux-build-space",
     "crates/cmux-output-paint",
     "crates/cmux-relay-snapshot",
     "crates/cmux-cloud-client",
-    "crates/cmux-cloud-api",
     "crates/cmux-pty",
     "crates/cmux-process",
     "crates/cmux-hub-host",
@@ -345,11 +299,9 @@ default-members = [
     "crates/cmux-tag-cache",
     "crates/cmux-install-check",
     "crates/cmux-deadline",
-    "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
-    "crates/cmux-place-cost",
     "crates/cmux-remote-protocol",
     "crates/cmux-braid-session",
     "crates/cmux-build-identity",
@@ -416,7 +368,6 @@ default-members = [
     "crates/cmux-pane-pictures",
     "crates/cmux-design-core",
     "crates/cmux-chat-markdown",
-    "crates/cmux-acpmux-remote-wire",
     "crates/cmux-screen-stream",
     "crates/cmux-screenshots",
     "crates/cmux-supervise-core",
@@ -434,7 +385,6 @@ default-members = [
     "crates/cmux-mobile-ffi",
     "crates/cmux-mobile-host-core",
     "crates/cmux-cloud-wire",
-    "crates/cmux-cloud-disk",
     "crates/cmux-palette-ranker",
     "crates/cmux-keymap",
     "crates/cmux-terminal-find",
@@ -454,7 +404,6 @@ exclude = [
     "vendor/smoltcp",
     "crates/cmux-rd-host",
     "crates/cmux-codecs",
-    "crates/acpmux-hot/guest",
     # Its own workspace and lockfile (a standalone reference plugin); cmux-tui
     # links it as a path dependency (bin/cmux runs it by argv[0]).
     "bindings/examples/rust-agent-screen-detection",
@@ -497,7 +446,6 @@ cmux-egress = { path = "crates/cmux-egress" }
 cmux-proxy = { path = "crates/cmux-proxy" }
 chrono = "0.4"
 chrono-tz = "0.10"
-cmux-session-cloud = { path = "crates/cmux-session-cloud" }
 cmux-automations = { path = "crates/cmux-automations" }
 cmux-tailnet = { path = "crates/cmux-tailnet" }
 cmux-tailnet-local = { path = "crates/cmux-tailnet-local" }
@@ -521,12 +469,10 @@ cmux-web-route = { path = "crates/cmux-web-route" }
 cmux-projection = { path = "crates/cmux-projection" }
 cmux-bytes = { path = "crates/cmux-bytes" }
 cmux-deadline = { path = "crates/cmux-deadline" }
-cmux-cloud-phone-acp = { path = "crates/cmux-cloud-phone-acp" }
 cmux-interactivity = { path = "crates/cmux-interactivity" }
 cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
 cmux-bounded = { path = "crates/cmux-bounded" }
 cmux-tier-caps = { path = "crates/cmux-tier-caps" }
-cmux-place-cost = { path = "crates/cmux-place-cost" }
 cmux-no-checkout = { path = "crates/cmux-no-checkout" }
 cmux-worktree-care = { path = "crates/cmux-worktree-care" }
 cmux-conductor-import = { path = "crates/cmux-conductor-import" }
@@ -541,27 +487,18 @@ cmux-focus-core = { path = "crates/cmux-focus-core" }
 cmux-follow-cam = { path = "crates/cmux-follow-cam" }
 cmux-bookmarks-core = { path = "crates/cmux-bookmarks-core" }
 cmux-bookmarks-ops = { path = "crates/cmux-bookmarks-ops" }
-cmux-cloud-start-core = { path = "crates/cmux-cloud-start-core" }
-cmux-lifeline = { path = "crates/cmux-lifeline" }
-cmux-cloud-machine = { path = "crates/cmux-cloud-machine" }
-cmux-auto-session = { path = "crates/cmux-auto-session" }
-cmux-cloud-tasks = { path = "crates/cmux-cloud-tasks" }
 cmux-cloud-config = { path = "crates/cmux-cloud-config" }
-cmux-vm-pool = { path = "crates/cmux-vm-pool" }
-cmux-cloud-handlers = { path = "crates/cmux-cloud-handlers" }
 cmux-window-rules = { path = "crates/cmux-window-rules" }
 cmux-apps = { path = "crates/cmux-apps" }
 cmux-build-space = { path = "crates/cmux-build-space" }
 cmux-output-paint = { path = "crates/cmux-output-paint" }
 cmux-relay-snapshot = { path = "crates/cmux-relay-snapshot" }
 cmux-cloud-client = { path = "crates/cmux-cloud-client" }
-cmux-cloud-api = { path = "crates/cmux-cloud-api" }
 cmux-cloud-environment = { path = "crates/cmux-cloud-environment" }
 cmux-unix-socket = { path = "crates/cmux-unix-socket" }
 cmux-panic-log = { path = "crates/cmux-panic-log" }
 cmux-agent-pane-policy = { path = "crates/cmux-agent-pane-policy" }
 cmux-daemon-conn-core = { path = "crates/cmux-daemon-conn-core" }
-acpmux-hot = { path = "crates/acpmux-hot" }
 cmux-chat-index = { path = "crates/cmux-chat-index" }
 cmux-palette-ranker = { path = "crates/cmux-palette-ranker" }
 cmux-keymap = { path = "crates/cmux-keymap" }
@@ -582,7 +519,6 @@ cmux-tui-cdp = { path = "crates/cmux-tui-cdp" }
 cmux-pty = { path = "crates/cmux-pty" }
 cmux-holder = { path = "crates/cmux-holder" }
 cmux-process = { path = "crates/cmux-process" }
-cmux-pool-pod = { path = "crates/cmux-pool-pod" }
 cmux-hub-host = { path = "crates/cmux-hub-host" }
 cmux-signed-bundle = { path = "crates/cmux-signed-bundle" }
 cmux-scope = { path = "crates/cmux-scope" }
@@ -592,7 +528,6 @@ cmux-remote-protocol = { path = "crates/cmux-remote-protocol" }
 cmux-braid-session = { path = "crates/cmux-braid-session" }
 cmux-conversation = { path = "crates/cmux-conversation" }
 cmux-sync = { path = "crates/cmux-sync" }
-cmux-live-sync = { path = "crates/cmux-live-sync" }
 cmux-team-messaging = { path = "crates/cmux-team-messaging" }
 cmux-message-preview = { path = "crates/cmux-message-preview" }
 cmux-share-approval = { path = "crates/cmux-share-approval" }
@@ -653,7 +588,6 @@ cmux-mobile-core = { path = "crates/cmux-mobile-core" }
 cmux-feed-push-core = { path = "crates/cmux-feed-push-core" }
 cmux-cloud-wire = { path = "crates/cmux-cloud-wire" }
 cmux-phone-page = { path = "crates/cmux-phone-page" }
-cmux-cloud-disk = { path = "crates/cmux-cloud-disk" }
 cmux-vnc = { path = "crates/cmux-vnc" }
 cmux-computer-use = { path = "crates/cmux-computer-use", default-features = false }
 anyhow = "1"
@@ -867,11 +801,7 @@ opt-level = 3
 [profile.release.package.cmux-api-compat]
 opt-level = 3
 
-[profile.release.package.acpmux]
-codegen-units = 1
-
-# The agent service v2 gates (god against small, 1.2x) in `acpmux`'s own tests
-# build here: `cargo test --profile gate -p acpmux --lib NAME -- --ignored`. It is release's
+# The agent service v2 gates build here. It is release's
 # code generation without its link-time cost. A release test build of `acpmux`
 # does not end on an 8-vCPU CI runner: with one codegen unit rustc for the test
 # library was killed (signal 9) after 16 minutes under fat LTO, and with LTO off
@@ -884,9 +814,6 @@ codegen-units = 1
 inherits = "release"
 opt-level = 3
 lto = "off"
-codegen-units = 16
-
-[profile.gate.package.acpmux]
 codegen-units = 16
 
 # A custom profile inherits its parent's package overrides too, so every
@@ -922,15 +849,6 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
-
-# acpmux's own code does not make its tests faster when optimized (rbx,
-# 2026-10-17: cargo nextest -p acpmux 16.2 s at opt-level 1, 16.5 s at 0), but
-# optimizing it is most of the edit loop: an edit in acpmux rebuilt its test
-# library in 24.5 s at opt-level 1 and 4.4 s at 0. cmux-tui-core keeps 1: its
-# tests take 16.1 s at 1 and 30.0 s at 0. Measure a package the same way
-# before it joins this list.
-[profile.dev.package.acpmux]
-opt-level = 0
 
 # The JSON rewriter sits on every translated daemon message; tests and the
 # Rex parity bench (tests/rex_parity_bench.rs) measure it optimized.
