@@ -162,10 +162,6 @@ for (const cut of CUTS) {
       await clock!.advance(1_000);
       run.daemon.push(events.slice(second + 1));
       await clock!.advance(3_000);
-      if (process.env.WRR_DUMP && cut === "prompt")
-        console.log(
-          JSON.stringify(run.rows().map((r) => [r.id, r.kind, (r.text ?? "").slice(0, 60), (r.text ?? "").length])),
-        );
       expectOneCopy(run.rows(), "attach mid-reply");
       await close(run);
     });
