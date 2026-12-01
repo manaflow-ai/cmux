@@ -391,8 +391,8 @@
 .nt-all-item{box-sizing:border-box;padding:1px 0}
 .nt-all-row{display:flex;align-items:center;gap:var(--ds-space-2);width:100%;height:100%;padding:0 var(--ui-row-padding-inline);box-sizing:border-box;border:0;border-radius:var(--ds-radius-control);background:none;color:var(--agent-soft);font:inherit;font-size:var(--text-body);text-align:left;white-space:nowrap;letter-spacing:var(--text-body--letter-spacing)}
 .nt-all-row:hover,.nt-all-row:focus-visible{outline:0;background:var(--ds-color-hover);color:var(--agent-text)}
-.nt-all-glyph{flex:none;display:flex;width:16px;height:16px;filter:grayscale(1);opacity:.5}
-.nt-all-row:hover .nt-all-glyph,.nt-all-row:focus-visible .nt-all-glyph,.nt-all-row[data-state] .nt-all-glyph{filter:none;opacity:1}
+/* A chat's harness mark keeps its brand colors at rest, as in the sidebar and picker (Leo, 2026-11-30: "dont white out the antigravity symbol"). */
+.nt-all-glyph{flex:none;display:flex;width:16px;height:16px}
 .nt-all-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .nt-all-row[data-state] .nt-all-title{color:var(--agent-text)}
 .nt-all-row[data-untitled] .nt-all-title{color:var(--acpmux-composer-dim)}

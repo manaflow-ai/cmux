@@ -1885,6 +1885,6 @@ pub(crate) use per_server::for_server;
 mod pool_route;
 use hex::{decode_hex, encode_hex};
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "mcp_gateway_tests.rs"]
 mod tests;

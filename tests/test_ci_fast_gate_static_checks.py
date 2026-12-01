@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""scripts/ci/fast_gate_static_checks.py: routing by changed inputs, and only a red or a finding the base lacks fails."""
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("fgsc", ROOT / "scripts/ci/fast_gate_static_checks.py")
+mod = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(mod)
+
+
+class Test(unittest.TestCase):
+    def test_every_guard_script_exists(self):
+        for name, argv, _ in mod.GUARDS:
+            script = next(a for a in argv if a.startswith("scripts/"))
+            self.assertTrue((ROOT / script).is_file(), (name, script))
+
+    def test_routing(self):
+        names = lambda ch: [g[0] for g in mod.selected(ch)]
+        self.assertEqual(names(["README.md", "docs/x.md"]), [])
+        self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
+        swift = names(["Packages/macOS/CmuxNext/Sources/A.swift"])
+        self.assertEqual(sorted(swift), sorted(n for n, _, _ in mod.GUARDS
+                                               if n not in ("XCStrings structure", "Localization parity")))
+        self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
+        self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
+
+    def test_catalog_checks_route_on_any_catalog(self):
+        # cmux#55708 (2026-11-27) dropped a catalog's "version" key under webviews/ and no pull request check saw it.
+        catalog = "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/turn.timeline.total.xcstrings"
+        self.assertIn("XCStrings structure", [g[0] for g in mod.selected([catalog])])
+        self.assertIn("Localization parity", [g[0] for g in mod.selected(["Resources/Localizable.xcstrings"])])
+        self.assertIn("Workspace Swift package groups",
+                      [g[0] for g in mod.selected(["cmux.xcworkspace/contents.xcworkspacedata"])])
+        self.assertNotIn("XCStrings structure", [g[0] for g in mod.selected(["webviews/src/x.tsx"])])
+
+    def test_only_a_new_red_fails(self):
+        merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
+        base = {"a": (0, "", 0.0), "b": (1, "", 0.0)}
+        self.assertEqual(mod.judge(merge, base), ["a"])
+
+    def test_a_finding_added_to_a_red_base_fails(self):
+        # 2026-12-01: excusing a guard whole while the base was red let pull requests add to it (checks job 0/9).
+        base_out = ("concurrency: Sources/A.swift:452: sleep\n"
+                    "check-concurrency: 1 violation(s).\n")
+        same = ("concurrency: Sources/A.swift:460: sleep\n"  # an edit above moved it: the same finding
+                "check-concurrency: 1 violation(s).\n")
+        added = base_out.replace("1 violation", "2 violation") + "concurrency: Sources/B.swift:9: sleep\n"
+        fixed_one = "check-concurrency: 0 violation(s).\n"
+        base = {"g": (1, base_out, 0.0)}
+        self.assertEqual(mod.judge({"g": (1, same, 0.0)}, base), [])
+        self.assertEqual(mod.judge({"g": (1, added, 0.0)}, base), ["g"])
+        self.assertEqual(mod.judge({"g": (1, fixed_one, 0.0)}, base), [])
+        self.assertEqual(mod.added_findings(added, base_out),
+                         ["check-concurrency: 2 violation(s).", "concurrency: Sources/B.swift:9: sleep"])
+
+    def test_a_raised_count_is_the_changes(self):
+        base_out = "x.rs has 12 process-scan line(s), baseline 10\n"
+        self.assertEqual(mod.added_findings("x.rs has 13 process-scan line(s), baseline 10\n", base_out),
+                         ["x.rs has 13 process-scan line(s), baseline 10"])
+        self.assertEqual(mod.added_findings("x.rs has 11 process-scan line(s), baseline 10\n", base_out), [])
+
+    def test_a_tally_is_no_finding(self):
+        # 2026-12-01 cmux#70085: a pull request adding one complete string table failed on check-l10n's tally line.
+        base_out = ("x.xcstrings: key missing de\n4677 tables, 14660 keys, 21 languages: 160 errors\n"
+                    "needs_review (machine translated): ar=8260\n")
+        merge_out = ("x.xcstrings: key missing de\n4678 tables, 14672 keys, 21 languages: 160 errors\n"
+                     "needs_review (machine translated): ar=8265\n")
+        self.assertEqual(mod.added_findings(merge_out, base_out), [])
+        self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
+                         ["y.xcstrings: key missing fr"])
+
+    def test_info_matches_the_prepush_gates(self):
+        spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
+        prepush = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepush)
+        self.assertEqual(mod._INFO.pattern, prepush.INFO.pattern)
+
+    def test_roots_and_durations_are_masked(self):
+        merge = "/home/r/work/cmux/Packages/A.swift: bad (took 3.2s)\n"
+        base = "/tmp/static-checks-base-abc/Packages/A.swift: bad (took 9s)\n"
+        self.assertEqual(mod.added_findings(merge, base, ("/home/r/work/cmux", "/tmp/static-checks-base-abc")), [])
+
+    def test_a_base_with_no_result_leaves_the_red_the_merges(self):
+        self.assertEqual(mod.judge({"g": (1, "x\n", 0.0)}, {}), ["g"])
+
+    def test_the_base_export_is_a_git_tree_with_a_parent(self):
+        # A guard that ratchets against HEAD^1 could not judge an export with no git: base debt read as added.
+        def git(root, *args):
+            return subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@invalid", *args],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+        for commits in (2, 1):  # 1: a clone too shallow to hold the base's parent
+            with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
+                git(src, "init", "-q")
+                for n in range(commits):
+                    Path(src, "list.tsv").write_text(f"row {n}\n")
+                    git(src, "add", "list.tsv")
+                    git(src, "commit", "-q", "-m", f"c{n}")
+                mod.export(Path(src), "HEAD", Path(out))
+                self.assertEqual(Path(out, "list.tsv").read_text(), f"row {commits - 1}\n")
+                self.assertEqual(git(out, "rev-parse", "HEAD^{tree}"), git(src, "rev-parse", "HEAD^{tree}"))
+                self.assertEqual(git(out, "show", "HEAD^1:list.tsv"), "row 0")
+                self.assertEqual(git(out, "ls-files"), "list.tsv")
+                self.assertEqual(git(out, "status", "--porcelain"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -289,8 +289,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -991,7 +991,7 @@ jobs:
           found=""
           for attempt in 1 2 3 4 5 6; do
             rm -f "$check/CCmuxAppFFI.xcframework.zip"
-            if curl -fsSL -o "$check/CCmuxAppFFI.xcframework.zip" "$url" 2>"$check/read.err"; then
+            if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$check/CCmuxAppFFI.xcframework.zip" "$url" 2>"$check/read.err"; then
               found=1
               break
             fi
@@ -1150,6 +1150,8 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: refs/heads/feat-cmux-next
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:

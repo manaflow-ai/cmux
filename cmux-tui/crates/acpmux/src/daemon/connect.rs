@@ -97,6 +97,14 @@ where
         return Ok(value);
     }
     if !autostart {
+        // A managed unit mid-restart (a self-update swap) has no lock holder for a moment: wait
+        // for its next daemon instead of failing in that gap.
+        if hung_since.is_none()
+            && let Some(value) =
+                managed_unit_restart_wait(systemctl, current_home, path, &connect).await
+        {
+            return Ok(value);
+        }
         return Err(anyhow!("no acpmux daemon at {} (run `acpmux daemon`)", path.display()));
     }
     // Starting the managed unit can recreate a removed home, just like a detached start.

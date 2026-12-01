@@ -265,7 +265,9 @@ async function main(): Promise<number> {
       mkdirSync(path.dirname(stub), { recursive: true });
       writeFileSync(stub, `#!/bin/sh\n[ "$1 $2 $3" = "--json auth token" ] || exit 2\nexec ${shq(process.execPath)} ${shq(fileURLToPath(import.meta.url))} --mint-token ${shq(state)}\n`);
       chmodSync(stub, 0o755);
-      Object.assign(env, { HOME: home, CMUX_BIN: stub, CMUX_NEXT_CONFIG_FILE: settings, ACPMUX_SOCKET: socketPath, PATH: `${path.dirname(stub)}:${env.PATH ?? "/usr/bin:/bin"}` });
+      // The daemon reads harnesses from $XDG_CONFIG_HOME/cmux/harnesses when that is set (CI runners
+      // set it), so a moved HOME alone hides the probe's harness: "unknown harness".
+      Object.assign(env, { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), CMUX_BIN: stub, CMUX_NEXT_CONFIG_FILE: settings, ACPMUX_SOCKET: socketPath, PATH: `${path.dirname(stub)}:${env.PATH ?? "/usr/bin:/bin"}` });
       delete env.ACPMUX_HOME;
       const log = path.join(out, "daemon.log");
       writeFileSync(log, "");
@@ -332,6 +334,16 @@ async function main(): Promise<number> {
     if (!onMachine) put({ step: "tree_visible", status: "fail", ms: null, detail: "skipped: toggle_on failed" });
     else if (tw.seenMs === null) put({ step: "tree_visible", status: "fail", ms: null, detail: `the laptop's tree (${TREE_FILES + 2} files) ${tw.detail}` });
     else put(gated("tree_visible", crossClockMs(t0, tw.seenMs, offset), `hash ${localHash.slice(0, 12)} on the machine`));
+    // Where the time went: the machine daemon's own auto-session lines, each with the machine's clock, and when the
+    // folder appeared (autocloud-tree-visible). Never part of the verdict.
+    if (onMachine) {
+      const t0Machine = Math.round(t0 + offset);
+      const dump = await exec(`${GUEST}echo "toggle at machine-clock ms ${t0Machine}; now $(date +%s%3N)"; ls -ld --time-style=full-iso ${folder} ${folder}/tree 2>&1 | cut -c1-200; ` +
+        `for f in "$HOME/.acpmux/daemon.log" "$HOME/.acpmux-supervised"/*/daemon.log; do [ -f "$f" ] && { echo "== $f"; grep -iE "auto.?session|auto mode|assign|import|warm mirror" "$f" | tail -40 | cut -c1-260; }; done`, 60_000).catch((e) => ({ code: -1, stdout: `exec: ${msg(e)}`, stderr: "" }));
+      const text = scrub(dump.stdout, secrets).slice(-6000);
+      fields.machine_log = text.slice(-1500);
+      console.log(`machine timeline:\n${text}`);
+    }
 
     if (onMachine) {
       // The laptop's edit to the machine.

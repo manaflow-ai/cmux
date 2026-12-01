@@ -5388,3 +5388,33 @@ compile's `phase=tip` probe took in #53465. That job now ends in about 4 s.
 A labeled head (and every later head of that pull request) still gets the check and waits for it. The verdict
 `awaiting_land` is no reason for the Mac Release compile (release-compile's `if`): the Release compile at land
 compiles the head. Undo: drop `--tier`, or set CMUX_CI_TIP_LAND_TIER=0 on the controller.
+
+## note-fixture-capabilities
+
+Above `checks: Test stand-in daemons advertise what their commands need` in `.github/workflows/cmux-next.yml`.
+
+A generated request carries its schema capability and the app refuses to send it to a daemon whose `identify`
+leaves it out. A test's stand-in daemon that answered `set-viewport-pane-width` without `viewport-column-resize-v1`
+kept the daemon tests red on feat-cmux-next (#56679 generated the request, #69977 fixed the stand-in);
+check-daemon-capabilities.sh checks only the real daemon, so this checks the stand-ins.
+
+## note-same-tree-refill
+
+Above `same-tree-refill:` in `.github/workflows/cmux-next.yml`.
+
+DEFERRED_TREE_HAS_A_FILLER (cmux#51086). A pull request's daemon and scheme tiers wait on the publisher of
+their cmux-tui tree (the wait marker). On 2026-11-22 cmux#50471 (0d0b49cc, tree ca63fe36) deferred to run
+45060021944 while the rate limit hid its state; that run hung in a download, was cancelled, and its failed
+notify was refused on the spent quota, so nothing filled the pull request's `(same-tree)` status, and every
+re-run of the pull request's run deferred to it again. When the probe could not read the publisher
+(rate-limited) or read that it ended without publishing, it writes `tree_refill=1`, and this job of the pull
+request's own run takes the tier: it waits out the rate limit (up to an hour, on Linux), then starts the
+tree jobs (published), leaves a live publisher to finish, re-runs a publisher that ended unpublished once
+(attempt 3 is its last), or reports the tiers red. `scripts/ci/cmux_next_tree_refill.py`.
+
+## note-pool-token-pick
+
+The pool tokens (quota-goblin-9008/9009, leo-workspace gh-app-roles.json push.actions_secrets) are each their own installation
+hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it unseen (2026-11-29 20:40Z:
+932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or expired, is passed over; none left mints the routing
+App as before (scripts/ci/pool-token-pick.sh).

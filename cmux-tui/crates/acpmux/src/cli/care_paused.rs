@@ -108,6 +108,6 @@ pub fn lines(applied: &Applied) -> Vec<String> {
     out
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 #[path = "care_paused_tests.rs"]
 mod tests;
