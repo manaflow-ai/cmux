@@ -4,7 +4,8 @@ public import AppKit
 /// no window on screen. Activating such an app (UniversalControl, a menu-bar agent) leaves no key window anywhere, and
 /// the system gives the front straight back to cmux: a launch on 2026-11-30 whose previous front app was UniversalControl
 /// ended with cmux in front after its give-back. Then it goes to the frontmost app that has a window, else Finder.
-public nonisolated enum NoActivateGiveBackTarget {
+public nonisolated struct NoActivateGiveBackTarget {
+    public nonisolated init() {}
     /// `previous` when it owns one of `windowOwners` (the owners of the on-screen normal windows, front to back), else
     /// the first owner that is not `me`, else `finder`.
     public static func choose(previous: pid_t?, windowOwners: [pid_t], me: pid_t, finder: pid_t?) -> pid_t? {
