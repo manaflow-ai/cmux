@@ -187,3 +187,146 @@ fn a_fleet_hold_lifts_at_its_until_and_an_older_unmarked_one_after_the_default()
     assert!(!older.active(at + DEFAULT_FOR_MS));
     assert!(!FleetHold { on: false, ..never }.active(at));
 }
+
+async fn named(hub: &Arc<Hub>, name: &str) -> Arc<Session> {
+    let req = NewRequest {
+        cwd: Some(std::env::temp_dir()),
+        name: Some(name.to_owned()),
+        ..NewRequest::default()
+    };
+    hub.new_session(req).await.unwrap()
+}
+
+fn thaws(hub: &Hub, s: &Session) -> usize {
+    hub.events(&s.id, 0, 1_000_000)
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "session_hold" && e.msg["by"] == "fleet")
+        .count()
+}
+
+/// RFD 0177 piece 4: lifting the fleet hold thaws what it froze, in its thaw order, once; a
+/// chat held on its own stays held, and one released on its own is not thawed again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lifting_the_fleet_hold_thaws_its_chats_in_thaw_order() {
+    let (hub, first) = chat().await;
+    let dir = tempfile::tempdir().unwrap();
+    hub.fleet_hold.lock().unwrap().path = Some(dir.path().join(FILE));
+    let coord = named(&hub, "zz-coord").await;
+    let lane = named(&hub, "aa-lane").await;
+    let own = named(&hub, "own-hold").await;
+    let released = named(&hub, "released").await;
+    let set = hub
+        .set_fleet_hold(&json!({"on": true, "by": "c", "thawOrder": ["*coord*", "aa-*"]}))
+        .unwrap();
+    assert_eq!(set["fleetHold"]["thawOrder"], json!(["*coord*", "aa-*"]), "{set}");
+    hub.set_session_hold(&own, true).await.unwrap();
+    hub.release_session_hold_for_person(&released);
+    let was = hub.fleet_held_ids();
+    assert!(was.contains(&coord.id) && was.contains(&first.id), "{was:?}");
+    assert!(!was.contains(&own.id) && !was.contains(&released.id), "{was:?}");
+
+    // A hold that is still on thaws nothing.
+    let hold = hub.fleet_hold();
+    assert!(hub.thaw_fleet(&was, &hold).is_empty());
+    // Re-held with no thawOrder: the order stays.
+    hub.set_fleet_hold(&json!({"on": true, "by": "c"})).unwrap();
+    assert_eq!(hub.fleet_hold().thaw_order, vec!["*coord*", "aa-*"]);
+
+    let hold = hub.fleet_hold();
+    hub.set_fleet_hold(&json!({"on": false})).unwrap();
+    let thawed = hub.thaw_fleet(&was, &hold);
+    let first_name = first.meta().name;
+    assert_eq!(&thawed[..2], ["zz-coord", "aa-lane"], "{thawed:?}");
+    assert!(thawed.contains(&first_name), "{thawed:?}");
+    assert_eq!(thawed.len(), 3, "{thawed:?}");
+    assert!(hub.session_held(&own), "a chat's own hold thawed with the fleet's");
+    assert_eq!(thaws(&hub, &own), 0);
+    assert_eq!(thaws(&hub, &released), 0, "a chat released on its own was thawed again");
+    assert_eq!(thaws(&hub, &coord), 1);
+    assert_eq!(thaws(&hub, &lane), 1);
+}
+
+/// A fleet hold thaws at its `until` by itself: the thaw task, not a lane's action.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fleet_hold_thaws_at_its_until() {
+    let (hub, s) = chat().await;
+    let dir = tempfile::tempdir().unwrap();
+    hub.fleet_hold.lock().unwrap().path = Some(dir.path().join(FILE));
+    hub.set_fleet_hold(&json!({"on": true, "by": "c", "forMs": 400})).unwrap();
+    assert!(hub.session_held(&s));
+    hub.start_fleet_thaw();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while thaws(&hub, &s) == 0 {
+        assert!(std::time::Instant::now() < deadline, "the hold lifted but nothing thawed");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!hub.session_held(&s));
+    // Once: the next wakes thaw nothing more.
+    hub.fleet_thaw.notify_one();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(thaws(&hub, &s), 1);
+    hub.shutdown.notify_waiters();
+}
+
+/// Idle (`tests/daemon_idle.rs`: the daemon's one wake in its sixth window, 60 s after its start):
+/// with no fleet hold and its file watched, the thaw task sleeps with no timer; it read the file
+/// again every 60 s for a hold another tool might write.
+#[test]
+fn idle_wake_no_fleet_hold_with_its_file_watched_sleeps_with_no_timer() {
+    let now = now_ms();
+    assert_eq!(thaw_sleep_ms(&FleetHold::default(), now, true), None);
+    let lifted = FleetHold { on: true, until: Some(now - 1), ..Default::default() };
+    assert_eq!(thaw_sleep_ms(&lifted, now, true), None, "a hold past its until");
+    // Unwatched (the watch could not start, or no kqueue): the bounded look stays.
+    assert_eq!(thaw_sleep_ms(&FleetHold::default(), now, false), Some(THAW_POLL_MS));
+    // An active hold sleeps to its lift, as before.
+    let held = FleetHold { on: true, until: Some(now + 500), ..Default::default() };
+    assert_eq!(thaw_sleep_ms(&held, now, true), Some(500));
+}
+
+/// A fleet hold another tool writes to the file (no `_acpmux/fleet_hold` call wakes the task) is
+/// read at once and thaws at its `until`: before, the task read the file again only after its
+/// 60 s sleep.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn idle_wake_a_fleet_hold_written_to_its_file_thaws_at_its_until() {
+    let (hub, s) = chat().await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(FILE);
+    hub.fleet_hold.lock().unwrap().path = Some(file.clone());
+    hub.start_fleet_thaw();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let until = now_ms() + 1500;
+    let hold = FleetHold {
+        on: true,
+        until: Some(until),
+        by: Some("t".into()),
+        at: now_ms(),
+        ..Default::default()
+    };
+    let tmp = file.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(&hold).unwrap()).unwrap();
+    std::fs::rename(&tmp, &file).unwrap();
+    assert!(hub.session_held(&s));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while thaws(&hub, &s) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "a hold written to the file was not read until the thaw task's next timed look"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(!hub.session_held(&s));
+    hub.shutdown.notify_waiters();
+}
+
+#[test]
+fn thaw_rank_follows_the_first_matching_entry() {
+    let hold =
+        FleetHold { thaw_order: vec!["*coord*".into(), "lane-*".into()], ..Default::default() };
+    assert_eq!(hold.thaw_rank("sr2-Coord", ""), 0);
+    assert_eq!(hold.thaw_rank("lane-coord", ""), 0);
+    assert_eq!(hold.thaw_rank("lane-7", ""), 1);
+    assert_eq!(hold.thaw_rank("other", ""), 2);
+}

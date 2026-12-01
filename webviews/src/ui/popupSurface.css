@@ -193,16 +193,27 @@
 /* Concentric with its buttons (Lawrence 2026-11-15: "all dialogs needs concentric padding with buttons
    inside"): a dialog's corner is the button corner plus the padding between its edge and its buttons, the
    same padding on every side. A dialog whose padding is not the default sets --ui-dialog-padding on its
-   popup and pads with it (scripts/cmux-next/check-concentric-containers.py). */
+   popup and pads with it (scripts/cmux-next/check-concentric-containers.py). A look re-skins every dialog
+   with the component tokens --cmux-dialog-padding and --cmux-dialog-radius (ui/README.md "Component
+   tokens"); unset, these values. */
 .ui-dialog.ui-glass {
-  --ui-dialog-padding: var(--role-dialog-inset);
+  --ui-dialog-padding: var(--cmux-dialog-padding, var(--role-dialog-inset));
   --glass-tint: var(--transient-surface-veil);
   --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation));
   --glass-elevation: var(--elevation-2);
   /* glass-opaque-allow: the Reduce Transparency fill only (glass.css applies it under that setting) */
   --glass-opaque: var(--surface-popup);
-  border-radius: calc(var(--role-control-radius) + var(--ui-dialog-padding));
+  border-radius: var(--cmux-dialog-radius, calc(var(--role-control-radius) + var(--ui-dialog-padding)));
   background: var(--glass-tint);
+}
+/* ONE DIALOG CORNER (experiment dialog-corner, ui/dialogCorner.experiment.ts; off by default, the default
+   needs Leo's word; RFD 0207 "Dialog corner"). The native dialog card pads 16 (Metrics.dialogPadding at
+   Default) round its buttons, so it rounds 8 + 16 = 24 (CmuxDialogMetrics.card). Under `native` every glass
+   web dialog pads the same 16, a dialog's own padding included (the Share dialog's 24), so its corner, the
+   button corner plus that padding (above), is the native 24, still concentric. A look's
+   --cmux-dialog-padding still wins. */
+.ui-dialog.ui-glass[data-dialog-corner="native"] {
+  --ui-dialog-padding: var(--cmux-dialog-padding, var(--ds-space-4));
 }
 /* A quick-open palette (the ledger's) is a dialog but floats like a popup: it takes the popup tint, not
    the sheet veil, so the page's text never ghosts through its search row. */
@@ -245,7 +256,7 @@
 }
 :where(.ui-separator) {
   height: 1px;
-  margin: 4px var(--ui-row-padding-inline);
+  margin: var(--ds-space-fixed-1) var(--ui-row-padding-inline);
   border: 0;
   background: var(--menu-separator, color-mix(in srgb, currentColor 12%, transparent));
 }
@@ -506,8 +517,8 @@
 .ui-combobox-pinned-list { display: flex; flex-direction: column; min-height: 0; }
 /* Combobox `listEnd`: keeps its height as the scrolling list gives up room. */
 .ui-combobox-list-end { flex: none; }
-.ui-combobox-pinned { flex: none; margin-bottom: 4px; padding-bottom: 4px; }
-.ui-combobox-pinned[data-placement="bottom"] { margin: 4px 0 0; padding: 4px 0 0; }
+.ui-combobox-pinned { flex: none; margin-bottom: var(--ds-space-fixed-1); padding-bottom: var(--ds-space-fixed-1); }
+.ui-combobox-pinned[data-placement="bottom"] { margin: var(--ds-space-fixed-1) 0 0; padding: var(--ds-space-fixed-1) 0 0; }
 .ui-combobox-scroll { min-height: 0; }
 .ui-combobox-pinned > button { display: flex; align-items: center; width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .ui-combobox-pinned > button:hover, .ui-combobox-pinned > button:focus-visible { background: var(--ui-row); }
@@ -716,17 +727,8 @@
   margin-inline-start: var(--cmux-menu-icon-gap);
 }
 .ui-popup[data-menu-states] .ui-menu-spinner {
-  box-sizing: border-box;
-  width: 12px;
-  height: 12px;
-  border: 1.5px solid color-mix(in srgb, currentColor 22%, transparent);
-  border-block-start-color: currentColor;
-  border-radius: 50%;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ui-popup[data-menu-states] .ui-menu-spinner {
-    animation: cmux-spin var(--cmux-spinner-period) linear infinite;
-  }
+  /* The one shared Spinner (conversation/Spinner.tsx), turned by spinner.css (one-spinner.test.ts). */
+  color: currentColor;
 }
 /* The open trigger takes the panel's fill, so the button and its menu read as one (arm "on"). */
 .ui-button.ui-button[data-menu-join][data-popup-open] {
