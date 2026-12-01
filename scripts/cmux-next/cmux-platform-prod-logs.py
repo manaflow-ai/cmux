@@ -349,6 +349,7 @@ PLATFORM_MSGS = frozenset({
     "machine.vault_grant",
     "machine.wg_key_rotate",
     "machines.admission.leak_settled",
+    "machines.cloud.adopt",
     "machines.create.write_back_refused",
     "machines.gate.wait",
     "machines.lease.ended",
