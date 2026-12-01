@@ -614,15 +614,29 @@ class Builder:
                 if archive.wait() != 0 or untar.returncode != 0:
                     raise RuntimeError(f"send {', '.join(known)} from HEAD to {self.host}: {untar.stderr.strip()}")
 
+    def live_identity(self) -> str:
+        """A fresh dirty build identity for this build (CMUX_TUI_BUILD_IDENTITY_LIVE).
+
+        cmux-build-identity's build script otherwise walks the whole cmux-tui
+        tree with Git on every edit (three `git ls-files`, a `git diff`) and
+        hands Cargo ~18k paths to stat: 1.5-4 s before the first rustc of each
+        daemon rebuild. Every live build is a new source state, so a new
+        HEAD-dirty.<40 hex> identity is as distinct as the hashed one."""
+        head = run(["git", "-C", str(self.tree), "rev-parse", "HEAD"]).stdout.strip() or "0" * 40
+        stamp = hashlib.sha1(f"{self.tree}:{time.time_ns()}:{os.getpid()}".encode()).hexdigest()
+        return f"{head}-dirty.{stamp}"
+
     def build(self, daemons: list[str]) -> tuple[bool, str]:
         cargo = shlex.join(cargo_args(daemons, self.target))
+        identity = self.live_identity()
         if self.host:
             script = (f"cd {self.remote}/cmux-tui && export CARGO_TARGET_DIR=$HOME/{self.remote}/target; "
+                      f"export CMUX_TUI_BUILD_IDENTITY_LIVE={shlex.quote(identity)}; "
                       "[ -z \"$RUSTC_WRAPPER\" ] && command -v sccache >/dev/null && export RUSTC_WRAPPER=sccache; "
                       f"exec {cargo}")
             result = self.run_build(["ssh", *ssh_options(self.state), self.host, f"bash -lc {shlex.quote(script)}"])
         else:
-            env = dict(os.environ)
+            env = dict(os.environ, CMUX_TUI_BUILD_IDENTITY_LIVE=identity)
             if not env.get("RUSTC_WRAPPER") and shutil.which("sccache"):
                 env["RUSTC_WRAPPER"] = "sccache"
             result = self.run_build(cargo_args(daemons, self.target), cwd=self.tree / "cmux-tui", env=env)
@@ -916,6 +930,9 @@ class Swapper:
 
     def swap(self, built: dict[str, Path]) -> dict:
         steps: dict = {}
+        # A swap of one daemon runs it beside the other's older build: name the n/n-1 verdict it swaps under.
+        if len(built) == 1:
+            steps["skew"] = skew_verdict(os.environ.get("CMUX_ACPMUX_SKEW_REPORT"))
         if "cmux-tui" in built:
             new = built["cmux-tui"]
             t0 = time.monotonic()
@@ -970,6 +987,18 @@ class Swapper:
             steps["acpmux"] = "daemon restart"
             steps["acpmux_secs"] = round(time.monotonic() - t0, 3)
         return steps
+
+
+def skew_verdict(path: str | None) -> dict | None:
+    """The n/n-1 report scripts/cmux-next/acpmux-skew-matrix.py wrote (old acpmux with new cmux and the reverse,
+    one real prompt each): {"ok": 0|1, "pass": P, "total": T}, or None when there is none to read."""
+    if not path:
+        return None
+    try:
+        report = json.loads(Path(path).read_text())
+        return {"ok": int(report["ok"]), "pass": int(report["pass"]), "total": int(report["total"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 # ---------------------------------------------------------------- the loop
