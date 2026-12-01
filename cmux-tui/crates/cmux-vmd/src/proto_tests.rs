@@ -45,12 +45,10 @@ fn clock_step_is_host_minus_guest_and_clamps() {
 /// set says no more than the old one did.
 #[test]
 fn health_fields_are_optional_on_the_wire() {
-    let old: GuestResponse =
-        serde_json::from_str(r#"{"result":"pong","uptime_ms":5}"#).unwrap();
+    let old: GuestResponse = serde_json::from_str(r#"{"result":"pong","uptime_ms":5}"#).unwrap();
     assert_eq!(old, GuestResponse::Pong { uptime_ms: 5, health: None });
     let old: GuestResponse =
-        serde_json::from_str(r#"{"result":"exec","exit_code":0,"stdout":"","stderr":""}"#)
-            .unwrap();
+        serde_json::from_str(r#"{"result":"exec","exit_code":0,"stdout":"","stderr":""}"#).unwrap();
     let new = GuestResponse::Exec {
         exit_code: 0,
         stdout: String::new(),
@@ -89,8 +87,7 @@ fn an_older_guest_reads_a_raw_request_as_a_plain_one() {
         ReadFile { path: String },
         Exec { program: String },
     }
-    let new =
-        serde_json::to_vec(&GuestRequest::ReadFile { path: "/x".into(), raw: true }).unwrap();
+    let new = serde_json::to_vec(&GuestRequest::ReadFile { path: "/x".into(), raw: true }).unwrap();
     assert_eq!(
         serde_json::from_slice::<OldRequest>(&new).unwrap(),
         OldRequest::ReadFile { path: "/x".into() }
@@ -111,17 +108,13 @@ fn an_older_guest_reads_a_raw_request_as_a_plain_one() {
     );
     // A raw write is a new op: the older guest refuses it by name, which the host keys on.
     let write = GuestRequest::WriteFileRaw { path: "/x".into(), len: 3, mode: None };
-    let e =
-        serde_json::from_slice::<OldRequest>(&serde_json::to_vec(&write).unwrap()).unwrap_err();
+    let e = serde_json::from_slice::<OldRequest>(&serde_json::to_vec(&write).unwrap()).unwrap_err();
     assert!(e.to_string().contains("unknown variant"), "{e}");
 }
 
 #[test]
 fn body_lengths_come_from_the_frame() {
-    assert_eq!(
-        GuestRequest::WriteFileRaw { path: "/x".into(), len: 9, mode: None }.body_len(),
-        9
-    );
+    assert_eq!(GuestRequest::WriteFileRaw { path: "/x".into(), len: 9, mode: None }.body_len(), 9);
     assert_eq!(GuestRequest::Ping.body_len(), 0);
     assert_eq!(GuestResponse::FileRaw { len: 5 }.body_len(), 5);
     let exec = GuestResponse::ExecRaw {
