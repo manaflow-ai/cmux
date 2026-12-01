@@ -1,13 +1,14 @@
 import { useContext, useEffect, useState } from "react";
-import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
+import { Menu, MenuButton, MenuGroup, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
+import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
 import { LockIcon } from "../GitHubIcons";
 import { ChevronIcon } from "../ComposerPickers";
 import { useT } from "../i18n";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
-import { cloudOptionsFace, type CloudSnapshotRow } from "./cloudOptionsModel";
+import { cloudOptionsFace, type CloudSnapshotRow, cloudSizeShort } from "./cloudOptionsModel";
 import { EnvVarsSection } from "./EnvVarsSection";
 import { MachineSizeSection } from "./MachineSizeSection";
 import { McpSection } from "./McpSection";
@@ -58,6 +59,23 @@ export function CloudOptionsMenu({
     });
     return () => setMcpSettingsOpener(undefined);
   }, []);
+  // One row per group with what it is set to, each group in its own submenu (Leo, 2026-12-01, of the one long
+  // menu: "we need better ui on this lmao"): the menu never scrolls, and the environment's and MCP servers'
+  // controls sit in their own panel instead of between menu rows.
+  const teamName =
+    (value.team && teams.find((team) => team.id === value.team)?.name) || teams.find((team) => team.active)?.name;
+  const sizeName = isCloudSize(value.size) ? cloudSizeShort(value.size) : t("cloudOptions.sizeDefault");
+  const snapshotLabel = value.snapshot ? snapshotName : t("cloudOptions.snapshotNone");
+  const environmentLabel =
+    !value.environment || value.environment === AUTO_ENVIRONMENT ? t("composer.auto") : undefined;
+  const row = (title: string, current?: string) => (
+    <span className="acpmux-cloud-options-row">
+      <span className="acpmux-menu-label">{title}</span>
+      {current ? <span className="acpmux-cloud-options-value">{current}</span> : null}
+    </span>
+  );
+  const group = (name: string) => `acpmux-cloud-options-group acpmux-cloud-options-${name}`;
+  const panel = "acpmux-access-menu acpmux-cloud-options-panel";
   const upgrade = (planId: CloudPlanId) => {
     setOpen(false);
     void call("cloud.plan.subscribe", { plan: planId }).catch(() => undefined);
@@ -100,15 +118,28 @@ export function CloudOptionsMenu({
               <MenuSeparator />
             </>
           )}
-          <TeamSection value={value} onChange={onChange} disabled={disabled} teams={teams} />
-          {teams.length > 1 ? <MenuSeparator /> : null}
-          <MachineSizeSection {...section} plan={plan} onUpgrade={upgrade} />
+          {teams.length > 1 ? (
+            <Submenu label={row(t("cloudOptions.team"), teamName)} className={group("team")}>
+              <TeamSection value={value} onChange={onChange} disabled={disabled} teams={teams} />
+            </Submenu>
+          ) : null}
+          <Submenu label={row(t("cloudOptions.size"), sizeName)} className={group("size")}>
+            <MachineSizeSection {...section} plan={plan} onUpgrade={upgrade} />
+          </Submenu>
+          <Submenu label={row(t("cloudOptions.snapshot"), snapshotLabel)} className={group("snapshot")}>
+            <SnapshotSection {...section} load={() => call("cloud.snapshot.list", {})} onLoaded={setSnapshots} />
+          </Submenu>
           <MenuSeparator />
-          <SnapshotSection {...section} load={() => call("cloud.snapshot.list", {})} onLoaded={setSnapshots} />
-          <MenuSeparator />
-          <EnvVarsSection {...section} cwd={cwd} />
-          <MenuSeparator />
-          <McpSection {...section} />
+          <Submenu
+            label={row(t("cloudOptions.env.title"), environmentLabel)}
+            className={group("environment")}
+            popupClassName={panel}
+          >
+            <EnvVarsSection {...section} cwd={cwd} />
+          </Submenu>
+          <Submenu label={row(t("cloudOptions.mcp.title"))} className={group("mcp")} popupClassName={panel}>
+            <McpSection {...section} />
+          </Submenu>
         </MenuPopup>
       </Menu>
     </span>

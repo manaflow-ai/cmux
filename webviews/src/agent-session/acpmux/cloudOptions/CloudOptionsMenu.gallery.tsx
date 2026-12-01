@@ -22,6 +22,14 @@ const open: Play = async (ctx) => {
   await ctx.click({ role: "button", name: "Cloud options" });
   await ctx.waitFor(() => ctx.document.querySelector('[role="menu"]') !== null);
 };
+/** Opens the menu, then one group's submenu (team, size, snapshot, environment, mcp). */
+const openGroup =
+  (group: string): Play =>
+  async (ctx) => {
+    await open(ctx);
+    await ctx.click({ selector: `.acpmux-cloud-options-${group}` });
+    await ctx.waitFor(() => ctx.document.querySelectorAll('[role="menu"]').length > 1);
+  };
 
 export default componentEntry<Props>({
   id: "agent-pane.cloud-options",
@@ -34,6 +42,7 @@ export default componentEntry<Props>({
   covers: [
     "agent-session/acpmux/cloudOptions/CloudOptionsMenu.tsx#CloudOptionsMenu",
     "agent-session/acpmux/cloudOptions/MachineSizeSection.tsx#MachineSizeSection",
+    "agent-session/acpmux/cloudOptions/EnvVarsSection.tsx#EnvVarsSection",
   ],
   load: async () => {
     const { CloudOptionsMenu } = await import("./CloudOptionsMenu");
@@ -63,6 +72,16 @@ export default componentEntry<Props>({
       note: "Plus plan: Small and Medium selectable, Large/XL/2XL locked with plan upgrade hints.",
       props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
       play: open,
+    },
+    "open-size": {
+      note: "The Machine size submenu: Default and the ladder, locked sizes with their plan, then the Upgrade.",
+      props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
+      play: openGroup("size"),
+    },
+    "open-environment": {
+      note: "The Environment variables panel in its own submenu, its headings in the menu's group-label style.",
+      props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
+      play: openGroup("environment"),
     },
     locked: {
       note: "No Cloud plan: lock on the chip, every size locked, and cmux NEXT Plus upgrade at top.",

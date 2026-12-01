@@ -8,3 +8,45 @@
 .acpmux-menu-text + .acpmux-cloud-options-lock {
   margin-left: auto;
 }
+
+/* One row per group (CloudOptionsMenu.tsx): the group's name, then what it is set to in the row's muted ink, cut
+   with an ellipsis, before the submenu chevron. */
+.acpmux-cloud-options-row {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: var(--ds-space-fixed-3);
+  min-width: 0;
+}
+.acpmux-cloud-options-row > .acpmux-menu-label {
+  flex: none;
+}
+.acpmux-cloud-options-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: end;
+  color: var(--agent-muted);
+}
+/* The environment's and MCP servers' controls in their own submenu panel, at a settings row's width. */
+.acpmux-cloud-options-panel {
+  min-width: 280px;
+  max-width: 340px;
+}
+.acpmux-cloud-options-panel :is(.acpmux-cloud-env, .cloud-options-mcp) {
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+}
+/* The panels' headings read as the menu's group labels: the caption step in muted ink, never a bolder title. */
+.acpmux-cloud-options-panel :is(.acpmux-cloud-env-title, .cloud-options-mcp-title, .acpmux-cloud-env-group-head > span) {
+  padding: 0;
+  color: var(--agent-muted);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-emphasis, 600);
+}
+/* An empty state is a muted line under its heading, never a row in the text ink. */
+.acpmux-cloud-options-panel :is(.acpmux-cloud-env-note, .acpmux-cloud-env-meta, .cloud-options-mcp-empty) {
+  color: var(--agent-muted);
+}
