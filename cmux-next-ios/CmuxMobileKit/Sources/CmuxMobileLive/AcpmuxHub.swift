@@ -2607,14 +2607,30 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         return out
     }
 
+    /// The `UserDefaults` key that makes an attach not wait for the Mac's log load
+    /// (`waitLogs: false`, cmux-tui acpmux server/requests.rs), as the Mac's own agent pane
+    /// attaches (webviews `agent-session/acpmux/attachParams.ts`). Without it, the phone's first
+    /// open of a chat after the Mac's daemon restarted waits while the daemon reads that chat's
+    /// log (the whole log when it has no restore point, `hub/restore_point.rs`) before the first
+    /// page shows; the queue and status that read restores reach the phone on the event stream.
+    /// Leo, 11-30: "i wonder if this happens to ios too and us not sending good enough restore
+    /// points from mac app to iphoen?" Off by default until a real-phone run.
+    public static let skipLogWaitKey = "cmuxMobile.settings.attachSkipsLogWait"
+
     /// The first catch-up's `_acpmux/attach` params for `read`, asking for `kinds`.
-    static func attachParams(_ read: CatchUpRead, kinds: JSONValue) -> [String: JSONValue] {
+    static func attachParams(
+        _ read: CatchUpRead, kinds: JSONValue,
+        skipLogWait: Bool = UserDefaults.standard.bool(forKey: skipLogWaitKey)
+    ) -> [String: JSONValue] {
         var params: [String: JSONValue] = [
             "sessionId": .string(read.sessionID),
             "limit": .number(Double(pageSize)),
             "kinds": kinds,
             "eventStream": .bool(true),
         ]
+        if skipLogWait {
+            params["waitLogs"] = .bool(false)
+        }
         if let version = read.timeBreakdownVersion {
             params["timeBreakdownVersion"] = .string(version)
             // The phone draws no breakdown: once the daemon has named a version (it knows the
