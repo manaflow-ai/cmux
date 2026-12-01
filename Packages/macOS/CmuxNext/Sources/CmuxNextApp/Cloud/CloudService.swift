@@ -797,20 +797,20 @@ final class CloudService {
         logger.info("deleted machine \(machineID, privacy: .public)")
     }
 
-    func pauseMachine(_ machineID: String) async throws {
-        try await changes.run(.pausing, machineID: machineID, of: { machines.session(machineID) },
-                              onRollback: { [weak self] id in self?.machines.session(machineID)?.mutationFailed(id) }) {
-            try await CloudMachinePower.run("cloud.machine.pause", machine: machineID, ops: appOps); machines.session(machineID)?.suspend(pausing: true)
+    @discardableResult func pauseMachine(_ machineID: String) async throws -> String? { // the status the server answered (`pausing`)
+        let answered = try await changes.run(.pausing, machineID: machineID, of: { machines.session(machineID) },
+                                             onRollback: { [weak self] id in self?.machines.session(machineID)?.mutationFailed(id) }) { () async throws -> String? in
+            let status = try await CloudMachinePower.run("cloud.machine.pause", machine: machineID, ops: appOps); machines.session(machineID)?.suspend(pausing: true); return status
         }
-        changes.began(machineID: machineID) { [weak self] in _ = await self?.refresh() }; if !changes.isPushed(machineID) { await refresh() }; logger.info("paused machine \(machineID, privacy: .public)")
+        changes.began(machineID: machineID) { [weak self] in _ = await self?.refresh() }; if !changes.isPushed(machineID) { await refresh() }; logger.info("paused machine \(machineID, privacy: .public)"); return answered
     }
 
-    func resumeMachine(_ machineID: String, origin: AppsRunRequest.Origin = .user) async throws {
-        try await changes.run(.starting, machineID: machineID, origin: origin, of: { machines.session(machineID) },
-                              onRollback: { [weak self] id in self?.machines.session(machineID)?.mutationFailed(id) }) {
+    @discardableResult func resumeMachine(_ machineID: String, origin: AppsRunRequest.Origin = .user) async throws -> String? { // the status the server answered (`starting`)
+        let answered = try await changes.run(.starting, machineID: machineID, origin: origin, of: { machines.session(machineID) },
+                                             onRollback: { [weak self] id in self?.machines.session(machineID)?.mutationFailed(id) }) {
             try await CloudMachinePower.run("cloud.machine.start", machine: machineID, origin: origin, ops: appOps)
         }
-        changes.began(machineID: machineID) { [weak self] in _ = await self?.refresh() }; if !changes.isPushed(machineID) { await refresh() }; logger.info("\(origin == .script ? "passively resumed" : "resumed", privacy: .public) machine \(machineID, privacy: .public)")
+        changes.began(machineID: machineID) { [weak self] in _ = await self?.refresh() }; if !changes.isPushed(machineID) { await refresh() }; logger.info("\(origin == .script ? "passively resumed" : "resumed", privacy: .public) machine \(machineID, privacy: .public)"); return answered
     }
 
     /// The machine's idle auto-pause (`cloud.machine.idle_policy.set`): minutes

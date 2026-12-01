@@ -84,15 +84,19 @@ public nonisolated struct CloudMachinePower {
     public nonisolated init() {}
     public static let indeterminate = "cmux.cloud.indeterminate"
 
+    /// Returns the status the server answered (`MachineResult.machine.status`: `pausing`, `starting`),
+    /// so a caller says what the server said rather than the state it hopes for; nil when the answer has none.
+    @discardableResult
     public static func run(_ op: String, machine: String, attempts: Int = 3,
-                           origin: AppsRunRequest.Origin = .user, ops: CloudAppOp) async throws {
+                           origin: AppsRunRequest.Origin = .user, ops: CloudAppOp) async throws -> String? {
         let key = UUID().uuidString
         let tries = max(attempts, 1)
         for attempt in 1...tries {
             do {
-                _ = try await ops(op, .object(["machine": .string(machine)]), key, origin)
-                return
+                let answer = try await ops(op, .object(["machine": .string(machine)]), key, origin)
+                return answer["machine"]?["status"]?.stringValue
             } catch let failure as CloudAppOpFailure where CloudStartCore().powerRetries(code: failure.code, attempt: attempt, attempts: tries) {}
         }
+        return nil
     }
 }
