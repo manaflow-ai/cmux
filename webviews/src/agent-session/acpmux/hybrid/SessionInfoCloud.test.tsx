@@ -216,3 +216,70 @@ test("the native row's menu is the chip's: Move to Cloud, then the place choices
   entries[0]?.run();
   expect(ran).toEqual(["move"]);
 });
+
+test("the native row's menu names a move's destination and says why the last move failed above Retry", () => {
+  const actions = { move: () => undefined, moveTo: () => undefined, cancel: () => undefined, retry: () => undefined };
+  const base = {
+    session: "s",
+    direction: "toCloud" as const,
+    trigger: "person" as const,
+    from: "Studio",
+    to: "chat-9e1847ba4db343bc",
+    state: "moving" as const,
+    step: "preflight" as const,
+    stepIndex: 0,
+    stepCount: 8,
+    startedMs: 0,
+    elapsedMs: 0,
+    budgetMs: 10_000,
+    overBudget: false,
+    canCancel: true,
+    finishing: false,
+    runsAt: "local" as const,
+    carries: [],
+    interruptsTurn: false,
+    canRetry: false,
+  };
+  const moving = machineMenuEntries(
+    {
+      onCloud: false,
+      place: { mode: "local", at: "local", move: base },
+      offloads: ["move"],
+      offloadReasons: {},
+      actions,
+    },
+    translate,
+  );
+  expect(moving.map((entry) => entry.label)).toEqual([
+    translate("machineChip.cancelMove", { to: translate("place.cloud") }),
+  ]);
+  const back = machineMenuEntries(
+    {
+      onCloud: true,
+      place: { mode: "local", at: "cloud", move: { ...base, direction: "toLocal", to: "", runsAt: "cloud" } },
+      offloads: [],
+      offloadReasons: {},
+      actions,
+      localName: "Studio Mac",
+    },
+    translate,
+  );
+  expect(back[0]?.label).toBe(translate("machineChip.cancelMove", { to: "Studio Mac" }));
+  const failed = machineMenuEntries(
+    {
+      onCloud: false,
+      place: {
+        mode: "local",
+        at: "local",
+        move: { ...base, state: "failed", canCancel: false, canRetry: true, reason: "the folder did not copy" },
+      },
+      offloads: ["move"],
+      offloadReasons: {},
+      actions,
+    },
+    translate,
+  );
+  expect(failed.map((entry) => entry.id)).toEqual(["failed", "retry"]);
+  expect(failed[0]?.label).toBe(translate("machineChip.lastFailed", { reason: "the folder did not copy" }));
+  expect(failed[0]?.disabled).toBe(true);
+});
