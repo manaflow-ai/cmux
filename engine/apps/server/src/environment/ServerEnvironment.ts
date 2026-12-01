@@ -297,7 +297,7 @@ export const make = Effect.gen(function* () {
         : {}),
       ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
-      serverBrowser: true,
+      // No server preview browser in cmux builds, so `serverBrowser` is not advertised.
       peerLinks: true,
       mcpModeLimitHeader: true,
       linkFence: true,

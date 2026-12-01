@@ -1011,7 +1011,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               agentFeedback: input.agentFeedback ?? "off",
             },
             {
-              browser: input.browserToolsAvailable ?? true,
+              browser: input.browserToolsAvailable ?? false,
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
             },
@@ -8347,7 +8347,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               modelSelection: turnInput.modelSelection,
               hasEngineMcp: mcpSession !== undefined,
               agentFeedback: turnInput.agentFeedback ?? "off",
-              browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
+              browserToolsAvailable: mcpSession?.browserToolsAvailable ?? false,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),

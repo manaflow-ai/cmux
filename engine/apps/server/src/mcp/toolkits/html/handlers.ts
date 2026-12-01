@@ -5,7 +5,7 @@ import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller } from "../../threadAccess.ts";
-import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools.ts";
+import { HtmlRenderToolkit, type HtmlToolkit } from "./tools.ts";
 
 const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderFileError",
@@ -48,31 +48,6 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
 });
 
 const handlers = {
-  // Local-file access limits this host browser to cmux-launched agents.
-  html_preview: McpToolAccess.readsAsCaller((input) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const htmlRender = yield* HtmlRender.HtmlRender;
-      const source = yield* pageSource(input);
-      const { png, ...preview } = yield* htmlRender
-        .preview({
-          ...source,
-          threadId: scope.thread?.threadId,
-          width: input.width,
-          appearance: input.appearance,
-        })
-        .pipe(Effect.mapError(toFailure));
-      return {
-        ...preview,
-        screenshot: {
-          mimeType: "image/png" as const,
-          data: png,
-          width: preview.width,
-          height: preview.capturedHeight,
-        },
-      };
-    }),
-  ),
   html_render: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -90,10 +65,6 @@ const handlers = {
     }),
   ),
 } satisfies McpToolAccess.Handlers<typeof HtmlToolkit.tools>;
-
-export const layerPreview = McpToolAccess.toLayer(HtmlPreviewToolkit, {
-  html_preview: handlers.html_preview,
-});
 
 export const layerRender = McpToolAccess.toLayer(HtmlRenderToolkit, {
   html_render: handlers.html_render,

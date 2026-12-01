@@ -119,7 +119,7 @@ import {
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
-import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
+import { HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@cmux-engine/shared/observability";
@@ -1022,30 +1022,6 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
 const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
 
-const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
-  const htmlRender = yield* HtmlRender.HtmlRender;
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const built = yield* decodeAsAdvertised(HtmlPreviewToolkit);
-  yield* registerImageTool(
-    HtmlPreviewTool,
-    (payload) =>
-      built
-        .handle("html_preview", payload)
-        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
-    (effect) =>
-      effect.pipe(
-        Effect.provideService(HtmlRender.HtmlRender, htmlRender),
-        Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-      ),
-    "preview",
-
-    (error) =>
-      isOrchestratorMcpFailure(error) || AiError.isAiError(error)
-        ? error.message
-        : "HTML preview failed.",
-  );
-});
-
 /**
  * Tools that hand work to another thread's agent: they create it, message it,
  * steer it, or move context into it. Their events name the receiving agent too.
@@ -1262,7 +1238,6 @@ const withToolAnalytics =
 const SCREENSHOT_TOOLS: ReadonlySet<string> = new Set([
   "preview_snapshot",
   "device_screenshot",
-  "html_preview",
 ]);
 
 /** A screenshot tool's images and details, in the shape an MCP result takes on a tool item. */
@@ -1498,10 +1473,10 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
-export const layerHtmlToolkit = Layer.mergeAll(
-  toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
-  imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),
-).pipe(Layer.provide(HtmlRender.layer));
+// No html_preview: cmux builds bundle no headless browser to take the screenshot.
+export const layerHtmlToolkit = toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender).pipe(
+  Layer.provide(HtmlRender.layer),
+);
 
 const layerPreviewStandardToolkitRegistration = toolkitRegistration(
   PreviewStandardToolkit,
@@ -1617,8 +1592,8 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
 /** Every tool the cmux MCP server advertises. AgentContextBudget.test.ts measures this set. */
+// No preview_* browser tools: cmux builds have no preview browser host (preview/ServerBrowser.ts).
 export const layerTools = Layer.mergeAll(
-  layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
   layerWorkflowToolkit,

@@ -557,7 +557,8 @@ export const layerWithOptions = (
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
             return {
-              browser: true,
+              // cmux builds have no preview browser host (preview/ServerBrowser.ts).
+              browser: false,
               device: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
@@ -577,7 +578,7 @@ export const layerWithOptions = (
                 : Option.none();
               if (Option.isNone(project))
                 return {
-                  browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
+                  browser: false,
                   device:
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
@@ -591,7 +592,7 @@ export const layerWithOptions = (
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
             return {
-              browser: effective.enableAgentBrowserAccess,
+              browser: false,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
               tools: yield* withEnvironmentReferences(
                 threadId,

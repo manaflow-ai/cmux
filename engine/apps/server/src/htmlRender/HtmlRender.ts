@@ -1,24 +1,13 @@
 import type { ThreadId } from "@cmux-engine/contracts";
 import * as McpProviderSessions from "@cmux-engine/provider-core/server/McpProviderSessions";
-import * as HostProcess from "@cmux-engine/shared/HostProcess";
 import { safeDecodeURIComponent } from "@cmux-engine/shared/markdownLinks";
 import { isNetworkPath } from "@cmux-engine/shared/path";
 import {
   clampHtmlRenderHeight,
-  HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_MAX_TITLE_LENGTH,
-  HTML_RENDER_MEASURE_FONTS,
-  HTML_RENDER_MEASURE_WIDTHS,
-  htmlRenderTheme,
-  htmlRenderThemeFragment,
   injectHtmlRenderBootstrap,
   type HtmlRenderReference,
 } from "@cmux-engine/shared/htmlRender";
-import {
-  CMUX_ENGINE_DARK_THEME_COLORS,
-  CMUX_ENGINE_LIGHT_THEME_COLORS,
-  type ThemeAppearance,
-} from "@cmux-engine/shared/themePalettes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,21 +15,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
-import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
-import * as HeadlessChrome from "./headlessChrome.ts";
-import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
-import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
-import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
@@ -178,15 +160,6 @@ export type HtmlRenderPrepareError =
 
 export type HtmlRenderSource = { readonly html: string } | { readonly path: string };
 
-export interface HtmlPreview {
-  readonly png: string;
-  readonly width: number;
-  readonly contentHeight: number;
-  readonly capturedHeight: number;
-  readonly consoleMessages: ReadonlyArray<HeadlessChrome.ConsoleMessage>;
-  readonly missingImages?: ReadonlyArray<string>;
-}
-
 export class HtmlRender extends Context.Service<
   HtmlRender,
   {
@@ -203,23 +176,6 @@ export class HtmlRender extends Context.Service<
       | HtmlRenderFileTooLargeError
       | HtmlRenderPrepareError
       | HtmlRenderStoreError
-    >;
-    readonly preview: (
-      input: HtmlRenderSource & {
-        readonly threadId?: ThreadId | undefined;
-        readonly width?: number | undefined;
-        readonly appearance?: ThemeAppearance | undefined;
-      },
-    ) => Effect.Effect<
-      HtmlPreview,
-      | HtmlRenderFileError
-      | HtmlRenderFileTooLargeError
-      | Exclude<HtmlRenderPrepareError, HtmlRenderImagesNotFoundError>
-      | PreviewBrowser.PreviewBrowserInstallError
-      | PreviewBrowser.PreviewBrowserInstallingError
-      | PreviewBrowser.PreviewBrowserUnsupportedError
-      | PreviewBrowserHost.PreviewBrowserHostError
-      | HeadlessChrome.HtmlRenderBrowserError
     >;
   }
 >()("cmux-engine/htmlRender/HtmlRender") {}
@@ -443,88 +399,15 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (h
   };
 });
 
-const MIN_PREVIEW_WIDTH = 240;
-const MAX_PREVIEW_WIDTH = 1_600;
-const MAX_CONCURRENT_BROWSERS = 2;
-const MEASURE_TIMEOUT = "6 seconds";
-
-const MEASURE_FRAGMENT = htmlRenderThemeFragment(
-  htmlRenderTheme(CMUX_ENGINE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
-);
-
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const isServerInternalPath = yield* makeIsServerInternalPath;
-  const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
-  const threadViewers = yield* ThreadViewers.ThreadViewers;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const services = yield* Effect.context<
-    FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
-  >();
-  const browsers = yield* Semaphore.make(MAX_CONCURRENT_BROWSERS);
-  // Keep Chrome sandboxed unless explicitly disabled; root must opt out to run.
-  const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment);
-  // sudo resets the environment, so the command has to name this server's home.
-  const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
-    "--base-dir",
-    config.baseDir,
-  ]);
-
-  const launching = <A>(
-    executable: string,
-    run: (noSandbox: boolean) => Effect.Effect<A, HeadlessChrome.HtmlRenderBrowserError>,
-  ) =>
-    browsers.withPermits(1)(
-      run(noSandbox).pipe(
-        Effect.catchTags({
-          HtmlRenderBrowserError: (error) =>
-            error.output === undefined
-              ? Effect.fail(error)
-              : PreviewBrowserHost.diagnoseLaunchFailure({
-                  executable,
-                  setupCommand,
-                  output: error.output,
-                }).pipe(
-                  Effect.provideContext(services),
-                  Effect.flatMap((hostError) => Effect.fail(hostError ?? error)),
-                ),
-        }),
-      ),
-    );
-
-  const measure = Effect.fn("HtmlRender.measure")(
-    function* (html: string) {
-      const executable = yield* previewBrowser.installed;
-      if (Option.isNone(executable)) return undefined;
-      const heights = yield* launching(executable.value, (noSandbox) =>
-        HeadlessChrome.measureHtmlHeights({
-          executable: executable.value,
-          noSandbox,
-          html,
-          widths: HTML_RENDER_MEASURE_WIDTHS,
-          urlFragment: MEASURE_FRAGMENT,
-        }).pipe(Effect.provideContext(services)),
-      ).pipe(
-        Effect.timeoutOrElse({
-          duration: MEASURE_TIMEOUT,
-          orElse: () =>
-            Effect.fail(
-              new HeadlessChrome.HtmlRenderBrowserError({
-                reason: `measuring took longer than ${MEASURE_TIMEOUT}`,
-              }),
-            ),
-        }),
-      );
-      return heights.toSorted(([left], [right]) => left - right);
-    },
-    Effect.catch((cause) =>
-      Effect.logWarning("Could not measure an HTML render; publishing it without heights.", {
-        cause,
-      }).pipe(Effect.as(undefined)),
-    ),
-  );
+  const services = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  // cmux builds bundle no headless browser, so a published page carries no measured heights.
+  const measure = (_html: string) => Effect.succeed<HtmlRenderReference["heights"]>(undefined);
 
   const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
@@ -647,61 +530,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const preview = Effect.fn("HtmlRender.preview")(function* (
-    input: HtmlRenderSource & {
-      readonly threadId?: ThreadId | undefined;
-      readonly width?: number | undefined;
-      readonly appearance?: ThemeAppearance | undefined;
-    },
-  ) {
-    const width = Math.min(
-      MAX_PREVIEW_WIDTH,
-      Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
-    );
-    const viewerTheme =
-      input.threadId === undefined ? undefined : threadViewers.previewTheme(input.threadId);
-    const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
-    const source = yield* readSource(input);
-    yield* rejectViewportHeight(source);
-    const inlined = yield* inline(source);
-    const executable = yield* previewBrowser.executable;
-    const baseTheme = htmlRenderTheme(
-      appearance === "light" ? CMUX_ENGINE_LIGHT_THEME_COLORS : CMUX_ENGINE_DARK_THEME_COLORS,
-      appearance,
-      HTML_RENDER_MEASURE_FONTS,
-    );
-    const theme =
-      viewerTheme?.appearance === appearance
-        ? {
-            appearance,
-            variables: Object.fromEntries(
-              Object.entries(baseTheme.variables).map(([key, value]) => [
-                key,
-                key === "--radius" || key.startsWith("--font-")
-                  ? value
-                  : (viewerTheme.colors[key] ?? value),
-              ]),
-            ),
-          }
-        : baseTheme;
-    const screenshot = yield* launching(executable, (noSandbox) =>
-      HeadlessChrome.captureHtmlScreenshot({
-        executable,
-        noSandbox,
-        html: inlined.html,
-        width,
-        urlFragment: htmlRenderThemeFragment(theme),
-        appearance,
-      }).pipe(Effect.provideContext(services)),
-    );
-    return {
-      ...screenshot,
-      width,
-      ...(inlined.missing.length === 0 ? {} : { missingImages: inlined.missing }),
-    } satisfies HtmlPreview;
-  });
-
-  return HtmlRender.of({ prepare, publish, preview });
+  return HtmlRender.of({ prepare, publish });
 });
 
 export const layer = Layer.effect(HtmlRender, make);
