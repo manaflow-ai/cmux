@@ -2003,7 +2003,8 @@ def _forget_tag_files(app, bundle, tag, ls_env):
     slug = re.sub(r"[^a-z0-9]+", "-", bundle[len("com.cmuxterm.app.debug."):].lower()).strip("-")
     safe = re.sub(r"[^A-Za-z0-9.-]", "_", bundle)  # CrashReportWriter.safe
     homes = {os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir}
-    dirs, files = [], [f"/tmp/cmux-reload-{tag}.log", f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
+    dirs, files = [], [f"/tmp/cmux-reload-{tag}.log", f"/tmp/cmux-reload-{tag}-{os.getuid()}.log",
+                       f"/tmp/cmux-debug-{tag}.sock", f"/tmp/cmux-debug-{tag}.log",
                        f"/tmp/cmux-next-irx-journal-{tag}.jsonl", f"/tmp/cmux-dev-{slug}-last-socket-path"]
     sock = ls_env.get("CMUX_SOCKET_PATH", "")
     if tag in os.path.basename(sock):

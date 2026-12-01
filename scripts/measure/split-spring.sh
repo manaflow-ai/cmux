@@ -172,15 +172,17 @@ if [[ -z "$app" ]]; then
   # Streamed, not `| tail -n 40`: the tail held back reload.sh's pre-build lines (the pin-cmux-tui.sh wait, the
   # cargo and web-bundle builds) until it exited, which read as a hang (cmux20-bench step 0b17cb3f). The
   # xcodebuild compile itself still prints nothing until reload.sh exits (it keeps that in its own log).
-  # reload.sh keeps its own log in /tmp/cmux-reload-<tag>.log and prints nothing while xcodebuild runs: follow that
+  # reload.sh keeps its own log (CMUX_RELOAD_LOG, a per-account name: another account's /tmp/cmux-reload-<tag>.log
+  # on the same Mac cannot be truncated, step d634d181) and prints nothing while xcodebuild runs: follow that
   # log into this step's output, so a hang or a long build names its step (FC-1: cmux-austin-mini-1 step 9e972777
   # stopped after 45 min with no output after "reload starting").
   # Only an EXIT trap while reload.sh runs: bash runs a TERM/INT/HUP trap only after the foreground pipeline ends (a
   # hung reload never does), while an EXIT trap alone runs at once when such a signal ends the script.
   echo "split-spring: building the app (reload.sh --tag $tag)"
-  follow_log "/tmp/cmux-reload-$tag.log"
+  reload_log="/tmp/cmux-reload-$tag-$(id -u).log"
+  follow_log "$reload_log"
   trap 'unfollow_log; heartbeat_stop' EXIT
-  CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
+  CMUX_RELOAD_LOG="$reload_log" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
   unfollow_log
   trap 'heartbeat_stop' EXIT
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
