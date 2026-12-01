@@ -1717,6 +1717,12 @@ export type AcpmuxSnapshot = {
   }[];
   canLoadOlder: boolean;
   /**
+   * True while `canLoadOlder` reflects only pre-turn metadata (e.g. `available_commands_update` exceeding
+   * `FIRST_PAGE_BYTES`), with zero older user turns left (`turnCount <= 0`, all turns already loaded, or
+   * the prompt index completed with none). Short chats start at the top instead of anchoring to the foot.
+   */
+  noOlderTurns?: boolean;
+  /**
    * Prompts older than the held rows, from acpmux's prompt index (one read at open): the thread rail lays
    * out every turn from the first frame, and later pages fill in instead of adding ticks. Each is a `user`
    * row (`user-<seq>`, promptId, start of text). Absent while unread or with no older history.
