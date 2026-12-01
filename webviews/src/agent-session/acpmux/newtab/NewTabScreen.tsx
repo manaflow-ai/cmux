@@ -151,6 +151,7 @@ import { fillPrompt, refreshSavedPrompts, savedPromptCommands, useSavedPrompts, 
 import { NEW_TAB_STASH } from "../composer/draftStash";
 import { StashedChip } from "../composer/StashedChip";
 import { isStashKey, useDraftStash } from "../composer/useDraftStash";
+import { useOutcomeHints } from "../composerOutcomeHintsModel";
 import { ComposerListAnchor, ComposerListLayer } from "../backdropLayer";
 import { mentionQuery } from "../mentionMenuModel";
 import { toolMentionsIn, slashMenuCommands } from "../toolMentions";
@@ -453,6 +454,8 @@ const NO_PROJECTS: Project[] = [];
 /// and open-tab rows show only when relevant (cx-e2aa); recent chats are cards. Keys typed anywhere go to the field.
 export function NewTabScreen(props: Props) {
   const nt = useNt();
+  // Observe Option before the slash menu mounts, just as the chat composer does.
+  useOutcomeHints();
   // Shown or opened content appears at once; exits keep their fades (noEntryMotion.ts).
   useNoEntryMotion();
   const { snapshot, omnibar = EMPTY_OMNIBAR, location, lastAgent, home, now, inputToken } = props;
@@ -2923,6 +2926,7 @@ export function NewTabScreen(props: Props) {
               <ComposerListLayer>
                 {commandsOpen ? (
                   <SlashMenu
+                    query={menuQuery ?? ""}
                     mark={atOpen ? "@" : (commandAt?.mark ?? "/")}
                     matches={menuMatches}
                     active={commandIndex}
