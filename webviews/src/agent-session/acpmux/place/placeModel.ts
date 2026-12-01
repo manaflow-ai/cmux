@@ -6,6 +6,7 @@ import type { StringKey } from "../i18n";
 import { hybridStartOf, type HybridStart } from "../hybrid/hybridModel";
 import { computerStatusOf, type ComputerStatus } from "../auto/computerStatus";
 import { autoSizeRowsOf, type AutoSizeRow } from "../autosize/autosizeModel";
+import { machineOfferOf, type MachineOffer } from "../machine/machineOffer";
 
 export type PlaceMode = "local" | "cloud" | "auto";
 export type PlaceAt = "local" | "cloud";
@@ -71,6 +72,9 @@ export interface PlaceState {
   /// RFD 0080 piece 4: what AutoSize did to the chat's computer (Rust `autosize_row::Row`, oldest first), behind
   /// `cmux.cloud.autosizeRows`; absent while there is none.
   readonly autosize?: readonly AutoSizeRow[];
+  /// The machine controls the app offers for the chat's Cloud machine (machine/machineOffer.ts): sizes,
+  /// whether a resize runs live, and the toggles it can change now. Absent from an app that offers none.
+  readonly machine?: MachineOffer;
 }
 
 /// Keep Running's state for one chat: asked for (`priority`), holding a slot (`lit`) or waiting for one, and the plan's slots.
@@ -236,6 +240,7 @@ export function placeOf(value: unknown): PlaceState | undefined {
     ? MODES.filter((mode) => (raw.modes as readonly unknown[]).includes(mode))
     : undefined;
   const autosize = autoSizeRowsOf(raw.autosize);
+  const machine = machineOfferOf(raw.machine);
   return {
     mode: raw.mode as PlaceMode,
     at: raw.at === "cloud" ? "cloud" : "local",
@@ -248,6 +253,7 @@ export function placeOf(value: unknown): PlaceState | undefined {
     ...(status ? { status } : {}),
     ...(modes ? { modes } : {}),
     ...(autosize ? { autosize } : {}),
+    ...(machine ? { machine } : {}),
   };
 }
 

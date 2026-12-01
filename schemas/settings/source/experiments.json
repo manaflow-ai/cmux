@@ -747,6 +747,31 @@
           ]
         },
         {
+          "key": "experiments.composerMachineChip",
+          "note": "Taste prototype (Leo, 2026-12-01: \"that area is where we can have our machine sort of drop down thing\"): a started chat's composer foot, where the status dot was, shows the chat's machine chip: where it runs with a state dot, and one menu with the machine card, Move to Cloud or to a device, a move's Cancel and Retry, Resize and the machine toggles the app offers (webviews machine/MachineChip.tsx, useExperimentSwitch(\"composerMachineChip\")). Off by default; off keeps today's composer foot.",
+          "title": {
+            "key": "settings.experiments.composerMachineChip",
+            "text": "Machine Chip"
+          },
+          "help": {
+            "key": "settings.experiments.composerMachineChip.help",
+            "text": "Under the chat box, a chip names the machine a chat runs on; its menu moves, resizes and pauses it."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "labs",
+            "experiments",
+            "experimental",
+            "machine",
+            "cloud",
+            "move",
+            "resize",
+            "pause",
+            "composer"
+          ]
+        },
+        {
           "key": "experiments.expandedEditsEstimate",
           "note": "Agent chat estimates an opened \"Edited N files\" group at its files' diff cards (conversation/editDiffBox.ts) instead of its 22 px closed line, so no gap opens under it before it mounts (model.ts editsEstimateOn, from experimentSwitchOn(\"expandedEditsEstimate\")). Off by default (Leo's UI hold, 2026-11-24, ask-82b08b7ed7); off keeps the old estimate.",
           "title": {

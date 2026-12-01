@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.experiments.composerMachineChip.help" : {
+      "comment" : "Settings > Experimental row help for Machine Chip.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تحت مربع الدردشة، تذكر شريحة الجهاز الذي تعمل عليه الدردشة؛ وقائمتها تنقله وتغيّر حجمه وتوقفه مؤقتًا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ispod okvira za chat, čip imenuje mašinu na kojoj chat radi; njegov meni je premješta, mijenja joj veličinu i pauzira je."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Under chatfeltet viser en chip maskinen, chatten kører på; menuen flytter, ændrer størrelse på og sætter den på pause."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unter dem Chatfeld nennt ein Chip die Maschine, auf der ein Chat läuft; sein Menü verschiebt, skaliert und pausiert sie."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Under the chat box, a chip names the machine a chat runs on; its menu moves, resizes and pauses it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bajo el cuadro de chat, un chip nombra la máquina donde se ejecuta el chat; su menú la mueve, cambia de tamaño y pausa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sous la zone de chat, une puce indique la machine où tourne la conversation ; son menu la déplace, la redimensionne et la met en pause."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sotto la casella della chat, un chip indica la macchina su cui gira la chat; il suo menu la sposta, la ridimensiona e la mette in pausa."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チャット欄の下に、チャットが動くマシンを示すチップが表示され、そのメニューで移動、サイズ変更、一時停止ができます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "នៅក្រោមប្រអប់ជជែក ឈីបមួយបង្ហាញម៉ាស៊ីនដែលការជជែកកំពុងដំណើរការ ម៉ឺនុយរបស់វាផ្លាស់ទី ប្ដូរទំហំ និងផ្អាកវា។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "채팅 상자 아래의 칩이 채팅이 실행되는 머신을 보여 주며, 메뉴에서 이동, 크기 조정, 일시 정지를 할 수 있습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Under chatfeltet viser en brikke maskinen chatten kjører på; menyen flytter, endrer størrelse på og setter den på pause."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pod polem czatu chip pokazuje maszynę, na której działa czat; jego menu ją przenosi, zmienia rozmiar i wstrzymuje."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abaixo da caixa do chat, um chip mostra a máquina em que o chat roda; o menu dele a move, redimensiona e pausa."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Под полем чата значок показывает машину, на которой идёт чат; его меню перемещает её, меняет размер и ставит на паузу."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใต้ช่องแชต ชิปจะแสดงเครื่องที่แชตทำงานอยู่ เมนูของชิปใช้ย้าย ปรับขนาด และหยุดเครื่องชั่วคราว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sohbet kutusunun altında bir çip sohbetin çalıştığı makineyi gösterir; menüsü onu taşır, boyutlandırır ve duraklatır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Під полем чату значок показує машину, на якій працює чат; його меню переміщує її, змінює розмір і ставить на паузу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bên dưới ô trò chuyện, một chip cho biết máy mà cuộc trò chuyện đang chạy; menu của nó di chuyển, đổi kích thước và tạm dừng máy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聊天框下方的标签显示聊天所在的机器；其菜单可以移动、调整大小和暂停它。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聊天框下方的標籤顯示聊天所在的機器；其選單可以移動、調整大小和暫停它。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
