@@ -50,7 +50,7 @@ public enum UpstreamError {
     }
 
     /// The wait an error's text names, in seconds, in any of the forms our upstreams print: "retry after
-    /// 3596s" (the subrouter), "retry-after: 30" (a header copied into the message), "retry-after 30",
+    /// 3596s" (the account gateway), "retry-after: 30" (a header copied into the message), "retry-after 30",
     /// `"retry_after":30` or `"retry-after":"30"` (a JSON body).
     public static func retryAfter(_ message: String) -> Int? {
         let lower = message.lowercased()

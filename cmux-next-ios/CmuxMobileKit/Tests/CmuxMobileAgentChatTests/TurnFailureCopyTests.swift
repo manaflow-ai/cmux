@@ -48,7 +48,7 @@ import Testing
         #expect(TurnFailureCopy(message: "Unable to connect to API (ECONNREFUSED)", harness: "claude", harnessName: "Claude").kind == .unreachable)
         #expect(TurnFailureCopy(message: "Invalid API key · Please run /login", harness: "claude").kind == .subscriptionLogin)
         #expect(TurnFailureCopy(message: "API Error: 401 unauthorized", harness: "claude-sr", harnessName: "Claude").sentence
-            == "subrouter refused Claude’s request (401). Check that route’s key or account.")
+            == "account gateway refused Claude’s request (401). Check that route’s key or account.")
         #expect(TurnFailureCopy(message: "trust.pending: answer the trust question").kind == .trustPending)
     }
 
