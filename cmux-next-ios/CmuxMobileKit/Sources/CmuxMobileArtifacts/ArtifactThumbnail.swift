@@ -4,6 +4,7 @@ import ImageIO
 import QuickLookThumbnailing
 import SwiftUI
 import UIKit
+import Synchronization
 import WebKit
 
 /// What a grid tile shows for an artifact (SPEC 19, as in the ChatGPT Library): a picture
@@ -109,6 +110,10 @@ enum ArtifactThumbnail: Equatable, @unchecked Sendable {
 @MainActor
 final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
     static let limit = 2
+    nonisolated static let aliveWebViews = Atomic<Int>(0)
+    nonisolated static let madeWebViews = Atomic<Int>(0)
+    nonisolated static var liveWebViewCount: Int { aliveWebViews.load(ordering: .relaxed) }
+    nonisolated static var webViewsCreated: Int { madeWebViews.load(ordering: .relaxed) }
     private static var running = 0
     /// Tiles waiting for a slot, oldest first. A tile scrolled away (its task cancelled)
     /// leaves at once instead of holding its place until the grid rests.
@@ -186,7 +191,7 @@ final class HTMLSnapshotter: NSObject, WKNavigationDelegate {
         configuration.websiteDataStore = .nonPersistent()
         // No scripts in a thumbnail: a static first paint is enough.
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 390), configuration: configuration)
+        let web = SnapshotWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 390), configuration: configuration)
         web.navigationDelegate = self
         let loaded = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
@@ -268,6 +273,21 @@ extension ArtifactMemo where Value == ArtifactThumbnail {
 public enum ArtifactThumbnailCacheLifecycle {
     public static func clearForSignOut() {
         ArtifactThumbnail.cache.clear()
+    }
+}
+
+private final class SnapshotWebView: WKWebView {
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        HTMLSnapshotter.aliveWebViews.add(1, ordering: .relaxed)
+        HTMLSnapshotter.madeWebViews.add(1, ordering: .relaxed)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    deinit {
+        HTMLSnapshotter.aliveWebViews.subtract(1, ordering: .relaxed)
     }
 }
 #endif

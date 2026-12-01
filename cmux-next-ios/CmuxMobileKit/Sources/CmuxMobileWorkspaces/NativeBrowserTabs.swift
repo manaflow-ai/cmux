@@ -28,7 +28,12 @@ public final class NativeBrowserTabs {
     /// re-renders when a tab flips; where the page is changes nothing they show).
     private var nativeKeys: Set<String>
     @ObservationIgnored private var entries: [String: Entry]
+    /// Maximum live browser tab models (and their WKWebViews) held at once.
+    public static let modelCap = 8
+    /// Maximum paused (mirrored-back) browser models retained for instant return.
+    static let pausedModelCap = 2
     @ObservationIgnored private var models: [String: BrowserTabModel] = [:]
+    var liveModelCount: Int { models.count }
     /// The forwarding targets each tab opened; they stay live until the tab mirrors or closes.
     @ObservationIgnored private var tabTargets: [String: Set<LocalhostForwarder.Target>] = [:]
     @ObservationIgnored private let defaults: UserDefaults

@@ -6,6 +6,7 @@ import CmuxSpinner
 import PDFKit
 import QuickLook
 import SwiftUI
+import Synchronization
 import WebKit
 
 /// The best preview for each kind: rendered HTML and Markdown with a Source
@@ -449,6 +450,12 @@ struct PDFPreview: UIViewRepresentable {
 /// WKWebView for HTML artifacts (JavaScript off) and links.
 public struct WebPreview: UIViewRepresentable {
     public enum Mode: Equatable { case html(String), url(URL) }
+    static let maxIdlePerKind = 2
+    nonisolated static let aliveWebViews = Atomic<Int>(0)
+    nonisolated static let madeWebViews = Atomic<Int>(0)
+    nonisolated static var liveWebViewCount: Int { aliveWebViews.load(ordering: .relaxed) }
+    nonisolated static var webViewsCreated: Int { madeWebViews.load(ordering: .relaxed) }
+    @MainActor static var idleWebViewCount: Int { 0 }
     let mode: Mode
 
     public init(mode: Mode) { self.mode = mode }
@@ -458,7 +465,7 @@ public struct WebPreview: UIViewRepresentable {
         if case .html = mode {
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         }
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = PreviewWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .automatic
@@ -854,6 +861,21 @@ struct MarkdownHTML {
             out = out.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
         }
         return out
+    }
+}
+
+private final class PreviewWebView: WKWebView {
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        WebPreview.aliveWebViews.add(1, ordering: .relaxed)
+        WebPreview.madeWebViews.add(1, ordering: .relaxed)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    deinit {
+        WebPreview.aliveWebViews.subtract(1, ordering: .relaxed)
     }
 }
 #endif
