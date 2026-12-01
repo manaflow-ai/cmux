@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46572347726",
+  "recorded_at": "2026-12-01T04:16:21Z",
+  "reason": "cmux-tui f8acc6c286e2 changes the image's cmux-tui (pinned cd8d5fb00778)",
+  "dry_run": false,
+  "cmux_tui": "f8acc6c286e2303343f4fe87ff2684dec9e57395",
+  "fixes": [
+    {
+      "sha": "36b5613311776ae8943aa5d7132c141f8ee58d1a",
+      "mergedAt": "2026-12-01T03:12:13Z",
+      "subject": "cmux-remote: name the relay's close code in \"link closed during handshake\" (#70407)"
+    },
+    {
+      "sha": "76e8766141d8ba5f795e197169c02662dd47111b",
+      "mergedAt": "2026-11-30T19:07:56-08:00",
+      "subject": "clippy ratchet: checked indexing at post-baseline sites; example_looks affected-reads (#70161)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T04:16:21Z",
+    "snapshot_id": "sh-dbfb9d85b16049559f908a814e7069d4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46572347726): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "eed791a207d9146747342e5d36111b58a98acc08",
+    "image": "cloud-native-auto-f8acc6c2-46572347726-1",
+    "revision": "ci-46572347726-1",
+    "at": "2026-12-01T04:16:21Z"
+  },
+  "rolled_back": false
+}
