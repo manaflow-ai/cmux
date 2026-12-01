@@ -3134,11 +3134,14 @@
 		B0555301B0555301B0555301 /* RemoteTmuxControlStreamParserBudgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0555302B0555302B0555302 /* RemoteTmuxControlStreamParserBudgetTests.swift */; };
 		D9CC43F1918BF45515A82D5B /* RemoteTmuxCredentialPromptAttachTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 634A42B871609F7C444A7DCB /* RemoteTmuxCredentialPromptAttachTests.swift */; };
 		2FAA10BC0D7B50DE57F507A4 /* RemoteTmuxError.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF44822DC080B2110CFECF88 /* RemoteTmuxError.swift */; };
+		6478AF07BD432229404A74D5 /* RemoteTmuxFullHistoryLoadStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9517F132335898C24F379038 /* RemoteTmuxFullHistoryLoadStateTests.swift */; };
+		8D23A2C11DADC97168D6B528 /* RemoteTmuxFullHistoryQueueFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCF80AA0FA7E8B6B40A8B131 /* RemoteTmuxFullHistoryQueueFailureTests.swift */; };
 		B4EF8755C72FB112D5E81E45 /* RemoteTmuxFullHistorySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04007DAA7CF0394424762C52 /* RemoteTmuxFullHistorySearch.swift */; };
 		C7836C811B244F7A31DE3C97 /* RemoteTmuxFullHistorySearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26C1CB5AD8E43D5E1085A427 /* RemoteTmuxFullHistorySearchTests.swift */; };
 		490ED2CD7A2E9D406B94C521 /* RemoteTmuxFullHistorySeedOutcome.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5D17F483D8B3C63B5C7AA82 /* RemoteTmuxFullHistorySeedOutcome.swift */; };
 		2903BBA0A05F4BD4D3621985 /* RemoteTmuxFullHistorySeedState.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD314B24F6BD5BB66B6AC9C5 /* RemoteTmuxFullHistorySeedState.swift */; };
 		23A2535FE3B2186B4EEB7525 /* RemoteTmuxFullHistorySeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACB3AEFCAA7159F33CC6C397 /* RemoteTmuxFullHistorySeedTests.swift */; };
+		2064B9AB3C21AFCC00142CCE /* RemoteTmuxFullHistorySeedTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 643461E7EFC8B18390F6F96B /* RemoteTmuxFullHistorySeedTestSupport.swift */; };
 		240EDE51707EB251790C8985 /* RemoteTmuxHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02B8A9858C9804AC9C37D7B4 /* RemoteTmuxHost.swift */; };
 		F6724602A1B2C3D4E5F67246 /* RemoteTmuxHostRemoteCommandOverrideTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6724603A1B2C3D4E5F67246 /* RemoteTmuxHostRemoteCommandOverrideTests.swift */; };
 		802AB6410B5ED07F0CAF5F50 /* RemoteTmuxHostSocketNameTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6BD7F10185DA1F7C53B33A3 /* RemoteTmuxHostSocketNameTests.swift */; };
@@ -7838,11 +7841,14 @@
 		B0555302B0555302B0555302 /* RemoteTmuxControlStreamParserBudgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTmuxControlStreamParserBudgetTests.swift; sourceTree = "<group>"; };
 		634A42B871609F7C444A7DCB /* RemoteTmuxCredentialPromptAttachTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteTmuxCredentialPromptAttachTests.swift"; sourceTree = "<group>"; };
 		AF44822DC080B2110CFECF88 /* RemoteTmuxError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTmuxError.swift; sourceTree = "<group>"; };
+		9517F132335898C24F379038 /* RemoteTmuxFullHistoryLoadStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteTmuxFullHistoryLoadStateTests.swift"; sourceTree = "<group>"; };
+		FCF80AA0FA7E8B6B40A8B131 /* RemoteTmuxFullHistoryQueueFailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteTmuxFullHistoryQueueFailureTests.swift"; sourceTree = "<group>"; };
 		04007DAA7CF0394424762C52 /* RemoteTmuxFullHistorySearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Find/RemoteTmuxFullHistorySearch.swift; sourceTree = "<group>"; };
 		26C1CB5AD8E43D5E1085A427 /* RemoteTmuxFullHistorySearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteTmuxFullHistorySearchTests.swift"; sourceTree = "<group>"; };
 		F5D17F483D8B3C63B5C7AA82 /* RemoteTmuxFullHistorySeedOutcome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTmuxFullHistorySeedOutcome.swift; sourceTree = "<group>"; };
 		DD314B24F6BD5BB66B6AC9C5 /* RemoteTmuxFullHistorySeedState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTmuxFullHistorySeedState.swift; sourceTree = "<group>"; };
 		ACB3AEFCAA7159F33CC6C397 /* RemoteTmuxFullHistorySeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteTmuxFullHistorySeedTests.swift"; sourceTree = "<group>"; };
+		643461E7EFC8B18390F6F96B /* RemoteTmuxFullHistorySeedTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteTmuxFullHistorySeedTestSupport.swift"; sourceTree = "<group>"; };
 		02B8A9858C9804AC9C37D7B4 /* RemoteTmuxHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTmuxHost.swift; sourceTree = "<group>"; };
 		F6724603A1B2C3D4E5F67246 /* RemoteTmuxHostRemoteCommandOverrideTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTmuxHostRemoteCommandOverrideTests.swift; sourceTree = "<group>"; };
 		C6BD7F10185DA1F7C53B33A3 /* RemoteTmuxHostSocketNameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RemoteTmuxHostSocketNameTests.swift"; sourceTree = "<group>"; };
@@ -12739,13 +12745,13 @@
 				5B38A0C4DB785885952EC670 /* RemoteTmuxControlConnection+FullHistorySeed.swift */,
 				7D51904894F5C9B61C3382AE /* RemoteTmuxController+FullHistory.swift */,
 				259A5E08C61C64560790ACF4 /* RemoteTmuxSessionMirror+FullHistory.swift */,
+				6F5DF507F4077778A7343339 /* RemoteTmuxSessionMirror+PaneSeedReadiness.swift */,
 				F5D17F483D8B3C63B5C7AA82 /* RemoteTmuxFullHistorySeedOutcome.swift */,
 				DD314B24F6BD5BB66B6AC9C5 /* RemoteTmuxFullHistorySeedState.swift */,
 				BFCDE72A203156F9F0A5F25E /* RemoteTmuxPaneHistoryShape.swift */,
 				4022DCE501AB41C4D4C877CF /* GhosttySurfaceScrollView+RemoteTmuxFullHistory.swift */,
 				45883D4E8722C6276E788C62 /* SearchButtonStyle.swift */,
 				17A22999A4C0E113B255C2E7 /* NotificationsPopoverView.swift */,
-				6F5DF507F4077778A7343339 /* RemoteTmuxSessionMirror+PaneSeedReadiness.swift */,
 				067ED4C318664E11B67921F3 /* AppDelegate+NotificationsPopoverDigits.swift */,
 			);
 			path = Sources;
@@ -14404,6 +14410,9 @@
 				C0C7EE23B232921D28CA56FD /* NotificationsPopoverDrawnRowsTests.swift */,
 				C6BD7F10185DA1F7C53B33A3 /* RemoteTmuxHostSocketNameTests.swift */,
 				9A7B328A8031722C38545CA7 /* SafariCookieImportTests.swift */,
+				9517F132335898C24F379038 /* RemoteTmuxFullHistoryLoadStateTests.swift */,
+				FCF80AA0FA7E8B6B40A8B131 /* RemoteTmuxFullHistoryQueueFailureTests.swift */,
+				643461E7EFC8B18390F6F96B /* RemoteTmuxFullHistorySeedTestSupport.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -19378,8 +19387,11 @@
 				B2FDE62450514C4C27FBD8F1 /* RemoteTmuxControlParserTests.swift in Sources */,
 				B0555301B0555301B0555301 /* RemoteTmuxControlStreamParserBudgetTests.swift in Sources */,
 				D9CC43F1918BF45515A82D5B /* RemoteTmuxCredentialPromptAttachTests.swift in Sources */,
+				6478AF07BD432229404A74D5 /* RemoteTmuxFullHistoryLoadStateTests.swift in Sources */,
+				8D23A2C11DADC97168D6B528 /* RemoteTmuxFullHistoryQueueFailureTests.swift in Sources */,
 				C7836C811B244F7A31DE3C97 /* RemoteTmuxFullHistorySearchTests.swift in Sources */,
 				23A2535FE3B2186B4EEB7525 /* RemoteTmuxFullHistorySeedTests.swift in Sources */,
+				2064B9AB3C21AFCC00142CCE /* RemoteTmuxFullHistorySeedTestSupport.swift in Sources */,
 				F6724602A1B2C3D4E5F67246 /* RemoteTmuxHostRemoteCommandOverrideTests.swift in Sources */,
 				802AB6410B5ED07F0CAF5F50 /* RemoteTmuxHostSocketNameTests.swift in Sources */,
 				F1936170A623DA26173CDB01 /* RemoteTmuxInputCommandCapture.swift in Sources */,
