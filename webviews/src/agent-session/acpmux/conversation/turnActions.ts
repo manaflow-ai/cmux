@@ -20,7 +20,6 @@ import type { HarnessHealth } from "../harnessHealthNoticeModel";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import type { Subagent } from "../subagents/subagentFold";
 import type { RetryNote, RetryTarget } from "../subagents/retryState";
-import type { MessageBranch } from "./branches";
 import type { SlashCommand } from "../slashCommands";
 import type { RetryModel } from "./retryModelSections";
 import type { QueuedMessageActionsValue } from "./QueuedMessageCard";
@@ -43,13 +42,6 @@ export type TurnActions = {
   edit?: {
     seqs: ReadonlyMap<string, number>;
     send: (rowId: string, throughSeq: number, text: string) => Promise<boolean>;
-  };
-  /// Prompt versions (cx-ncc.61): prompts an edit replaced or made, with sibling chats, and the open
-  /// that shows one in this pane.
-  branches?: {
-    of: ReadonlyMap<string, MessageBranch>;
-    running?: ReadonlySet<string>;
-    open: (sessionId: string) => void;
   };
   /// Data URL of image `id` a prompt sent (its `images`); undefined when acpmux has none.
   promptImage?: (id: string) => Promise<string | undefined>;

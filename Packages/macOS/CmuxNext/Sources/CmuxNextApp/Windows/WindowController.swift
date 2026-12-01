@@ -335,13 +335,12 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         DebugWorkspaceSwitch.mark(self, "content")
         sidebar.sameTurn.syncNow(rows: sidebar.sameTurn.listsAnotherSpace(than: state.profileID.rawValue) || ((controller !== kept || controller === reserved) && !sidebar.model.lists(SidebarWorkspaceID(workspace.id))))
         DebugWorkspaceSwitch.mark(self, "sidebar")
+        // Catch up parked workspace theme/background before unhiding its view, so no stale color shows on switch.
+        services.themes.contentDidShow(controller)
         root.show(controller.contentView); controller.layoutView.releaseHeldAttention { [hold = root.paintHold, view = controller.contentView] release in hold.kept.map { $0 !== view && hold.afterHold(of: $0, release) } ?? false } // never on the kept workspace
         DebugWorkspaceSwitch.mark(self, "root")
         arrangeOnScreen() // with `sidebar.multiView`, the workspaces shown beside it
-        // The workspace's theme first, so the chrome repaints once: only the room's own views (sidebar,
-        // titlebar, backdrop) run their theme hook, and their layer colors blend from the ones on
-        // screen (appearance.colorTransition); the content swap itself never blends.
-        services.themes.contentDidShow(controller)
+        // Only the room's own views (sidebar, titlebar, backdrop) run their theme hook and blend; content never blends.
         themeScope.show(controller.themeScope, animated: true)
         DebugWorkspaceSwitch.mark(self, "theme")
         startupObservation?.cancel()
