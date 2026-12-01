@@ -663,7 +663,10 @@ def main():
     def phone_launch():
         """cmux on iPhone on Settings > Devices, signed in to the dev account (DEBUG launch environment)."""
         subprocess.run(simctl + ["terminate", a.udid, a.bundle_id], capture_output=True)
-        subprocess.run(simctl + ["launch", a.udid, a.bundle_id, "-cmux-mobile-settings-page", "devices"],
+        # A held pair also marks setup done by the launch argument (it seeds the key, toggles.md): its phone outlives
+        # this launch and may be reinstalled by its supervisor, which drops the plist written below.
+        held = ["-cmuxMobile.setupComplete", "YES"] if a.hold else []
+        subprocess.run(simctl + ["launch", a.udid, a.bundle_id, *held, "-cmux-mobile-settings-page", "devices"],
                        env=phone_env, check=True, capture_output=True)
 
     def phone_shot(name):

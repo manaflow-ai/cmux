@@ -103,6 +103,13 @@ class GridParityTests(unittest.TestCase):
 class Dump(unittest.TestCase):
     """`--dump PAIR_JSON` (scripts/ios-live `ios-live pair grid`): one look at an always-on pair."""
 
+    def test_the_relaunch_and_the_hold_mark_setup_done(self):
+        # Without it a reinstalled phone sits on setup's "Choose a space": no terminal, no probe.
+        text = (ROOT / "scripts" / "ci" / "ios_grid_parity.py").read_text()
+        self.assertIn('"-cmuxMobile.setupComplete", "YES",\n                                     "-cmux-mobile-no-restore"', text)
+        rig = (ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py").read_text()
+        self.assertIn('held = ["-cmuxMobile.setupComplete", "YES"] if a.hold else []', rig)
+
     def test_a_mac_with_no_terminal_says_so_and_touches_nothing(self):
         import json
         with tempfile.TemporaryDirectory() as d:

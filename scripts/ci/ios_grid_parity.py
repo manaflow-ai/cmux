@@ -566,8 +566,12 @@ def dump(pair_json, root, zig=None, relaunch=True, seconds=60):
         if relaunch and phone_state(container, after)[0] is None:
             subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
             after = time.time()
-            subprocess.run(simctl + ["launch", udid, bundle_id, "-cmux-mobile-no-restore", "-cmux-mobile-demo",
-                                     "live-terminal", "-cmux-mobile-grid-probe"], capture_output=True, check=True)
+            # Setup marked done by the launch argument (it seeds the key: toggles.md), as the verify scripts launch: a
+            # held pair's phone can be reinstalled by its supervisor, which drops the rig's plist, and then sat on
+            # setup's "Choose a space" with no terminal, so no probe (cmux10s-mac-mini, 2026-12-01).
+            subprocess.run(simctl + ["launch", udid, bundle_id, "-cmuxMobile.setupComplete", "YES",
+                                     "-cmux-mobile-no-restore", "-cmux-mobile-demo", "live-terminal",
+                                     "-cmux-mobile-grid-probe"], capture_output=True, check=True)
             out["relaunched"] = True
         settled = settle(mac, container, binary, seconds=seconds, after=after)
     finally:
