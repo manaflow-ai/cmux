@@ -7,7 +7,7 @@
 # Leo, 2026-11-30 02:12Z: "there's prob a lot more lifecycle flows we need to audit and just have down pat for
 # everybody". Flow page: docs/lifecycle/harness-lifecycle.md.
 #   cmux-ci run --class exclusive --label measure --label cua-driver-granted --display \
-#     --script scripts/cmux-next/harness-lifecycle-walk.sh --ref <sha> [--arg=harnesses=claude,antigravity,codex] \
+#     --script scripts/measure/harness-lifecycle-walk.sh --ref <sha> [--arg=harnesses=claude,antigravity,codex] \
 #     [--arg=dmg=URL] --artifact .build/harness-lifecycle-walk/report.tgz --timeout 2400
 # Prints `HLW profile=fresh|existing harness=ID step=STEP ok=0|1 ms=MS detail=...` per step, then `HLW exit=N`
 # (0: every step answered as the flow page says; 1: a step did not; 3: the walk could not run).
@@ -54,7 +54,7 @@ app="$work/app/cmux NIGHTLY.app"
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app" || exit 3
 hdiutil detach "$mnt" >/dev/null || exit 3
 mnt=""
-pb() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
+pb() { [[ -f "$1/Contents/Info.plist" ]] || return 0; /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
 echo "HLW app version $(pb "$app" CFBundleShortVersionString) build $(pb "$app" CFBundleVersion) commit $(pb "$app" CMUXCommit)"
 
 "$side" make "$name" --from "$app" --label "cmux hlw" >"$out/side.log" 2>&1 || { echo "HLW side make failed"; exit 3; }
