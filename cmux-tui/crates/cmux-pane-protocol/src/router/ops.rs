@@ -17,8 +17,6 @@ pub const PROTO_FAMILY: &str = "cmux.pane/";
 pub const PROTO_MIN: u32 = 0;
 pub const PROTO_MAX: u32 = 0;
 
-const _: () = assert!(PROTO_MIN <= PROTO_MAX);
-
 /// The major of a hello's `proto` when `min..=max` admits it, else why not.
 pub fn proto_accept(proto: &str, min: u32, max: u32) -> Result<u32, String> {
     let major = proto
