@@ -23,6 +23,7 @@ pub struct ApprovedPlan {
 
 /// One line in the session event log.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(test, derive(Default))]
 #[serde(rename_all = "camelCase")]
 pub struct EventRecord {
     pub seq: u64,
@@ -264,6 +265,15 @@ pub struct AwayRecap {
     /// The person pressed its ×: a recap with no new fact stays unwritten.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dismissed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ClaudeTokenRecovery {
+    MachineLogin,
+    // A saved setup-token rejection, including metadata written before chat-scoped recovery.
+    #[serde(rename = "rejected")]
+    LegacyRejected,
 }
 
 /// A chat's model switch for a sustained overload (`SessionMeta::capacity_fallback`).
