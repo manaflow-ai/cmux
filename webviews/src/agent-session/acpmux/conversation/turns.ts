@@ -741,6 +741,11 @@ export function turnViewFrom(
     // the reply and turn to copy that `shapeTurn` gives once the prompt pages in, so paging the prompt in
     // moves nothing (Leo, 2026-11-14: "it happens often when scrolling up and stuff loads").
     out = foldBackgroundRuns(foldBackgroundTurns(withTailAnswers(out, NO_ENDED_BACKGROUND), expanded), expanded);
+    // A self-started turn still running on a page that holds no prompt (history paged in mid-turn) draws
+    // as the same turn does under its prompt's tail (`liveTurn` in shapedTurn): its live line last, not
+    // the bare typing row above its work (sim map, notice-no-tool-turn from halfway: "agent_thought_chunk:
+    // typing is live above other rows").
+    if (working && index >= rows.length) out = leadLiveTurn(out, clockOffset, trayAgents, turnStartedAtMs);
     lead = index;
     starts = [];
     times = [];
@@ -2267,6 +2272,9 @@ function shapeTurn(
   concluding = false,
   // The pass is already noted as the running turn's shape (`notedLiveShape`): note no other.
   noted = false,
+  // The running turn's stretch before a steer (`steeredLiveTurn`): a subagent's or background command's
+  // end or state the live turn drew beside its closed "Working for" stays beside it, as drawn, until the turn ends.
+  keepsEnds = false,
 ): AcpmuxRow[] {
   const end = turn.findIndex((row) => row.kind === "turnSummary");
   if (end < 0) {
@@ -2370,6 +2378,7 @@ function shapeTurn(
           turnStartedAtMs,
           false,
           true,
+          keepsEnds,
         ),
       drawnTurn(expanded, live),
     );
@@ -2544,6 +2553,10 @@ function shapeTurn(
     const out = (row: AcpmuxRow) =>
       ((repliesArm !== "answer" || promptOnly) && isFinalAnswer(row)) ||
       staysOut(row) ||
+      // A steer changes nothing drawn above it while the turn runs (design/transcript-steer-and-fold-order.md
+      // S6): folded here, the ends the live line drew left mid-turn (sim, Leo's 22:05Z subagent burst, rule b:
+      // "backgroundTask of turn 2 hidden 191691 ms before its turn_end"). The turn's end folds them as work.
+      (keepsEnds && (harnessEnd(row) || row.kind === "backgroundTask" || row.kind === SUBAGENT_DONE)) ||
       (!open && taskLook === "card" && startsTask(row)) ||
       (!open &&
         (steerDialogue.has(row.id) ||
@@ -2646,13 +2659,30 @@ function shapeTurn(
       body.some((row) => row.kind === "assistant") &&
       steerDialogue.size === 0 &&
       work.every(isDialogue);
-    if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader) {
+    // The person's prompt whose stretch a steer ended before the agent drew anything (a model overload's
+    // retries, then "Keep it to three lines.") keeps its "Worked for" too: its "Working for" stood from the
+    // first frame (`livesUnderHeader`), and dropping it when the steer landed hid the turn's header
+    // mid-turn and moved the steer up into its place (sim `overload-storm`, rule b). The running turn's
+    // stretch before the steer (`live`, `steeredLiveTurn`) and the ended turn's first fold draw it alike, so
+    // the end moves nothing.
+    const heldBeforeSteer =
+      !foldsPrompt &&
+      first &&
+      (live || segments.length > 1) &&
+      style.conclusion &&
+      headsOwnTurn(user) &&
+      work.length === 0 &&
+      said === undefined &&
+      // Nothing the agent said before the steer, wherever the answer is drawn (a reply read as the turn's
+      // answer draws after the steer, yet its stretch had something to show: emptyWorkedFold.test.ts).
+      !body.some((row) => row.kind === "assistant" && (segment.until === undefined || row.at < segment.until));
+    if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader || heldBeforeSteer) {
       if (!promptOnly) folded = style.conclusion;
     } else if (lone) {
       // Its footer says no count or time under the subagent's row either (`footerSays`).
       folded = style.conclusion;
     }
-    if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader) {
+    if ((work.length && !dialogue && !unlabeled) || promptOnly || holdsHeader || heldBeforeSteer) {
       const from = segment.anchor.at;
       // The `header` arm names the work on the line ("Worked for 5m 15s · Finished 2 background tasks
       // and ran 8 commands"), as every workedLine arm but `time` does. Its arms count edits too, so
@@ -4086,6 +4116,8 @@ function steeredLiveTurn(
       endedBackground,
       turnStartedAtMs,
       before.some(isFinalAnswer),
+      false,
+      true,
     ).filter((row) => row.id !== provisional.id && !row.ended);
     // Its "Worked for" reads the ended turn's first fold, prompt to message (`segment.until`): widening
     // the clock to a call running past the send read longer live than at the end (24s, 35s, then 24s).
@@ -4409,6 +4441,31 @@ function liveCompaction(drawn: readonly AcpmuxRow[]): AcpmuxRow | undefined {
 /// never the note's spinner row (Leo, 2026-11-29: "this is some sort of weird special compact that
 /// occurs out-of turn that doesnt have the same appearance as the usual non-icon glimmer"). Once it
 /// ends its note takes the line's place.
+/// The running stretch of a page with no prompt (`turnViewFrom`'s lead rows): rows after its last ended
+/// turn shaped as a live turn, timed from that turn's end, as `shapedTurn` shapes a running self-started
+/// turn after a prompt's summary.
+function leadLiveTurn(
+  drawn: AcpmuxRow[],
+  clockOffset: number,
+  trayAgents: number,
+  turnStartedAtMs: number | undefined,
+): AcpmuxRow[] {
+  let settled = 0;
+  for (let at = drawn.length - 1; at >= 0; at -= 1)
+    if (drawn[at]!.kind === "turnSummary") {
+      settled = at + 1;
+      break;
+    }
+  const rest = drawn.slice(settled);
+  if (!rest.some((row) => row.kind === "activity" || isReply(row) || row.kind === "typing")) return drawn;
+  const anchor = drawn[settled - 1] ?? rest[0]!;
+  const since = Math.max(anchor.at, rest[0]!.at);
+  return [
+    ...drawn.slice(0, settled),
+    ...liveTurn({ ...anchor, at: since }, rest, clockOffset, trayAgents, turnStartedAtMs),
+  ];
+}
+
 export function idleCompactingLine(drawn: AcpmuxRow[], clockOffset: number): AcpmuxRow[] {
   const row = drawn.at(-1);
   if (row?.kind !== "compaction" || row.compaction?.state !== "running") return drawn;

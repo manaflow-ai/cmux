@@ -532,6 +532,9 @@ export const SCENARIOS: Record<string, () => SimScenario> = {
     );
     b.prompt("Check all four packages.");
     b.think("Running them at once.");
+    // A running turn draws its work under a closed "Working for" (liveTurnWork `folded`, #50987): the reader opens it
+    // to watch the batch, so the run the map checks (`parallel-commands`) is drawn.
+    b.reader({ open: "worked-user-1" });
     for (const name of ["api", "web", "cli", "docs"]) b.tool(`bun test ${name}/`, { open: true }, 20);
     b.toolEnd("call-3", { ms: 400 });
     b.toolEnd("call-1", { ms: 700 });
