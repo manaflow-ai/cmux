@@ -4,6 +4,7 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
+import CmuxNextTabs
 import CmuxNextWindowRules
 
 /// Pane and split actions (category `.pane` except columns and screens):

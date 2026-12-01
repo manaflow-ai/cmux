@@ -144,7 +144,6 @@ extension CloudFrontedChats {
         case .asLocal:
             return nil
         case .browserBeside:
-            // A cmux browser beside the chat whose localhost is the machine's (not its remote desktop: Open Desktop).
             guard let mac, openBrowser(machine: session.daemon, beside: mac, services: services) else { return nil }
         case .terminalBeside:
             guard let mac, let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true }
@@ -172,12 +171,10 @@ extension CloudFrontedChats {
         return (link, daemon, services.agentTabs.frontedChats.mac(showing: chat)?.key ?? chat.key)
     }
 
-    /// Opens a cmux browser tab beside Mac tab `mac` (the one showing a Cloud chat in place) whose localhost is
-    /// `machine`'s. As a chat's sign-in tab (``ChatMachineSignInTab``), its page is made first, in the profile's store
-    /// with a `.noLoopback` guard, and expected for the machine, so the tab is bound before it loads anything: a
-    /// localhost address reroutes to the machine, never this Mac. A machine whose localhost this Mac cannot reach (an
-    /// old cmux, forwarding off) gets a plain tab whose notice says localhost is this Mac and why. Chromium off is
-    /// refused. False only when the Mac tab is in no pane.
+    /// A cmux browser beside Mac tab `mac` (showing a Cloud chat in place) whose localhost is `machine`'s, not its remote
+    /// desktop (Open Desktop). As ``ChatMachineSignInTab``, the page is made first (`.noLoopback`) and expected for the
+    /// machine, so the tab is bound before it loads; a machine this Mac's localhost cannot reach gets a plain tab whose
+    /// notice says why. Chromium off is refused. False only when the Mac tab is in no pane.
     static func openBrowser(machine: DaemonService, beside mac: AgentTabKey, services: AppServices) -> Bool {
         guard let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { return false }
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return true }

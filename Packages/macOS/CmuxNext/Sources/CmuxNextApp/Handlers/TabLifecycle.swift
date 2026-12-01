@@ -7,6 +7,7 @@ import CmuxNextBrowserTabs
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextSettings
+import CmuxNextTabs
 import CmuxNextWakeups
 import CmuxNextWindowRules
 import Foundation
