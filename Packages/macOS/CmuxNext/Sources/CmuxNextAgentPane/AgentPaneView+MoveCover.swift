@@ -39,7 +39,7 @@ extension AgentPaneView {
 
     /// Shows a page ``hideMovedPage(until:)`` keeps clear.
     public func revealMovedPage() {
-        ground.isHidden = false
+        if !ground.standsOverPicture { ground.isHidden = false }
         guard model.hasPainted else { return }
         pageContent.alphaValue = 1
         PageWebView.syncChromiumVisibility(in: pageContent)
