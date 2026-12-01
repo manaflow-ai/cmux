@@ -23,6 +23,7 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 
@@ -114,6 +115,31 @@ def _acpmux_socket(ctx) -> str | None:
         return None
 
 
+OPEN_S = 30  # how long a chat's new workspace may take to be listed
+
+
+def _open_chat(ctx, session: str) -> tuple[dict, str | None, dict]:
+    """Opens `session`'s chat in a new workspace and shows it: (the open's reply, the workspace key or None, the show).
+    The open runs on past its reply (wait False answers before any workspace exists: `created` stays empty, so the
+    composer row's chip_drawn read "no agent chat opened" on NIGHTLY 4650637388201). Open it under a key of our own
+    and show that key once the app lists it, as scripts/cmux-next/chat-open-bench.py does."""
+    key = str(uuid.uuid4())
+    opened = ctx.rpc("action.run", {"action": "agent.openSessionWorkspace", "focus": False,
+                                     "wait": False, "args": {"session": session, "key": key}}, timeout=60)
+    workspace, shown = None, {"error": "agent.openSessionWorkspace failed", "reply": opened}
+    deadline = time.monotonic() + OPEN_S
+    while not (opened or {}).get("error"):
+        shown = ctx.rpc("action.run", {"action": "goToWorkspace", "focus": True,
+                                        "args": {"workspace": key}}, timeout=60)
+        if not (shown or {}).get("error"):
+            workspace = key
+            break
+        if "not_found" not in json.dumps(shown.get("error")) or time.monotonic() > deadline:
+            break
+        time.sleep(0.25)  # the workspace is not listed yet
+    return opened, workspace, shown
+
+
 def _start_transcript(ctx) -> dict:
     if not ctx.app:
         return {"ok": False, "error": "chat-widget drawing needs the running NIGHTLY app copy"}
@@ -149,15 +175,7 @@ def _start_transcript(ctx) -> dict:
         return {"ok": False, "harness": added, "socket": sock,
                 "acp": (made.stdout + made.stderr)[-1000:], "error": "acpmux did not create a session"}
     completed = _read_completed_tool(ctx, cli, session, env)
-    opened = ctx.rpc("action.run", {"action": "agent.openSessionWorkspace", "focus": False,
-                                     "wait": False, "args": {"session": session}}, timeout=60)
-    created = [value for value in opened.get("created", []) if str(value).startswith("ws_")]
-    workspace = created[0] if created else None
-    if workspace:
-        shown = ctx.rpc("action.run", {"action": "goToWorkspace", "focus": True,
-                                        "args": {"workspace": workspace}}, timeout=60)
-    else:
-        shown = {"error": "agent.openSessionWorkspace returned no workspace", "reply": opened}
+    opened, workspace, shown = _open_chat(ctx, session)
     return {"ok": bool(session and workspace and "error" not in shown and completed["ok"]), "harness": added, "socket": sock,
             "session": session, "completed_tool": completed, "open": opened, "workspace": workspace, "shown": shown}
 
