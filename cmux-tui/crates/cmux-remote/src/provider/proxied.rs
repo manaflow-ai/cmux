@@ -94,7 +94,7 @@ struct Observed {
 
 impl OuterPath {
     /// Keep how `socket` to `host` went out.
-    pub(crate) fn record<S>(
+    pub(crate) fn record<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         &self,
         host: &str,
         via: &Via,
