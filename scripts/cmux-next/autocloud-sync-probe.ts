@@ -265,8 +265,8 @@ async function main(): Promise<number> {
       mkdirSync(path.dirname(stub), { recursive: true });
       writeFileSync(stub, `#!/bin/sh\n[ "$1 $2 $3" = "--json auth token" ] || exit 2\nexec ${shq(process.execPath)} ${shq(fileURLToPath(import.meta.url))} --mint-token ${shq(state)}\n`);
       chmodSync(stub, 0o755);
-      // The daemon reads harnesses from $XDG_CONFIG_HOME/cmux/harnesses when that is set (Blacksmith
-      // runners set it), so a moved HOME alone hides the probe's harness: "unknown harness".
+      // The daemon reads harnesses from $XDG_CONFIG_HOME/cmux/harnesses when that is set (CI runners
+      // set it), so a moved HOME alone hides the probe's harness: "unknown harness".
       Object.assign(env, { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config"), CMUX_BIN: stub, CMUX_NEXT_CONFIG_FILE: settings, ACPMUX_SOCKET: socketPath, PATH: `${path.dirname(stub)}:${env.PATH ?? "/usr/bin:/bin"}` });
       delete env.ACPMUX_HOME;
       const log = path.join(out, "daemon.log");
