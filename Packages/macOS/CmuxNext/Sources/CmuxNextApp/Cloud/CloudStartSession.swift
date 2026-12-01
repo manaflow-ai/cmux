@@ -232,7 +232,7 @@ struct CloudStartSession {
                 steps.done("connect")
                 try still(name)
             },
-            prepare: { [services] _ in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(id, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }); await carry; return ready } // read once: the early answer stands; GitHub login carries beside approvals
+            prepare: { [services] _ in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(id, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), policyOff: CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }); await carry; return ready } // read once: the early answer stands; GitHub login carries beside approvals
         ) { () async throws -> ((chat: String, trusted: Bool)?, OpenedChat?, CloudSetup.Choice, String?) in
             let (choice, refusal) = await request.launchReadiness(setup: setup, machine: id, ahead: ahead)
             if choice == .localOnly { throw ActionFailure(message: AgentPaneCloudStart.localOnlyMessage) }
