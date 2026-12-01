@@ -43,6 +43,7 @@ pub(crate) async fn watchdog_hold_reply() -> Value {
         "held": held,
         "until_resume": held,
         "kept_circuits_told": told,
+        "relay_registrations_told": registrations,
         "cloud_agent_told": agent_told,
         "hub_links_quiet": pools,
     })
