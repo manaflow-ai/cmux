@@ -13,7 +13,6 @@ import { minutesAgo } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
 import type { AcpmuxRow } from "../model";
 import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
-import { backgroundTasksLook } from "./backgroundTasksLook.experiment";
 import { BACKGROUND_PANE } from "./backgroundPane";
 import { RUNNING_TRAY_LIST_LINE } from "../subagents/subagentSelectors";
 
@@ -192,7 +191,7 @@ const drill = async (ctx: PlayContext) => {
   await openPanel(ctx);
   const started = performance.now();
   // The panel's own agent line (the tray above the composer names the same agent).
-  await ctx.click({ selector: `.acpmux-bg__group[data-group="agent:${ATTRIBUTION.id}"] .acpmux-bg__name` });
+  await ctx.click({ selector: `.acpmux-bg__item[data-group="agent:${ATTRIBUTION.id}"] .acpmux-bg__row-open` });
   // The transcript draws from the snapshot, with nothing to wait on the daemon for: it is on the
   // page once React commits the click (the drill perf test holds it inside one frame).
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-bg__transcript [data-row-id]"), { capMs: 250 });
@@ -205,7 +204,7 @@ const drill = async (ctx: PlayContext) => {
 const finishedOpen = async (ctx: PlayContext) => {
   await openPanel(ctx);
   await ctx.click({ selector: '.acpmux-bg__section[data-section="finished"] .acpmux-bg__section-head' });
-  await ctx.waitFor(() => ctx.document.querySelector('.acpmux-bg__section[data-section="finished"] .acpmux-bg__group'));
+  await ctx.waitFor(() => ctx.document.querySelector('.acpmux-bg__section[data-section="finished"] .acpmux-bg__item'));
 };
 
 export default agentPaneEntry({
@@ -219,13 +218,6 @@ export default agentPaneEntry({
     "agent-session/acpmux/backgroundTasks/SubagentTranscript.tsx",
     "agent-session/acpmux/backgroundTasks/backgroundTasks.ts",
   ],
-  experiment: {
-    definition: backgroundTasksLook,
-    script: [
-      { name: "open", run: openPanel },
-      { name: "finished", run: async (ctx) => ctx.click({ role: "button", name: /finished/ }) },
-    ],
-  },
   variants: {
     closed: {
       note: "Before it opens: the tray above the composer, opened from its folded header, lists the running agents; the chat's ⋯ menu has Background tasks.",
@@ -275,7 +267,7 @@ export default agentPaneEntry({
       play: async (ctx) => {
         // Finished starts folded: open it, then the agent in it.
         await finishedOpen(ctx);
-        await ctx.click({ selector: `.acpmux-bg__group[data-group="agent:${AUDIT.id}"] .acpmux-bg__name` });
+        await ctx.click({ selector: `.acpmux-bg__item[data-group="agent:${AUDIT.id}"] .acpmux-bg__row-open` });
         await ctx.waitFor(() => ctx.document.querySelector(".acpmux-bg__transcript [data-row-id]"));
       },
     },
@@ -303,13 +295,30 @@ export default agentPaneEntry({
         noStrayEdges(ctx);
       },
     },
+    split: {
+      note: 'The split the app opens for Background tasks beside the chat (Leo, 2026-11-22: "it gave me the agent pane could not be drawn after i opedn up background tasks. i guess it sent you to that split."): the reveal lands, then lands again as a second open focuses the tab; the panel draws once and the pane never shows its could-not-draw card.',
+      snapshot: snapshot(false),
+      play: async (ctx) => {
+        const bridge = (
+          ctx.document.defaultView as unknown as { cmuxAcpmuxBridge?: { revealTurn?(value: string): void } }
+        ).cmuxAcpmuxBridge;
+        if (!bridge?.revealTurn) throw new Error("the page takes the app's reveal");
+        bridge.revealTurn(`subagent:${BACKGROUND_PANE}`);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-shell[data-background-pane] > .acpmux-bg"));
+        bridge.revealTurn(`subagent:${BACKGROUND_PANE}`);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-shell[data-background-pane] > .acpmux-bg"));
+        if (ctx.document.querySelector(".acpmux-pane-failed")) throw new Error("the split's pane draws");
+        if (ctx.document.querySelectorAll(".acpmux-bg").length !== 1) throw new Error("the split draws one panel");
+        noStrayEdges(ctx);
+      },
+    },
     finished: {
       note: "The finished tasks open, the latest first, each with how long it took; failures in red; Show more past eight.",
       snapshot: snapshot(false),
       play: finishedOpen,
     },
     transcript: {
-      note: "A click on an agent opens its transcript in place on the same frame, with back, expand and close; the spinner under it while it runs.",
+      note: "A click on an agent opens its transcript in place on the same frame, with back, expand and close; no spinner-only row under its last call.",
       snapshot: snapshot(true),
       play: async (ctx) => {
         await openDocument(ctx);
