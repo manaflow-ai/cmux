@@ -39,6 +39,9 @@ pub(crate) struct MeshBook {
     left: BTreeMap<String, Bare>,
     /// Each machine listed, with its newest heartbeat (ms since the epoch).
     hosts: BTreeMap<String, u64>,
+    /// The machines listed that the hub knows as Cloud machines (`BookDaemon::cloud`): their
+    /// rows say `where: "cloud"`, every other hub machine's `where: "device"`.
+    cloud_hosts: std::collections::BTreeSet<String>,
     /// The health each machine's daemon pushed on its heartbeat (RFD 0181 T1), with when the hub
     /// took it (ms): placement weighs a hub-only machine from it with no ask.
     pushed: BTreeMap<String, (u64, Value)>,
@@ -97,6 +100,27 @@ fn is_mine(
         || skip(&d.host))
 }
 
+/// The hosts of this person's machines in `book` that the hub knows as Cloud machines.
+fn cloud_hosts(
+    book: &AddressBook,
+    own_user: &str,
+    own_daemon: Option<&str>,
+    skip: &dyn Fn(&str) -> bool,
+) -> std::collections::BTreeSet<String> {
+    book.daemons
+        .iter()
+        .filter(|d| d.cloud && is_mine(d, own_user, own_daemon, skip))
+        .take(MAX_BOOK_ROWS)
+        .map(|d| d.host.clone())
+        .collect()
+}
+
+/// Where a hub machine runs, as a listing says it: `cloud` for a Cloud machine, `device` for a
+/// person's own computer or server. This machine's own rows carry no `where`.
+pub(crate) fn where_of(cloud: bool) -> &'static str {
+    if cloud { "cloud" } else { "device" }
+}
+
 /// The machines of `book` [`mine`] lists, by hub `daemonId`, to their host. A machine with no
 /// `daemonId` is left out: nothing can dial it.
 #[cfg(feature = "hub-carrier")]
@@ -134,6 +158,9 @@ struct Fields<'a> {
     tags: Option<&'a std::collections::BTreeMap<String, String>>,
     /// When the session last changed on its machine, as its heartbeat says (`updatedAt`).
     updated_at: Option<u64>,
+    /// Its long tool call in flight, as its heartbeat says (`callStartedAt`, `callBoundMs`).
+    call_started_at: Option<u64>,
+    call_bound_ms: Option<u64>,
 }
 
 impl<'a> Fields<'a> {
@@ -155,6 +182,8 @@ impl<'a> Fields<'a> {
             handle: s.handle.as_deref().filter(|h| crate::session_handle::valid(h)),
             tags: s.tags.as_ref().filter(|t| !t.is_empty()),
             updated_at: s.updated_at.filter(|&at| at > 0),
+            call_started_at: s.call_started_at.filter(|&at| at > 0),
+            call_bound_ms: s.call_started_at.and(s.call_bound_ms).filter(|&b| b > 0),
         }
     }
 }
@@ -178,6 +207,8 @@ struct Bare {
     handle: Option<String>,
     tags: Option<std::collections::BTreeMap<String, String>>,
     updated_at: Option<u64>,
+    call_started_at: Option<u64>,
+    call_bound_ms: Option<u64>,
     read: u64,
     /// The `updatedAt` its row lists.
     stamped: u64,
@@ -201,6 +232,8 @@ impl Bare {
             handle: own(fields.handle),
             tags: fields.tags.cloned(),
             updated_at: fields.updated_at,
+            call_started_at: fields.call_started_at,
+            call_bound_ms: fields.call_bound_ms,
             read,
             stamped,
         }
@@ -222,6 +255,8 @@ impl Bare {
             handle: self.handle.as_deref(),
             tags: self.tags.as_ref(),
             updated_at: self.updated_at,
+            call_started_at: self.call_started_at,
+            call_bound_ms: self.call_bound_ms,
         }
     }
 
@@ -337,6 +372,8 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
         tags,
         // `set_mesh_book` sets `updatedAt` itself, from this or its own reading.
         updated_at: _,
+        call_started_at,
+        call_bound_ms,
     } = *fields;
     let failed = state == "failed";
     let mut row = json!({
@@ -377,6 +414,11 @@ fn row_of(session_id: &str, fields: &Fields<'_>) -> Value {
             row["lastTurn"]["errorText"] = json!(reason);
         }
     }
+    // Its long tool call in flight, flat (`turn.wchan`, never a partial `turn`, which readers
+    // parse as a whole turn): what a stuck-call check reads of another machine's row.
+    if let Some(at) = call_started_at {
+        row["turn.wchan"] = json!({"startedAt": at, "boundMs": call_bound_ms});
+    }
     row
 }
 
@@ -405,7 +447,12 @@ impl Hub {
             book.machines_changed.notify_waiters();
         }
         let beats = beats(&book, own_user, own_daemon);
-        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).beats = beats;
+        let cloud = cloud_hosts(&book, own_user, own_daemon, &skip);
+        {
+            let mut held = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+            held.beats = beats;
+            held.cloud_hosts = cloud;
+        }
         let pushed = pushed_health(&book, own_user, own_daemon, &skip);
         let (hosts, sessions) = mine(book, own_user, own_daemon, &skip);
         self.set_mesh_book_with_health(hosts, sessions, pushed);
@@ -708,6 +755,8 @@ impl Hub {
                 let bare = Bare::of(&fields, read, updated_at);
                 let mut fields = row_of(&s.session_id, &fields);
                 fields.set("updatedAt", json!(updated_at));
+                // Where it runs: another Cloud machine of this person, or one of their devices.
+                fields.set("where", json!(where_of(book.cloud_hosts.contains(&s.host))));
                 let summary = Self::remote_summary(&s.host, fields);
                 let row = PeerRow::new(&summary);
                 changed.push((s.host.clone(), summary));
@@ -857,6 +906,7 @@ impl Hub {
                         "connected": true,
                         "state": "connected",
                         "via": "hub",
+                        "where": where_of(book.cloud_hosts.contains(host)),
                         "lastSeen": seen,
                         "sessions": count,
                     });
