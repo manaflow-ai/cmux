@@ -579,6 +579,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--size-out", type=Path, metavar="FILE",
                         help="write how many packages would be linted (the whole workspace counts every member) and exit "
                              "without linting: the workflow sizes the compile step's time bound from it")
+    parser.add_argument("--selected-out", type=Path, metavar="FILE",
+                        help="with --size-out: also write the member names that would be linted, one a line (the whole "
+                             "workspace lists every member): the workflow sizes the first pass's jobs from it")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
     parser.add_argument("--lints-on-changed-lines", action="store_true",
@@ -657,16 +660,21 @@ def main(argv: list[str] | None = None) -> int:
                 report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, "", True)
                 return 0
         packages = [arg for name in selected for arg in ("-p", name)]
+        # Under a seeded `--workspace` resolve every base red stays out, not only the selected ones (base_red_outside).
+        excluded = sorted({*skipped, *base_red_outside(selected, changed, base_reds, dependents)})
         if args.panic_ratchet:
-            if (scope_args := ratchet_scope(packages, skipped)) != packages:
+            if (scope_args := ratchet_scope(packages, excluded)) != packages:
                 return panic_ratchet(repo, scope_args, True, ", ".join(selected), args.panic_ratchet, compare, libs,
                                      only=ratchet_reach(repo, selected))
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped, HACK in workspace.values()), *args_for_lint]
+        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded, HACK in workspace.values()), *args_for_lint]
         scope = ", ".join(selected)
     if args.size_out:
+        names = sorted(set(workspace.values())) if scope.startswith("the whole") else list(selected)
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
+        if args.selected_out:
+            args.selected_out.write_text("".join(f"{name}\n" for name in names))
         return 0
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)
@@ -1221,13 +1229,28 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
     return trusted, sha
 
 
+def base_red_reach(changed: set[str], reds: dict[str, dict], dependents: dict[str, set[str]]) -> set[str]:
+    """Every member this change does not touch that the base already fails to compile: a recorded red member, or a
+    user of a recorded red member's library."""
+    roots = {name for name in reds if name not in changed}
+    return (set(roots) | with_dependents({name for name in roots if reds[name].get("lib")}, dependents)) - changed
+
+
 def base_red_skips(selected: list[str], changed: set[str], reds: dict[str, dict],
                    dependents: dict[str, set[str]]) -> list[str]:
     """The selected members this change does not touch that the base already fails to compile: a recorded red
     member, or a user of a recorded red member's library. A member the change touches is always linted."""
-    roots = {name for name in reds if name not in changed}
-    down = set(roots) | with_dependents({name for name in roots if reds[name].get("lib")}, dependents)
-    return sorted((set(selected) - changed) & down)
+    return sorted(set(selected) & base_red_reach(changed, reds, dependents))
+
+
+def base_red_outside(selected: list[str], changed: set[str], reds: dict[str, dict],
+                     dependents: dict[str, set[str]]) -> list[str]:
+    """The base reds this change neither touches nor selects. A `-p` run never builds them; a seeded `--workspace`
+    run (seeded_scope) does, since the base moved them after the seed, and cargo caches no failed unit, so it
+    rechecks each and fails on the base's red: the base red of 16:16-18:18Z 2026-11-30 (#68156) failed
+    cmux-next-fast-gates.yml compile jobs on changes that never reached that crate (job 142022365354, 838 s). They are
+    left out with `--exclude` like a selected base red."""
+    return sorted(base_red_reach(changed, reds, dependents) - set(selected))
 
 
 def report_base_red_skips(skipped: list[str], reds: dict[str, dict], dependents: dict[str, set[str]],
