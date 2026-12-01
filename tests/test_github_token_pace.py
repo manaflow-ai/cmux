@@ -62,10 +62,17 @@ class WaitTests(unittest.TestCase):
         self.assertEqual(slept, [65.0])  # 80 ahead = 60 s, plus 5 s jitter
         self.assertEqual(lines, [f"job-token-pace: wf/job at={RESET - 3235} used=686 allowed=686 ahead=0 waited=65"])
 
+    def test_a_line_past_max_wait_is_not_slept(self):
+        # 2059 calls ahead is about 26 min off; a 120 s wait cannot reach it, and the job goes ahead after it anyway.
+        waited, slept, lines = self.run_wait([pool(2659)] * 5, max_wait=120)
+        self.assertEqual((waited, slept), (0.0, []))
+        self.assertIn("ahead=2059 waited=0", lines[0])
+
     def test_bounded_by_max_wait(self):
-        waited, slept, _ = self.run_wait([pool(2659)] * 5, max_wait=120)
-        self.assertEqual(waited, 120)
-        self.assertEqual(sum(slept), 120)
+        # 80 ahead is 60 s off; the 5 s jitter is cut to the 62 s bound.
+        waited, slept, _ = self.run_wait([pool(680)] * 5, max_wait=62)
+        self.assertEqual(waited, 62)
+        self.assertEqual(sum(slept), 62)
 
     def test_unread_pool_or_no_token_never_waits(self):
         self.assertEqual(self.run_wait([None])[0], 0.0)
