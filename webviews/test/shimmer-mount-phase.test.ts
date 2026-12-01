@@ -12,6 +12,7 @@ await requireBrowserLane("shimmer-mount-phase.test.ts", async () => {
   const style = css("pages/shared/desktop.css") + css("agent-session/acpmux/conversation/conversation.css");
   const bundle = await Bun.build({
     entrypoints: ["shimmer-cadence-fixture"],
+    format: "iife",
     target: "browser",
     define: { "process.env.NODE_ENV": '"production"' },
     plugins: [

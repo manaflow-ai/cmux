@@ -128,11 +128,31 @@ impl Hub {
         // A harness's own background process (a dev server, a watcher) ends with the harness:
         // never reap it for idleness. A task the daemon owns (`bg_tasks.rs`) is not in this
         // table and outlives the harness.
-        self.any_process_running(session)
-            // A background subagent, which the harness's exit would end too.
-            || session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running() > 0
+        self.any_process_running(session) || Self::work_below_but_shells(session)
+    }
+
+    /// [`Self::holds_work_below`] apart from the harness's own background shells.
+    fn work_below_but_shells(session: &Session) -> bool {
+        // A background subagent, which the harness's exit would end too.
+        session.subagents.lock().unwrap_or_else(|e| e.into_inner()).background_running() > 0
             // A sub-session or background subagent at work (`work_below.rs`).
             || session.work_below_since.lock().is_ok_and(|v| *v != 0)
+    }
+
+    /// Whether `session`'s harness may hibernate now, and the waits it hands the daemon first:
+    /// `Some(empty)` when [`Self::sleep_eligible`]; under `adaptive-v1`, `Some(waits)` when only
+    /// its running background shells keep it up and each is a wait (`wait_handoff.rs`).
+    pub(super) fn idle_ready(
+        &self,
+        session: &Session,
+    ) -> Option<Vec<super::wait_handoff::Handoff>> {
+        if self.sleep_eligible(session) {
+            return Some(Vec::new());
+        }
+        if !self.eligible(session, true, false, false, false) {
+            return None;
+        }
+        self.wait_handoffs(session)
     }
 
     /// [`Self::holds_work_below`] for a summary (the list's `workingBelow`): from the process
@@ -153,11 +173,13 @@ impl Hub {
     /// through their work, and whatever reaches it from them (a report, a question, a send) is a
     /// prompt, which wakes it as any prompt does. Nothing prompts a parent when a child's turn
     /// ends (`subsession_results.rs`), awake or not, so its agent loses nothing by sleeping.
-    fn idle_holds_work(&self, session: &Session) -> bool {
+    /// `shells`: whether the harness's running background shells count; `false` only when they
+    /// may all be handed to the daemon as waits (`wait_handoff.rs`, `adaptive-v1` alone).
+    fn idle_holds_work(&self, session: &Session, shells: bool) -> bool {
         match self.idle_policy() {
             IdlePolicyKind::Static => self.holds_work_below(session),
             IdlePolicyKind::AdaptiveV1 => {
-                self.any_process_running(session)
+                (shells && self.any_process_running(session))
                     || session
                         .subagents
                         .lock()
@@ -169,26 +191,26 @@ impl Hub {
     }
 
     pub(super) fn idle_eligible(&self, session: &Session) -> bool {
-        self.eligible(session, false, false, false)
+        self.eligible(session, false, false, false, true)
     }
 
     /// [`Self::idle_eligible`] for the idle reaper's own exit: a chat whose continuation is due
     /// later than `idle_governor::FAR_RESUME` sleeps too, as its period says (`idle_governor.rs`):
     /// the continuation's prompt starts it again when due.
     pub(super) fn sleep_eligible(&self, session: &Session) -> bool {
-        self.eligible(session, true, false, false)
+        self.eligible(session, true, false, false, true)
     }
 
     /// The currently firing retry may replace its stale proxy process before sending its
     /// prompt. Its own continuation is the only idle gate it may omit; all work stays protected.
     pub(super) fn retry_restart_eligible(&self, session: &Session) -> bool {
-        self.eligible(session, false, true, false)
+        self.eligible(session, false, true, false, true)
     }
 
     /// The next prompt already owns the turn. Queued prompts keep their places while the
     /// old child exits, and the new child will take them in order.
     pub(super) fn prompt_restart_eligible(&self, session: &Session) -> bool {
-        self.eligible(session, false, false, true)
+        self.eligible(session, false, false, true, true)
     }
 
     /// A retry mark can briefly outlive its scheduler when automatic retries are disabled. The
@@ -204,6 +226,7 @@ impl Hub {
         far_resume_sleeps: bool,
         firing_retry: bool,
         claimed_prompt: bool,
+        shells: bool,
     ) -> bool {
         // A chat its rate limit holds past its idle period sleeps through the hold, its queue
         // and its waiting continuation kept: the hold's own timer wakes it (`rate_hold.rs`
@@ -231,7 +254,7 @@ impl Hub {
                     queue.len() as u64 == session.queued() && queue.iter().all(|q| q.aside())
                 }))
             && session.pending_permissions().is_empty()
-            && !self.idle_holds_work(session)
+            && !self.idle_holds_work(session, shells)
             // Nor one whose agent waits on a request of its own (a permission not shown yet).
             && session.agent_requests.load(Ordering::SeqCst) == 0
             // Nor one whose cut turn's automatic continuation waits or starts (`auto_resume.rs`).
@@ -248,7 +271,7 @@ impl Hub {
             // A Claude chat with turns but none stored would wake as a fresh conversation with
             // its transcript restored into the prompt (`claude_resume_refusal`): kept awake when
             // its agent did work there; one that only got agent errors loses nothing (cmux#48917).
-            && !session.meta().keeps_unstored_awake()
+            && !session.read_meta(|m| m.keeps_unstored_awake())
     }
 
     /// A Claude chat kept awake as unstored (`SessionMeta::keeps_unstored_awake`) whose
@@ -482,7 +505,7 @@ impl Hub {
         // an armed cache compaction runs now, into this live harness, while its cache is warm:
         // one into the respawned harness rewrites the whole context (`cache_compact.rs`).
         if busy
-            || !self.sleep_eligible(&session)
+            || self.idle_ready(&session).is_none()
             || self.recap_before_sleep(&session)
             || self.cache_compact_before_reap(&session)
         {
@@ -502,14 +525,16 @@ impl Hub {
             || using.is_err()
             || spawning.is_err()
             || !same
-            || !self.sleep_eligible(&session)
+            || self.idle_ready(&session).is_none()
         {
             // In use at its deadline: a full idle period starts now.
             self.touch(&session);
             return;
         }
-        // Nothing it did not report may end with it (`idle_census.rs`).
-        let census = self.idle_census(child.pid, sidecars).await;
+        // Nothing it did not report may end with it (`idle_census.rs`); while it hands its waits
+        // to the daemon, their shells and wait programs under it are reported.
+        let handing = self.idle_ready(&session).is_some_and(|h| !h.is_empty());
+        let census = self.idle_census(child.pid, sidecars, handing).await;
         if !matches!(census, super::idle_census::Census::Clear) {
             self.note_refusal(&session, &census);
             // What keeps it up now would at every try: it waits for the normal period instead.
@@ -521,7 +546,7 @@ impl Hub {
         }
         // Anything that happened while the census ran moved the deadline.
         if session.last_active.load(Ordering::SeqCst).saturating_add(idle) > self.clock_now()
-            || !self.sleep_eligible(&session)
+            || self.idle_ready(&session).is_none()
         {
             return;
         }
@@ -542,9 +567,10 @@ impl Hub {
         // Read before the agent ends: its end clears the mark (`settle_profile_respawn`).
         let quiet = session.respawn_when_quiet.load(Ordering::SeqCst);
         Self::drain_inbound(&session).await;
+        let ready = self.idle_ready(&session);
         if session.last_active.load(Ordering::SeqCst) != seen
             || seen.saturating_add(idle) > self.clock_now()
-            || !self.sleep_eligible(&session)
+            || ready.is_none()
         {
             self.touch(&session);
             return;
@@ -552,6 +578,9 @@ impl Hub {
         if !self.hibernate_held(&session, link_lost, Some(seen), None).await {
             return;
         }
+        // Its waits run on in the daemon, started once the harness is gone: their ends prompt the
+        // chat, which wakes it (`wait_handoff.rs`).
+        self.start_handoffs(&session, ready.unwrap_or_default()).await;
         if moving {
             self.host_move_settled(&session);
         }
@@ -618,8 +647,9 @@ impl Hub {
         session.meta.lock().unwrap_or_else(|e| e.into_inner()).hibernated_ms =
             crate::store::now_ms().max(1);
         self.save_meta(session);
-        // Its sent login outlives a daemon that ends while it sleeps (`kept_credential.rs`).
-        self.keep_hibernated_credential(session);
+        // Its sent login outlives a daemon that ends while it sleeps (`kept_credential.rs`); kept
+        // again here so its kernel timeout counts from the sleep.
+        self.keep_held_credential(session);
         // Its `cmux` server, which the daemon runs (`mcp_gateway.rs`), goes with the harness.
         crate::mcp_gateway::hibernated(&session.id);
         true
@@ -633,9 +663,10 @@ impl Hub {
         let was = std::mem::take(
             &mut session.meta.lock().unwrap_or_else(|e| e.into_inner()).hibernated_ms,
         );
+        // Its kept credential stays while the chat holds it (`keep_held_credential`): a woken
+        // agent that crashes, or a daemon that ends before the wake's start, still has it.
         if was != 0 {
             self.save_meta(session);
-            crate::kept_credential::forget(&session.id);
         }
     }
 
@@ -665,7 +696,7 @@ impl Hub {
     /// it, timed from here.
     pub(super) fn wake_began(&self, session: &Session) -> Option<(std::time::Instant, u64)> {
         // Wall time (Unix ms) it hibernated at, kept across a restart; 0 when not stored yet.
-        let at = session.meta().hibernated_ms;
+        let at = session.read_meta(|m| m.hibernated_ms);
         (session.hibernated_at.load(Ordering::SeqCst) != 0).then(|| (std::time::Instant::now(), at))
     }
 
@@ -720,7 +751,7 @@ impl Hub {
         let stops = session.stops.load(Ordering::SeqCst);
         if session.hibernated_at.load(Ordering::SeqCst) == 0
             || session.status() == SessionStatus::Closed
-            || session.meta().watching.is_some()
+            || session.read_meta(|m| m.watching.clone()).is_some()
             || self.stopping.load(Ordering::SeqCst)
         {
             return;
@@ -746,7 +777,7 @@ impl Hub {
     /// Whether `session` hibernated under an earlier daemon: its stored hibernation (wall time)
     /// is older than this daemon's start. One that hibernated under this daemon is newer.
     fn slept_before_this_daemon(&self, session: &Session) -> bool {
-        let at = session.meta().hibernated_ms;
+        let at = session.read_meta(|m| m.hibernated_ms);
         at != 0 && at < self.started_at
     }
 
@@ -789,7 +820,7 @@ impl Hub {
         for session in self.sessions() {
             // A move to another machine not yet committed or aborted: its watch still settles
             // it, and the chat stays frozen here until it does (`transfer_watch.rs`).
-            if session.moving().is_some() && session.meta().moved_to.is_none() {
+            if session.moving().is_some() && session.read_meta(|m| m.moved_to.clone()).is_none() {
                 return Some("a move under way");
             }
             // A child being published or ended holds the lock: counted as running.
@@ -874,7 +905,7 @@ impl Hub {
         // its watch settles it, so a pause now would strand it mid-move.
         // Auto's own freeze is no move: a chat another holder runs has no work here.
         let moving = session.moving().is_some_and(|mark| mark != super::AUTO_AWAY)
-            && session.meta().moved_to.is_none();
+            && session.read_meta(|m| m.moved_to.clone()).is_none();
         // A timer its agent set that has not fired: the machine must be up when it is due.
         let timer = self.pending_timer(session, now_ms);
         if !(turn || subagents > 0 || below || processes > 0 || moving || timer.is_some()) {
@@ -919,7 +950,7 @@ fn on_loopback(listen: &str) -> bool {
         || listen.strip_prefix("localhost:").is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "idle_tests.rs"]
 mod idle_tests;
 // Compact an idle Claude chat before its prompt cache expires.

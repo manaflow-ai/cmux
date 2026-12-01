@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! A peer link that read a daemon's list reads only what changed when it links again: it
 //! follows the list from its cursor (`hub/row_log.rs`). Over a real listener, served as a peer,
 //! a reconnect after the daemon's listener restarts reads a follow of a few hundred bytes, not the
