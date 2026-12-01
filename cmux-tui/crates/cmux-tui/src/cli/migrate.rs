@@ -317,14 +317,14 @@ fn run(global: &GlobalArgs, output: OutputMode, command: Command) -> Result<i32,
             } else {
                 read_source(&from)?
             };
+            let home = std::env::var("HOME").ok();
+            let only = apply::resolve_only(&plan, &only, home.as_deref())?;
             if dry_run {
-                let steps: Vec<Value> = plan
-                    .steps()
-                    .iter()
-                    .map(|s| serde_json::to_value(s).unwrap_or(Value::Null))
-                    .collect();
+                let picked = apply::selected_steps(&plan, &only);
+                let steps: Vec<Value> =
+                    picked.iter().map(|s| serde_json::to_value(s).unwrap_or(Value::Null)).collect();
                 print_answer(output, &json!({ "steps": steps }), || {
-                    plan.steps().iter().map(step_words).collect::<Vec<_>>().join("\n")
+                    picked.iter().map(step_words).collect::<Vec<_>>().join("\n")
                 });
                 return Ok(0);
             }
