@@ -55,3 +55,39 @@ async fn status_asks_share_one_build_until_fresh() {
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A session that starts or closes inside `STATUS_REUSE` builds anew: a shared build is reused
+/// only beside the session counts it read, so a list asked right after a close never shows the
+/// closed chat as live (`status_reads_the_live_sessions_and_says_the_same`).
+#[tokio::test]
+async fn a_session_that_starts_or_closes_builds_status_anew() {
+    let dir = std::env::temp_dir().join(format!("acpmux-status-counts-{}", uuid::Uuid::now_v7()));
+    let hub = hub_in(&dir);
+    let first = hub.status_shared(false).await;
+    assert_eq!(first["statusShare"]["builds"], 1);
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let s = hub.new_session(req).await.unwrap();
+    let started = hub.status_shared(false).await;
+    assert_eq!(
+        started["statusShare"]["builds"], 2,
+        "a start reused a build: {}",
+        started["statusShare"]
+    );
+    assert_eq!(started["sessions"], 1, "{started}");
+    let again = hub.status_shared(false).await;
+    assert_eq!(
+        again["statusShare"]["builds"], 2,
+        "no change and still built: {}",
+        again["statusShare"]
+    );
+    hub.kill(&s, false).await.unwrap();
+    let closed = hub.status_shared(false).await;
+    assert_eq!(
+        closed["statusShare"]["builds"], 3,
+        "a close reused a build: {}",
+        closed["statusShare"]
+    );
+    assert_eq!(closed["closedListed"], 1, "{closed}");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -4,7 +4,9 @@
 //! and agent reads, ~0.5 MB, ~650 ms busy): 358 s of daemon time per 10 min. Status now costs
 //! at most one build per window, whatever the number of callers: asks that come while one is
 //! built wait for that build, and asks within the window after it reuse it.
-//! `{"fresh": true}` builds anew (a reader that waits for a change it just made).
+//! `{"fresh": true}` builds anew (a reader that waits for a change it just made). A session that
+//! starts, closes or is purged also builds anew: a build is reused only beside the same session
+//! counts, so a list read right after a close never says the closed session is still live.
 
 use crate::hub::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,7 +24,8 @@ pub(crate) const FRESH: &str = "fresh";
 #[derive(Default)]
 pub(crate) struct StatusShare {
     /// Held while a build runs, so the asks that arrive then wait for it and share it.
-    last: tokio::sync::Mutex<Option<(Instant, Arc<Value>)>>,
+    /// The build's start and the session counts it read ([`Hub::session_counts`]).
+    last: tokio::sync::Mutex<Option<(Instant, (usize, usize), Arc<Value>)>>,
     builds: AtomicU64,
     shared: AtomicU64,
     last_build_us: AtomicU64,
@@ -51,9 +54,11 @@ impl Hub {
     pub async fn status_shared(&self, fresh: bool) -> Value {
         let share = &self.status_share;
         let mut last = share.last.lock().await;
+        let counts = self.session_counts();
         if !fresh
-            && let Some((at, built)) = last.as_ref()
+            && let Some((at, built_counts, built)) = last.as_ref()
             && at.elapsed() < STATUS_REUSE
+            && *built_counts == counts
         {
             share.shared.fetch_add(1, Ordering::Relaxed);
             let mut v = (**built).clone();
@@ -64,7 +69,7 @@ impl Hub {
         let built = Arc::new(crate::update_pending::with(self.status().await).await);
         share.builds.fetch_add(1, Ordering::Relaxed);
         share.last_build_us.store(start.elapsed().as_micros() as u64, Ordering::Relaxed);
-        *last = Some((start, built.clone()));
+        *last = Some((start, counts, built.clone()));
         drop(last);
         let mut v = (*built).clone();
         v["statusShare"] = share.json();
