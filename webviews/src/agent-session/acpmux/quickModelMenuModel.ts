@@ -322,12 +322,23 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
     !runningRoute || runningRoute.notInstalled
       ? tab.routes.find((route) => !route.launch && route.name === tab.name)
       : undefined;
+  // In the Gemini/Antigravity tab, Antigravity is the preferred route over legacy Gemini CLI
+  // (`gemini`). Even before Gemini CLI's background probe finishes failing (while its bundled
+  // catalog models are still listed), a working Antigravity route takes precedence unless the
+  // current chat is already running on Gemini CLI.
+  const hasWorkingAntigravity =
+    tab.key === GEMINI_TAB &&
+    tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
+  const preferredRoutes = hasWorkingAntigravity
+    ? tab.routes.filter((route) => route.id !== "gemini")
+    : tab.routes;
   // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
   // Claude Code route the person ran before, not the tab's first), while that route still lists models.
-  const recent = lastHarnessOf(tab.routes.filter(listsModels).map((route) => route.id));
+  const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
   return (
     tab.routes.find((route) => route.id === running && !route.unavailable && !route.notInstalled) ??
-    (recent !== undefined ? tab.routes.find((route) => route.id === recent) : undefined) ??
+    (recent !== undefined ? preferredRoutes.find((route) => route.id === recent) : undefined) ??
+    preferredRoutes.find(listsModels) ??
     tab.routes.find(listsModels) ??
     named ??
     runningRoute ??

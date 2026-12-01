@@ -428,7 +428,9 @@ impl Hub {
                     .and_then(crate::agent_credentials::AgentCredential::key_provider)
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
                 {
-                    crate::recovery::start_sign_in(&mut e, &meta.harness);
+                    if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                        self.record_probe_error(&meta.harness, e.message.clone()).await;
+                    }
                 }
                 return Err(e);
             }
@@ -441,7 +443,9 @@ impl Hub {
         }) && let Err(e) = child.request(method::AUTHENTICATE, params).await
         {
             let mut e = Self::explain_start_failure(session, e).await;
-            crate::recovery::start_sign_in(&mut e, &meta.harness);
+            if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                self.record_probe_error(&meta.harness, e.message.clone()).await;
+            }
             return Err(e);
         }
         let supports_load = init
@@ -684,7 +688,9 @@ impl Hub {
                             crate::recovery::start_connection_key(&mut e, provider)
                         })
                     {
-                        crate::recovery::start_sign_in(&mut e, &meta.harness);
+                        if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                            self.record_probe_error(&meta.harness, e.message.clone()).await;
+                        }
                     }
                     return Err(e);
                 }
@@ -703,6 +709,7 @@ impl Hub {
                 &meta.harness,
                 "ACP session/new authenticated the harness",
             );
+            self.clear_probe_error(&meta.harness).await;
             if had_history {
                 session.rehydrate.store(true, Ordering::SeqCst);
                 self.append(
