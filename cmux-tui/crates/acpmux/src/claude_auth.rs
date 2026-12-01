@@ -383,7 +383,7 @@ pub fn is_sign_in_failure(message: &str) -> bool {
         || m.contains("authentication_failed")
         || m.contains("authentication_error")
         || m.contains("failed to authenticate. api error")
-        || m.contains("failed to authenticate:")
+        || (m.contains("failed to authenticate:") && !is_revoked_token(message))
         || is_expired_credential(message)
 }
 

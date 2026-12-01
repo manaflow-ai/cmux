@@ -218,23 +218,35 @@ pub fn turn_agent_missing(reason: &str, turn_harness: &str) -> bool {
 /// [`turn_agent_missing`], a Chief whose turns share that agent cannot answer either, so showing
 /// "Chief memory summaries are paused. The Chief still answers." is false and noisy; the turn's
 /// own sign-in card surfaces the sign-in action instead.
-pub fn turn_agent_signed_out(reason: &str, turn_harness: &str) -> bool {
+///
+/// `compactor_harness` is the harness the compactor actually runs on (`None` for the direct API
+/// route or an unknown compactor). Generic auth errors (like `Failed to authenticate: OAuth
+/// session expired ...`) do not name a harness, so they only suppress the notice when the
+/// compactor is known to run on `turn_harness`.
+pub fn turn_agent_signed_out(
+    reason: &str,
+    turn_harness: &str,
+    compactor_harness: Option<&str>,
+) -> bool {
     let lower = reason.to_ascii_lowercase();
     if lower.contains("(api route:") {
         return false;
     }
-    if [
-        "connection error",
-        "econnrefused",
-        "econnreset",
-        "etimedout",
-        "timed out",
-        "http 502",
-        "http 503",
-        "http 504",
-    ]
-    .iter()
-    .any(|word| lower.contains(word))
+    if cmux_upstream_error::is_capacity(reason)
+        || cmux_upstream_error::has_status(&lower, "502")
+        || cmux_upstream_error::has_status(&lower, "504")
+        || [
+            "connection error",
+            "econnrefused",
+            "econnreset",
+            "etimedout",
+            "timed out",
+            "bad gateway",
+            "service unavailable",
+            "gateway timeout",
+        ]
+        .iter()
+        .any(|word| lower.contains(word))
     {
         return false;
     }
@@ -259,15 +271,20 @@ pub fn turn_agent_signed_out(reason: &str, turn_harness: &str) -> bool {
     if !auth {
         return false;
     }
-    let is_claude = turn_harness == "claude" || turn_harness.starts_with("claude-");
-    let is_codex = turn_harness == "codex" || turn_harness.starts_with("codex-");
-    if lower.contains("claude is not signed in") {
-        return is_claude;
+    match compactor_harness {
+        Some(comp) => comp == turn_harness,
+        None => {
+            let is_claude = turn_harness == "claude" || turn_harness.starts_with("claude-");
+            let is_codex = turn_harness == "codex" || turn_harness.starts_with("codex-");
+            if lower.contains("claude is not signed in") {
+                is_claude
+            } else if lower.contains("codex is not signed in") {
+                is_codex
+            } else {
+                false
+            }
+        }
     }
-    if lower.contains("codex is not signed in") {
-        return is_codex;
-    }
-    is_claude
 }
 
 /// The text the Chief gives for a refused turn: plain sentences a person can act on, never the
@@ -482,6 +499,36 @@ mod refusal_text_tests {
         assert!(turn_agent_missing(route, "claude"));
         assert!(!turn_agent_missing(route, "codex"));
         assert!(!turn_agent_missing(route, "claude-sr"));
+    }
+
+    #[test]
+    fn turn_agent_signed_out_respects_compactor_harness_and_5xx_outages() {
+        use super::turn_agent_signed_out;
+        let expired = "Failed to authenticate: OAuth session expired and could not be refreshed";
+        assert!(turn_agent_signed_out(expired, "claude", Some("claude")));
+        assert!(!turn_agent_signed_out(expired, "claude", Some("codex")));
+        assert!(!turn_agent_signed_out(expired, "codex", Some("claude")));
+        assert!(!turn_agent_signed_out(expired, "claude", None));
+        assert!(turn_agent_signed_out(
+            "Claude is not signed in here.",
+            "claude",
+            None,
+        ));
+        assert!(!turn_agent_signed_out(
+            "API Error: 503: Failed to authenticate: OAuth session expired",
+            "claude",
+            Some("claude"),
+        ));
+        assert!(!turn_agent_signed_out(
+            "API Error: 502 Bad Gateway: authentication_error",
+            "claude",
+            Some("claude"),
+        ));
+        assert!(!turn_agent_signed_out(
+            "API Error: 504 Gateway Timeout: Failed to authenticate",
+            "claude",
+            Some("claude"),
+        ));
     }
 
     /// Every other refusal is plain too: an unavailable route, a Codex Chief with no Codex, a

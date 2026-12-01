@@ -109,6 +109,11 @@ fn an_expired_oauth_session_is_a_sign_in_and_expired_credential_failure() {
     assert!(!super::explains(
         "HTTP 503: Failed to authenticate: OAuth session expired and could not be refreshed"
     ));
+    // Revoked tokens have their own one-time first-send retry (`first_send.rs`) and must not be
+    // rewritten into a sign-in explanation by `failed to authenticate:`.
+    let revoked = "Failed to authenticate: OAuth token revoked";
+    assert!(!is_sign_in_failure(revoked));
+    assert!(!super::explains(revoked));
 }
 
 /// A rejected ANTHROPIC_API_KEY wins over `claude auth login`, so the fix names the key, not a

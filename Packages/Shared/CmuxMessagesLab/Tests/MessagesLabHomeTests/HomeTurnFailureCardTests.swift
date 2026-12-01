@@ -200,6 +200,10 @@ import Testing
         #expect(signedIn == ["claude"])
         #expect(HomeTurnFailure.agent("turn failed on claude-sr: Failed to authenticate: OAuth session expired") == "claude")
         #expect(try #require(HomeTurnFailure(text: "(turn failed on claude: HTTP 503: Failed to authenticate: OAuth session expired)")).signedOut == false)
+        // MCP tool OAuth failures must not be misclassified as Chief's agent being signed out.
+        let mcpOAuth = try #require(HomeTurnFailure(text: "(turn failed on claude: MCP server linear requires OAuth consent)"))
+        #expect(!mcpOAuth.signedOut)
+        #expect(!mcpOAuth.expired)
 
         let narrow = HomeTurnFailureRowProvider.layout(card, width: 180)
         #expect(narrow.buttons.allSatisfy { $0.2.maxX <= narrow.size.width }, "buttons wrap instead of clipping on narrow cards")

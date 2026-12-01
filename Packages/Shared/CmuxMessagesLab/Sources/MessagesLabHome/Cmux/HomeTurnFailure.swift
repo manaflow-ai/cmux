@@ -72,7 +72,7 @@ struct HomeTurnFailure: Equatable, Sendable {
         return [
             "not logged in", "not signed in", "log in", "/login", "unauthorized",
             "invalid api key", "authentication", "failed to authenticate",
-            "oauth", "auth.signed_out", "agent.sign_in_required",
+            "auth.signed_out", "agent.sign_in_required",
         ].contains { text.contains($0) }
     }
 
