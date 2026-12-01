@@ -226,10 +226,17 @@ public struct LaunchIdentity: Sendable, Equatable {
         return !["", "0", "false", "no"].contains(raw)
     }
 
+    /// The embedded Chromium's measurement switches (`CMUX_CEF_DRAG_KEEP_ATTACHED`, `CMUX_CEF_RESIZE_FENCE`,
+    /// `CMUX_CEF_*_SYNC_MS`, CEFLayerHosting) survive the launch strip from any launcher: each changes only
+    /// this process's page hosting, never a state root, and a split-scale-bench `--diag-arm` or `--app-env`
+    /// sets them on the launch. Stripped, every such arm measured control (nightly a4a8e83e:
+    /// keepattached and control both cef attaches 9, detaches 9 on s9-browser-w1 divider_drag).
+    public static let cefSwitchPrefix = "CMUX_CEF_"
+
     /// Keys of cmux variables this process inherited rather than received
     /// from its own bundle: every `CMUX*` but the `CMUX_NEXT_*` launch knobs,
     /// ``liveCodeDirKey``, ``noCustomizationsKey``, ``egressModeKey``, ``traceFileKey`` (and, in a DEBUG build, ``captureShellHomeKey``),
-    /// and ``disableAutoUpdateKey`` and ``devKeepHelpersKey`` always.
+    /// and ``disableAutoUpdateKey``, ``devKeepHelpersKey`` and every ``cefSwitchPrefix`` key always.
     /// When another cmux started this process (``otherCmuxMarkers``), also
     /// the ``stateRootKnobs`` and that build's files (``BuildStatePaths/environmentKeys``), every `MUX_*` but `MUX_HARNESS`, and every
     /// `OPTCHAT_*`: that build's Chief, brain and acpmux roots. Its
@@ -243,7 +250,7 @@ public struct LaunchIdentity: Sendable, Equatable {
         let namesThisApp = bundleID.map { !$0.isEmpty && processEnvironment["CMUX_BUNDLE_ID"] == $0 } ?? false
         return processEnvironment.keys.filter { key in
             guard inherited(key) else { return false }
-            if key == disableAutoUpdateKey || key == devKeepHelpersKey { return false }
+            if key == disableAutoUpdateKey || key == devKeepHelpersKey || key.hasPrefix(cefSwitchPrefix) { return false }
             if key == captureShellHomeKey, isDebugBuild, !fromOtherCmux { return false }
             if key == liveCodeDirKey || key == noCustomizationsKey || key == egressModeKey || key == traceFileKey, !fromOtherCmux { return false }
             if cloudSelectionKnobs.contains(key) { return fromOtherCmux && !namesThisApp }
