@@ -11,6 +11,7 @@ extension AgentPaneView {
     public func documentWillChange(_ change: PageDocumentChange) {
         switch change {
         case .reload:
+            recordReload(page?.takeReloadCause(), covered: reloadCover != nil || model.hasPainted)
             // The old document still draws until the new one commits: its picture now, kept by the cover when
             // it lands before the commit, and the last one meanwhile. With none, nothing covers a page that
             // still draws; its commit does.

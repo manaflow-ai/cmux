@@ -180,6 +180,10 @@ on:
       # the App's own hour, not the shared job token's (tests/test_ci_reusable_route_key_passed.py).
       GLAEDA_ROUTE_APP_KEY:
         required: false
+      # cmux-bot's App key: the routing and read tokens mint as cmux-bot first, the
+      # controller's App only when it is unset.
+      CMUX_BOT_APP_KEY:
+        required: false
       # Declared so a called run's references resolve; the INTERNAL builder passes none
       # of these, so a called run saves no R2 cache, as before: the step continues on error.
       CI_CACHE_R2_ACCESS_KEY_ID:
@@ -389,8 +393,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           # Queue, job and capacity-snapshot reads use this App's quota.
           permission-actions: read
@@ -402,8 +406,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-actions: read
       - name: Pick the macOS pool

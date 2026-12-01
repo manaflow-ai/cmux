@@ -55,6 +55,8 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
             view.forwardFocusLoss(body["params"] as? [String: Any])
             view.flickerLog?.recordPage(body["params"] as? [String: Any], page: AgentPageFlickerLog.pageName(view),
                                         pid: view.flickerPid)
+            // A long frame is the page's thread running: app health holds its reload (`busy`).
+            if AgentPageFlickerLog.hasLongFrame(body["params"] as? [String: Any]) { view.page?.reportBusy() }
             return replyHandler(AgentPaneReply.success(), nil)
         }
         // Where a chat rests belongs to the chat, so it is answered here from the one store both
