@@ -104,6 +104,9 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
     private var preparedBoundsHeight: CGFloat = 0
     /// Set while this layout moves the content offset itself.
     private var movingOffset = false
+    /// The offset the last width change kept the row in view at, until the
+    /// next pass.
+    private var keptOffset: CGFloat?
 
     private var estimate: CGFloat {
         measuredRows > 0 ? measuredExtents / CGFloat(measuredRows) : Self.firstEstimate
@@ -113,6 +116,7 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
         super.prepare()
         guard let collectionView, let dataSource else { return }
         counters.prepares += 1
+        keptOffset = nil
         let bounds = collectionView.bounds
         dataSource.transcriptWillPrepare(width: bounds.width)
         scale = max(1, collectionView.traitCollection.displayScale)
@@ -178,16 +182,39 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
         for _ in 0..<2 {
             target.origin.y = snappedFrame(at: index).minY - anchor.distance
             measureRowsInView(target)
+            measureRowsAbove(target)
             contentHeight = computedContentHeight()
         }
         let lowest = max(-insets.top, contentHeight + insets.bottom - bounds.height)
         let y = min(max(snappedFrame(at: index).minY - anchor.distance, -insets.top), lowest)
         cachedAttributes.removeAll(keepingCapacity: true)
+        // UIKit proposes its own offset after this pass (from the rows' old
+        // frames); `targetContentOffset(forProposedContentOffset:)` answers
+        // with this one.
+        keptOffset = y
         guard abs(y - bounds.minY) > 0.25 else { return }
         movingOffset = true
         collectionView.contentOffset.y = y
         movingOffset = false
         dataSource?.transcriptDidShiftContent(by: y - bounds.minY)
+    }
+
+    /// Measures the rows not measured yet in the viewport of overscan above
+    /// `bounds` (a width change: so the next bounds change has no row there
+    /// to measure and no offset to move).
+    private func measureRowsAbove(_ bounds: CGRect) {
+        guard offsets.staleCount > 0 else { return }
+        var index = firstRow(at: bounds.minY - bounds.height * Self.overscan)
+        let first = firstRow(at: bounds.minY)
+        while index < first {
+            if !offsets.isFresh(index) { measure(index) }
+            index += 1
+        }
+    }
+
+    override func targetContentOffset(forProposedContentOffset proposedContentOffset: CGPoint) -> CGPoint {
+        guard let keptOffset else { return super.targetContentOffset(forProposedContentOffset: proposedContentOffset) }
+        return CGPoint(x: proposedContentOffset.x, y: keptOffset)
     }
 
     /// Whether `edits` take `old` rows to `new` ones with every index in range.
