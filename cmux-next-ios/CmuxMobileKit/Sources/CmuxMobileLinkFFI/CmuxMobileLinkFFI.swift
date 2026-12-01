@@ -2569,6 +2569,11 @@ public protocol ChatPromptOutboxProtocol: AnyObject, Sendable {
     func giveUpFrom(promptId: String)  -> [ChatPromptDone]
     
     /**
+     * The prompts in the mailbox now (their trackers to keep polling), in tap order.
+     */
+    func inMailbox()  -> [String]
+    
+    /**
      * How `prompt_id` looks at `now_ms`.
      */
     func look(promptId: String, nowMs: UInt64)  -> ChatPromptLook
@@ -2577,6 +2582,19 @@ public protocol ChatPromptOutboxProtocol: AnyObject, Sendable {
      * Written, and its answer was lost: it goes again as a resend.
      */
     func lost(promptId: String, nowMs: UInt64) 
+    
+    /**
+     * The prompts to post to the mailbox now, in tap order (none goes before an earlier one).
+     * Call `to_mailbox` for each as its post starts.
+     */
+    func mailboxDue(nowMs: UInt64)  -> [String]
+    
+    /**
+     * The mailbox's last word on the prompt: `applied` (the Mac ran it: done as sent, once), or
+     * not (expired, refused, full, not confirmed: back for the link as a resend, never posted
+     * again). See `mailbox_send_settled` for which tracker states settle.
+     */
+    func mailboxSettled(promptId: String, applied: Bool, nowMs: UInt64)  -> ChatPromptDone?
     
     /**
      * Milliseconds after `now_ms` until a prompt next turns Retrying, or none.
@@ -2592,6 +2610,14 @@ public protocol ChatPromptOutboxProtocol: AnyObject, Sendable {
      * Milliseconds after `now_ms` until something is due (a hold or a retry), or none.
      */
     func nextWakeMs(nowMs: UInt64)  -> UInt64?
+    
+    /**
+     * Keeps held prompts at `path` (one file per chat) so they survive an app kill, and gives
+     * back the ones a previous run kept there, now queued again in tap order (each one that may
+     * already be on the Mac as a resend: acpmux runs a `promptId` once). `wall_now_ms`: the
+     * wall clock's milliseconds at `now_ms`. Turns on ``set_wait_offline``.
+     */
+    func openStore(path: String, nowMs: UInt64, wallNowMs: UInt64)  -> [ChatRestoredPrompt]
     
     /**
      * Prompts not ended yet.
@@ -2657,6 +2683,32 @@ public protocol ChatPromptOutboxProtocol: AnyObject, Sendable {
      * The link's state at `now_ms`; coming back, queued prompts go at once, in order.
      */
     func setLink(up: Bool, nowMs: UInt64) 
+    
+    /**
+     * Lets held prompts go to the Mac's server mailbox (a `send` item, its id the `promptId`):
+     * after `after_ms` without the link taking one, at once while the link is down. `None`: off
+     * (the setting is off, or the Mac has no mailbox: see `mailbox_available`).
+     */
+    func setMailboxAfterMs(afterMs: UInt64?) 
+    
+    /**
+     * What the source writes for `prompt_id` (its own encoding), kept beside it on disk. Without
+     * a store, or for a prompt not here, nothing happens.
+     */
+    func setPayload(promptId: String, payload: String) 
+    
+    /**
+     * "Keep Sends While Offline": unwritten prompts are held while the link is down, however
+     * long, instead of coming back past the hold (which then bounds only a stall on a live
+     * link). Off by default.
+     */
+    func setWaitOffline(on: Bool) 
+    
+    /**
+     * The prompt's mailbox post started: the link writes neither it nor one behind it until
+     * `mailbox_settled`. False when it is not an unwritten prompt here.
+     */
+    func toMailbox(promptId: String)  -> Bool
     
     /**
      * The unwritten prompts' ids, in tap order.
@@ -2867,6 +2919,17 @@ open func giveUpFrom(promptId: String) -> [ChatPromptDone]  {
 }
     
     /**
+     * The prompts in the mailbox now (their trackers to keep polling), in tap order.
+     */
+open func inMailbox() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_in_mailbox(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
      * How `prompt_id` looks at `now_ms`.
      */
 open func look(promptId: String, nowMs: UInt64) -> ChatPromptLook  {
@@ -2889,6 +2952,35 @@ open func lost(promptId: String, nowMs: UInt64)  {try! rustCall() {
         FfiConverterUInt64.lower(nowMs),$0
     )
 }
+}
+    
+    /**
+     * The prompts to post to the mailbox now, in tap order (none goes before an earlier one).
+     * Call `to_mailbox` for each as its post starts.
+     */
+open func mailboxDue(nowMs: UInt64) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_mailbox_due(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * The mailbox's last word on the prompt: `applied` (the Mac ran it: done as sent, once), or
+     * not (expired, refused, full, not confirmed: back for the link as a resend, never posted
+     * again). See `mailbox_send_settled` for which tracker states settle.
+     */
+open func mailboxSettled(promptId: String, applied: Bool, nowMs: UInt64) -> ChatPromptDone?  {
+    return try!  FfiConverterOptionTypeChatPromptDone.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_mailbox_settled(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(promptId),
+        FfiConverterBool.lower(applied),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
 }
     
     /**
@@ -2923,6 +3015,23 @@ open func nextWakeMs(nowMs: UInt64) -> UInt64?  {
     uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_next_wake_ms(
             self.uniffiCloneHandle(),
         FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * Keeps held prompts at `path` (one file per chat) so they survive an app kill, and gives
+     * back the ones a previous run kept there, now queued again in tap order (each one that may
+     * already be on the Mac as a resend: acpmux runs a `promptId` once). `wall_now_ms`: the
+     * wall clock's milliseconds at `now_ms`. Turns on ``set_wait_offline``.
+     */
+open func openStore(path: String, nowMs: UInt64, wallNowMs: UInt64) -> [ChatRestoredPrompt]  {
+    return try!  FfiConverterSequenceTypeChatRestoredPrompt.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_open_store(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),
+        FfiConverterUInt64.lower(nowMs),
+        FfiConverterUInt64.lower(wallNowMs),$0
     )
 })
 }
@@ -3086,6 +3195,58 @@ open func setLink(up: Bool, nowMs: UInt64)  {try! rustCall() {
         FfiConverterUInt64.lower(nowMs),$0
     )
 }
+}
+    
+    /**
+     * Lets held prompts go to the Mac's server mailbox (a `send` item, its id the `promptId`):
+     * after `after_ms` without the link taking one, at once while the link is down. `None`: off
+     * (the setting is off, or the Mac has no mailbox: see `mailbox_available`).
+     */
+open func setMailboxAfterMs(afterMs: UInt64?)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_set_mailbox_after_ms(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionUInt64.lower(afterMs),$0
+    )
+}
+}
+    
+    /**
+     * What the source writes for `prompt_id` (its own encoding), kept beside it on disk. Without
+     * a store, or for a prompt not here, nothing happens.
+     */
+open func setPayload(promptId: String, payload: String)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_set_payload(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(promptId),
+        FfiConverterString.lower(payload),$0
+    )
+}
+}
+    
+    /**
+     * "Keep Sends While Offline": unwritten prompts are held while the link is down, however
+     * long, instead of coming back past the hold (which then bounds only a stall on a live
+     * link). Off by default.
+     */
+open func setWaitOffline(on: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_set_wait_offline(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(on),$0
+    )
+}
+}
+    
+    /**
+     * The prompt's mailbox post started: the link writes neither it nor one behind it until
+     * `mailbox_settled`. False when it is not an unwritten prompt here.
+     */
+open func toMailbox(promptId: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_to_mailbox(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(promptId),$0
+    )
+})
 }
     
     /**
@@ -12078,6 +12239,76 @@ public func FfiConverterTypeChatPromptTaken_lift(_ buf: RustBuffer) throws -> Ch
 #endif
 public func FfiConverterTypeChatPromptTaken_lower(_ value: ChatPromptTaken) -> RustBuffer {
     return FfiConverterTypeChatPromptTaken.lower(value)
+}
+
+
+/**
+ * A held prompt read back from disk at launch: the source rebuilds what it writes from
+ * `payload` (its own encoding).
+ */
+public struct ChatRestoredPrompt: Equatable, Hashable {
+    public var promptId: String
+    public var text: String
+    public var resend: Bool
+    public var tappedMs: UInt64
+    public var payload: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(promptId: String, text: String, resend: Bool, tappedMs: UInt64, payload: String) {
+        self.promptId = promptId
+        self.text = text
+        self.resend = resend
+        self.tappedMs = tappedMs
+        self.payload = payload
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatRestoredPrompt: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatRestoredPrompt: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatRestoredPrompt {
+        return
+            try ChatRestoredPrompt(
+                promptId: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                resend: FfiConverterBool.read(from: &buf), 
+                tappedMs: FfiConverterUInt64.read(from: &buf), 
+                payload: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatRestoredPrompt, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.promptId, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.resend, into: &buf)
+        FfiConverterUInt64.write(value.tappedMs, into: &buf)
+        FfiConverterString.write(value.payload, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatRestoredPrompt_lift(_ buf: RustBuffer) throws -> ChatRestoredPrompt {
+    return try FfiConverterTypeChatRestoredPrompt.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatRestoredPrompt_lower(_ value: ChatRestoredPrompt) -> RustBuffer {
+    return FfiConverterTypeChatRestoredPrompt.lower(value)
 }
 
 
@@ -26511,6 +26742,31 @@ fileprivate struct FfiConverterSequenceTypeChatPromptTaken: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeChatRestoredPrompt: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatRestoredPrompt]
+
+    public static func write(_ value: [ChatRestoredPrompt], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatRestoredPrompt.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatRestoredPrompt] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatRestoredPrompt]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatRestoredPrompt.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeChatUploadedAttachment: FfiConverterRustBuffer {
     typealias SwiftType = [ChatUploadedAttachment]
 
@@ -28106,6 +28362,18 @@ public func chatPromptDefaultHoldMs() -> UInt64  {
 })
 }
 /**
+ * How a chat send's mailbox tracker state settles it in the outbox: `Some(true)` the Mac applied
+ * it, `Some(false)` it ended unapplied (the link takes it back as a resend), `None` still under
+ * way (posting or queued for the Mac).
+ */
+public func mailboxSendSettled(state: MailboxState) -> Bool?  {
+    return try!  FfiConverterOptionBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_mailbox_send_settled(
+        FfiConverterTypeMailboxState_lower(state),$0
+    )
+})
+}
+/**
  * Whether this launch should run the cleanup: the marker is missing, not a
  * number, or from an older version of the rules.
  */
@@ -29695,6 +29963,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_chat_prompt_default_hold_ms() != 62257) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_mailbox_send_settled() != 3824) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_classic_cleanup_due() != 41191) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30343,10 +30614,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_give_up_from() != 57921) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_in_mailbox() != 13085) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_look() != 2189) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_lost() != 13962) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_mailbox_due() != 40785) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_mailbox_settled() != 17538) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_next_look_change_ms() != 64389) {
@@ -30356,6 +30636,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_next_wake_ms() != 11240) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_open_store() != 4785) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_pending() != 54210) {
@@ -30392,6 +30675,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_set_link() != 5462) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_set_mailbox_after_ms() != 5337) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_set_payload() != 52418) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_set_wait_offline() != 13303) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_to_mailbox() != 58806) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_unwritten() != 3873) {
