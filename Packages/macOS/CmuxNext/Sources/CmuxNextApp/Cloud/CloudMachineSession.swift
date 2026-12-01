@@ -446,9 +446,7 @@ final class CloudMachineSession {
     }
 
     func disconnect() {
-        // A different Cloud account may connect to the same team machine in this app process.
-        // Its pane must never sign with the previous creator's in-memory person key.
-        AcpmuxRemotePersonKeys.shared.drop(machine: machineID)
+        AcpmuxRemotePersonKeys.shared.drop(machine: machineID) // the next account on this team machine never signs with this one's key
         disconnected = true
         if linkPhase != .idle { linkPhase = .idle }
         connectHop?.cancel()

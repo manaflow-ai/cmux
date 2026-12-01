@@ -133,23 +133,19 @@ struct CloudApprovalsPrepareTests {
         }
 
         currentAccount = ["teammate", "shared-team"]
-        #expect(!CloudService.bindVerifiedApprovalKey(machine: machine, instance: instance, key: key,
-                                                      stillCurrent: stillCurrent))
+        #expect(!AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
         #expect(AcpmuxRemotePersonKeys.shared.key(machine: machine, instance: instance) == nil)
 
         currentAccount = originalAccount
         epoch += 1 // the original person came back after the other account
-        #expect(!CloudService.bindVerifiedApprovalKey(machine: machine, instance: instance, key: key,
-                                                      stillCurrent: stillCurrent))
+        #expect(!AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
         #expect(AcpmuxRemotePersonKeys.shared.key(machine: machine, instance: instance) == nil)
 
         epoch = epochAtStart
         connected = false // the originating machine session was retired
-        #expect(!CloudService.bindVerifiedApprovalKey(machine: machine, instance: instance, key: key,
-                                                      stillCurrent: stillCurrent))
+        #expect(!AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
         connected = true
-        #expect(CloudService.bindVerifiedApprovalKey(machine: machine, instance: instance, key: key,
-                                                     stillCurrent: stillCurrent))
+        #expect(AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
         #expect(AcpmuxRemotePersonKeys.shared.key(machine: machine, instance: instance) === key)
     }
 

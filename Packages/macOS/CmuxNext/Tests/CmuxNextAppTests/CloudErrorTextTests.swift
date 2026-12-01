@@ -102,8 +102,8 @@ struct CloudErrorTextTests {
 
     @Test func theApprovalsRouteKeepsTheServerActionAndTrace() {
         let error = CloudAPIError.http(status: 409, code: "vm_other", message: "Busy.", action: "Retry in a minute.", traceId: "t1")
-        #expect(CloudService.workerApprovalsFailure(error) == .failed("Busy. Retry in a minute. \(CloudStrings.trace("t1"))"))
-        #expect(CloudService.workerApprovalsFailure(.decoding("keyNotFound(…)")) == .failed(CloudStrings.apiUnreadable))
+        #expect(CloudStrings.approvalsFailure(error) == .failed("Busy. Retry in a minute. \(CloudStrings.trace("t1"))"))
+        #expect(CloudStrings.approvalsFailure(.decoding("keyNotFound(…)")) == .failed(CloudStrings.apiUnreadable))
     }
 
     private struct Opaque: Error {}
