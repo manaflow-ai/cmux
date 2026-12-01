@@ -54,7 +54,6 @@ on:
     paths:
       - "webviews/**"
       - "scripts/gallery-matrix/**"
-      - "scripts/cmux-next/build-agent-pane-web.sh"
       - "scripts/ci/gallery_select.py"
       - "bun.lock"
       - "!**/*.md"

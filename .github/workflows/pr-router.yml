@@ -100,13 +100,6 @@ jobs:
       # `true` when no changed path reaches an iOS target (pr_router.py ios_fast_skip): pr-pipeline.yml's ios fast verdict
       # runner skips instead of taking a runner to plan nothing.
       ios_fast_skip: ${{ steps.route.outputs.ios_fast_skip }}
-      # The machine channel's plan for this head (scripts/ci/cmux-machine-channel-pr-plan.sh), when the route
-      # starts it; empty when it does not or the step failed, and cmux-machine-channel.yml's plan job answers then.
-      machine_channel_build: ${{ steps.machine-channel.outputs.build }}
-      machine_channel_x86_64_target_set: ${{ steps.machine-channel.outputs.x86_64_target_set }}
-      machine_channel_aarch64_target_set: ${{ steps.machine-channel.outputs.aarch64_target_set }}
-      machine_channel_lto: ${{ steps.machine-channel.outputs.lto }}
-      machine_channel_artifact_prefix: ${{ steps.machine-channel.outputs.artifact_prefix }}
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
@@ -142,8 +135,6 @@ jobs:
             scripts/ci/ci_steps.py
             scripts/ci/check_reusable_workflow_permissions.py
             scripts/ci/deadline_http.py
-            scripts/ci/cmux-machine-channel-pr-plan.sh
-            scripts/ci/cmux_machine_channel_head_built.py
             scripts/ci/gh_http.py
             scripts/ci/cmux_tui_tree_key.py
             scripts/ci/timeout.sh
@@ -277,29 +268,6 @@ jobs:
         env:
           ACTION: ${{ github.event.action }}
         run: python3 -I scripts/ci/pr_plan_shadow.py plan --action "${ACTION:-synchronize}" --summary "$GITHUB_STEP_SUMMARY"
-      # "does the machine channel need this commit", answered here: two tree keys from this checkout's git trees
-      # (cmux_tui_tree_key.py reads no blob but the inputs list). It was a runner of its own with a fetch-depth 200
-      # checkout on every full-tier head, 1,460 runner-min in 6 h (943 runs, 2026-11-26 02Z..08Z). A failure
-      # leaves the outputs empty and the callee's plan job answers instead.
-      - name: Does the machine channel need this head
-        id: machine-channel
-        if: ${{ contains(fromJSON(steps.route.outputs.start || '[]'), 'cmux-machine-channel.yml') }}
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
-          # An earlier run of this same head that built both artifacts: no second build (the land hands a head over
-          # more than once; cmux_machine_channel_head_built.py). The job's token has actions: read for head_tier.py.
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || '' }}
-          # The branch's earlier heads with this head's tree key count too (a base merge that moved no input).
-          HEAD_REF: ${{ github.event.pull_request.head.ref || '' }}
-          GH_TOKEN: ${{ github.token }}
-          # No PR head build while the base took a commit in the last N minutes (its push run coalesces the merge);
-          # 0 turns that off.
-          MACHINE_CHANNEL_PR_HEAD_QUIET_MIN: ${{ vars.CI_MACHINE_CHANNEL_PR_HEAD_QUIET_MIN || '30' }}
-          # Only the merge train's tip builds unless this is 1 (about 25k runner-min/day for ~27 takes).
-          MACHINE_CHANNEL_PR_HEAD_ALL: ${{ vars.CI_MACHINE_CHANNEL_PR_HEAD_ALL || '0' }}
-        run: scripts/ci/cmux-machine-channel-pr-plan.sh
       # The land tier's handoff: `pending` while this head runs the cheap tier (land-judge then adds `ready-to-land`
       # instead of landing it), `success` once it runs the full tier. Not a required check; a fork head gets none.
       # The post goes out on the cmux-bot App's token, as cmux-next.yml's same-tree statuses do, with the job's
@@ -563,33 +531,6 @@ jobs:
           LAND_STATUS_LIMIT_GREEN: '1'
         run: *land-tier-post
 
-  machine-channel-pr-head:
-    # PR_HEAD_FAST_LANE: the merge points the Cloud machine channel at this head's thin build. Started only on a
-    # land's own heads (pr_router.json land_handoff_only), not on every full-tier push.
-    name: machine channel PR head build
-    # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
-    # Why: docs/ci/cmux-next-workflow-notes.md#note-cheap-gate
-    needs: [route, fast-gates]
-    # The land tier (tests/test_head_tier.py land_tier_condition): a ready head into feat-cmux-next builds the thin
-    # machine channel only once it is handed to land (`ready-to-land` or `full-ci`), not on every push or base merge.
-    # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period." The merge train's tip
-    # (lane/merge-train, never labeled) builds too: its last member squashes to the tip's tree.
-    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-machine-channel.yml') && (github.event_name != 'pull_request' || (github.event.pull_request.head.ref == 'lane/merge-train' && github.event.pull_request.head.repo.full_name == github.repository) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) }}
-    uses: ./.github/workflows/cmux-machine-channel.yml
-    with:
-      build: ${{ needs.route.outputs.machine_channel_build }}
-      x86_64_target_set: ${{ needs.route.outputs.machine_channel_x86_64_target_set }}
-      aarch64_target_set: ${{ needs.route.outputs.machine_channel_aarch64_target_set }}
-      lto: ${{ needs.route.outputs.machine_channel_lto }}
-      artifact_prefix: ${{ needs.route.outputs.machine_channel_artifact_prefix }}
-    permissions:
-      contents: read
-      pull-requests: read
-      actions: read
-      # The reusable package workflow's permission ceiling (cmux-machine-channel.yml's build jobs).
-      id-token: write
-      attestations: write
-
   size-budget:
     name: cmux-next size budget
     needs: [route, compile-preflight]
@@ -657,14 +598,6 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'bench-relevance-pr.yml') }}
     uses: ./.github/workflows/bench-relevance-pr.yml
-    permissions:
-      contents: read
-
-  transcript-replay-perf-report:
-    name: transcript-replay perf report
-    needs: route
-    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'transcript-replay-perf-report.yml') }}
-    uses: ./.github/workflows/transcript-replay-perf-report.yml
     permissions:
       contents: read
 

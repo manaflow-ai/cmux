@@ -16,7 +16,7 @@ name: cmux-next quality report
 #   - the nightly speed budget: merge to feed p50 and p95 against 30 min, nightlies over it and the largest stage,
 #     from the history nightly-speed.yml keeps in the cmuxterm-hq issue "cmux NEXT nightly speed budget" (read token).
 #   - the first-user journey (Leo, 2026-11-12: "We need to, like, actually properly, like, click through and utilize
-#     every single thing"): the newest results of the web click-through (first-user-journey-web.yml) and the iOS
+#     every single thing"): the newest results of the iOS
 #     simulator walk (first-user-journey-ios.yml) here, and the fresh-user Mac walk (cmuxterm-hq
 #     first-user-journey-mac.yml), as cells by harness and sign-in state with their reds by rule. HQ
 #     docs/qa/first-user-journey.md.
@@ -181,19 +181,6 @@ jobs:
           GH_TOKEN: ${{ (steps.hq-read-bot.outputs.token || steps.hq-read.outputs.token) }}
         run: python3 -I scripts/cmux-next/perf-cron.py fetch-state --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/perf-state"
 
-      # The degenerate lab's newest god-vs-small rows (cmux-next-degenerate-lab.yml, artifact degenerate-lab-god-small).
-      # None yet, or no token: the report says "no input given" for god-vs-small.
-      - name: Fetch the degenerate lab's god-small rows
-        if: steps.done.outputs.done != 'true' && (steps.hq-read-bot.outputs.token || steps.hq-read.outputs.token) != ''
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ (steps.hq-read-bot.outputs.token || steps.hq-read.outputs.token) }}
-        run: |
-          set -euo pipefail
-          run_id="$(gh run list -R "$GITHUB_REPOSITORY" --workflow cmux-next-degenerate-lab.yml --branch nightly-next --status completed -L 1 \
-            --json databaseId -q '.[0].databaseId')"
-          [ -n "$run_id" ] && gh run download "$run_id" -R "$GITHUB_REPOSITORY" -n degenerate-lab-god-small -D "$RUNNER_TEMP/god-small"
-
       # Each surface's newest results artifact, on the read token (actions read here and on cmuxterm-hq). A surface
       # that cannot be read is n/a in the report with the reason; one older than 48 h is stale.
       - name: Fetch the first-user journey results
@@ -202,8 +189,7 @@ jobs:
         env:
           GH_TOKEN: ${{ (steps.hq-read-bot.outputs.token || steps.hq-read.outputs.token) }}
         run: |
-          for row in "web $GITHUB_REPOSITORY first-user-journey-web.yml" \
-                     "ios $GITHUB_REPOSITORY first-user-journey-ios.yml" \
+          for row in "ios $GITHUB_REPOSITORY first-user-journey-ios.yml" \
                      "mac manaflow-ai/cmuxterm-hq first-user-journey-mac.yml"; do
             set -- $row
             python3 -I scripts/cmux-next/quality-report.py fetch-journey --repo "$2" --workflow "$3" \
@@ -232,7 +218,6 @@ jobs:
           # God-vs-small rows and errors from the v2 bench and the degenerate lab, merged into one input.
           god_inputs=()
           [[ -f "$out/v2-god-small.json" ]] && god_inputs+=("$out/v2-god-small.json")
-          [[ -f "$RUNNER_TEMP/god-small/god-small.json" ]] && god_inputs+=("$RUNNER_TEMP/god-small/god-small.json")
           if (( ${#god_inputs[@]} )); then
             python3 -I scripts/cmux-next/quality-report.py merge-god-small --out "$out/god-small.json" ${god_inputs[@]+"${god_inputs[@]}"}
             report_args+=(--god-small "$out/god-small.json")

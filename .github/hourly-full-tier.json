@@ -70,24 +70,6 @@
         ".github/workflows/auth-refresh-tests.yml"
       ]
     },
-    "cloud-vm-guest-install.yml": {
-      "paths": [
-        "web/services/vms/drivers/**",
-        "web/services/vms/guestCli*.ts",
-        "web/services/vms/guestPrompt.ts",
-        "web/services/vms/workflows.ts",
-        "web/services/vms/repository.ts",
-        "web/services/vms/routeHelpers.ts",
-        "web/services/vms/vmErrorMessages.ts",
-        "web/messages/**",
-        "web/tests/vm-guest-*.test.ts",
-        "web/tests/fixtures/freestyleGuest.ts",
-        "web/tests/vm-workflows.test.ts",
-        "web/package.json",
-        "web/bun.lock",
-        ".github/workflows/cloud-vm-guest-install.yml"
-      ]
-    },
     "cmux-cloud-cli.yml": {
       "paths": [
         "cmux-tui/crates/cmux-cloud-wire/**",

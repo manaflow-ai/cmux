@@ -2679,10 +2679,10 @@ jobs:
           DIFF_SIDECAR="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-diff-sidecar"
           test -x "$APP_BINARY"
           test -x "$CLI_BINARY"
-          # bin/cmux is the cmux-tui binary; bin/cmux-tui and bin/acpmux are
-          # relative symlinks to it (scripts/cmux-next/bundle-cmux-tui.sh).
+          # bin/cmux is the cmux-tui binary; bin/cmux-tui is a
+          # relative symlink to it (scripts/cmux-next/bundle-cmux-tui.sh).
           test ! -L "$CLI_BINARY"
-          for link in cmux-tui acpmux; do
+          for link in cmux-tui; do
             test "$(readlink "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$link")" = cmux
           done
           test -x "$HELPER_BINARY"

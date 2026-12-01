@@ -84,49 +84,13 @@
       "kind": "check",
       "why": "Chief evals on the base only: Leo cut its advisory pull request run on 2026-11-24 (#54661, goal ci-runner-min-per-day-50k); a red shows on base"
     },
-    "cloud-devbox-image-rebake.yml": {
-      "kind": "publish",
-      "why": "rebakes the Cloud devbox image after its inputs land"
-    },
-    "cloud-harness-matrix.yml": {
-      "kind": "publish",
-      "why": "a start matrix on live staging machines, run by its request file, not of the change"
-    },
-    "cloud-probes.yml": {
-      "kind": "publish",
-      "why": "request-file probes of live staging and development machines, not checks of the change"
-    },
-    "cloud-staging-test-sweep.yml": {
-      "kind": "publish",
-      "why": "deletes the staging test account's leftover machines, not a check of the change"
-    },
-    "cloud-journey-teammate.yml": {
-      "kind": "publish",
-      "why": "push-only teammate cloud journey publication/probe; no pull-request verdict"
-    },
-    "cmux-machine-channel-cargo-seed.yml": {
-      "kind": "publish",
-      "why": "publishes a Cargo build cache seed from the base"
-    },
     "cmux-next-hourly-full-tier.yml": {
       "kind": "publish",
       "why": "dispatches full-tier suites on merged commits and reports failures to their owners"
     },
-    "pinned-files-mirror.yml": {
-      "kind": "publish",
-      "why": "publishes the pinned file blobs to the download mirror"
-    },
     "platform-fleet-inventory.yml": {
       "kind": "publish",
       "why": "posts the fleet's GCE and Freestyle VM lists to cmux-platform-production's inventory route; its push trigger only registers the workflow (#56642), a publication and not a verdict on a change"
-    },
-    "cloud-vm-image-graduate.yml": {
-      "kind": "publish",
-      "why": "a bot: a request file starts a report of the names people added to Cloud VM images, read from the live platform"
-    },
-    "cloud-vm-image-roll.yml": {
-      "kind": "publish",
-      "why": "rolls the Cloud VM image after its inputs land"
     },
     "cmux-art-publish.yml": {
       "kind": "publish",
@@ -236,10 +200,6 @@
       "kind": "publish",
       "why": "a scheduled eval of the live Chief, a score and not a verdict on a change"
     },
-    "gateway-e2e.yml": {
-      "kind": "publish",
-      "why": "a manual trip against the live development backend with its stack credentials, started only by an edit of .github/gateway-e2e/request or a dispatch; a probe of a live system"
-    },
     "git-mirror-bundle.yml": {
       "kind": "publish",
       "why": "publishes the git mirror bundle the fleet clones from"
@@ -276,18 +236,6 @@
       "kind": "publish",
       "why": "records the bench baselines from the base and uploads them to R2; a measurement, not a verdict on a change"
     },
-    "cloud-mvp-nightly-readback.yml": {
-      "kind": "publish",
-      "why": "a probe of a published NIGHTLY: reads the Auto/Cloud MVP back in the app on the build fleet"
-    },
-    "acpmux-harness-parity-nightly.yml": {
-      "kind": "publish",
-      "why": "the daily acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac; the push on its own path only re-measures"
-    },
-    "chat-move-nightly-readback.yml": {
-      "kind": "publish",
-      "why": "a probe of a published NIGHTLY: moves a chat Local/Cloud/AutoCloud by the CLI on the build fleet and times it"
-    },
     "cmux-next-web-perf.yml": {
       "kind": "publish",
       "why": "a manual measurement entry point; the push on its own path only registers it for dispatch"
@@ -320,17 +268,9 @@
       "kind": "publish",
       "why": "records the rivals head-to-head on the bench Mac from the base and publishes the page to R2 (rivals/v1); a measurement, not a verdict on a change"
     },
-    "vault-edge-e2e.yml": {
-      "kind": "publish",
-      "why": "an end-to-end probe of live vault edge grants on a real Cloud VM; the push only registers it for dispatch"
-    },
     "web-bundle-matrix.yml": {
       "kind": "check",
       "why": "catches breaks that only the merged base shows: two pull requests each green alone whose union breaks the web bundles"
-    },
-    "cloud-machine-rollout-step.yml": {
-      "kind": "publish",
-      "why": "the Cloud machine channel's staged-rollout ring gate (RFD 0224 phase 3): re-signs and publishes the next share on a schedule; a push of its own file only registers it"
     },
     "cmux-config-ring.yml": {
       "kind": "publish",
@@ -343,10 +283,6 @@
     "chat-size-ladder.yml": {
       "kind": "publish",
       "why": "a push of its own file only registers it for dispatch (#60144) and starts no job; its merge runs come from the post-merge batch suite chat-size-ladder"
-    },
-    "cmux-next-agent-conn-chaos.yml": {
-      "kind": "publish",
-      "why": "a push of its own file only registers it for dispatch (#60144); its route job needs a pull_request and its chaos job skips a push"
     },
     "cmux-next-ios-gestures-tip.yml": {
       "kind": "check",
@@ -367,14 +303,6 @@
     "chat-size-ladder.yml": {
       "kind": "check",
       "why": "the post-merge batch calls it (cmux-next-post-merge.yml); a push of its own file only registers the dispatch and its jobs skip"
-    },
-    "cloud-machine-rollout-step.yml": {
-      "kind": "publish",
-      "why": "steps the Cloud machine channel's staged rollout from the signed channel file (RFD 0224 phase 3); a push of its own file only registers it"
-    },
-    "cmux-next-agent-conn-chaos.yml": {
-      "kind": "check",
-      "why": "a push of its own file only registers this dispatch-run chaos suite; its fleet job skips on a push"
     },
     "cmux-next-ios-gestures-tip.yml": {
       "kind": "check",

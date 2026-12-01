@@ -1099,67 +1099,6 @@ inputs = [
 ]
 run = "python3 -I scripts/cmux-next/tests/test_flicker_check.py"
 
-[step.cloud-vm-image-lock]
-job = "linux"
-tier = "push"
-timeout = 300
-title = "Cloud VM image lock"
-about = "images/cmux-vm/inputs.lock.json, the sshd policy checker, the bake and promote workflows' step scripts (with a stubbed bun) and the promote workflow's permissions, key handling and delete refusal; web's locked dependencies installed first"
-needs = ["bun"]
-inputs = [
-  "images/cmux-vm/**",
-  "web/scripts/cmux-vm-image/**",
-  "web/tests/vm-image-cmux-vm-lock.test.ts",
-  "web/tests/vm-image-cmux-vm-sshd.test.ts",
-  "web/tests/vm-image-cmux-vm-bake-workflow.test.ts",
-  "web/tests/vm-image-cmux-vm-dev-tree.test.ts",
-  "web/tests/vm-image-cmux-vm-dns.test.ts",
-  "web/tests/vm-image-cmux-vm-machine-health.test.ts",
-  "web/tests/vm-image-cmux-vm-promote-workflow.test.ts",
-  "web/tests/vm-image-cmux-vm-github-auth.test.ts",
-  "web/tests/vm-image-cmux-vm-ipv6-route.test.ts",
-  "web/services/vms/hygiene/cmux-machine-hygiene",
-  ".github/workflows/cloud-vm-image-bake.yml",
-  ".github/workflows/cloud-vm-image-promote.yml",
-]
-run = '''
-cd web
-flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-bun test tests/vm-image-cmux-vm-lock.test.ts tests/vm-image-cmux-vm-sshd.test.ts tests/vm-image-cmux-vm-bake-workflow.test.ts tests/vm-image-cmux-vm-dev-tree.test.ts tests/vm-image-cmux-vm-dns.test.ts tests/vm-image-cmux-vm-machine-health.test.ts tests/vm-image-cmux-vm-promote-workflow.test.ts tests/vm-image-cmux-vm-github-auth.test.ts tests/vm-image-cmux-vm-ipv6-route.test.ts
-'''
-
-# The two web tests that pin the cloud images to their sources, on the pull request and its landing head (land_gate):
-# vm-image-manifest.test.ts holds the devbox source digest (devboxSourceManifest: the devbox template files, the
-# desktop installs, the bake script) to manifest.json or an awaiting-rebake.json entry, and vm-image-cmux-vm-lock
-# holds the cmux-rd pin to cmux-rd-host's crate version (pendingRelease). A landing head runs only nightly and
-# land_gate steps, and web-tests-affected (which selects both) is neither, so on 11-28 three changes landed with every
-# web check skipped and went red in the post-merge batch: #64653 (build-devbox-freestyle.ts) and #64833
-# (devbox/cmux-devbox-boot) moved the digest, #63946 bumped the crate without pendingRelease (fixed forward by #65143
-# and #65271). About 2 s after the install, and only when these inputs change. Leo: "Then fix it test-first in one PR."
-[step.vm-image-pins]
-job = "linux"
-land_gate = true
-timeout = 300
-title = "Cloud image pins follow their sources"
-about = "the devbox source digest matches the baked manifest or an awaiting-rebake entry, and the cmux-rd lock pin keeps up with cmux-rd-host's crate version"
-needs = ["bun"]
-inputs = [
-  "web/services/vms/images/devbox/**",
-  "web/services/vms/images/manifest.json",
-  "web/services/vms/images/awaiting-rebake.json",
-  "web/scripts/devbox-image-common.ts",
-  "web/scripts/build-devbox-freestyle.ts",
-  "images/cmux-vm/inputs.lock.json",
-  "cmux-tui/crates/cmux-rd-host/Cargo.toml",
-  "web/tests/vm-image-manifest.test.ts",
-  "web/tests/vm-image-cmux-vm-lock.test.ts",
-]
-run = '''
-cd web
-flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-bun test tests/vm-image-manifest.test.ts tests/vm-image-cmux-vm-lock.test.ts
-'''
-
 # The step table's rules on a landing head. tests/test_ci_step_table.py asserts the workflows' text (a job's
 # timeout, a step's run line), and two pull requests each green alone broke it once merged: #64780 against #65852's
 # matrix minutes, #65969 against its own advisory line's test (fixed forward by #66192, base red on feat-cmux-next
@@ -1670,7 +1609,7 @@ scripts/ci/new_red_only.sh "Main-actor work (changed files)" -- python3 -I scrip
 # web_subareas.py themselves. The job keeps pushes, dispatch, the post-merge batch and pull requests into other
 # bases, and skips only feat-cmux-next's pull requests, where Web status counts that skip as fine. `inputs` is that
 # route, plus what the commands read outside it: the files web's sources import from outside web/
-# (workers/presence/src, images/cmux-vm/auto-roll.ts), the relay catalog the catalog check compares, and the
+# (workers/presence/src), the relay catalog the catalog check compares, and the
 # fixit-compile and retry wrappers (scripts/ci/oops). The same commands: the locked install, the relay catalog
 # check, and the type check through retry.py (one retry of a classified infrastructure failure) and
 # fixit_compile.py (on errors that each have one safe fix, the patch in $RUNNER_TEMP/fixit-compile, which
@@ -1701,7 +1640,6 @@ inputs = [
   "web/**/*.json",
   "web/bun.lock",
   "workers/presence/src/**",
-  "images/cmux-vm/auto-roll.ts",
   "config/iroh/managed-relay-catalog.json",
   "scripts/ci/oops/**",
   "scripts/ci/web_subareas.py",
@@ -2283,7 +2221,7 @@ inputs = [
   "scripts/agent-icons/**",
   "scripts/icons/build_pack.py",
   "Packages/Shared/CmuxAgentBrands/**",
-  "webviews/src/agent-session/shared/agentBrands.generated.ts",
+  "webviews/src/chat/shared/agentBrands.generated.ts",
   "agent-chat/src/agentBrands.generated.ts",
   "scripts/select-ci-xcode.sh",
   "scripts/ci/xcode-pins.txt",
@@ -2859,75 +2797,6 @@ python3 -I scripts/ci/web_subareas.py has react_apps || exit 0
 bash scripts/ci/react-apps-check-fleet.sh
 '''
 
-# Leo, 2026-11-25: "layout shifts and awkward looking animations". The chat's send, thinking, compaction,
-# steer-during-compaction, background-task and reload flows, each held to a layout-shift budget in Chromium and WebKit (the gallery's box tracker judges every
-# frame), with a planted 24 px jump per flow that must break it. The pane runs on the papercut stand-in daemon, so
-# no daemon build, and no cmux-tui/ input (web_subareas.py's chat_flow). Alone: its WebKit install takes apt's lock.
-[step.chat-flow-shift-budget]
-job = "web-browser"
-timeout = 900
-alone = true
-title = "Chat flow layout-shift budget"
-about = "the chat's send, thinking, compaction, steer-during-compaction, background-task and reload flows held to a layout-shift budget (test/chat-flow-shift-budget-browser.test.ts)"
-needs = ["bun", "node"]
-inputs = [
-  # web_subareas.py counts the react-apps-check fleet scripts and the pane's policy in chat_flow too (REACT_EXACT).
-  "scripts/ci/react-apps-check-fleet.sh",
-  "scripts/ci/react_apps_fleet.py",
-  "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
-  "webviews/**",
-  "Resources/markdown-viewer/**",
-  "config/vite-plus/**",
-  "schemas/**",
-  "release-notes/next/highlights/*.md",
-  "web/data/**",
-  "Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
-  # The relay's params rule (web_subareas.py REACT_EXACT, cmux#46563): the contract test checks the page against it.
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods+Params.swift",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/**",
-  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity/**",
-  "scripts/build-webviews-app.sh",
-  "scripts/check-webviews-bun-version.sh",
-  "scripts/check-webviews-react-compiler.mjs",
-  "scripts/webviews_bun_version.py",
-  "scripts/cmux-next/build-*-web.sh",
-  "scripts/cmux-next/build-web-bundles.sh",
-  "scripts/cmux-next/regenerate-web-bundles.sh",
-  "scripts/cmux-next/web-bundle-key.py",
-  "scripts/ci/run-webviews-tests.sh",
-  "scripts/ci/webviews_test_shards.py",
-  "scripts/ci/webviews-tests-new-reds.sh",
-  "scripts/ci/webviews_test_results.py",
-  "scripts/ci/guards_new_reds.py",
-  "scripts/ci/webviews_test_history.py",
-  "scripts/ci/ensure-system-chrome.sh",
-  "scripts/ci/playwright-apt-deps.sh*",
-  "scripts/ci/web_subareas.py",
-  "scripts/ci/cmux-tui-test-target.sh",
-  "scripts/ci/r2-cache.sh",
-  "scripts/blacksmith-testbox-source-mtimes.py",
-  "scripts/tests/test_pr_scoped_webviews_checks.py",
-  "scripts/install-git-hooks.sh",
-  "tests/test_install_git_hooks.py",
-  ".gitattributes",
-  ".github/actions/playwright-apt-cache/**",
-  ".github/workflows/ci-web.yml",
-]
-run = '''
-python3 -I scripts/ci/web_subareas.py has chat_flow || exit 0
-root="$PWD"
-cd webviews
-flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-./node_modules/.bin/playwright install --with-deps webkit
-log="$(mktemp)"
-bash "$root/scripts/ci/ensure-system-chrome.sh" | tee "$log"
-chrome="$(tail -n 1 "$log")"
-case "$chrome" in CMUX_CHROME_HEADLESS_SHELL=*) export "$chrome" ;; esac
-export CMUX_BROWSER_TESTS=1 FAST_CHECKS_OUT="${RUNNER_TEMP:-$root/.ci-tmp}/chat-flow-shift-budget"
-bun test test/chat-flow-shift-budget-browser.test.ts
-'''
-
 # Leo's UI removals stay removed (Leo, 2026-11-25, ask-9e3c3b10a7: "why are random things getting introduced...").
 # scripts/cmux-next/removed-ui.json lists each element he asked to remove, his words and a marker only it has; a
 # change that brings a marker back fails here, naming the line and the ask. Bringing one back on purpose: the row's
@@ -3113,42 +2982,6 @@ rustup toolchain install "$channel" --profile minimal --component clippy
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 PANIC_RATCHET_NAME_MERGES="$since" python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$PWD" --base "$since" \
   --panic-ratchet "${RUNNER_TEMP:-/tmp}/panic-base-$head.jsonl"
-'''
-
-# Per-PR memory: Leo, 2026-11-22 (ask-5b56389121), "i also want us to keep pursuing the ability to have infinite
-# f***ing tabs and workspaces and s*** without getting starved of cpu/ram". The Mac bench (infinite-tabs.sh) needs
-# the exclusive class and queues about 17 h at p90; this builds the base (HEAD^1 of the merge commit) and the merge
-# with no LTO on this runner and runs both interleaved three times at 100 hibernated items, so one runner's noise
-# hits both arms. Exit 2 (the harness could not run) passes: a broken harness is the harness's red, not the PR's.
-# A red names the next step: memory_bisect.py --good BASE --bad HEAD finds the commit in a range.
-[step.memory-per-item]
-job = "linux"
-alone = true
-timeout = 3000
-title = "memory per hibernated item (acpmux + cmux-tui A/B)"
-about = "what a hibernated item costs acpmux and cmux-tui (infinite_items.n100.mb_per_item) grows by no more than 10 % (and 0.05 MB) over the base, beyond the base's own spread"
-needs = ["rust"]
-inputs = [
-  "cmux-tui/crates/cmux-tui/**",
-  "cmux-tui/crates/cmux-tui-*/**",
-  "cmux-tui/Cargo.toml",
-  "cmux-tui/Cargo.lock",
-  "scripts/measure/memory-gate-linux.sh",
-  "scripts/measure/memory_gate.py",
-  "scripts/measure/infinite-items.py",
-  "scripts/measure/infinite-items-linux.sh",
-  "scripts/measure/memory_bisect.py",
-  "tests/test_memory_gate.py",
-]
-ignore = [
-  "cmux-tui/crates/**/*.md",
-]
-run = '''
-python3 tests/test_memory_gate.py
-rc=0
-scripts/measure/memory-gate-linux.sh "base=$(git rev-parse HEAD^1)" || rc=$?
-[ "$rc" = 2 ] && { echo "memory-per-item: no data; passing open" >&2; rc=0; }
-exit "$rc"
 '''
 
 # The cmux_next_ daemon tests of the gate's small members, on the pull request itself. The gate (the
@@ -3941,44 +3774,6 @@ inputs = [
 ]
 run = '''
 scripts/ci/new_red_only.sh "ObjC selector table" -- python3 -I scripts/cmux-next/check-objc-selectors.py
-'''
-
-# The job's 2026-11 runs took about 2 min (its bound was 30). Its tests need no database.
-[step.cmux-vm-cloud]
-job = "linux"
-tier = "push"
-timeout = 360
-title = "cmux VM cloud API"
-about = "the backend API typechecks, the protocol catalog and generated clients match, the Team VM and server pairing tests pass, and backend sources stay under the size limit"
-needs = ["bun", "node"]
-inputs = [
-  "workers/cmux-vm/sdk/**",
-  "workers/cmux-vm/src/**",
-  "libs/vm-instance-identity/**",
-  "backend/apps/api/src/team-vm-api*",
-  "backend/apps/api/test/team-vm-api*",
-  ".github/workflows/cmux-vm-cloud.yml",
-]
-run = '''
-cd backend
-flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-status=0
-(cd apps/api && bun run typecheck) || status=1
-if bun run catalog:export && bun run catalog:client && bun run catalog:rust; then
-  paths=(catalog/cloud-operations.json ../clients/ts/cloud/src/generated.ts ../cmux-tui/crates/cmux-cloud-wire/src/generated)
-  if [[ -n "$(git status --porcelain -- "${paths[@]}")" ]]; then
-    git --no-pager diff --stat -- "${paths[@]}"
-    echo "::error::Protocol catalog or generated clients are stale: run bun run catalog:export, catalog:client and catalog:rust in backend and commit the result"
-    status=1
-  fi
-else
-  status=1
-fi
-(cd apps/api && bun run test -- test/team-vm-api) || status=1
-(cd apps/api && bun run test -- test/team-vm-bind.test.ts test/team-vm.test.ts test/team-vm-taint.test.ts test/team-vm-retired-fence.test.ts test/team-vm-export.test.ts) || status=1
-(cd apps/api && bun run test -- test/server-pairing.test.ts test/server-pairing-failures.test.ts) || status=1
-bun run lint:size || status=1
-exit "$status"
 '''
 
 # The job's 15-minute bound. Warnings never fail a pull request's compile (Leo, 2026-11-19): CI_WARNINGS is soft on
@@ -4924,7 +4719,7 @@ inputs = [
   "scripts/cmux-next/swift-test-with-hang-sampler.sh", "scripts/cmux-next/web-bundle-key.py",
   "cmux-tui/crates/cmux-agent-pane-policy/tests/cases/environment.json",
   "cmux-tui/crates/cmux-layout-reducer/tests/data/*_corpus.txt", "cmux-tui/crates/cmux-tui/src/cli/app.rs",
-  "web/scripts/cloud-vm/cmux-tui-upgrade.sh", "webviews/src/agent-session/acpmux/flickerLog.ts",
+  "webviews/src/chat/transcript/flickerLog.ts",
   "webviews/src/gallery/golden/looks.json", "webviews/test/fixtures/mermaid-front-door.mmd",
   "webviews/test/fixtures/new-tab-intents.json", "webviews/test/fixtures/chat-sim/replay-lane-session.ndjson",
 ]

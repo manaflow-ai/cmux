@@ -5,9 +5,9 @@ on:
   workflow_call:
     inputs:
       check:
-        description: Which Swift check to run (acpmux or ratchet).
+        description: Which Swift check to run (ratchet; the acpmux protocol check is gone with acpmux).
         type: string
-        default: acpmux
+        default: ratchet
       sha:
         description: Commit to test (empty is the caller's commit).
         type: string

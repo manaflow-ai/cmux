@@ -103,12 +103,6 @@
 #                         ends the Worker role's backends idle over 2 min; never another role's, never an
 #                         active one; it waits up to 5 min for the old pool to drain. Environment
 #                         cmux-vm-staging, so any ref can run it.
-#   journey-machines-staging  list the staging agent test account's Cloud machines (its own team and
-#                         CMUX_JOURNEY_PRODUCT_TEAM), one JSON line each with `eligible` by the leaked journey machine
-#                         rule (cloud-journey.ts journeyMachineEligible); machine_ids (at most 5 `vm_ID@JOB_ID`, JOB_ID
-#                         a deploy-staging job of a push or dispatch run on feat-cmux-next or main whose log shows its
-#                         journey made the machine and its cleanup delete failed) then
-#                         deletes exactly those, each only when proven, listed and eligible, logged before the delete.
 #   db-fault-staging      the staging database fault switch (src/db/fault.ts): sets the staging Worker's
 #                         CMUX_VM_DB_FAULT to db_fault, a latency or stall on a share of queries inside a window
 #                         of at most an hour, or `off`. The Worker turns it off at the window's end by itself;
@@ -128,14 +122,8 @@ on:
       - libs/vm-instance-identity/**
       - .github/workflows/cmux-vm.yml
       # Scripts and actions its steps run (as on push).
-      - images/cmux-vm/auto-roll.ts
-      - images/cmux-vm/image-roll-push.sh
-      - images/cmux-vm/image-roll-record.sh
       - scripts/ci/job-own-home.sh
       - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/cloud-journey-ci.sh
-      - scripts/cmux-next/cloud-journey-proof-record.sh
-      - scripts/cmux-next/cloud-journey.ts
       - scripts/cmux-next/release/db-connections.ts
       - scripts/cmux-next/release/db-release.ts
       - scripts/cmux-next/release/lint.ts
@@ -155,14 +143,8 @@ on:
       - libs/vm-instance-identity/**
       - .github/workflows/cmux-vm.yml
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - images/cmux-vm/auto-roll.ts
-      - images/cmux-vm/image-roll-push.sh
-      - images/cmux-vm/image-roll-record.sh
       - scripts/ci/job-own-home.sh
       - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/cloud-journey-ci.sh
-      - scripts/cmux-next/cloud-journey-proof-record.sh
-      - scripts/cmux-next/cloud-journey.ts
       - scripts/cmux-next/release/db-connections.ts
       - scripts/cmux-next/release/db-release.ts
       - scripts/cmux-next/release/lint.ts
@@ -174,7 +156,7 @@ on:
       action:
         description: Manual action
         type: choice
-        options: [cloudflare-preflight, hyperdrive-ensure, deploy-staging, deploy-production, smoke-production, migrate-staging, migrate-production, tail-production, tail-staging, sweep-orphans-production, journey-machines-staging, db-connections-staging, db-connections-production, db-fault-staging]
+        options: [cloudflare-preflight, hyperdrive-ensure, deploy-staging, deploy-production, smoke-production, migrate-staging, migrate-production, tail-production, tail-staging, sweep-orphans-production, db-connections-staging, db-connections-production, db-fault-staging]
         default: cloudflare-preflight
       environment:
         description: Environment for hyperdrive-ensure
@@ -193,10 +175,6 @@ on:
         description: migrate-production with dry_run=false only, apply without the point-in-time rehearsal copy (push and deploy-production always skip it); every other check still runs
         type: boolean
         default: false
-      machine_ids:
-        description: journey-machines-staging only, at most 5 vm_ID@JOB_ID to delete (JOB_ID the deploy-staging job that leaked it), comma separated; empty lists only
-        type: string
-        default: ""
       db_fault:
         description: db-fault-staging only, the fault as JSON ({"mode":"latency"|"stall","ms","share","from","until"}, epoch ms, window at most 1 h) or off
         type: string
@@ -264,50 +242,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      # An image roll or rollback commit (cloud-vm-image-roll.yml, image-roll-settle; the subject migrate-production
-      # skips on) gets the short check: the boot image lists, the bundle dry run and its size budget, not the 2.7 min
-      # of typecheck, lint and tests (goal cloud-fix-to-machine). Only when the push changes nothing but
-      # inputs.lock.json and wrangler.jsonc, and an earlier feat-cmux-next push run's check passed on a tree whose
-      # checked paths differ from this one only in wrangler.jsonc. Anything it cannot confirm runs the full check.
-      - name: Image roll commit with a passed check on the same code (short check)
-        id: roll
-        if: >-
-          github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' &&
-          startsWith(github.event.head_commit.message, 'cmux-vm: image roll')
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          set -uo pipefail
-          full() { echo "::notice title=cmux-vm check::full check: $1"; echo "short=false" >> "$GITHUB_OUTPUT"; exit 0; }
-          { [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]]; } || full "no previous tip"
-          git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$BEFORE" || full "cannot fetch the previous tip $BEFORE"
-          pushed="$(git diff --name-only "$BEFORE" HEAD)" || full "cannot diff the push"
-          [ -n "$pushed" ] || full "the push changes no file"
-          while IFS= read -r f; do
-            case "$f" in images/cmux-vm/inputs.lock.json|workers/cmux-vm/wrangler.jsonc) ;; *) full "the push changes $f" ;; esac
-          done <<< "$pushed"
-          # Every path check reads; between the passed run's commit and this one only wrangler.jsonc may differ.
-          checked=(workers/cmux-vm libs/svix-webhook libs/vm-instance-identity .github/workflows/cmux-vm.yml scripts/cmux-next/release)
-          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-vm.yml/runs?branch=feat-cmux-next&event=push&per_page=20" \
-            --jq ".workflow_runs[] | select(.id != $GITHUB_RUN_ID) | \"\(.id) \(.head_sha)\"")" || full "cannot list earlier runs"
-          # At most 20 runs (one page) and 5 job reads.
-          reads=0
-          while read -r id sha; do
-            if [ -z "$id" ] || [ "$reads" -ge 5 ]; then break; fi
-            git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$sha" || continue
-            diff="$(git diff --name-only "$sha" HEAD -- "${checked[@]}")" || continue
-            [ -z "$diff" ] || [ "$diff" = workers/cmux-vm/wrangler.jsonc ] || continue
-            reads=$((reads + 1))
-            check="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" --jq '[.jobs[] | select(.name == "check") | .conclusion] | first // ""')" || continue
-            if [ "$check" = success ]; then
-              echo "::notice title=cmux-vm check::short check: run $id passed check on ${sha:0:12}, the same code but wrangler.jsonc"
-              echo "short=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done <<< "$runs"
-          full "no earlier passed check on the same code"
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
       - name: Give this job a HOME and Bun temp dir it can write
         # A gated-off job never checks out, so the script is absent; skip like its checkout did.
@@ -333,7 +267,7 @@ jobs:
         run: bun install --frozen-lockfile
       # Every check below runs whenever install succeeded, so one run reports all failures.
       - name: Migration lint (expand-only, schema cmux_vm only, numbering, hash lock)
-        if: ${{ !cancelled() && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() }}
         working-directory: scripts/cmux-next/release
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
@@ -348,16 +282,16 @@ jobs:
           fi
           bun lint.ts --tree cmux-vm --base "$BASE"
       - name: Typecheck (includes compile-time proof misuse cases)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run typecheck
       - name: Oxlint with the gdp-ts preset
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run lint
       - name: gdp-ts preset rejects forged proofs (self-test)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run lint:selftest
       - name: openapi.json matches the HttpApi definition
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run openapi:check
       # PRs compare with their base branch; check-only pushes compare with the previous commit.
       # Add the label cmux-vm-breaking-change-ok to accept them deliberately.
@@ -368,56 +302,32 @@ jobs:
           ACCEPT_BREAKING: ${{ contains(github.event.pull_request.labels.*.name, 'cmux-vm-breaking-change-ok') }}
         run: bash scripts/openapi-breaking.sh "$BASE_REF"
       - name: Upstream coverage (every upstream operation wrapped, planned or denied)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run coverage:upstream
       - name: Integration tests in workerd (fake upstream)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run test:workers
       - name: Generated creation storage survives an older ledger
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun scripts/test-generated-creation-compat.ts
       - name: Snapshot capture storage survives an older ledger
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun scripts/test-snapshot-capture-compat.ts
       - name: Snapshot key fences survive the previous capture engine
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun scripts/test-snapshot-key-fence-compat.ts
       - name: Fork capture intent survives the previous ledger
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun scripts/test-fork-capture-compat.ts
       - name: Pending history discovers slots from the previous writer
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun scripts/test-pending-history-compat.ts
       - name: Service key scope grants merge only declared, known scopes
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun scripts/test-key-grants.ts
       - name: Store tests on PGlite against the migration
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short != 'true' }}
-        run: bun run test:pg
-      # The short check's own step: each environment's list parses and passes the Worker's schema (auto-roll.ts
-      # locate) and stays within Cloudflare's 5,120-byte text binding limit (MAX_BYTES), so a list the deploy
-      # would refuse fails here.
-      - name: Boot image lists and the image lock parse, within the binding limit (short check)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.roll.outputs.short == 'true' }}
-        working-directory: .
-        run: |
-          bun -e '
-            const { readFileSync } = await import("node:fs");
-            const { DEFAULT_LOCK, DEFAULT_WRANGLER, MAX_BYTES, locate } = await import(`${process.cwd()}/images/cmux-vm/auto-roll.ts`);
-            JSON.parse(readFileSync(DEFAULT_LOCK, "utf8"));
-            const text = readFileSync(DEFAULT_WRANGLER, "utf8");
-            for (const env of ["staging", "production"]) {
-              const bytes = Buffer.byteLength(JSON.stringify(locate(text, env).images), "utf8");
-              console.log(`${env} VM_BOOT_IMAGES: ${bytes} bytes (at most ${MAX_BYTES})`);
-              if (bytes > MAX_BYTES) throw new Error(`${env} VM_BOOT_IMAGES is ${bytes} bytes, over ${MAX_BYTES}`);
-            }
-          '
-      # The stale boot image detector: the entry each environment boots (cmux-platform's CLOUD_VM_API_IMAGE_FOLLOW:
-      # production's first, staging's last) is at most MAX_ROLLS_BEHIND rolls behind production's newest roll.
-      - name: Each environment boots a recent image roll
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: .
-        run: bun images/cmux-vm/auto-roll.ts check
+        run: bun run test:pg
       - name: Bundle (staging config, dry run)
         id: bundle
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -578,10 +488,6 @@ jobs:
     needs: [check, migrate-staging]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 45
-    # The after-deploy journey's verdict, for journey-proof-staging.
-    outputs:
-      verdict: ${{ steps.journey-after.outputs.verdict }}
-      verdict_at: ${{ steps.journey-after.outputs.verdict_at }}
     environment: cmux-vm-staging
     concurrency:
       group: cmux-vm-deploy-staging${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok') && format('-label-{0}', github.run_id) || '' }}
@@ -653,23 +559,6 @@ jobs:
         env:
           CMUX_VM_DATABASE_URL: ${{ secrets.CMUX_VM_DATABASE_URL }}
         run: bun db-release.ts gate --tree cmux-vm --target staging --url-env CMUX_VM_DATABASE_URL
-      # The headless Cloud journey (scripts/cmux-next/cloud-journey.ts: create machine, start agent, chat,
-      # reply, delete) on the version serving now, so the run after the deploy can tell the deploy's own
-      # reds from ones that were already there (plans/cloud/ARCHITECTURE-2026-11.md, M1).
-      - name: Cloud journey baseline (before the deploy)
-        if: steps.gate.outputs.enabled == 'true'
-        continue-on-error: true
-        working-directory: .
-        env:
-          JOURNEY_PHASE: baseline
-          # The shared model stub, not a real Claude login: a used-up test-account quota must never fail
-          # (or roll back) a deploy. The real model has its own six-hourly canary (cloud-journey-prod.yml).
-          JOURNEY_MODEL: stub
-          TARGET: staging
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
-        run: bash scripts/cmux-next/cloud-journey-ci.sh
       - name: Record the serving version (the rollback target)
         if: steps.gate.outputs.enabled == 'true'
         env:
@@ -724,34 +613,6 @@ jobs:
           --url "${URL:-https://vm-staging.cmux.dev}" --routes release-smoke.json
           --previous-file "$RUNNER_TEMP/cmux-vm-previous-version" --changed-since "$BEFORE" --source-dir .
           --wrangler node_modules/.bin/wrangler
-      # A step green before the deploy and red after it (exit 3) rolls the Worker back to the recorded
-      # version; a red that was already red before is reported in the summary and does not.
-      - name: Cloud journey after the deploy; roll back on a new red
-        id: journey-after
-        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' }}
-        env:
-          JOURNEY_PHASE: after
-          JOURNEY_MODEL: stub
-          TARGET: staging
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set +e
-          bash ../../scripts/cmux-next/cloud-journey-ci.sh
-          rc=$?
-          set -e
-          if [ "$rc" != 3 ]; then exit 0; fi
-          previous="$(cat "$RUNNER_TEMP/cmux-vm-previous-version" 2>/dev/null || true)"
-          if [ -z "$previous" ]; then
-            echo "::error title=Cloud journey::the deploy turned journey steps red and no previous version is recorded; fix forward now"
-            exit 1
-          fi
-          node_modules/.bin/wrangler rollback "$previous" --name cmux-vm-staging -y --message "auto-rollback: Cloud journey red"
-          echo "::error title=Cloud journey::the deploy turned journey steps red; rolled cmux-vm-staging back to $previous"
-          exit 1
 
   smoke-staging:
     # The staging smoke chain is diagnostic only. Deployment ownership and
@@ -850,8 +711,7 @@ jobs:
       group: cmux-vm-deploy-production${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok') && format('-label-{0}', github.run_id) || '' }}
       cancel-in-progress: false
     # 'success' when the Worker deploy step ran and succeeded (it is skipped when CMUX_VM_DEPLOY_ENABLED is off) and
-    # the smoke did not fail (a red smoke may have rolled the Worker back), for journey-production. A rollback by the
-    # journey step fails the job, which journey-production also requires to succeed.
+    # the smoke did not fail (a red smoke may have rolled the Worker back).
     outputs:
       deployed: ${{ steps.deploy.outcome == 'success' && steps.smoke.outcome != 'failure' && 'success' || 'no' }}
       # The Worker deploy step's own outcome ("" or skipped when a step before it failed, as the ordering gate's 53300
@@ -915,27 +775,6 @@ jobs:
         env:
           CMUX_VM_DATABASE_URL: ${{ secrets.CMUX_VM_DATABASE_URL }}
         run: bun db-release.ts gate --tree cmux-vm --target production --url-env CMUX_VM_DATABASE_URL
-      # The headless Cloud journey (scripts/cmux-next/cloud-journey.ts: create machine, start agent, chat,
-      # reply, delete) on the version serving now, so the run after the deploy can tell the deploy's own
-      # reds from ones that were already there (plans/cloud/ARCHITECTURE-2026-11.md, M1). Not for an image roll
-      # or rollback (its commit, or the retried deploy image-roll-settle dispatches): only the boot image list
-      # changes, and smoke-production's product create boots the new image.
-      - name: Cloud journey baseline (before the deploy)
-        if: >-
-          steps.gate.outputs.enabled == 'true' &&
-          !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == ''
-        continue-on-error: true
-        working-directory: .
-        env:
-          JOURNEY_PHASE: baseline
-          # The shared model stub, not a real Claude login: a used-up test-account quota must never fail
-          # (or roll back) a deploy. The real model has its own six-hourly canary (cloud-journey-prod.yml).
-          JOURNEY_MODEL: stub
-          TARGET: prod
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_JOURNEY_PROD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_JOURNEY_PROD_STACK_PASSWORD }}
-          PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
-        run: bash scripts/cmux-next/cloud-journey-ci.sh
       - name: Record the serving version (the rollback target)
         if: steps.gate.outputs.enabled == 'true'
         env:
@@ -991,136 +830,6 @@ jobs:
           --url "${URL:-https://vm.cmux.dev}" --routes release-smoke.json
           --previous-file "$RUNNER_TEMP/cmux-vm-previous-version" --changed-since "$BEFORE" --source-dir .
           --wrangler node_modules/.bin/wrangler
-      # A step green before the deploy and red after it (exit 3) rolls the Worker back to the recorded
-      # version; a red that was already red before is reported in the summary and does not.
-      - name: Cloud journey after the deploy; roll back on a new red
-        if: ${{ steps.gate.outputs.enabled == 'true' && steps.deploy.outcome == 'success' }}
-        env:
-          JOURNEY_PHASE: after
-          JOURNEY_MODEL: stub
-          TARGET: prod
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_JOURNEY_PROD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_JOURNEY_PROD_STACK_PASSWORD }}
-          PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set +e
-          bash ../../scripts/cmux-next/cloud-journey-ci.sh
-          rc=$?
-          set -e
-          if [ "$rc" != 3 ]; then exit 0; fi
-          previous="$(cat "$RUNNER_TEMP/cmux-vm-previous-version" 2>/dev/null || true)"
-          if [ -z "$previous" ]; then
-            echo "::error title=Cloud journey::the deploy turned journey steps red and no previous version is recorded; fix forward now"
-            exit 1
-          fi
-          node_modules/.bin/wrangler rollback "$previous" --name cmux-vm-production -y --message "auto-rollback: Cloud journey red"
-          echo "::error title=Cloud journey::the deploy turned journey steps red; rolled cmux-vm-production back to $previous"
-          exit 1
-
-  # The Cloud journey on production right after a deploy, as the production agent test account. That pair is in
-  # cmux-next-cloud-journey (as in backend.yml's journey-production), not in cmux-vm-production, whose journey steps
-  # above say "not run" until it holds CMUX_JOURNEY_PROD_STACK_*. This job proves the deploy (its verdict
-  # annotation is what cmuxterm-hq's cloud_deploy_gate reads, within 5 min of the deploy); it does not roll back.
-  # It takes no deploy lock: a queued job in that concurrency group would cancel a queued deploy. Instead the gate
-  # proves no deploy with a journey that finished after a later production deploy.
-  journey-production:
-    needs: deploy-production
-    # Never after a rollback: a journey on the previous version would prove the deploy it replaced.
-    if: ${{ ((!cancelled() && needs.deploy-production.result == 'success' && needs.deploy-production.outputs.deployed == 'success')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # The full lifecycle journey's waits; cloud-journey-prod.yml allows the same.
-    timeout-minutes: 30
-    outputs:
-      verdict: ${{ steps.journey.outputs.verdict }}
-      verdict_at: ${{ steps.journey.outputs.verdict_at }}
-    environment:
-      name: cmux-next-cloud-journey
-      deployment: false
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/cmux-next
-            Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
-            tests/fixtures/model-stub
-      # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
-      - name: Give this job a HOME and Bun temp dir it can write
-        # A gated-off job never checks out, so the script is absent; skip like its checkout did.
-        if: hashFiles('scripts/ci/job-own-home.sh') != ''
-        shell: bash
-        working-directory: .
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        shell: bash
-        continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-      - name: Cloud journey (prod, after the deploy)
-        id: journey
-        env:
-          JOURNEY_MODEL: stub
-          TARGET: prod
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
-        run: bash scripts/cmux-next/cloud-journey-ci.sh
-
-  # Each after-deploy verdict of this run, on the branch cloud-journey-proofs (cloud-journey-proof-record.sh), so
-  # NOW's cloud_deploy_gate reads it with git when GitHub's API refuses its run lists (2026-11-15 08:38-08:42Z).
-  # One job per environment, so neither proof waits for the other deploy chain. Their own jobs: the write token
-  # never meets the deploy jobs' secrets or third-party steps.
-  journey-proof-staging:
-    needs: deploy-staging
-    if: ${{ (!cancelled() && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.deploy-staging.outputs.verdict != '') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/cmux-next/cloud-journey-proof-record.sh
-            .gitmodules
-          sparse-checkout-cone-mode: false
-      - name: Record the staging journey proof
-        env:
-          TOKEN: ${{ github.token }}
-          VERDICT: ${{ needs.deploy-staging.outputs.verdict }}
-          VERDICT_AT: ${{ needs.deploy-staging.outputs.verdict_at }}
-        run: bash scripts/cmux-next/cloud-journey-proof-record.sh staging "$VERDICT" "$VERDICT_AT"
-
-  journey-proof-production:
-    needs: journey-production
-    if: ${{ (!cancelled() && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.journey-production.outputs.verdict != '') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/cmux-next/cloud-journey-proof-record.sh
-            .gitmodules
-          sparse-checkout-cone-mode: false
-      - name: Record the production journey proof
-        env:
-          TOKEN: ${{ github.token }}
-          VERDICT: ${{ needs.journey-production.outputs.verdict }}
-          VERDICT_AT: ${{ needs.journey-production.outputs.verdict_at }}
-        run: bash scripts/cmux-next/cloud-journey-proof-record.sh production "$VERDICT" "$VERDICT_AT"
 
   smoke-production:
     # After deploy-production, or alone (action smoke-production: the live version, no deploy, no rollback).
@@ -1238,355 +947,6 @@ jobs:
           CMUX_VM_SMOKE_IMAGE: "${{ !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == '' && vars.CMUX_VM_SMOKE_IMAGE || '' }}"
           CMUX_VM_SMOKE_IMAGE_REVISION: "${{ !startsWith(github.event.head_commit.message, 'cmux-vm: image roll') && inputs.image_rollback == '' && vars.CMUX_VM_SMOKE_IMAGE_REVISION || '' }}"
         run: bun scripts/smoke-product.ts
-
-  # After an image roll commit's production deploy and smoke (cloud-vm-image-roll.yml, subject "cmux-vm: image
-  # roll "), and after each production deploy of a rollback (subject "cmux-vm: image rollback ", or the
-  # deploy-production dispatch with image_rollback this job sends). `auto-roll.ts settle` decides:
-  #   roll      green (the product create booted the image) records it. A deploy that never ran (skipped: its
-  #             check failed first; or failed before its Worker deploy step, as the ordering gate's 53300 did) dispatches deploy-production again with image_roll_redeploy, at most
-  #             ROLLBACK_DEPLOYS deploys. Anything else (failed, cancelled, timed out) lands a rollback commit that takes the image out of both lists
-  #             (image-roll-push.sh rollback), first or not, so a newer roll's own rollback can never bring it
-  #             back; only an image already gone from both lists needs nothing. A cancel proves nothing: the
-  #             deploy queue never cancels a running deploy, so a cancel is a person or a timeout.
-  #   rollback  verified when the deployed list no longer has the image and the create booted its first entry.
-  #             Otherwise it dispatches deploy-production again, at most ROLLBACK_DEPLOYS deploys in all, then
-  #             records rollback_failed and comments on the cloud-image-roll issue. It never lands another
-  #             rollback commit, so a rollback cannot loop.
-  # When cmux-vm-production has CMUX_VM_DEPLOY_ENABLED != 1, the image roll is
-  # committed to cmux-platform/main and its settle job owns rollback. This job
-  # still starts so the environment switch is observable, then does no work.
-  image-roll-settle:
-    needs: [deploy-production, smoke-production]
-    if: >-
-      ${{ (!cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && ((github.event_name == 'push' && startsWith(github.event.head_commit.message, 'cmux-vm: image roll')) || (github.event_name == 'workflow_dispatch' && inputs.action == 'deploy-production' && inputs.image_rollback != ''))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 15
-    # The push App key is a repository secret; the environment (feat-cmux-next only) bounds who can reach it.
-    environment: cmux-vm-production
-    # actions: write dispatches a rollback's retried deploy (gh workflow run cmux-vm.yml).
-    permissions:
-      actions: write
-      contents: write
-      issues: write
-    steps:
-      - id: deploy-mode
-        working-directory: .
-        env:
-          ENABLED: ${{ vars.CMUX_VM_DEPLOY_ENABLED }}
-        run: |
-          if [ "$ENABLED" = 1 ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "Image roll settle skipped: cmux-platform owns deploy and settle while CMUX_VM_DEPLOY_ENABLED is not 1."
-          fi
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.deploy-mode.outputs.enabled == 'true'
-        with:
-          persist-credentials: false
-          ref: refs/heads/feat-cmux-next
-          fetch-depth: 50
-      # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
-      - name: Give this job a HOME and Bun temp dir it can write
-        # A gated-off job never checks out, so the script is absent; skip like its checkout did.
-        if: hashFiles('scripts/ci/job-own-home.sh') != ''
-        shell: bash
-        working-directory: .
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        if: steps.deploy-mode.outputs.enabled == 'true'
-        shell: bash
-        continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        if: steps.deploy-mode.outputs.enabled == 'true'
-        with:
-          bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-      - name: Read the roll
-        id: roll
-        if: steps.deploy-mode.outputs.enabled == 'true'
-        env:
-          EVENT: ${{ github.event_name }}
-          MESSAGE: ${{ github.event.head_commit.message }}
-          IN_IMAGE: ${{ inputs.image_rollback }}
-          IN_RUN: ${{ inputs.image_roll_run }}
-          IN_ATTEMPT: ${{ inputs.image_rollback_attempt }}
-          IN_REDEPLOY: ${{ inputs.image_roll_redeploy }}
-          DEPLOY: ${{ needs.deploy-production.result }}
-          PRODUCT: ${{ needs.smoke-production.outputs.product }}
-          BOOT: ${{ needs.smoke-production.outputs.boot_image }}
-          SMOKE_RAN: ${{ needs.smoke-production.outputs.ran }}
-          WORKER_DEPLOY: ${{ needs.deploy-production.outputs.worker_deploy }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" = push ]; then
-            run="$(sed -n 's/^Image-Roll-Run: \([0-9]\{1,20\}\)$/\1/p' <<< "$MESSAGE" | tail -1)"
-            image="$(sed -n 's/^Image-Roll-Image: \(cloud-native-auto-[a-z0-9-]\{1,44\}\)$/\1/p' <<< "$MESSAGE" | tail -1)"
-            kind=roll attempt=1
-            if [[ "$MESSAGE" == "cmux-vm: image rollback "* ]]; then kind=rollback; fi
-          else
-            run="$IN_RUN" image="$IN_IMAGE" kind=rollback attempt="$IN_ATTEMPT"
-            if [ "$IN_REDEPLOY" = true ]; then kind=roll; fi
-            [[ "$run" =~ ^[0-9]{1,20}$ && "$image" =~ ^cloud-native-auto-[a-z0-9-]{1,44}$ && "$attempt" =~ ^[1-9][0-9]?$ ]] \
-              || { echo "::error title=Image roll::bad image_rollback, image_roll_run or image_rollback_attempt"; exit 1; }
-          fi
-          [ -n "$run" ] && [ -n "$image" ] || { echo "::error title=Image roll::the commit has no Image-Roll-Run or Image-Roll-Image trailer"; exit 1; }
-          # Written first: if the decision below fails, the record step still runs and is loud (no outcome is never green).
-          { echo "run=$run"; echo "image=$image"; echo "kind=$kind"; echo "attempt=$attempt"; } >> "$GITHUB_OUTPUT"
-          # What this run deployed (github.sha) and what the tip says now (the checkout).
-          git fetch --no-recurse-submodules -q --depth 1 origin "$GITHUB_SHA" || true
-          git show "${GITHUB_SHA}:workers/cmux-vm/wrangler.jsonc" > "$RUNNER_TEMP/deployed-wrangler.jsonc"
-          bun images/cmux-vm/auto-roll.ts settle --kind "$kind" --image "$image" --deploy "$DEPLOY" --product "$PRODUCT" \
-            --boot-image "$BOOT" --smoke-ran "$SMOKE_RAN" --worker-deploy "$WORKER_DEPLOY" --attempt "$attempt" --deployed-wrangler "$RUNNER_TEMP/deployed-wrangler.jsonc" > "$RUNNER_TEMP/settle.json"
-          cat "$RUNNER_TEMP/settle.json"
-          outcome="$(jq -r .outcome "$RUNNER_TEMP/settle.json")"
-          { echo "outcome=$outcome"; echo "next=$(jq -r .nextAttempt "$RUNNER_TEMP/settle.json")"; } >> "$GITHUB_OUTPUT"
-          echo "Image ${kind} ${run} (${image}): ${outcome}. $(jq -r .reason "$RUNNER_TEMP/settle.json")." | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Mint the push token
-        id: push-token
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-      # cmux-platform's CLOUD_VM_API_IMAGE pins (its root wrangler.jsonc): rollback never takes a pinned image out.
-      # cmux-bot is installed on every repository (pr-autofix's installation does not have cmux-platform: roll
-      # 44852142963's mint answered 404, 2026-11-20). Read-only, cmux-platform alone.
-      - name: Mint the cmux-platform read token (its image pins)
-        id: pins-token
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: manaflow-ai
-          repositories: cmux-platform
-          permission-contents: read
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'
-        with:
-          repository: manaflow-ai/cmux-platform
-          ref: refs/heads/main
-          path: cmux-platform-pins
-          token: ${{ steps.pins-token.outputs.token }}
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            wrangler.jsonc
-            .gitmodules
-      - name: Roll the image back
-        id: rollback
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'rollback'
-        env:
-          TOKEN: ${{ steps.push-token.outputs.token }}
-          IMAGE: ${{ steps.roll.outputs.image }}
-          ROLL: ${{ steps.roll.outputs.run }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          {
-            echo "cmux-vm: image rollback ${IMAGE} (production deploy or smoke red on ${GITHUB_SHA:0:12})"
-            echo
-            echo "The production deploy or the product create on ${IMAGE} was not green in ${RUN_URL}; the image leaves"
-            echo "VM_BOOT_IMAGES and the entry before it boots again."
-            echo
-            echo "Image-Roll-Run: ${ROLL}"
-            echo "Image-Roll-Image: ${IMAGE}"
-            echo "Image-Roll-Rollback-Of: ${GITHUB_SHA}"
-          } > "$RUNNER_TEMP/message.txt"
-          images/cmux-vm/image-roll-push.sh rollback --image "$IMAGE" --message-file "$RUNNER_TEMP/message.txt" \
-            --platform-wrangler "$GITHUB_WORKSPACE/cmux-platform-pins/wrangler.jsonc" | tee "$RUNNER_TEMP/rollback.out"
-          tail -1 "$RUNNER_TEMP/rollback.out" | sed 's/^/Rollback: /' >> "$GITHUB_STEP_SUMMARY"
-      # The roll's last write: a green roll moves cmux-platform's fallback pin (its root wrangler.jsonc
-      # CLOUD_VM_API_IMAGE and _REVISION, every environment) to the image this run just proved in production, so the
-      # pin no longer waits for platform-pin-follow.yml's hourly tick and its 60-minute stand (the pin trailed the roll
-      # by 327 min on 2026-11-27; cmuxterm-hq goal fix-running-platform-pin, handbook fallback-pin-trails-the-roll.md).
-      # cmux-platform's own scripts/platform-pin-follow.ts decides, from the deployed commit's lists, so there is one
-      # writer's logic; the App token's push to cmux-platform main starts its ci.yml, which deploys. A miss only warns:
-      # platform-pin-follow.yml (every 15 min, after a 60-minute stand) still moves the pin. The cmux bot App, not
-      # pr-autofix: pr-autofix is not installed on cmux-platform (run 45992429531's mint answered 404, as 44852142963's
-      # did for the read token above).
-      - name: Mint the cmux-platform pin token
-        id: pin-token
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.kind == 'roll' && steps.roll.outputs.outcome == 'green'
-        continue-on-error: true
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: manaflow-ai
-          repositories: cmux-platform
-          permission-contents: write
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        id: pin-checkout
-        if: steps.pin-token.outcome == 'success'
-        continue-on-error: true
-        with:
-          repository: manaflow-ai/cmux-platform
-          ref: refs/heads/main
-          path: cmux-platform-pin
-          token: ${{ steps.pin-token.outputs.token }}
-          persist-credentials: false
-          fetch-depth: 20
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            wrangler.jsonc
-            scripts/platform-pin-follow.ts
-            .gitmodules
-      - name: Move cmux-platform's fallback pin to the proven image
-        id: pin
-        if: steps.pin-checkout.outcome == 'success'
-        continue-on-error: true
-        working-directory: cmux-platform-pin
-        env:
-          TOKEN: ${{ steps.pin-token.outputs.token }}
-          IMAGE: ${{ steps.roll.outputs.image }}
-          ROLL: ${{ steps.roll.outputs.run }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          push() {
-            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" \
-              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" git "$@"
-          }
-          # The deployed commit's lists (the settle's proof), not the tip's: a newer roll at the tip is not proven yet.
-          out="$(bun scripts/platform-pin-follow.ts --wrangler wrangler.jsonc --cmux-wrangler "$RUNNER_TEMP/deployed-wrangler.jsonc" \
-            --changed-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --stand-min 0)"
-          echo "$out"
-          action="$(jq -r .action <<< "$out")"
-          case "$action" in
-            current) echo "Platform pin: already ${IMAGE}" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
-            moved) ;;
-            *) echo "::warning title=Platform pin::not moved (${out}); platform-pin-follow.yml's hourly run retries"; exit 0 ;;
-          esac
-          [ "$(jq -r .to <<< "$out")" = "$IMAGE" ] || { echo "::warning title=Platform pin::the deployed first is not ${IMAGE}: ${out}"; exit 0; }
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -q -am "cloud: the fallback pin is the image roll's proven image, ${IMAGE}" \
-            -m "From $(jq -r .from <<< "$out"). Image roll ${ROLL} put ${IMAGE} first and its production deploy and product create were green in ${RUN_URL}; that run's image-roll-settle moved the pin (cmuxterm-hq goal fix-running-platform-pin)."
-          # main moved under the run: replay on it once (the pin lines rarely conflict); a second miss leaves it to the hourly follower.
-          push push -q origin HEAD:refs/heads/main || { push fetch -q --depth 20 origin refs/heads/main && git rebase -q FETCH_HEAD && push push -q origin HEAD:refs/heads/main; }
-          echo "Platform pin: ${IMAGE}, cmux-platform main $(git rev-parse --short HEAD); its ci.yml deploys it" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Warn when the pin was not written
-        if: always() && steps.pin-token.outcome != '' && steps.pin-token.outcome != 'skipped' && steps.pin.outcome != 'success'
-        env:
-          MINT: ${{ steps.pin-token.outcome }}
-          CHECKOUT: ${{ steps.pin-checkout.outcome }}
-          MOVE: ${{ steps.pin.outcome }}
-        run: echo "::warning title=Platform pin::the settle did not move cmux-platform's pin (token ${MINT}, checkout ${CHECKOUT:-skipped}, move ${MOVE:-skipped}); platform-pin-follow.yml's hourly run moves it"
-      # The retried deploy's dispatch spends the cmux-bot App's own REST hour first, then github.token. On
-      # 2026-11-28 roll 46197177694's retry (run 46199187610) died on "HTTP 403: API rate limit exceeded for
-      # installation" with github.token's shared hour spent, so settle recorded rollback_failed and the roll was
-      # lost. Same shape as cmux-next-dev-kick.yml's kick.
-      - name: Mint the cmux-bot token for the retried deploy
-        id: retry-token
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'retry'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: write
-      # A rollback not yet verified: deploy production again (the tip, which no longer has the image first) and
-      # settle that deploy the same way, with the next attempt number.
-      - name: Deploy the rollback again
-        id: retry
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'retry'
-        env:
-          BOT_TOKEN: ${{ steps.retry-token.outputs.token }}
-          REPO_TOKEN: ${{ github.token }}
-          IMAGE: ${{ steps.roll.outputs.image }}
-          ROLL: ${{ steps.roll.outputs.run }}
-          NEXT: ${{ steps.roll.outputs.next }}
-          KIND: ${{ steps.roll.outputs.kind }}
-        run: |
-          set -uo pipefail
-          redeploy=false; what="rollback is not verified yet"
-          if [ "$KIND" = roll ]; then redeploy=true what="roll's production deploy or smoke did not run"; fi
-          # Each token in turn; a rate limit or GitHub 5xx on every token waits and tries again (3 rounds, about
-          # 4 min, inside the job's 15). Any other failure is red at once.
-          for round in 1 2 3; do
-            for token in "$BOT_TOKEN" "$REPO_TOKEN"; do
-              [ -n "$token" ] || continue
-              if out="$(GH_TOKEN="$token" gh workflow run cmux-vm.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
-                  -f action=deploy-production -f image_rollback="$IMAGE" -f image_roll_run="$ROLL" \
-                  -f image_rollback_attempt="$NEXT" -f image_roll_redeploy="$redeploy" 2>&1)"; then
-                [ -z "$out" ] || printf '%s\n' "$out"
-                echo "::warning title=Image ${KIND}::${IMAGE}'s ${what}; production deploy ${NEXT} dispatched"
-                exit 0
-              fi
-              printf '%s\n' "$out" >&2
-              grep -qiE 'rate limit exceeded|secondary rate limit|HTTP 429|HTTP 5[0-9][0-9]' <<<"$out" || exit 1
-            done
-            [ "$round" = 3 ] || sleep $((round * 60))
-          done
-          echo "::error title=Image ${KIND}::${IMAGE}'s retried deploy ${NEXT} was not dispatched: every token rate-limited or a GitHub 5xx for 3 rounds"
-          exit 1
-      - name: Record the production smoke and any rollback
-        if: always() && steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.run != ''
-        env:
-          TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ github.token }}
-          ROLL: ${{ steps.roll.outputs.run }}
-          IMAGE: ${{ steps.roll.outputs.image }}
-          KIND: ${{ steps.roll.outputs.kind }}
-          ATTEMPT: ${{ steps.roll.outputs.attempt }}
-          OUTCOME: ${{ steps.roll.outputs.outcome }}
-          DEPLOY: ${{ needs.deploy-production.result }}
-          PRODUCT: ${{ needs.smoke-production.outputs.product }}
-          BOOT: ${{ needs.smoke-production.outputs.boot_image }}
-          SMOKE_DONE_AT: ${{ needs.smoke-production.outputs.done_at }}
-          ROLLBACK: ${{ steps.rollback.outputs.result }}
-          ROLLBACK_SHA: ${{ steps.rollback.outputs.sha }}
-          RETRY: ${{ steps.retry.outcome }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          # A retry whose dispatch failed leaves nothing to verify the rollback: as loud as rollback_failed.
-          if [ "$OUTCOME" = retry ] && [ "$RETRY" != success ]; then OUTCOME=rollback_failed; fi
-          seen="deploy ${DEPLOY:-none}, product smoke ${PRODUCT:-not run}, booted ${BOOT:-nothing}"
-          if [ "$KIND" = roll ]; then
-            jq -n --arg now "$now" --arg run "$RUN_URL" --arg commit "$GITHUB_SHA" --arg deploy "$DEPLOY" --arg product "${PRODUCT:-}" \
-              --arg boot "${BOOT:-}" --arg outcome "$OUTCOME" --arg rollback "${ROLLBACK:-}" --arg rollback_sha "${ROLLBACK_SHA:-}" \
-              --arg smoke_done "${SMOKE_DONE_AT:-$now}" \
-              '{production: {commit: $commit, run: $run, deploy: $deploy, product_smoke: (if $product == "" then "not-run" else $product end), boot_image: $boot,
-                  smoke_done_at: $smoke_done, green: ($outcome == "green"), superseded: ($outcome == "superseded")},
-                rolled_back: ($rollback == "pushed"),
-                rollback: (if $outcome != "rollback" then null else {result: (if $rollback == "" then "failed" else $rollback end), commit: $rollback_sha, at: $now} end)}' \
-              | bash images/cmux-vm/image-roll-record.sh "$ROLL" || echo "::warning title=Image roll record::the record was not written"
-            # retry: the deploy was skipped (an unrelated red), the settle dispatched another and it started (a failed
-            # dispatch is rollback_failed above). Nothing is broken yet, so no "rollback: failed" error or issue comment
-            # (run 46253957860 said "rollback: failed" with no rollback tried), as the rollback branch's verified|retry.
-            case "$OUTCOME" in green|superseded|retry) exit 0 ;; esac
-            what="${IMAGE} was not green in production (${seen}); rollback: ${ROLLBACK:-failed}"
-          else
-            jq -n --arg now "$now" --arg run "$RUN_URL" --arg commit "$GITHUB_SHA" --arg deploy "$DEPLOY" --arg product "${PRODUCT:-}" \
-              --arg boot "${BOOT:-}" --arg outcome "$OUTCOME" --arg attempt "$ATTEMPT" \
-              '{rollback: {result: (if $outcome == "retry" then "retrying" else $outcome end),
-                  deploys: {($attempt): {commit: $commit, run: $run, deploy: $deploy, product_smoke: (if $product == "" then "not-run" else $product end), boot_image: $boot, at: $now}}},
-                rollback_failed: ($outcome == "rollback_failed")}' \
-              | bash images/cmux-vm/image-roll-record.sh "$ROLL" || echo "::warning title=Image roll record::the record was not written"
-            case "$OUTCOME" in verified|retry) exit 0 ;; esac
-            what="the rollback of ${IMAGE} is not verified after production deploy ${ATTEMPT} (${seen}); production may still boot it: rollback_failed"
-          fi
-          echo "::error title=Cloud VM image roll::${what}"
-          body="Cloud VM image roll ${ROLL}: ${what}. ${RUN_URL}"
-          issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --label cloud-image-roll --state open --limit 1 --json number --jq '.[0].number // empty' || true)"
-          if [ -n "$issue" ]; then
-            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "$body"
-          else
-            gh label create cloud-image-roll --repo "$GITHUB_REPOSITORY" --color B60205 --description "Cloud VM image roll gate, promotion or rollback" --force > /dev/null || true
-            gh issue create --repo "$GITHUB_REPOSITORY" --label cloud-image-roll --title "Cloud VM image roll is red" --body "$body" \
-              || gh issue create --repo "$GITHUB_REPOSITORY" --title "Cloud VM image roll is red" --body "$body"
-          fi
-          exit 1
 
   tail-production:
     # Action tail-production: streams the production Worker's live events (`wrangler tail`) for tail_minutes,
@@ -1754,58 +1114,6 @@ jobs:
           tail -n 5 "$RUNNER_TEMP/wrangler-tail.err" | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g'
           echo "tail ended"
           [ "$status" = 0 ] || [ "$status" = 124 ] || exit "$status"
-
-  journey-machines-staging:
-    # A staging Cloud journey whose cleanup delete got mutation.indeterminate leaves its `cloud journey jr-*` machine
-    # behind; five of them fill the agent test account's quota and every later journey fails at create with
-    # cloud.quota.exceeded. This lists the account's machines and, with machine_ids, deletes exactly those ids, each
-    # only when the live list has it and the rule allows it (paused or failed, or older than 24 h and idle; never a
-    # kept or any other machine). Never scheduled. feat-cmux-next only: checked-out code with the staging account.
-    name: journey machines (staging agent test account)
-    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.action == 'journey-machines-staging' && github.ref == 'refs/heads/feat-cmux-next') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["cmux-vm-breaking-change-ok","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'cmux-vm-breaking-change-ok')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # 35 min: at most 5 ids (MAX_DELETE_IDS), each delete bounded at 5 min (180 s of retries, 120 s of read back),
-    # plus sign-in, the list and the job log reads.
-    timeout-minutes: 35
-    environment: cmux-vm-staging
-    permissions:
-      contents: read
-      # Each id's proof: its journey job's log (cloud-journey.ts provenLeak).
-      actions: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
-      - name: Give this job a HOME and Bun temp dir it can write
-        # A gated-off job never checks out, so the script is absent; skip like its checkout did.
-        if: hashFiles('scripts/ci/job-own-home.sh') != ''
-        shell: bash
-        working-directory: .
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        shell: bash
-        continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-      - name: List (and with machine_ids delete) the journey's machines
-        env:
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
-          MACHINE_IDS: ${{ inputs.machine_ids }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          args=(--backend staging --machines)
-          if [ -n "$PRODUCT_TEAM" ]; then args+=(--also-team "$PRODUCT_TEAM"); fi
-          # cloud-journey.ts refuses anything but vm_ID@JOB_ID, and any id its job's log does not prove leaked, before it signs in.
-          if [ -n "$MACHINE_IDS" ]; then args+=(--delete-ids "$MACHINE_IDS"); fi
-          bun scripts/cmux-next/cloud-journey.ts "${args[@]}"
 
   migrate-production:
     # Production cmux_vm migrations (release-rails.md, "Production migrations from CI"): every push to

@@ -17,9 +17,6 @@
     "app-store-shelf.yml",
     "auto-resume-nightly-notarization.yml",
     "billing-nightly.yml",
-    "chat-move-nightly-readback.yml",
-    "cloud-mvp-nightly-readback.yml",
-    "cloud-vm-image-promote.yml",
     "cmux-art-publish.yml",
     "cmux-browser-host-release.yml",
     "cmux-next-dev-daily-dispatch.yml",
@@ -85,13 +82,6 @@
         "billing-nightly.yml",
         "billing.yml",
         "ci-cloud-overflow-probe.yml",
-        "cloud-devbox-image-rebake.yml",
-        "cloud-journey-prod.yml",
-        "chat-move-nightly-readback.yml",
-        "cloud-mvp-nightly-readback.yml",
-        "cloud-vm-image-bake.yml",
-        "cloud-vm-image-promote.yml",
-        "cloud-vm-image-roll.yml",
         "cmux-art-publish.yml",
         "cmux-browser-host-release.yml",
         "cmux-next-dev-daily-dispatch.yml",
@@ -202,40 +192,17 @@
       "migration": "Separate dispatchers for backend checks, chief, cloud journeys, app proofs, operations, VM static checks, fleet operations and mobile deployments. Keep credentials/job permissions distinct; image-graduate moves into operations only after promotion caller audit.",
       "files": [
         "backend.yml",
-        "billing-e2e.yml",
         "cloud-capture-provision.yml",
-        "cloud-chat-proof.yml",
-        "cloud-chief-machine.yml",
-        "cloud-chief-start.yml",
-        "cloud-chief-turn-proof.yml",
-        "cloud-claude-matrix.yml",
-        "cloud-composer-journey.yml",
-        "cloud-fork-placement.yml",
-        "cloud-harness-matrix.yml",
-        "cloud-journey-pr.yml",
-        "cloud-journey-teammate.yml",
-        "cloud-machine-channel-journey.yml",
-        "cloud-machine-count-probe.yml",
-        "cloud-rd-link-readback.yml",
-        "cloud-resume-matrix.yml",
-        "cloud-staging-test-sweep.yml",
-        "cloud-surge-proof.yml",
-        "cloud-vm-dogfood.yml",
-        "cloud-vm-guest-install.yml",
-        "cloud-vm-image-graduate.yml",
         "cloud-vm-migrate.yml",
-        "cloud-wake-echo.yml",
         "cloudflare-relay.yml",
         "cmux-cloud-cli.yml",
         "cmux-vm-clients.yml",
-        "cmux-vm-cloud.yml",
         "cmux-vm-secrets-seal.yml",
         "fleet-artifact-cdn.yml",
         "mobile-worker-dev-deploy.yml",
         "mobile-worker-prod-deploy.yml",
         "platform-billing-test-secrets.yml",
-        "platform-fleet-inventory.yml",
-        "vm-hassle.yml"
+        "platform-fleet-inventory.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
     },
@@ -245,12 +212,10 @@
       "owner": "hygiene/bench helper",
       "migration": "One manual performance selector, one gallery selector; retain performance scheduler, docs fallback and distinct protected/runtime report contracts. Combine report entrypoints only with event/job equivalence proof.",
       "files": [
-        "chat-open-perf-report.yml",
         "cmux-codecs-windows-bench.yml",
         "cmux-next-frame-pacing.yml",
         "cmux-next-perf-bench.yml",
         "cmux-next-perf-budgets.yml",
-        "cmux-next-stress-bench.yml",
         "cmux-next-web-perf.yml",
         "customize-prompts-cold-model.yml",
         "docs-only-fallback.yml",
@@ -258,7 +223,6 @@
         "gallery-health.yml",
         "indexnow.yml",
         "shotdiff.yml",
-        "transcript-replay-perf-report.yml",
         "whats-new-gallery.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
@@ -268,13 +232,7 @@
       "target_budget": 1,
       "owner": "storage helper",
       "migration": "One storage-maintenance dispatcher; paired main/NEXT changes preserve cron task selection and per-job credentials. 5\u21921 has concrete implementation and offline routing proof.",
-      "files": [
-        "actions-artifact-prune.yml",
-        "pr-media-prune.yml",
-        "r2-binaries-prune.yml",
-        "r2-cache-prune.yml",
-        "r2-storage-census.yml"
-      ],
+      "files": [],
       "status": "proposed; semantics and caller migration not yet proven"
     },
     "pr-routing-guards": {
@@ -310,8 +268,7 @@
         "private-names.yml",
         "required-checks-drift.yml",
         "risk-tier-tests.yml",
-        "swift-acpmux-protocol.yml",
-        "swift-logic-ratchet.yml"
+        "swift-acpmux-protocol.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
     },
@@ -372,13 +329,10 @@
       "owner": "Rust/build owner (coordinate build-once-test-many)",
       "migration": "Build reusable, platform packaging dispatcher, Rust verification dispatcher, cache/diagnostic dispatcher. Keep protected reusable build-package unchanged. Audit channel and signing dynamic callers first; no duplicated build jobs removed without artifact equivalence proof.",
       "files": [
-        "agent-pane-acpmux-cache.yml",
         "app-ffi-repin.yml",
         "cmux-actions.yml",
         "cmux-browser-host-chromium.yml",
         "cmux-browser.yml",
-        "cmux-machine-channel-cargo-seed.yml",
-        "cmux-machine-channel.yml",
         "cmux-mobile-ffi.yml",
         "cmux-next-remote-daemon.yml",
         "cmux-next-terminal.yml",
@@ -408,13 +362,11 @@
         "cmux-vm.yml",
         "cmux-vnc.yml",
         "device-hub.yml",
-        "gateway-e2e.yml",
         "internal-token-staging.yml",
         "iroh-v2.yml",
         "mux.yml",
         "presence.yml",
         "relay-tls.yml",
-        "runnable-link.yml",
         "vercel-auth-health.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
@@ -425,39 +377,26 @@
       "owner": "journey/reliability helper (assign owner)",
       "migration": "Separate Linux/service journey, native/UI journey and evaluation dispatchers. Preserve suite identities, per-suite routing, runner labels, artifacts and concurrency. Nightly consumers require compatibility names until migrated; budget is conditional on that audit.",
       "files": [
-        "acpmux-sim-sweep.yml",
-        "auto-journey.yml",
         "cas-replay.yml",
         "chief-evals.yml",
         "classic-migration-staging.yml",
         "cmux-cas-replay.yml",
         "cmux-duress.yml",
         "cmux-mobile-link-stats.yml",
-        "cmux-next-degenerate-lab.yml",
         "cmux-next-ios-keyboard-motion.yml",
         "cmux-next-iphone-clips.yml",
         "cmux-next-media.yml",
         "cmux-next-motion-golden.yml",
         "cmux-next-pair-e2e-vm.yml",
         "cmux-next-tab-switch.yml",
-        "executor-journey.yml",
-        "first-user-journey-web.yml",
         "fresh-chief-eval.yml",
         "intro-walk-check.yml",
-        "machine-join-e2e.yml",
         "machine-vault-e2e.yml",
-        "migrate-journey-pr.yml",
         "pair-machine-join-check.yml",
-        "pause-ab.yml",
-        "repro-capsule-journey.yml",
-        "rfd0135-gates.yml",
         "screen-share-drop-gate.yml",
         "screen-stream-eval.yml",
         "self-edit-sweep.yml",
-        "session-move-tests.yml",
-        "test-feed-reply-providers.yml",
-        "vault-edge-e2e.yml",
-        "zero-to-going.yml"
+        "test-feed-reply-providers.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
     },
@@ -472,7 +411,6 @@
         "ci-compile-attribution.yml",
         "ci-health-report.yml",
         "ci-owned-pool-rescue.yml",
-        "ci-pr-closed-cancel.yml",
         "ci-pr-superseded-cancel.yml",
         "ci-queue-janitor.yml",
         "ci-shed-superseded-runs.yml",
@@ -507,11 +445,8 @@
         "helm-chart.yml",
         "ios-asc-subscription-records.yml",
         "leo-session-archive-bucket.yml",
-        "pinned-files-mirror.yml",
         "repo-archive-store.yml",
-        "signing-keychain-macos.yml",
-        "tailnet-stable-node-move.yml",
-        "vmd-snapshot-store.yml"
+        "signing-keychain-macos.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
     }
@@ -524,26 +459,8 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/acpmux-sim-sweep.yml",
-      "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/actions-artifact-prune.yml",
-      "area": "storage",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/agent-brands.yml",
       "area": "web-validation",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/agent-pane-acpmux-cache.yml",
-      "area": "rust-build-cache",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -578,12 +495,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/auto-journey.yml",
-      "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/auto-resume-nightly-notarization.yml",
       "area": "delivery-protected",
       "disposition": "retain",
@@ -614,12 +525,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/billing-e2e.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/billing-nightly.yml",
       "area": "delivery-protected",
       "disposition": "retain",
@@ -640,12 +545,6 @@
     {
       "path": ".github/workflows/cas-replay.yml",
       "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/chat-open-perf-report.yml",
-      "area": "performance-gallery-docs",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -687,12 +586,6 @@
     },
     {
       "path": ".github/workflows/ci-owned-pool-rescue.yml",
-      "area": "ci-maintenance",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/ci-pr-closed-cancel.yml",
       "area": "ci-maintenance",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -758,169 +651,7 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cloud-chat-proof.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-chief-machine.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-chief-start.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-chief-turn-proof.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-claude-matrix.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-composer-journey.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-devbox-image-rebake.yml",
-      "area": "delivery-protected",
-      "disposition": "retain",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-fork-placement.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-harness-matrix.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-journey-pr.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-journey-prod.yml",
-      "area": "delivery-protected",
-      "disposition": "retain",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-journey-teammate.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-machine-channel-journey.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-machine-count-probe.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/chat-move-nightly-readback.yml",
-      "area": "delivery-protected",
-      "disposition": "retain",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-mvp-nightly-readback.yml",
-      "area": "delivery-protected",
-      "disposition": "retain",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-rd-link-readback.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-resume-matrix.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-staging-test-sweep.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-surge-proof.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-vm-dogfood.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-vm-guest-install.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-vm-image-bake.yml",
-      "area": "delivery-protected",
-      "disposition": "retain",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-vm-image-graduate.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-vm-image-promote.yml",
-      "area": "delivery-protected",
-      "disposition": "retain",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-vm-image-roll.yml",
-      "area": "delivery-protected",
-      "disposition": "retain",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/cloud-vm-migrate.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cloud-wake-echo.yml",
       "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -988,18 +719,6 @@
     {
       "path": ".github/workflows/cmux-duress.yml",
       "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cmux-machine-channel-cargo-seed.yml",
-      "area": "rust-build-cache",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cmux-machine-channel.yml",
-      "area": "rust-build-cache",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -1078,12 +797,6 @@
     {
       "path": ".github/workflows/cmux-next-daemon-macos-shadow.yml",
       "area": "next-build-batch",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cmux-next-degenerate-lab.yml",
-      "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -1322,12 +1035,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-stress-bench.yml",
-      "area": "performance-gallery-docs",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/cmux-next-tab-switch.yml",
       "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
@@ -1514,12 +1221,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-vm-cloud.yml",
-      "area": "cloud-backend",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/cmux-vm-secrets-seal.yml",
       "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
@@ -1574,12 +1275,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/executor-journey.yml",
-      "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/fast-checks.yml",
       "area": "next-build-batch",
       "disposition": "consolidate-or-retire-after-proof",
@@ -1594,12 +1289,6 @@
     {
       "path": ".github/workflows/first-user-journey-ios.yml",
       "area": "app-platform",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/first-user-journey-web.yml",
-      "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -1654,12 +1343,6 @@
     {
       "path": ".github/workflows/gallery-health.yml",
       "area": "performance-gallery-docs",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/gateway-e2e.yml",
-      "area": "service-validation",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -1838,12 +1521,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/machine-join-e2e.yml",
-      "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/machine-vault-e2e.yml",
       "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
@@ -1876,12 +1553,6 @@
     {
       "path": ".github/workflows/merge-group-policy-checks.yml",
       "area": "pr-routing-guards",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/migrate-journey-pr.yml",
-      "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -2006,18 +1677,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/pause-ab.yml",
-      "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/pinned-files-mirror.yml",
-      "area": "infrastructure-operations",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/platform-billing-test-secrets.yml",
       "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
@@ -2054,12 +1713,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/pr-media-prune.yml",
-      "area": "storage",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/pr-pipeline.yml",
       "area": "pr-routing-guards",
       "disposition": "consolidate-or-retire-after-proof",
@@ -2092,24 +1745,6 @@
     {
       "path": ".github/workflows/private-names.yml",
       "area": "pr-routing-guards",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/r2-binaries-prune.yml",
-      "area": "storage",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/r2-cache-prune.yml",
-      "area": "storage",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/r2-storage-census.yml",
-      "area": "storage",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -2162,18 +1797,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/vmd-snapshot-store.yml",
-      "area": "infrastructure-operations",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/repro-capsule-journey.yml",
-      "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/required-checks-drift.yml",
       "area": "pr-routing-guards",
       "disposition": "consolidate-or-retire-after-proof",
@@ -2198,20 +1821,8 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/rfd0135-gates.yml",
-      "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/risk-tier-tests.yml",
       "area": "pr-routing-guards",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/runnable-link.yml",
-      "area": "service-validation",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -2276,12 +1887,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/session-move-tests.yml",
-      "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/shotdiff.yml",
       "area": "performance-gallery-docs",
       "disposition": "consolidate-or-retire-after-proof",
@@ -2324,18 +1929,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/swift-logic-ratchet.yml",
-      "area": "pr-routing-guards",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/tailnet-stable-node-move.yml",
-      "area": "infrastructure-operations",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/terminal-hang-diagnostics.yml",
       "area": "app-platform",
       "disposition": "consolidate-or-retire-after-proof",
@@ -2350,12 +1943,6 @@
     {
       "path": ".github/workflows/test-ios.yml",
       "area": "app-platform",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/transcript-replay-perf-report.yml",
-      "area": "performance-gallery-docs",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -2384,20 +1971,8 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/vault-edge-e2e.yml",
-      "area": "journeys-reliability",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
       "path": ".github/workflows/vercel-auth-health.yml",
       "area": "service-validation",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/vm-hassle.yml",
-      "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -2416,12 +1991,6 @@
     {
       "path": ".github/workflows/whats-new-gallery.yml",
       "area": "performance-gallery-docs",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/zero-to-going.yml",
-      "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     }

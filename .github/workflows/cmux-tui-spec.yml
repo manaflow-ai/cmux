@@ -79,11 +79,7 @@ on:
       - "skills/cmux-browser/**"
       - "skills/cmux-customization/**"
       - "scripts/ci/webviews_test_results.py"
-      - "scripts/cmux-next/run-v2-gates.sh"
-      - "scripts/cmux-next/tests/run-v2-gates.test.sh"
-      - "scripts/cmux-next/v2-gates.d/**"
       - "scripts/measure/screen-stream-eval/wifi-away-holds.json"
-      - "webviews/src/agent-session/acpmux/rows/parity/*.changes.jsonl"
       - "webviews/src/pages/shared/generated/pageRouter.ts"
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
@@ -105,7 +101,6 @@ on:
       - "scripts/ci/apt-ensure.sh"
       - "scripts/cmux-next/cargo-locks.py"
       - "scripts/install-zig-ci.sh"
-      - "webviews/src/agent-session/acpmux/rows/parity/**"
       - "webviews/test/fixtures/adopted-codex-turn.events.json"
       - "cmux-tui/crates/cmux-cloud-client/normalize.rs"
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.

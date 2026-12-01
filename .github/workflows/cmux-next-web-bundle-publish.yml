@@ -45,7 +45,6 @@ on:
       - "scripts/build-webviews-app.sh"
       - "scripts/check-webviews-bun-version.sh"
       - "scripts/webviews_bun_version.py"
-      - "scripts/cmux-next/build-agent-pane-web.sh"
       - "scripts/cmux-next/build-agent-activity-web.sh"
       - "scripts/cmux-next/build-pages-web.sh"
       - "scripts/cmux-next/build-optchat-inspector-web.sh"
@@ -66,7 +65,7 @@ on:
       - "schemas/agent-pane/**"
       # The key style table the web lists read (webviews/src/ui/keyStyle.ts).
       - "schemas/keymap/**"
-      # The layout grid the transcript imports (src/agent-session/acpmux/transcriptGrid.ts).
+      # The layout grid the transcript reads.
       - "schemas/layout-grid/layout-grid.json"
       - "schemas/type-scale/type-scale.json"
       # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
@@ -77,9 +76,9 @@ on:
       - "schemas/theme/slots.json"
       # The layout-motion contract the motion judge imports (src/layout/motionContract.ts).
       - "schemas/layout-motion/contract.json"
-      # The transcript look the transcript imports (src/agent-session/acpmux/conversation/transcriptLook.ts).
+      # The transcript look the transcript reads.
       - "schemas/transcript-look/transcript-look.json"
-      # The composer status peek pin the agent pane imports (src/agent-session/acpmux/peekPin.ts).
+      # The composer status peek pin.
       - "schemas/composer-status/peek-pin.json"
       # The gallery index and looks the Customize checklist imports (src/pages/settings/customizeLooks.ts).
       - "examples/gallery/gallery.json"

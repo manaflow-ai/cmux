@@ -1907,11 +1907,6 @@ jobs:
       linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || '' }}
 
 
-  # MACHINE_CHANNEL_THIN, LINUX_X86_64_FIRST: the Cloud machine channel's thin copy of the two Linux musl
-  # targets is built and pointed by cmux-machine-channel.yml on every feat-cmux-next push that changes the
-  # tree, not here, where a coalesced push built nothing (cmux#54889 waited 75 of 97 min).
-
-
   build:
     if: >-
       ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-owner-wait.result != 'failure' &&
@@ -2045,7 +2040,7 @@ jobs:
     permissions:
       actions: write
     steps:
-      # As request-image-roll: a rate-limited github.token must not drop the handoff, so a refused
+      # A rate-limited github.token must not drop the handoff, so a refused
       # dispatch tries the cmux-bot App's token (its own hourly limit) once.
       - name: Mint the dispatch's spare token
         id: cmux-bot-token
@@ -2997,13 +2992,9 @@ jobs:
     # downloads' stall bounds and retries (DOWNLOAD_STALL_RETRY).
     timeout-minutes: 90
     permissions:
-      # actions: write dispatches the Cloud VM image roll (the last step).
-      actions: write
       contents: read
       id-token: write
       attestations: write
-    outputs:
-      image_roll_requested: ${{ steps.image-roll.outputs.requested }}
     env:
       # publish-windows runs these same steps (the publish-steps anchor) once
       # build-windows is done; this run's Windows build usually ends later.
@@ -3127,7 +3118,7 @@ jobs:
 
       # Another run or attempt of the same commit may have published its Linux
       # cmux-tui and cmux-tui-hook to cmux-tui/<sha>/ first (every publisher
-      # builds them fat; cmux-machine-channel.yml's copy goes to
+      # builds them fat; the old Cloud machine channel's copy went to
       # cmux-tui/<sha>/machine/ and never here). Upload those four write-once
       # first and keep whatever bytes the prefix ends up serving
       # (scripts/ci/cmux-machine-linux-bytes.sh), so the checksums and manifest
@@ -4138,23 +4129,6 @@ jobs:
             --machine-target x86_64-unknown-linux-musl \
             --machine-target aarch64-unknown-linux-musl \
             --artifact-directory assets/chatmux-relay
-
-      # The Cloud VM image roll (cloud-vm-image-roll.yml) for this build, as soon as the immutable,
-      # attested commit manifests are published and checked above. It no longer waits for verify-publish's
-      # read-back (about a minute) and a job start of its own: the bake reads the same manifest from
-      # files.cmux.com and installs each pinned binary only if its sha256 and size match
-      # (web/scripts/cmux-vm-image/lock.ts programInstallCommand), and a red read-back still fails the run.
-      # A failed dispatch leaves publish green: request-image-roll then asks once verify-publish passes.
-      - name: Request the Cloud VM image roll
-        id: image-roll
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run cloud-vm-image-roll.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$GITHUB_SHA"
-          echo "requested=true" >> "$GITHUB_OUTPUT"
 
       # The read-back through files.cmux.com: here for the Windows pass, in
       # verify-publish (the same script) for the first.
@@ -5801,7 +5775,7 @@ jobs:
     needs: [tree-preflight, publish-tree-tested]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && needs.tree-preflight.result == 'success' && needs.publish-tree-tested.result != 'failure' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # The dispatch may wait up to the hourly reset (GH_BUDGET_WAIT_MAX_SECONDS: 3600, #64913), so the job outlasts it, as request-image-roll does.
+    # The dispatch may wait up to the hourly reset (GH_BUDGET_WAIT_MAX_SECONDS: 3600, #64913), so the job outlasts it.
     timeout-minutes: 65
     continue-on-error: true
     # Secrets only: no deployment. The dispatch's spare token (below) is the cmux-bot App's.
@@ -5829,7 +5803,7 @@ jobs:
             fi
           fi
 
-      # As request-image-roll: a rate-limited github.token moves the dispatch to the cmux-bot App's
+      # A rate-limited github.token moves the dispatch to the cmux-bot App's
       # token at once (gh_budget_wait.sh, GH_TOKEN_SPARE).
       - name: Mint the dispatch's spare token
         id: cmux-bot-token
@@ -6352,25 +6326,6 @@ jobs:
           retention-days: 3  # retention-class: report
           overwrite: true
 
-  # Cloud machines keep their cmux-tui and cmux-tui-hook on the newest
-  # feat-cmux-next build by themselves (the updater role of `cmux host run`,
-  # cmux-tui/crates/cmux-host/src/updater): they read the signed
-  # cmux-tui/channels/cloud-machine.json, the commit-addressed URL, sha256
-  # and size of each Linux binary, and update when idle. The payload is
-  # checked against a download of each binary
-  # (scripts/ci/cmux-machine-channel.py) and signed with the web update
-  # key (scripts/ci/cmux-machine-channel-point.sh with
-  # scripts/cmux-next/web-ota-pointer.py, the same envelope; the machine
-  # checks the purpose and channel, the app's web updater refuses any
-  # channel but its own). Only this checkout's scripts touch the key. An
-  # older run never moves the channel back (web-ota-pointer.py newer).
-  #
-  # The thin machine-channel build and its point run in cmux-machine-channel.yml, on every
-  # feat-cmux-next push that changes the tree (MACHINE_CHANNEL_THIN, LINUX_X86_64_FIRST: x86_64 first, then
-  # both targets): here they waited for the
-  # coalesce window (cmux#54889: 75 of 97 merge-to-channel minutes). point-machine-channel below
-  # is the fallback after publish.
-
   # The signed Linux release file of every commit this run built (cmux-tui/<sha>/release.json, and its
   # tree's when this run published the tree), on a feat-cmux-next or nightly-next push. The NEXT NIGHTLY
   # ships feat-cmux-next commits, and cmux-linux-nightly-follow.sh (point-machine-channel, every
@@ -6442,26 +6397,16 @@ jobs:
             echo "::warning::the signed Linux release file of $GITHUB_SHA was not published; linux-nightly keeps its commit"
           fi
 
-  # After publish and verify-publish, as the fallback for cmux-machine-channel.yml's points: it moves the channel when
-  # the early job skipped or failed, and otherwise finds it current and keeps it.
-  # A push that builds nothing (its tree already published, as a PR-first merge's tree is by the lane
-  # head's run, or another run owns its key) has no build, publish or verify-publish, so it
-  # moves the channel from the manifest adopt-commit-manifest wrote (or found) instead: the fat
-  # cmux-tui/<sha>/ names, the first URL updater/channel.rs allowed_urls accepts. No machine/ copy of
-  # such a commit exists (only cmux-machine-channel.yml uploads one, from its own build).
-  # 93d73d7b (run 43479235288) adopted its manifest at 18:07:54Z and, before this, the channel waited
-  # for the next built commit at 18:22Z. The channel still never moves back (web-ota-pointer.py newer).
-  # It never moves for identical code either (cmux-machine-channel-point.sh --same-tree): a channel on
-  # a commit with this commit's tree key stays, so an adopted tree does not swap a machine's thin
-  # build for the fat build of the same source, and the fat build of the commit the early job pointed
-  # at is kept out by its same commit.
+  # After publish and verify-publish (or an adopted manifest): the signed Linux release files, the Linux nightly
+  # and stable channels, the apt/yum archive, the AppImages and the Mac live update file. The job keeps its old
+  # id; the Cloud machine channel it first moved is gone with Cloud machines.
   point-machine-channel:
     # R2 credentials. Only a base branch's publish (which moves the channels) records a
     # deployment; a lane branch's commit-addressed upload logs none on its PR.
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
-    name: point the Cloud machine channel at this commit
+    name: sign the Linux release and point the Linux and Mac live channels at this commit
     # One waiting point per channel: a newer commit's point replaces a pending one (the point is a
     # forward-only compare-and-swap, so only the newest tree matters). With none, every commit queued
     # its own point on the one-job label: 31 stale ones waited there on 2026-11-20.
@@ -6475,7 +6420,7 @@ jobs:
     needs: [publish, verify-publish, adopt-commit-manifest, tree-preflight, publish-tree, sign-nightly-linux-release]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (needs.verify-publish.result == 'success' || (needs.adopt-commit-manifest.result == 'success' && (needs.adopt-commit-manifest.outputs.state == 'adopted' || needs.adopt-commit-manifest.outputs.state == 'present'))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 145  # 15 for the Cloud machine channel, at most 25 more for the Linux release file and its .deb and .rpm, 15 each for the apt and yum archive, the AppImage and the Mac live update file, 20 for the Screen Sharing helper, 5 each for the Linux nightly and stable channels, 15 each for their AppImages
+    timeout-minutes: 130  # at most 25 for the Linux release file and its .deb and .rpm, 15 each for the apt and yum archive, the AppImage and the Mac live update file, 20 for the Screen Sharing helper, 5 each for the Linux nightly and stable channels, 15 each for their AppImages
     permissions:
       contents: read
       actions: read  # the Linux release file: this run's own build artifacts (gh run download)
@@ -6524,35 +6469,20 @@ jobs:
           VERIFY_PUBLISH: ${{ needs.verify-publish.result }}
           PUBLISH_TREE: ${{ needs.publish-tree.result }}
           TREE_KEY: ${{ needs.tree-preflight.outputs.key }}
-          # The staged rollout and its internal-first ring, as cmux-machine-channel.yml's points: unset, no rollout
-          # field (every machine). Set, this fallback signs the same shares, so it never skips the ring.
-          CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
-          CLOUD_MACHINE_INTERNAL_FIRST_PCT: ${{ vars.CLOUD_MACHINE_INTERNAL_FIRST_PCT }}
-          CLOUD_MACHINE_INVENTORY_URL: ${{ vars.CLOUD_MACHINE_INVENTORY_URL }}
         run: |
           set -euo pipefail
+          # The Cloud machine channel (cloud-machine.json) this step signed first is gone with Cloud machines;
+          # the directory keeps its name, which the steps below read.
           dir="$RUNNER_TEMP/machine-channel"
           mkdir -p "$dir" && chmod 700 "$dir"
-          curl -fsS --retry 3 --max-time 60 -o "$dir/manifest.json" "https://files.cmux.com/cmux-tui/$GITHUB_SHA/manifest.json?machine-channel=$GITHUB_RUN_ID"
-          rollout=()
-          [[ -z "${CLOUD_MACHINE_FIRST_PCT:-}" ]] || rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")
-          [[ -z "${CLOUD_MACHINE_FIRST_PCT:-}" || -z "${CLOUD_MACHINE_INTERNAL_FIRST_PCT:-}" ]] || rollout+=(--internal-pct \
-            "$(CLOUD_MACHINE_FIRST_PCT=$CLOUD_MACHINE_INTERNAL_FIRST_PCT scripts/ci/cmux-machine-channel-first-pct.sh "$dir" internal)")
-          python3 scripts/ci/cmux-machine-channel.py payload --manifest "$dir/manifest.json" --commit "$GITHUB_SHA" \
-            --committed-at "$(git show -s --format=%ct HEAD)" --download-dir "$dir/binaries" --out "$dir/payload.json" \
-            ${rollout[@]+"${rollout[@]}"}
-          rm -rf "$dir/binaries"
-          # --same-tree: a channel on a commit of this commit's tree key (the adopted tree, or this
-          # commit's own build from cmux-machine-channel.yml) is the same code and stays.
-          scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir" --same-tree
-          # Then the signed Linux release files (cmuxterm-hq docs/design/linux-signed-packages.md):
+          # The signed Linux release files (cmuxterm-hq docs/design/linux-signed-packages.md):
           # cmux-tui/<sha>/release.json (written once) and cmux-tui/channels/linux-feat-cmux-next.json
           # (forward only), the same envelope and key with purpose cmux-linux-release, so neither file
           # stands in for a Cloud machine update. A bucket writer controls every byte in the bucket, the
           # manifest included, and publish adopts (and attests) whatever Linux bytes the prefix already
           # serves, so CI signs only bytes equal to this run's own build artifacts (GitHub's artifact store,
           # --binaries-dir). Bytes another run uploaded first are not signed by this one. Delivery for the
-          # installers, not a gate: a failure is a warning and never holds the Cloud machine channel above.
+          # installers, not a gate: a failure is a warning.
           # A run that built nothing (an adopted manifest) has no build artifacts to sign against.
           # The run that published tree/<key>/ (publish-tree) signs the tree's release.json too: the payload
           # names the tree's copies (--tree-key) and carries tree_key, and cmux-machine-channel-point.sh
@@ -6755,70 +6685,6 @@ jobs:
                  rm -rf "$ml/binaries"
                  scripts/ci/cmux-machine-channel-point.sh "$ml/payload.json" "$ml" ${only:+"$only"}' _ ${helper[@]+"${helper[@]}"}
 
-  # The fallback for publish's "Request the Cloud VM image roll": only when that dispatch failed, after the
-  # read-back of the same commit manifests point-machine-channel reads. The roll's plan decides whether the
-  # build changes what the image carries; its concurrency keeps one roll running and replaces a waiting one.
-  # It also asks for a push whose tree another run already published (publish skipped, adopt-commit-manifest
-  # wrote or found this commit's manifest): 2026-11-28 10:21-11:20Z every feat-cmux-next window run reused a
-  # tree its PR run had published, so no roll was asked for after 09:00Z and production's image fell 39
-  # commits behind (run 46137991047: tree preflight ready, publish and both roll requests skipped).
-  request-image-roll:
-    name: request the Cloud VM image roll
-    needs: [publish, verify-publish, adopt-commit-manifest]
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && ((needs.verify-publish.result == 'success' && needs.publish.outputs.image_roll_requested != 'true') || (needs.publish.result == 'skipped' && needs.adopt-commit-manifest.result == 'success' && contains(fromJSON('["present","adopted"]'), needs.adopt-commit-manifest.outputs.state))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # 65: the dispatch waits for the hourly reset only when every token below has refused it (an hour at most).
-    timeout-minutes: 65
-    # Secrets only: no deployment. The dispatch's spare token (below) is the cmux-bot App's.
-    environment:
-      name: ci-routing-agent
-      deployment: false
-    permissions:
-      actions: write
-      contents: read
-    steps:
-      # BASH_ENV (the API call log) lives in the checkout.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ci
-
-      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
-      - name: Repair a reused self-hosted checkout
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
-            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
-            if git rev-parse --git-dir >/dev/null 2>&1; then
-              git reset -q --hard HEAD
-            fi
-          fi
-
-      # publish's own dispatch and this one both failed on "HTTP 403: API rate limit exceeded for
-      # installation" in run 43797999732 (2026-11-16): every workflow's github.token shares one hourly
-      # budget, so no roll was asked for. A refusal now moves the dispatch to the cmux-bot App's token
-      # (its own limit) at once (scripts/ci/gh_budget_wait.sh, GH_TOKEN_SPARE), as the tree hand-off does.
-      - name: Mint the dispatch's spare token
-        id: cmux-bot-token
-        if: vars.CMUX_BOT_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: write
-      - name: Dispatch the image roll
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
-          # Then the CI pool tokens (each its own limit). Only when every one has refused does the dispatch
-          # wait, up to the hourly reset: a 180 s cap dropped run 46154030719's roll (machine channel, 14:47Z).
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          GH_BUDGET_WAIT_MAX_SECONDS: 3600
-        run: bash scripts/ci/gh_budget_wait.sh workflow run cloud-vm-image-roll.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$GITHUB_SHA"
-
   # nightly-next is promoted only to a commit whose cmux-tui tree is published
   # and whose cmux-next Release compile passed, so the nightly builds its tip
   # with the tip's own nightly.yml and daemon. cmux-next.yml asks when the
@@ -6872,7 +6738,7 @@ jobs:
             fi
           fi
 
-      # As request-image-roll: a rate-limited github.token moves each gh call to the cmux-bot App's
+      # A rate-limited github.token moves each gh call to the cmux-bot App's
       # token at once (gh_budget_wait.sh, GH_TOKEN_SPARE), so a spent shared budget asks anyway.
       - name: Mint the request's spare token
         id: cmux-bot-token
@@ -7072,7 +6938,7 @@ jobs:
   # 300 an hour, must not spend the 1,000-an-hour budget every workflow shares.
   drop-build-artifacts:
     name: drop this run's build artifacts
-    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, supersede-feat-runs, tree-preflight, tree-owner-wait, build-linux, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree]
+    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, supersede-feat-runs, tree-preflight, tree-owner-wait, build-linux, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree]
     # Not after notify-unpublished-tree ran: it must stay the run's last job so the
     # deferred run it re-runs finds this owner ended (cx-urd.26). Those runs keep
     # their artifacts to the 1-day retention.

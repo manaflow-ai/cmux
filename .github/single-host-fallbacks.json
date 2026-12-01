@@ -123,7 +123,7 @@
       "note": "Read by cmux-next-ios-verify-requeue.yml's requeue job and cmux-tui-artifacts.yml's daemon-test pool (scripts/ci/one_linux_label.py); the Linux twin of CI_OVERFLOW_MAC."
     },
     "CI_FORK_LINUX_RUNNER": {
-      "fallback": "unset by default, so a fork pull_request's Linux job (pinned-files-mirror.yml mirror, swift-linux-packages.yml linux-targets) takes GitHub-hosted ubuntu-24.04 in the same runs-on (`vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04'`); it is read only on a pull_request from a fork, never on a push or a same-repository pull_request, which take cmux-linux. Clearing it puts fork runs back on ubuntu-24.04",
+      "fallback": "unset by default, so a fork pull_request's Linux job (swift-linux-packages.yml linux-targets) takes GitHub-hosted ubuntu-24.04 in the same runs-on (`vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04'`); it is read only on a pull_request from a fork, never on a push or a same-repository pull_request, which take cmux-linux. Clearing it puts fork runs back on ubuntu-24.04",
       "after_minutes": 5
     },
     "CI_OVERFLOW_LINUX": {
@@ -258,7 +258,7 @@
       "fallback": "the next member of the pool in .github/runners.json (its reconciler moves the pool when the current member starts nothing); with the variable unset, the selector's default, the pool's first member (tools/fleet-reconcilers/test_runner_pools.py)",
       "after_minutes": 5
     },
-    "CI_FORK_LINUX_RUNNER": {"fallback": "unset or empty, ubuntu-24.04 in the same runs-on (a fork pull request only; pinned-files-mirror.yml mirror, swift-linux-packages.yml plan and linux-targets), a GitHub-hosted label with many hosts", "after_minutes": 5},
+    "CI_FORK_LINUX_RUNNER": {"fallback": "unset or empty, ubuntu-24.04 in the same runs-on (a fork pull request only; swift-linux-packages.yml plan and linux-targets), a GitHub-hosted label with many hosts", "after_minutes": 5},
     "LINUX_RUNNER": {
       "fallback": "the route-defined owned-pool or Blacksmith fallback",
       "after_minutes": 5
@@ -380,7 +380,7 @@
     "CI_FORK_LINUX_RUNNER": {
       "fallback": "unset by default, so a fork PR's Linux job runs on GitHub's ubuntu-24.04 hosted runners (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04'), never an owned host; an operator sets it only to move fork PRs to another hosted label and deletes it to put them back",
       "after_minutes": 5,
-      "note": "Read by pinned-files-mirror.yml (#57315) and swift-linux-packages.yml linux-targets (#57703); only on fork pull requests."
+      "note": "Read by swift-linux-packages.yml linux-targets (#57703); only on fork pull requests."
     }
   },
   "nightly_workflow_marker": "nightly",

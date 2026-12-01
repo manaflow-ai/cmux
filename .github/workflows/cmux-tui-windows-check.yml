@@ -118,10 +118,6 @@ on:
       - "skills/cmux-extension-author/**"
       - "schemas/motion-scale/motion-scale.json"
       - "web/public/tui/install-static.sh"
-      - "webviews/src/agent-session/acpmux/rows/parity/parity.changes.jsonl"
-      - "webviews/src/agent-session/acpmux/rows/parity/r1-reply-1.changes.jsonl"
-      - "webviews/src/agent-session/acpmux/rows/parity/r1-reply-2.changes.jsonl"
-      - "webviews/src/agent-session/acpmux/rows/parity/seed-turn.changes.jsonl"
       - "cmux-tui/crates/cmux-cloud-client/normalize.rs"
       # Customize inputs of the routed jobs: the seven-language conformance and
       # Windows check read these, so a change to them must start this workflow
@@ -152,7 +148,6 @@ on:
       - "schemas/sidebar-row-rules/vectors.json"
       - "schemas/settings/source/notifications.json"
       - ".github/workflows/nightly.yml"
-      - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/**"
       - "Packages/macOS/CmuxNext/Tests/Fixtures/AgentChatStream/**"
       - "Packages/macOS/CmuxNext/Tests/Fixtures/AgentListStream/**"

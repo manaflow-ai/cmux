@@ -97,7 +97,6 @@ on:
       - scripts/build-webviews-app.sh
       - scripts/check-webviews-bun-version.sh
       - scripts/webviews_bun_version.py
-      - scripts/cmux-next/build-agent-pane-web.sh
       - scripts/cmux-next/build-pages-web.sh
       - scripts/cmux-next/build-agent-activity-web.sh
       - scripts/cmux-next/build-optchat-inspector-web.sh
@@ -500,7 +499,6 @@ on:
       - scripts/build-webviews-app.sh
       - scripts/check-webviews-bun-version.sh
       - scripts/webviews_bun_version.py
-      - scripts/cmux-next/build-agent-pane-web.sh
       - scripts/cmux-next/build-pages-web.sh
       - scripts/cmux-next/build-agent-activity-web.sh
       - scripts/cmux-next/build-optchat-inspector-web.sh
@@ -2979,7 +2977,7 @@ jobs:
           REF: ${{ github.sha }}
           # Why: note-193
           HOME_RENDER_SUITES: MotionTokenTests,IntentMappingTests
-          CMUX_NEXT_SUITES: ModelMatrixTests,PaneZoomMotionTests,CEFProfileStorageLogTests,AgentSubagentPanesFocusTests,HandlerCoverageTests,AcpmuxClientTests
+          CMUX_NEXT_SUITES: ModelMatrixTests,PaneZoomMotionTests,CEFProfileStorageLogTests,AgentSubagentPanesFocusTests,HandlerCoverageTests
           FFI_REPIN: ${{ needs.path_route.outputs.ffi_repin }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-fleet-verdict.sh
 
@@ -3027,7 +3025,7 @@ jobs:
           REF: ${{ github.sha }}
           # Why: note-193
           HOME_RENDER_SUITES: MotionTokenTests,IntentMappingTests
-          CMUX_NEXT_SUITES: ModelMatrixTests,PaneZoomMotionTests,CEFProfileStorageLogTests,HandlerCoverageTests,AcpmuxClientTests,AcpmuxPaneInitializeParamsContractTests,AcpmuxPaneInitializeFailSafeTests
+          CMUX_NEXT_SUITES: ModelMatrixTests,PaneZoomMotionTests,CEFProfileStorageLogTests,HandlerCoverageTests
           FFI_REPIN: ${{ needs.path_route.outputs.ffi_repin }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
 

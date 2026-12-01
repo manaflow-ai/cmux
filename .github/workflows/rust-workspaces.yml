@@ -152,7 +152,6 @@ on:
       - "tests/fixtures/iroh/relay-minter-request-v1.json"
       - "tests/test_needs_verdict.py"
       - "web/**"
-      - "webviews/src/agent-session/**"
       - "webviews/src/pages/shared/desktop.css"
       - "cmux-tui/crates/cmux-cloud-client/normalize.rs"
       - "!**/*.md"

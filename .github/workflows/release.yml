@@ -682,8 +682,7 @@ jobs:
             --arch "$tui_arch" \
             --manifest-url "$manifest_url" \
             --expected-commit "$cmux_tui_commit" \
-            --require-capability wireguard-hub \
-            --require-acpmux
+            --require-capability wireguard-hub
           ./scripts/cmux-next/write-cmux-tui-version.sh \
             build-universal/Build/Products/Release/cmux.app "$cmux_tui_commit" "$CMUX_TUI_CLIENT_KEY"
           # The bundled daemon must serve every capability the app relies on.
@@ -710,7 +709,7 @@ jobs:
           [[ "$APP_ARCHS" == *arm64* && "$APP_ARCHS" == *x86_64* ]]
           [[ "$CLI_ARCHS" == *arm64* && ( "$CLI_ARCHS" == *x86_64* || -n "${CMUX_TUI_ARM64_ONLY:-}" ) ]]
           [[ "$HELPER_ARCHS" == *arm64* && "$HELPER_ARCHS" == *x86_64* ]]
-          # bin/cmux is the cmux-tui binary; cmux-tui and acpmux are symlinks to it.
+          # bin/cmux is the cmux-tui binary; cmux-tui is a symlink to it.
           # The cmux-next helpers bundled after the build (see "Bundle the OptChat Chief ...").
           for helper in optchat-chief cmux-mobile-host; do
             helper_archs="$(lipo -archs "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$helper")"
@@ -722,7 +721,7 @@ jobs:
           screen_archs="$(lipo -archs "${screen_helpers[0]}")"
           echo "Screen Sharing helper architectures: $screen_archs"
           [[ "$screen_archs" == *arm64* && "$screen_archs" == *x86_64* ]]
-          for alias in cmux-tui acpmux; do
+          for alias in cmux-tui; do
             [[ "$(readlink "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$alias")" == cmux ]] || {
               echo "bin/$alias is not a symlink to cmux" >&2; exit 1; }
           done

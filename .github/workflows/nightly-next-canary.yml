@@ -330,7 +330,7 @@ jobs:
           plan=warm:terminal,warm:terminal,warm:terminal,warm:terminal,warm:terminal
           felt-tools/scripts/ci/frame-pacing/console-session.sh python3 -I \
             "$GITHUB_WORKSPACE/felt-tools/scripts/ci/launch_tti_check.py" --dmg "$RUNNER_TEMP/canary.dmg" \
-            --workspaces 3 --chats 1 --input in_app --plan "$plan" --out "$out"
+            --workspaces 3 --input in_app --plan "$plan" --out "$out"
 
       - name: Record the felt-latency verdict
         id: felt
