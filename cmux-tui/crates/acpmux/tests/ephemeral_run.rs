@@ -201,8 +201,11 @@ fn ephemeral_run_killed_during_its_turn_leaves_no_session() {
         .expect("start acpmux run");
     let start = Instant::now();
     loop {
-        let running = daemon.sessions().iter().any(|s| s["status"] == "running");
-        if running {
+        let listed = daemon.sessions();
+        if let Some(row) = listed.iter().find(|s| s["status"] == "running") {
+            // ask-99c2bbb13e: background work never becomes a sidebar row by itself.
+            assert_eq!(row["ephemeral"], json!(true), "an ephemeral row says so: {row}");
+            assert_eq!(row["lane"]["requiresOpen"], json!(true), "it needs an open: {row}");
             break;
         }
         assert!(cli.try_wait().unwrap().is_none(), "acpmux run ended before its turn started");

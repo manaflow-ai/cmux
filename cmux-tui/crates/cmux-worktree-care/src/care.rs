@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::budget::{self, Forecast, Plan, Projection, Samples};
 use crate::caches;
@@ -52,8 +52,9 @@ pub struct Config {
 }
 
 /// One family's line in a report.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[serde(default)]
 pub struct FamilySummary {
     pub name: String,
     pub enabled: bool,
@@ -66,6 +67,22 @@ pub struct FamilySummary {
     /// Never removed by care, only reported.
     pub report_only: bool,
     pub bytes: u64,
+}
+
+impl Default for FamilySummary {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            enabled: true,
+            entries: 0,
+            reclaimable: 0,
+            freed: 0,
+            removed: 0,
+            kept: 0,
+            report_only: false,
+            bytes: 0,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -87,6 +104,8 @@ pub struct Report {
     pub errors: Vec<String>,
     /// Files the never-delete list was read from that could not be.
     pub never_delete_problems: Vec<String>,
+    /// What the pass's walks and reads cost.
+    pub cost: crate::walk_memo::Cost,
 }
 
 /// The cheap half of a tick: look at the volume, record the sample, and
@@ -109,6 +128,99 @@ pub fn look(home: &Path, store: &Store, settings: &crate::policy::Settings) -> O
     let forecast = budget::forecast(&samples.load(), now, used, usage.total);
     let plan = budget::plan(settings, usage.used_fraction(), &forecast);
     Some(Look { usage, plan, forecast })
+}
+
+/// [`look`] without recording a sample: `status` changes nothing.
+pub fn peek(home: &Path, store: &Store, settings: &crate::policy::Settings) -> Option<Look> {
+    let usage = disk::usage(home)?;
+    let used = usage.total.saturating_sub(usage.available);
+    let forecast =
+        budget::forecast(&Samples::in_dir(&store.dir).load(), now_ms(), used, usage.total);
+    let plan = budget::plan(settings, usage.used_fraction(), &forecast);
+    Some(Look { usage, plan, forecast })
+}
+
+/// The file the last whole pass's report is kept in, in the store folder
+/// (hidden, so the manifest listing never reads it).
+const LAST_PASS: &str = ".care-last-pass";
+
+/// The last whole pass (every family, every worktree), as it was recorded.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastPass {
+    pub at_ms: u64,
+    /// How long the pass took.
+    #[serde(default)]
+    pub took_ms: u64,
+    /// The [`Report`], as JSON.
+    pub report: serde_json::Value,
+}
+
+impl LastPass {
+    /// The report's family lines.
+    pub fn families(&self) -> Vec<FamilySummary> {
+        self.report
+            .get("families")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
+    }
+
+    fn u64_field(&self, key: &str) -> u64 {
+        self.report.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0)
+    }
+
+    pub fn reclaimable(&self) -> u64 {
+        self.u64_field("reclaimable")
+    }
+
+    pub fn freed(&self) -> u64 {
+        self.u64_field("freed")
+    }
+
+    pub fn applied(&self) -> bool {
+        self.report.get("applied").and_then(serde_json::Value::as_bool).unwrap_or(false)
+    }
+
+    pub fn errors(&self) -> Vec<String> {
+        self.report
+            .get("errors")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// Records `report` as the machine's last pass, whole to a temporary file
+/// and renamed, so a reader never sees half of one.
+pub fn record_last_pass(store: &Store, report: &Report, took_ms: u64) -> Result<(), String> {
+    let last = LastPass {
+        at_ms: now_ms(),
+        took_ms,
+        report: serde_json::to_value(report).map_err(|e| e.to_string())?,
+    };
+    let path = store.dir.join(LAST_PASS);
+    let temporary = store.dir.join(format!("{LAST_PASS}.{}.tmp", std::process::id()));
+    let text = serde_json::to_vec(&last).map_err(|e| e.to_string())?;
+    std::fs::write(&temporary, text).map_err(|e| format!("{}: {e}", temporary.display()))?;
+    std::fs::rename(&temporary, &path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The last whole pass on record, if one ran and its file reads.
+pub fn last_pass(store: &Store) -> Option<LastPass> {
+    let bytes = std::fs::read(store.dir.join(LAST_PASS)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// What `care status` shows: the volume now (one `statvfs`, the sample file
+/// read) and the last whole pass's report. No walk, no git, no write.
+pub struct Status {
+    pub look: Look,
+    pub last: Option<LastPass>,
+}
+
+pub fn status(home: &Path, store: &Store, settings: &crate::policy::Settings) -> Option<Status> {
+    Some(Status { look: peek(home, store, settings)?, last: last_pass(store) })
 }
 
 /// The machine's claim for an automatic pass, when one is due: the plan's
@@ -137,6 +249,27 @@ fn wanted(config: &Config, family: &str) -> bool {
 
 /// Runs one pass under the budget.
 pub fn run(config: &Config, look: Option<&Look>) -> Result<Report, String> {
+    let started = std::time::Instant::now();
+    // What the last passes measured stands in for walking it all again (`walk_memo`).
+    crate::walk_memo::open(&config.store.dir);
+    let _ = crate::walk_memo::take_cost();
+    let report = run_inner(config, look);
+    if let Err(error) = crate::walk_memo::close(now_ms()) {
+        eprintln!("care: could not keep the walk memo: {error}");
+    }
+    let mut report = report?;
+    report.cost = crate::walk_memo::take_cost();
+    // A whole pass is what `status` shows next; a filtered one is not the machine's picture.
+    if config.only_families.is_empty() && config.pass.only.is_empty() {
+        let took = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if let Err(error) = record_last_pass(&config.store, &report, took) {
+            eprintln!("care: could not record the pass's report: {error}");
+        }
+    }
+    Ok(report)
+}
+
+fn run_inner(config: &Config, look: Option<&Look>) -> Result<Report, String> {
     let _background = cmux_git::run::background();
     let (never, never_problems) = NeverDelete::load(&config.home);
     let settings = config.pass.settings.clone();
@@ -171,16 +304,30 @@ pub fn run(config: &Config, look: Option<&Look>) -> Result<Report, String> {
     options.pressure = Some(pressure);
     options.apply = config.apply;
     options.measure = true;
-    let mut scan = if wanted(config, WORKTREES) {
+    // Worktrees not chosen (`--family docker-images`, or turned off): no
+    // root, no session folder to find repositories from, and no archive
+    // expiry at the end; the scan finds nothing and nothing of theirs moves.
+    let worktrees_wanted = wanted(config, WORKTREES);
+    let skipped = pass::Options {
+        roots: Vec::new(),
+        sessions: Vec::new(),
+        only: Vec::new(),
+        apply: false,
+        ..options.clone()
+    };
+    let mut scan = if worktrees_wanted {
         pass::scan(&options, &config.store)?
     } else {
-        pass::scan(
-            &pass::Options { roots: Vec::new(), only: Vec::new(), ..options.clone() },
-            &config.store,
-        )?
+        pass::scan(&skipped, &config.store)?
     };
     for item in &mut scan.report.items {
-        if let Some(glob) = never.holds_tree(&config.home, &item.path) {
+        // Only a worktree that would go is walked for something kept inside.
+        let held = if item.verdict.action == Action::Keep {
+            never.holds(&config.home, &item.path)
+        } else {
+            never.holds_tree(&config.home, &item.path)
+        };
+        if let Some(glob) = held {
             item.verdict.action = Action::Keep;
             item.verdict.reason = format!("never-delete: {glob}");
         }
@@ -275,7 +422,8 @@ pub fn run(config: &Config, look: Option<&Look>) -> Result<Report, String> {
     }
     errors.extend(scan.report.errors.clone());
     errors.extend(cache_report.errors.clone());
-    let worktrees = pass::finish(scan, &options, &config.store)?;
+    let worktrees =
+        pass::finish(scan, if worktrees_wanted { &options } else { &skipped }, &config.store)?;
     if let Err(error) = ledger.append(&rows) {
         errors.push(format!("ledger: {error}"));
     }
@@ -307,6 +455,7 @@ pub fn run(config: &Config, look: Option<&Look>) -> Result<Report, String> {
         stopped_at_budget: stopped,
         errors,
         never_delete_problems: never_problems,
+        cost: crate::walk_memo::Cost::default(),
     })
 }
 
@@ -452,102 +601,5 @@ pub fn why(config: &Config, path: &Path) -> Why {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::procs::Process;
-    use crate::store::care_tests::scratch;
-    use std::sync::Arc;
-
-    fn config(home: &Path, apply: bool) -> Config {
-        let uses: Arc<crate::procs::Uses> = Arc::new(|| Ok::<Vec<Process>, String>(Vec::new()));
-        let open: Arc<crate::procs::Open> = Arc::new(|_: &Path| Ok(None));
-        Config {
-            pass: pass::Options {
-                roots: Vec::new(),
-                sessions: Vec::new(),
-                uses,
-                open,
-                settings: crate::policy::Settings::default(),
-                apply,
-                pressure: None,
-                only: Vec::new(),
-                measure: true,
-                guarded: Arc::new(|_: &Path| false),
-            },
-            home: home.to_path_buf(),
-            store: Store::open(home.join("store")).unwrap(),
-            apply,
-            only_families: vec!["xcode-derived-data".into()],
-            off: Vec::new(),
-            clean_caches: true,
-            clone_roots: Vec::new(),
-            pressure: Some(Pressure::High),
-        }
-    }
-
-    fn project(home: &Path, name: &str, days_old: u64) -> PathBuf {
-        let path = home.join("Library/Developer/Xcode/DerivedData").join(name);
-        std::fs::create_dir_all(path.join("Build")).unwrap();
-        std::fs::write(path.join("Build/app.o"), vec![0u8; 8192]).unwrap();
-        let when = std::time::SystemTime::now() - std::time::Duration::from_secs(days_old * 86_400);
-        for p in [path.join("Build/app.o"), path.join("Build"), path.clone()] {
-            std::fs::File::open(&p).unwrap().set_modified(when).unwrap();
-        }
-        path
-    }
-
-    #[test]
-    fn a_pass_removes_an_idle_cache_and_writes_the_ledger() {
-        let home = scratch("care-ledger");
-        let old = project(&home, "Old-abc", 20);
-        let config = config(&home, true);
-        let report = run(&config, None).unwrap();
-        assert!(!old.exists(), "{:?}", report.caches.items);
-        assert!(report.freed > 0);
-        let rows = Ledger::in_dir(&config.store.dir).for_path(&old, 10);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].family, "xcode-derived-data");
-        assert_eq!(rows[0].action, "removed");
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn a_dry_run_removes_nothing_and_a_cleaning_switch_off_keeps_caches() {
-        let home = scratch("care-dry");
-        let old = project(&home, "Old-abc", 20);
-        run(&config(&home, false), None).unwrap();
-        assert!(old.exists());
-        let mut off = config(&home, true);
-        off.clean_caches = false;
-        run(&off, None).unwrap();
-        assert!(old.exists());
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn a_family_switched_off_is_left_alone() {
-        let home = scratch("care-off");
-        let old = project(&home, "Old-abc", 20);
-        let mut config = config(&home, true);
-        config.off = vec!["xcode-derived-data".into()];
-        run(&config, None).unwrap();
-        assert!(old.exists());
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn the_never_delete_file_keeps_what_it_names() {
-        let home = scratch("care-never");
-        let old = project(&home, "Keep-me-abc", 20);
-        let gone = project(&home, "Old-def", 20);
-        std::fs::create_dir_all(crate::never_delete::user_file(&home).parent().unwrap()).unwrap();
-        std::fs::write(crate::never_delete::user_file(&home), "# mine\nKeep-me-*\n").unwrap();
-        let config = config(&home, true);
-        let report = run(&config, None).unwrap();
-        assert!(old.exists());
-        assert!(!gone.exists());
-        let item = report.caches.items.iter().find(|i| i.path == old).unwrap();
-        assert!(item.verdict.reason.contains("never-delete"), "{}", item.verdict.reason);
-        let _ = std::fs::remove_dir_all(&home);
-    }
-}
+#[path = "care_tests.rs"]
+mod tests;

@@ -6,7 +6,14 @@ export const NoticeRow = memo(
   function NoticeRow({ row }: RowProps) {
     // A fork's "Forked from <chat>" line links the chat it came from (#50086).
     if (row.forkedFrom && row.text) return <ForkedFromLine text={row.text} forkedFrom={row.forkedFrom} />;
-    return <div className="acpmux-muted">{row.text}</div>;
+    // One quiet line on the shared row metric (conversation.css `.cv-tools`), as every status line is.
+    return (
+      <div className="cv-tools">
+        <div className="cv-tool cv-notice">
+          <span className="cv-tool__text">{row.text}</span>
+        </div>
+      </div>
+    );
   },
   (a, b) => a.row.id === b.row.id && a.row.version === b.row.version,
 );

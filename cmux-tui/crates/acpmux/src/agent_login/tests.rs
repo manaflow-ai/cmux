@@ -103,6 +103,38 @@ fn dir(tag: &str) -> PathBuf {
     d
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn claude_status_exposes_presence_and_key_precedence_only() {
+    let root = tempfile::tempdir().unwrap();
+    let program = root.path().join("claude");
+    let store = root.path().join(".claude");
+    std::fs::create_dir(&store).unwrap();
+    std::fs::write(store.join("settings.json"), br#"{"env":{"ANTHROPIC_API_KEY":"fixture"}} "#)
+        .unwrap();
+    crate::test_exec::write_executable(
+        &program,
+        r#"#!/bin/sh
+[ "$*" = "auth status --json" ] || exit 10
+printf '%s
+' '{"loggedIn":true,"authMethod":"claude.ai","email":"fixture@example.com"}'
+"#,
+    );
+    let cli = Cli {
+        program: program.to_string_lossy().into_owned(),
+        globals: Vec::new(),
+        env: BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), store.to_string_lossy().into_owned())]),
+    };
+    let machine = Machine { root: root.path().to_owned(), home: root.path().to_owned() };
+    assert_eq!(
+        claude_status(&machine, &cli).await.unwrap(),
+        serde_json::json!({"signedIn": true, "apiKey": true})
+    );
+    std::fs::create_dir_all(root.path().join("etc/cmux")).unwrap();
+    std::fs::write(root.path().join("etc/cmux/vm-kind"), "team").unwrap();
+    assert_eq!(claude_status(&machine, &cli).await.unwrap_err().reason, reason::SHARED_MACHINE);
+}
+
 #[test]
 fn shared_machine_by_vm_kind() {
     let root = dir("kind");
@@ -128,7 +160,7 @@ async fn shared_machine_refuses_start_and_key() {
     let m = Machine { root: root.clone(), home: root.join("home") };
     // Refused before anything runs: the program does not exist.
     let cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
-    let e = start(&m, &cli, Agent::Claude).await.unwrap_err();
+    let e = start(&m, &cli, Agent::Claude, None).await.unwrap_err();
     assert_eq!(e.reason, reason::SHARED_MACHINE);
     let e = save_api_key(&m, &cli, Agent::Claude, "sk-ant-test-1234").await.unwrap_err();
     assert_eq!(e.reason, reason::SHARED_MACHINE);
@@ -141,7 +173,7 @@ async fn a_missing_cli_is_cli_missing() {
     let m = Machine { root: root.clone(), home: root.join("home") };
     let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
     cli.env.insert("CODEX_HOME".into(), root.join("codex").display().to_string());
-    let e = start(&m, &cli, Agent::Codex).await.unwrap_err();
+    let e = start(&m, &cli, Agent::Codex, None).await.unwrap_err();
     assert_eq!(e.reason, reason::CLI_MISSING, "{e:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -514,7 +546,8 @@ fn agents_by_name_and_what_each_signs_in_with() {
     assert_eq!(Agent::parse("opencode-v2"), None);
     assert!(!Agent::OpenCode.signs_in_by_link() && Agent::OpenCode.takes_api_key());
     assert!(Agent::Cursor.signs_in_by_link() && !Agent::Cursor.takes_api_key());
-    assert!(!Agent::Gemini.signs_in_by_link() && Agent::Gemini.takes_api_key());
+    assert!(Agent::Gemini.signs_in_by_link() && Agent::Gemini.takes_api_key());
+    assert!(Agent::Antigravity.signs_in_by_link() && Agent::Antigravity.takes_api_key());
     assert!(Agent::Grok.signs_in_by_link() && !Agent::Grok.takes_api_key());
     assert!(Agent::Claude.signs_in_by_link() && Agent::Codex.takes_api_key());
 }
@@ -645,7 +678,20 @@ fn gemini_and_grok_signed_in() {
     assert!(!signed_in_at(Agent::Grok, &store));
     std::fs::write(store.join("auth.json"), " \n").unwrap();
     assert!(!signed_in_at(Agent::Grok, &store));
-    std::fs::write(store.join("auth.json"), r#"{"x":1}"#).unwrap();
+    for signed_out in [
+        "{}",
+        r#"{"x":1}"#,
+        r#"{"https://auth.x.ai::fixture":{"refresh_token":""}}"#,
+        r#"{"https://auth.x.ai::fixture":{"refresh_token":null}}"#,
+    ] {
+        std::fs::write(store.join("auth.json"), signed_out).unwrap();
+        assert!(!signed_in_at(Agent::Grok, &store));
+    }
+    std::fs::write(
+        store.join("auth.json"),
+        r#"{"https://auth.x.ai::fixture":{"refresh_token":"r"}}"#,
+    )
+    .unwrap();
     assert!(signed_in_at(Agent::Grok, &store));
     let _ = std::fs::remove_dir_all(&store);
 }
@@ -656,8 +702,10 @@ async fn unsupported_ways_and_team_machines_for_gemini_and_grok() {
     let m = Machine { root: root.clone(), home: root.join("home") };
     let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
     cli.env.insert("HOME".into(), root.join("home").display().to_string());
-    let e = start(&m, &cli, Agent::Gemini).await.unwrap_err();
-    assert_eq!(e.reason, reason::UNSUPPORTED);
+    let e = start(&m, &cli, Agent::Gemini, None).await.unwrap_err();
+    assert_eq!(e.reason, reason::CLI_MISSING);
+    let e = start(&m, &cli, Agent::Antigravity, None).await.unwrap_err();
+    assert_eq!(e.reason, reason::CLI_MISSING);
     let e = save_api_key(&m, &cli, Agent::Grok, "xai-test-1234").await.unwrap_err();
     assert_eq!(e.reason, reason::UNSUPPORTED);
     // An owner machine saves the Gemini key with no CLI run.
@@ -670,7 +718,7 @@ async fn unsupported_ways_and_team_machines_for_gemini_and_grok() {
     // A team machine: refused before anything runs or is written.
     std::fs::create_dir_all(root.join("etc/cmux")).unwrap();
     std::fs::write(root.join("etc/cmux/vm-kind"), "team\n").unwrap();
-    let e = start(&m, &cli, Agent::Grok).await.unwrap_err();
+    let e = start(&m, &cli, Agent::Grok, None).await.unwrap_err();
     assert_eq!(e.reason, reason::SHARED_MACHINE);
     let e = save_api_key(&m, &cli, Agent::Gemini, "AIzaTeam2").await.unwrap_err();
     assert_eq!(e.reason, reason::SHARED_MACHINE);
@@ -753,14 +801,13 @@ async fn cursor_takes_no_key_here() {
 #[cfg(unix)]
 #[tokio::test]
 async fn cursor_sign_in_end_to_end_against_a_stub_cli() {
-    use std::os::unix::fs::PermissionsExt;
     let root = dir("cursor-e2e");
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let approve = root.join("approve");
     let seen = root.join("seen-env");
     let program = root.join("cursor-agent");
-    std::fs::write(
+    crate::test_exec::write_executable(
         &program,
         format!(
             "#!/bin/sh\n\
@@ -775,21 +822,19 @@ async fn cursor_sign_in_end_to_end_against_a_stub_cli() {
             seen = seen.display(),
             approve = approve.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    );
     let m = Machine { root: root.clone(), home: home.clone() };
     let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
     cli.env.insert("HOME".into(), home.display().to_string());
     cli.env.insert("XDG_CONFIG_HOME".into(), String::new());
     cli.env.insert("CURSOR_API_KEY".into(), "team-key-must-not-reach-the-login".into());
-    let started = start(&m, &cli, Agent::Cursor).await.expect("started");
+    let started = start(&m, &cli, Agent::Cursor, None).await.expect("started");
     assert_eq!(started.url, "https://cursor.com/loginDeepControl?challenge=stub&uuid=1&mode=login");
     assert_eq!(started.user_code, None);
     assert!(!started.needs_code);
     assert_eq!(started.auto_url, None);
     std::fs::write(&approve, "").unwrap();
-    let finished = finish(&started.login_id, None).await.expect("finished");
+    let finished = finish(&started.login_id, None, None).await.expect("finished");
     assert!(finished.signed_in);
     assert_eq!(finished.store, home.join(".config/cursor"));
     let env = std::fs::read_to_string(&seen).unwrap();
@@ -875,7 +920,7 @@ async fn opencode_signs_in_with_a_key_only() {
     let mut cli = Cli { program: root.join("no-such-cli").display().to_string(), ..Cli::default() };
     cli.env.insert("HOME".into(), home.display().to_string());
     cli.env.insert("XDG_DATA_HOME".into(), String::new());
-    let e = start(&m, &cli, Agent::OpenCode).await.unwrap_err();
+    let e = start(&m, &cli, Agent::OpenCode, None).await.unwrap_err();
     assert_eq!(e.reason, reason::UNSUPPORTED, "{e:?}");
     assert!(Agent::OpenCode.takes_api_key() && !Agent::OpenCode.signs_in_by_link());
     let e = save_api_key(&m, &cli, Agent::OpenCode, "two wörds").await.unwrap_err();
@@ -996,10 +1041,10 @@ fn github_status_json() {
 /// A stand-in CLI at `root/<name>`: `body` after `#!/bin/sh`.
 #[cfg(unix)]
 fn stub(root: &Path, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let program = root.join(name);
-    std::fs::write(&program, format!("#!/bin/sh\n{body}")).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Never through a write descriptor of this process: a sibling test's fork would hold it until
+    // its exec, and running the stub then fails with ETXTBSY (`test_exec`).
+    crate::test_exec::write_executable(&program, format!("#!/bin/sh\n{body}"));
     program
 }
 
@@ -1035,16 +1080,16 @@ async fn a_second_home_sign_in_leaves_the_default_store_alone() {
         Cli { program: codex_stub(&root, &approve).display().to_string(), ..Cli::default() };
     cli.env.insert("HOME".into(), home.display().to_string());
     cli.env.insert("CODEX_HOME".into(), home.join(".codex").display().to_string());
-    let started = start_in(&m, &cli, Agent::Codex, Some(&account)).await.expect("started");
+    let started = start_in(&m, &cli, Agent::Codex, Some(&account), None).await.expect("started");
     assert_eq!(started.user_code.as_deref(), Some("ABCD-EFGH"));
     std::fs::write(&approve, "").unwrap();
-    let done = finish(&started.login_id, None).await.expect("finished");
+    let done = finish(&started.login_id, None, None).await.expect("finished");
     assert!(done.signed_in);
     assert_eq!(done.store, account);
     assert!(signed_in_at(Agent::Codex, &account));
     assert!(!home.join(".codex/auth.json").exists(), "the default store was touched");
     // Gemini and Cursor have no variable that moves their store.
-    let e = start_in(&m, &cli, Agent::Cursor, Some(&account)).await.unwrap_err();
+    let e = start_in(&m, &cli, Agent::Cursor, Some(&account), None).await.unwrap_err();
     assert_eq!(e.reason, reason::UNSUPPORTED);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1060,15 +1105,15 @@ async fn two_homes_of_one_agent_sign_in_side_by_side() {
     let mut cli =
         Cli { program: codex_stub(&root, &approve).display().to_string(), ..Cli::default() };
     cli.env.insert("HOME".into(), root.display().to_string());
-    let first = start_in(&m, &cli, Agent::Codex, Some(&a)).await.expect("first");
-    let second = start_in(&m, &cli, Agent::Codex, Some(&b)).await.expect("second");
+    let first = start_in(&m, &cli, Agent::Codex, Some(&a), None).await.expect("first");
+    let second = start_in(&m, &cli, Agent::Codex, Some(&b), None).await.expect("second");
     assert!(running(&first.login_id) && running(&second.login_id));
     // A new start in the same home stops the one there, and only it.
-    let again = start_in(&m, &cli, Agent::Codex, Some(&a)).await.expect("again");
+    let again = start_in(&m, &cli, Agent::Codex, Some(&a), None).await.expect("again");
     assert!(!running(&first.login_id) && running(&again.login_id) && running(&second.login_id));
     std::fs::write(&approve, "").unwrap();
-    assert!(finish(&again.login_id, None).await.expect("a").signed_in);
-    assert!(finish(&second.login_id, None).await.expect("b").signed_in);
+    assert!(finish(&again.login_id, None, None).await.expect("a").signed_in);
+    assert!(finish(&second.login_id, None, None).await.expect("b").signed_in);
     assert!(signed_in_at(Agent::Codex, &a) && signed_in_at(Agent::Codex, &b));
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1098,11 +1143,11 @@ async fn github_sign_in_end_to_end_against_a_stub_gh() {
     // Unset, whatever this test process has (a fleet worker sets its own).
     cli.env.insert("GH_CONFIG_DIR".into(), String::new());
     cli.env.insert("GH_TOKEN".into(), "daemon-token-must-not-reach-gh".into());
-    let started = start_in(&m, &cli, Agent::Github, None).await.expect("started");
+    let started = start_in(&m, &cli, Agent::Github, None, None).await.expect("started");
     assert_eq!(started.url, "https://github.com/login/device");
     assert_eq!(started.user_code.as_deref(), Some("1A2B-3C4D"));
     assert!(!started.needs_code);
-    let done = finish(&started.login_id, None).await.expect("finished");
+    let done = finish(&started.login_id, None, None).await.expect("finished");
     assert!(done.signed_in);
     let env = std::fs::read_to_string(&seen).unwrap();
     assert!(!env.contains("GH_TOKEN"), "gh saw the daemon's token");
@@ -1113,7 +1158,7 @@ async fn github_sign_in_end_to_end_against_a_stub_gh() {
     assert!(env.lines().any(|l| l == config), "{env}");
     // No gh: a typed reason.
     let missing = Cli { program: root.join("no-gh").display().to_string(), ..cli.clone() };
-    let e = start_in(&m, &missing, Agent::Github, None).await.unwrap_err();
+    let e = start_in(&m, &missing, Agent::Github, None, None).await.unwrap_err();
     assert_eq!(e.reason, reason::NOT_INSTALLED, "{e:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1234,5 +1279,126 @@ fn page_hosts_are_the_links_host_then_the_providers_own() {
         (Agent::Codex, ""),
     ] {
         assert!(page_hosts(agent, bad).is_empty(), "{bad}");
+    }
+}
+
+/// `codex login --device-auth` (codex-cli 0.171.0, macOS, 2026-11-30), as it printed it; the code
+/// replaced. Leo 2026-12-01: "eg do we have this kidn of path for codex? i think we mostly kinda
+/// do. but what about the device thing?"
+const CODEX_0171: &str = "\nWelcome to Codex [v\u{1b}[90m0.171.0\u{1b}[0m]\n\u{1b}[90mOpenAI's command-line coding agent\u{1b}[0m\n\nFollow these steps to sign in with ChatGPT using device code authorization:\n\n1. Open this link in your browser and sign in to your account\n   \u{1b}[94mhttps://auth.openai.com/codex/device\u{1b}[0m\n\n2. Enter this one-time code \u{1b}[90m(expires in 15 minutes)\u{1b}[0m\n   \u{1b}[94mWXYZ-12345\u{1b}[0m\n\n\u{1b}[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\u{1b}[0m\n";
+
+#[test]
+fn codex_0171_link_and_code() {
+    let got = offer(Agent::Codex, CODEX_0171).expect("an offer");
+    assert_eq!(got.url, "https://auth.openai.com/codex/device");
+    assert_eq!(got.user_code.as_deref(), Some("WXYZ-12345"));
+    assert_eq!(super::device_flow::device_stop(Agent::Codex, CODEX_0171), None);
+}
+
+/// What a device flow's own words say went wrong: off for the account or workspace, declined,
+/// lapsed; nothing for other agents or a plain failure.
+#[test]
+fn device_stop_reads_the_cli_words() {
+    use super::device_flow::{DeviceStop, device_stop};
+    let off = [
+        "Error logging in with device code: device code login is not enabled for this Codex server. Use the browser login or verify the server URL.\n",
+        "Error logging in with device code: device code request failed with status 403 Forbidden\n",
+        "Device code authorization is disabled for this workspace. Ask a workspace owner.\n",
+        "\u{1b}[31mPlease enable device code authorization in ChatGPT settings\u{1b}[0m\n",
+    ];
+    for text in off {
+        assert_eq!(device_stop(Agent::Codex, text), Some(DeviceStop::Off), "{text}");
+    }
+    assert_eq!(
+        device_stop(
+            Agent::Codex,
+            "Error logging in with device code: device auth timed out after 15 minutes\n"
+        ),
+        Some(DeviceStop::Expired)
+    );
+    assert_eq!(device_stop(Agent::Grok, "error: expired_token\n"), Some(DeviceStop::Expired));
+    assert_eq!(device_stop(Agent::Codex, "error: access_denied\n"), Some(DeviceStop::Denied));
+    assert_eq!(device_stop(Agent::Codex, "The request was denied.\n"), Some(DeviceStop::Denied));
+    // A 500 is not "off": the card keeps its generic failure and offers Retry.
+    assert_eq!(
+        device_stop(
+            Agent::Codex,
+            "device code request failed with status 500 Internal Server Error\n"
+        ),
+        None
+    );
+    assert_eq!(device_stop(Agent::Claude, "device code login is not enabled\n"), None);
+}
+
+/// A stand-in `codex login --device-auth` that prints `start` and, once `go` exists (or at once
+/// with none), prints `end` to stderr and exits `exit`.
+#[cfg(unix)]
+fn codex_ending(root: &Path, start: &str, go: Option<&Path>, end: &str, exit: u8) -> PathBuf {
+    let wait = go.map_or(String::new(), |go| {
+        format!(
+            "i=0; while [ ! -e {} ]; do i=$((i+1)); [ $i -gt 300 ] && exit 3; sleep 0.05; done\n",
+            go.display()
+        )
+    });
+    stub(
+        root,
+        "codex",
+        &format!(
+            "[ \"$1\" = login ] || exit 9\nprintf '%s' '{start}'\n{wait}printf '%s\\n' '{end}' >&2\nexit {exit}\n"
+        ),
+    )
+}
+
+/// Codex refusing device code sign-in before it shows a code: `start` answers
+/// `device_auth_off` and how to turn it on, never "did not show a sign-in link".
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_device_auth_off_at_start_says_how_to_turn_it_on() {
+    let root = dir("codex-off-start");
+    let m = Machine { root: root.clone(), home: root.clone() };
+    let program = codex_ending(
+        &root,
+        "",
+        None,
+        "Error logging in with device code: device code login is not enabled for this Codex server. Use the browser login or verify the server URL.",
+        1,
+    );
+    let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+    cli.env.insert("HOME".into(), root.display().to_string());
+    let e = start_in(&m, &cli, Agent::Codex, None, None).await.unwrap_err();
+    assert_eq!(e.reason, reason::DEVICE_AUTH_OFF);
+    assert!(e.message.contains("ChatGPT Settings > Security"), "{}", e.message);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Codex showed its code, then stopped: `finish` names why (declined on the page, off for the
+/// workspace, lapsed) instead of "codex did not finish signing in".
+#[cfg(unix)]
+#[tokio::test]
+async fn codex_device_flow_endings_are_named() {
+    let shown = "1. Open https://auth.openai.com/codex/device \n2. Enter this one-time code\n   ABCD-EFGH\n";
+    let cases = [
+        ("error: access_denied", reason::DENIED),
+        ("Device code authorization is disabled for this workspace", reason::DEVICE_AUTH_OFF),
+        (
+            "Error logging in with device code: device auth timed out after 15 minutes",
+            reason::EXPIRED,
+        ),
+        ("Error logging in: something else", reason::FAILED),
+    ];
+    for (i, (end, want)) in cases.into_iter().enumerate() {
+        let root = dir(&format!("codex-ending-{i}"));
+        let go = root.join("go");
+        let m = Machine { root: root.clone(), home: root.clone() };
+        let program = codex_ending(&root, shown, Some(&go), end, 1);
+        let mut cli = Cli { program: program.display().to_string(), ..Cli::default() };
+        cli.env.insert("HOME".into(), root.display().to_string());
+        let started = start_in(&m, &cli, Agent::Codex, None, None).await.expect("started");
+        assert_eq!(started.user_code.as_deref(), Some("ABCD-EFGH"));
+        std::fs::write(&go, "").unwrap();
+        let e = finish(&started.login_id, None, None).await.unwrap_err();
+        assert_eq!(e.reason, want, "{end}: {}", e.message);
+        assert!(!running(&started.login_id));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
