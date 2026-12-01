@@ -10,7 +10,7 @@ import Testing
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct CloudNotUpRedialTests {
     /// The link's opens, counted from the resolver's thread.
-    private final class Opens: @unchecked Sendable {
+    nonisolated final class Opens: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
         func add() { lock.withLock { count += 1 } }

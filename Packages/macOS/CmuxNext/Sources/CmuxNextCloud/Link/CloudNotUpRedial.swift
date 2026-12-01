@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+import CmuxNextWakeups
 public import Foundation
 
 /// A Cloud machine session's own redial after its link was refused as not up yet (`CloudLinkError.notUp`, the
@@ -13,14 +14,15 @@ public final class CloudNotUpRedial {
     public private(set) var refusals = 0
     /// The wait after `attempt` refusals in a row on `machine`; nil: no redial. Tests shorten it.
     public var delay: @MainActor (_ machine: CloudMachine, _ attempt: Int) -> Duration? = { $0.redialAfterNotUp(attempt: $1) }
-    private var pending: Task<Void, Never>?
+    /// The one pending redial: a deadline, so a connect or an end in between takes it back without a wakeup.
+    private let timer = DemandTimer(owner: "cloud.machine.not-up-redial")
+    private var redial: (@MainActor () -> Void)?
 
     public init() {}
 
     /// A connect starts: the pending redial is spent, and a person's connect counts from the first wait again.
     public func connecting(byPerson: Bool) {
-        pending?.cancel()
-        pending = nil
+        cancel()
         if byPerson { refusals = 0 }
     }
 
@@ -35,17 +37,20 @@ public final class CloudNotUpRedial {
     /// decides whether a dial still applies then (the session's own connect refuses a disconnected session, one already
     /// connecting or connected, and a machine that is not live; the session checks a pause in between itself).
     public func ended(_ error: any Error, machine: CloudMachine, redial: @escaping @MainActor () -> Void) {
-        pending?.cancel()
-        pending = nil
+        cancel()
         guard case .notUp? = error as? CloudLinkError, let wait = delay(machine, refusals) else { return }
         refusals += 1
-        // task-owner: pending; the one redial of this session, cancelled by the next connect or end
-        pending = Task { [weak self] in
-            try? await Task.sleep(for: wait)
-            guard let self, !Task.isCancelled else { return }
-            pending = nil
+        self.redial = redial
+        timer.schedule(after: wait, reason: "redial a machine refused as not up yet") { @MainActor [weak self] in
+            guard let self, let redial = self.redial else { return }
+            self.redial = nil
             redial()
         }
+    }
+
+    private func cancel() {
+        timer.cancel()
+        redial = nil
     }
 }
 
