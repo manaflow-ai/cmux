@@ -25,7 +25,7 @@ const KINDS: [&str; 7] = [
 ];
 
 fn rec(seq: u64, dir: &str, kind: &str, msg: Value) -> EventRecord {
-    EventRecord { seq, at: seq, dir: dir.into(), kind: kind.into(), msg, host_seq: None }
+    EventRecord { seq, at: seq, dir: dir.into(), kind: kind.into(), msg, ..Default::default() }
 }
 
 /// One working turn from `seq`: its prompt, then `chunks` reply chunks and `tools` tool calls
