@@ -73,14 +73,14 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     /// The project of the chat the person last picked and started (`newTab.remember` `started`):
     /// where a page with no folder of its own starts. nil on another machine or before any start.
     public var startedProject: String?
+    /// The folder or GitHub repository the person last started a Cloud chat in (`newTab.remember` `cloudStarted`):
+    /// where a page with Cloud picked starts (cmux#53226). nil on another machine or before any Cloud start.
+    public var cloudStartedProject: String?
     /// Identifies the opening whose focused field must acknowledge readiness.
     public var inputToken: String?
     /// false: the page leaves its field unfocused (Cmd-L opened it for the omnibar, cx-e2aa);
     /// nil focuses it.
     public var focusesField: Bool?
-    /// The workspace's tabs to move into this page's pane (`tab.jump` `here`): set when a split
-    /// opened the page (cx-jfo7); nil shows no Open Tabs list.
-    public var openTabs: [AgentPaneOmnibar.Tab]?
     /// true: the page is agent history (Show Agent History, `agentHistory.show`, cx-zlnl), every chat on this
     /// device with nothing to type; nil is the New Tab page.
     public var history: Bool?
@@ -156,9 +156,10 @@ extension AgentPaneNewTab {
     }
 
     /// The page with the project of the chat the person last picked and started, if any.
-    public func startingIn(_ startedProject: String?) -> AgentPaneNewTab {
+    public func startingIn(_ startedProject: String?, cloud cloudStartedProject: String? = nil) -> AgentPaneNewTab {
         var page = self
         page.startedProject = startedProject
+        page.cloudStartedProject = cloudStartedProject
         return page
     }
 

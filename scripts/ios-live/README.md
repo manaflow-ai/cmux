@@ -10,12 +10,41 @@ scripts/ios-live/ios-live lease take          # any free slot; prints HOST/SLOT 
 scripts/ios-live/ios-live shot                # screenshot of your slot -> ./ios-live.png
 scripts/ios-live/ios-live swift               # your Swift edits, live, no rebuild or relaunch (~2 s)
 scripts/ios-live/ios-live swap                # anything else: warm rebuild + reinstall + relaunch
+scripts/ios-live/ios-live test test only=SUITE ui=UISUITE video   # a proof run on your slot's Mac, no fleet queue
 scripts/ios-live/ios-live lease release
 ```
+
+## test: proof runs with no fleet queue
+
+`ios-live test [--ref SHA] MODE ARG...` runs `scripts/ci/cmux-next-ios-sim.sh MODE ARG...` (MODE `test`, `shots` or
+`build`, with the step's own arguments) on the Mac of the slot you hold, in the slot's own test tree
+(`test-src/`, never the running app's checkout) with a DerivedData that stays warm between runs (`test-dd/`). The
+ref is `--ref`, else HEAD when it is pushed and clean, else the merge base plus your change as a patch. The run is
+detached on the host (one at a time per slot) and the client polls it, extends your lease while it runs, prints its
+SUMMARY.md and copies `evidence.zip` to `./artifacts/ios-live-test/ID/`. `cmux ios verify` runs its `test` shards
+this way by default (`--via auto`) and uses the fleet queue only when no slot is free. `lease drop` frees a slot
+whose app you never touched, without the rebuild at the base that `lease release` does.
+
+## Warm slots
+
+The supervisor (below) runs on every slot host from the first `lease take` there, and keeps the first
+`IOS_LIVE_WARM_SLOTS` (default 1) slots built at the tip of `feat-cmux-next`: a free slot that is not up, or whose
+base is behind the tip, is leased to `ios-live-warm`, rebuilt with `up` at nice 10, and its test tree is built once;
+one warm build per host, at most one start per `IOS_LIVE_WARM_EVERY` seconds (1800). `lease take` hands out a free
+built slot on any host before a cold one (a cold slot is an FFI and app build: over 15 min on a loaded host,
+2026-11-29). `IOS_LIVE_SUPERVISE=0` keeps both off.
 
 Run it from your cmux checkout. "Your change" is that checkout against its merge base with
 `origin/feat-cmux-next`: commits, staged, unstaged and untracked files under `cmux-next-ios/` and
 `scripts/`. Nothing is pushed. Hosts are reached with `reach` (from a lane VM through the lane-gh broker, which relays the slot commands on an `ios` pool host with no whole-host fleet lease: the slot lease is the admission, so a CI step or another lane on the host does not block you; `ios-live` sets `REACH_AUTO_LEASE=0` so reach never takes the host); `ios-live help` lists every command.
+
+The broker relay takes a command of at most 16384 bytes and carries no stdin, so no command carries
+host.sh. The client names a commit on origin that has its host.sh (HEAD when it is pushed, else the
+merge base with `origin/feat-cmux-next`), and the host reads host.sh at that commit from the fleet's
+git mirror (else fetches that one commit) and caches it as `~/ios-live/bin/SHA/host.sh`. An
+unpushed host.sh edit is not used, and stderr says so: push it to try it. A `swift` or `swap` patch
+rides in the command, so it must fit there (a diff of about 11 KB); a bigger one is refused with
+its size: commit and push it, then `ios-live up SHA`.
 
 ## Slots
 
@@ -23,8 +52,16 @@ Leo, 2026-11-25: "he needs to be able to test on his phone, as well as have his 
 simulator... always-on simulators are capable of having code changes reflect fast if they stay on".
 One device with one driver made agents queue, so the default is slots:
 
-- `IOS_LIVE_HOSTS` (default `aws-m4pro-1,aws-m4pro-7`, the reserved ios pool) each carry
-  `IOS_LIVE_SLOTS_PER_HOST` (default 3) iPhones, `cmux-ios-live-1..N`.
+- `IOS_LIVE_HOSTS` (default: the preview hosts `aws-m4pro-1,cmux10s-mac-mini,cmux11s-mac-mini` first,
+  then the reserved ios pool `aws-m4pro-7,cmux25,cmux26,cmux27,cmux28,cmux29,cmux30,cmux31,cmux32,cmux33`)
+  each carry `IOS_LIVE_SLOTS_PER_HOST` iPhones, `cmux-ios-live-1..N`. The count is `N` for every
+  host or `HOST=N,...[,*=N]` per host; unnamed, a preview host has 6 and any other host 3. host.sh
+  keeps the count in `~/ios-live/host.conf`, so the launchd supervisor uses it too.
+- Preview hosts run nothing else (no CI steps, no runner lending; pool `tip-preview` in the build
+  fleet), so a `lease take`, and with it every proof run, lands on one of their warm phones; the
+  pool is the fallback when every preview slot is held. Their warm keeper keeps every slot at the
+  tip (`IOS_LIVE_WARM_SLOTS` = the slot count, `IOS_LIVE_WARM_EVERY` 600 s; a held slot is never
+  touched). `IOS_LIVE_PREVIEW_HOSTS=0` gives the old default: the ios pool alone.
 - `ios-live lease take` holds the first free slot on any host (your own first, so a second take
   renews it) and prints `HOST/SLOT`. Every other command then drives that slot. The client
   remembers it in `~/.cache/ios-live/held-OWNER`.
@@ -46,6 +83,45 @@ unless an agent writes one for its own test.
 The person-mirroring iPhone stays as it was: set `IOS_LIVE_HOST=air-blue` and leave
 `IOS_LIVE_HOSTS` unset, and every command behaves exactly as before slots (one device,
 `cmux-ios-live`, one lease).
+
+## Person slots
+
+Leo, 2026-11-25: "the bigger win possible for aziz is a persistent one that him and his agents can
+work against". A person slot is one simulator for one person and their agents. It never lapses, is
+never reset on release and is never handed to anyone else:
+
+```bash
+scripts/ios-live/ios-live person create aziz          # on the least-loaded of IOS_LIVE_HOSTS (or name a HOST)
+IOS_LIVE_PERSON=aziz scripts/ios-live/ios-live swift  # or: ios-live --person aziz swift
+scripts/ios-live/ios-live people                      # every person slot: host, base, state, RSS, restarts
+```
+
+- It lives at `~/ios-live/people/NAME` on its host, with the same layout as a slot, and its device
+  is `cmux-ios-live-NAME`. The client remembers the host in `~/.cache/ios-live/person-NAME`.
+- Owners `NAME` and `NAME/*` drive it (the client makes the owner `NAME/HOST/session` for you);
+  any other owner is refused. There is no lease: commands that change it (`swift`, `swap`, `up`,
+  `erase`, `relaunch`, `undo`, `tap`, `type`) wait in turn on a per-slot lock
+  (`lease/drive.lock`), so two agents' swaps run one after the other, never into each other.
+- `lease release` does nothing to it. `erase` is the only thing that wipes its device state.
+
+## Supervision
+
+`host.sh supervise` runs every 15 s from a per-user launchd agent
+(`~/Library/LaunchAgents/com.cmux.ios-live.supervise.plist`, installed by `person create` or
+`host.sh supervise-install`; the agent runs its own copy, `~/ios-live/bin/supervise-host.sh`). It
+looks after every person slot and every held shared slot, skipping any slot whose drive lock is
+held (a swap in progress):
+
+- **Device not Booted**: boot it; if CoreSimulator wedges, shut it down and boot it; as a last
+  resort, kill that device's own `launchd_sim` process tree and boot. It never touches another
+  device and never quits Simulator.
+- **App not running**: relaunch it with the slot's launch environment, then re-apply the newest
+  live code patch (`swift` patches are cumulative, kept in `live-patches/`), so a crash does not
+  lose your edits. `swap`, `up` and `undo --all` clear that stack.
+- It never erases a device.
+- Each restart is recorded in `state.json` `restarts` (time, cause, what it did, ms to back);
+  `ios-live status` shows the last few and the device's RSS (its `launchd_sim` tree). Memory per
+  device is bounded by the slimmed device.
 
 ## Which command
 
@@ -75,7 +151,10 @@ refuses a change it can't apply, names the functions involved, and leaves the ap
 
 - **One driver per device** (a slot, or air-blue's iPhone). Anything that changes or touches the app (`swift`, `swap`, `up`, `relaunch`,
   `tap`, `type`, `undo`) needs the lease. Looking at it (`status`, `shot`, `tree`, `log`) does not.
-  The lease names you (`IOS_LIVE_OWNER`, default `HOST/session`) and lapses on its own.
+  The lease names you and lapses on its own. The name is `IOS_LIVE_OWNER` when set, else
+  `HOST/SESSION/CHECKOUT` (the Claude Code or Codex session id), else `HOST/CHECKOUT-TOKEN` with the
+  token kept in the checkout's git dir (`ios-live-owner`): the same on every call, so a lease taken in
+  one shell holds in the next. `ios-live whoami` prints it.
 - **Read-mostly.** The live app is signed in to the person's own account and paired with their Macs:
   it is their sessions you see. Never send a message, answer a prompt or approve anything in a
   session it shows. A test that needs to send makes its own scratch session and sends only there.
@@ -116,3 +195,14 @@ the new phone. Agents never type anyone's credentials.
 1. Install one iOS simulator runtime: `xcodebuild -downloadPlatform iOS`.
 2. Copy the FFI, unless the host has Rust iOS targets: `ios-live ffi-sync FLEET_HOST`.
 3. `ios-live lease take && ios-live up`. The first build is cold, about 4 min of app build plus the FFI.
+
+## Your phone, with no build on your Mac
+
+`ios-live phone build` makes the slot's base a live code build for a real iPhone on the slot's Mac
+and pulls the app here. `ios-live phone run UDID` signs it with this Mac's Apple Development identity,
+installs it on the attached phone and launches it linked. From then on `ios-live phone patch` sends your
+Swift edits to the slot's Mac, which compiles them unsigned (`patch.py --unsigned`); this Mac signs the
+patch with the identity that signed the app and puts it in the live folder its cmux NEXT host serves on
+the link's `live-code` service (`scripts/live-code/ios-device.sh place`). The phone loads it with no
+rebuild, reinstall or relaunch. Same limits as `ios-live swift`: a new or deleted file, or a stored
+property added, needs `ios-live phone build` again.

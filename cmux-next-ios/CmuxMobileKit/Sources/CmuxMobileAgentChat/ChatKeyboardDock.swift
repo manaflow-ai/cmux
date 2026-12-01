@@ -67,12 +67,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Like the embedded terminal, iOS 26 also needs a gradient fallback:
     /// a bare top edge container alone does not obscure text under the clock.
     private let topFade = TopFadeView()
-    /// The bottom stack's region (its top to the page's bottom: the stack and, in a tab, the
-    /// toolbar under it), registered as the bottom scroll edge's container so rows scrolled
-    /// under the composer, its status line or the error capsule blur instead of colliding with
-    /// them. A stand-in view for both placements: the owned dock's host is 640 pt tall, and a
-    /// tab's stack is drawn by TabsKit outside this view.
-    private let bottomShelf = UIView()
     private let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
     private var dockContainer: PassthroughView?
@@ -121,7 +115,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// SwiftUI's keyboard inset moved. From then on the stack follows the
     /// keyboard's notifications (inside their animation) and, while a drag
     /// dismisses the keyboard, its drawn frame every display frame.
-    private static var layoutGuideStalls = false
+    /// Process-wide latch: once one page sees the stall, every page follows
+    /// the notified frames. Only the probe in `keyboardWillChange` sets it.
+    private static var layoutGuideProbeStalled = false
+    /// This controller follows the notified keyboard frames from the start,
+    /// whatever the shared probe saw. A test window with no scene has no live
+    /// keyboard layout guide, so a test that posts keyboard frames passes
+    /// `true`; it never writes the process-wide latch other suites read.
+    private let assumesStalledLayoutGuide: Bool
+    /// The guide is stalled for this controller: its own override or the
+    /// shared probe's latch.
+    var layoutGuideStalls: Bool {
+        assumesStalledLayoutGuide || Self.layoutGuideProbeStalled
+    }
     private var lastOffsetY: CGFloat = 0
     /// The jump button's rule (clamped distance, hysteresis; see
     /// `JumpToBottomVisibility`).
@@ -146,19 +152,21 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Gap between the stack and the keyboard (or the bottom safe area).
     static let dockGap: CGFloat = 8
     /// Space between the last turn and the stack.
-    static let contentGap: CGFloat = 8
+    nonisolated static let contentGap: CGFloat = 8
 
     /// Either the shared probe or this controller's detached-hide recovery is
     /// driving the notified keyboard frame. Geometry and drag handling must
     /// use the same source as the active constraint pair.
     private var usesNotifiedKeyboardFrame: Bool {
-        Self.layoutGuideStalls || trackerFallbackActive
+        layoutGuideStalls || trackerFallbackActive
     }
 
     init(placement: ChatDockPlacement, surface: AgentChatSurface, store: AgentChatStore,
          empty: AnyView, dock: AnyView?, jump: AnyView?,
-         keyboardTracker: MobileKeyboardFrameTracker? = nil) {
+         keyboardTracker: MobileKeyboardFrameTracker? = nil,
+         assumesStalledLayoutGuide: Bool = false) {
         self.placement = placement
+        self.assumesStalledLayoutGuide = assumesStalledLayoutGuide
         self.surface = surface
         self.keyboardTracker = keyboardTracker
         list = ChatTranscriptList(store: store, surface: surface)
@@ -207,6 +215,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                     report(height)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+                // The composer's layout-shift count is measured in this host, which the keyboard
+                // and a push move whole (`layoutShiftTracked(inHost:)`).
+                .layoutShiftHost()
         )
     }
 
@@ -269,9 +280,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         scrollView.keyboardDismissMode = .interactive
         scrollView.alwaysBounceVertical = true
         scrollView.backgroundColor = .cmuxMobileBackground
-        // A hard edge: text scrolled under the header stops at it instead of showing through
-        // into the title (iOS release bar read-back, 2026-11-22, shot 08; tbd d-189cea06b1).
-        scrollView.topEdgeEffect.style = .hard
+        scrollView.topEdgeEffect.style = .soft
         list.scrollDelegate = self
         // Safari's bottom bar: a tap on the page while the field is being edited ends the
         // editing and lowers the keyboard (CMUX-34). The draft stays in the composer, and the
@@ -296,13 +305,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 view.addSubview(topFade)
             }
         }
-        bottomShelf.isUserInteractionEnabled = false
-        bottomShelf.isAccessibilityElement = false
-        view.addSubview(bottomShelf)
-        let bottomEdge = UIScrollEdgeElementContainerInteraction()
-        bottomEdge.scrollView = scrollView
-        bottomEdge.edge = .bottom
-        bottomShelf.addInteraction(bottomEdge)
 
         for host in [emptyHost] + [dockHost, jumpHost].compactMap({ $0 }) {
             addChild(host)
@@ -339,7 +341,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // composer jumped there, feat-cnx-ios-e2e); `keyboardPinApplies`
         // switches the pin off for such a frame and the stack rests.
         let pin = dockGuide.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -Self.dockGap)
-        pin.isActive = !Self.layoutGuideStalls
+        pin.isActive = !layoutGuideStalls
         keyboardPin = pin
         // The same pin against the keyboard's frame from its notifications,
         // for when the layout guide stalls (see `layoutGuideStalls`).
@@ -347,7 +349,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let notifiedTop = notifiedKeyboard.topAnchor.constraint(equalTo: view.bottomAnchor)
         notifiedKeyboardTop = notifiedTop
         let fallback = dockGuide.bottomAnchor.constraint(lessThanOrEqualTo: notifiedKeyboard.topAnchor, constant: -Self.dockGap)
-        fallback.isActive = Self.layoutGuideStalls
+        fallback.isActive = layoutGuideStalls
         fallbackPin = fallback
         NSLayoutConstraint.activate([
             notifiedTop,
@@ -459,7 +461,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             applyReconciledKeyboardFrame(frame, layoutNow: false)
         }
         list.boundsMayHaveChanged()
-        if let pin = keyboardPin, !Self.layoutGuideStalls, !trackerFallbackActive, pin.isActive != keyboardPinApplies {
+        if let pin = keyboardPin, !layoutGuideStalls, !trackerFallbackActive, pin.isActive != keyboardPinApplies {
             pin.isActive = keyboardPinApplies
             view.setNeedsLayout()
             view.layoutIfNeeded()
@@ -476,10 +478,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if topShelf.frame != chromeFrame { topShelf.frame = chromeFrame }
             if topFade.superview != nil, topFade.frame != chromeFrame { topFade.frame = chromeFrame }
         }
-        // The stack's top as drawn this frame (its height can lead the guide's) to the bottom.
-        let stackTop = min(dockGuide.layoutFrame.minY, dockGuide.layoutFrame.maxY - stackHeight)
-        let shelfFrame = CGRect(x: 0, y: stackTop, width: view.bounds.width, height: max(0, view.bounds.maxY - stackTop))
-        if bottomShelf.frame != shelfFrame { bottomShelf.frame = shelfFrame }
 
         // As in Messages, a transcript drag takes the keyboard once the finger
         // reaches the stack's top edge.
@@ -588,7 +586,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         guard !scrollView.isTracking else { return }
         if !positionedInitially, contentHeight > 0 || surfaceIsEmpty {
             positionedInitially = true
-            scrollView.contentOffset = restoredOffset() ?? bottomOffset
+            scrollView.contentOffset = bottomOffset
         } else if positionedInitially, surface.following {
             // Inside the keyboard's animation: the newest turn rides the
             // stack frame by frame and the top of the transcript is covered.
@@ -731,19 +729,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // laying out the hosted stack from here aborts in AttributeGraph
             // (step a9eaae4e), so the spring starts on the next main-queue turn.
             springTarget = target
-            // The stack's own spring: 0.35 s for its other changes, `ComposerLineMotion` for a
-            // line the draft gained or lost, so the transcript and the composer move as one.
-            let motion = surface.stackMotion
-            let began = CACurrentMediaTime()
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.springTarget == target else { return }
                 self.springTarget = nil
-                UIView.animate(springDuration: motion.seconds, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.applyStackHeight(target)
                     self.view.layoutIfNeeded()
-                } completion: { [weak self] finished in
-                    guard finished else { return }
-                    self?.noteStackMotionSettled(motion, since: began)
                 }
             }
             return
@@ -751,35 +742,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         springTarget = nil
         applyStackHeight(height)
     }
-
-    /// The transcript settled after the stack's height change: its length, from the first drawn
-    /// frame of the stack's change to the transcript's spring completing (the composer's line
-    /// motion end to end). Under `-CmuxMobileFrameLog` a `STACKMOTION` line in the log; in DEBUG
-    /// with `-cmux-mobile-motion-probe`, the value of the `chat.stackMotion` element, which
-    /// ComposerLineMotionUITests reads.
-    private func noteStackMotionSettled(_ motion: AgentChatSurface.StackMotion, since began: CFTimeInterval) {
-        let ms = Int(((CACurrentMediaTime() - began) * 1000).rounded())
-        let line = "kind=\(motion.rawValue) spring_ms=\(Int((motion.seconds * 1000).rounded())) settled_ms=\(ms)"
-        if FrameLogSwitch.isEnabled { print("STACKMOTION \(line)") }
-        #if DEBUG
-        if Self.motionProbeEnabled {
-            if motionProbe == nil {
-                let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-                probe.isAccessibilityElement = true
-                probe.accessibilityIdentifier = "chat.stackMotion"
-                probe.alpha = 0.02
-                probe.isUserInteractionEnabled = false
-                view.addSubview(probe)
-                motionProbe = probe
-            }
-            motionProbe?.accessibilityValue = line
-        }
-        #endif
-    }
-    #if DEBUG
-    private static let motionProbeEnabled = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-motion-probe")
-    private var motionProbe: UIView?
-    #endif
 
     private func applyStackHeight(_ height: CGFloat) {
         stackHeight = height
@@ -877,7 +839,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             pendingTrackedKeyboardFrame = nil
         }
         let top = notifiedTop(note) ?? view.bounds.maxY
-        if trackerFallbackActive, !Self.layoutGuideStalls {
+        if trackerFallbackActive, !layoutGuideStalls {
             trackerFallbackActive = false
             followDraggedKeyboard(false)
             fallbackPin?.isActive = false
@@ -890,9 +852,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             self.view.layoutIfNeeded()
             // A docked keyboard the guide did not follow: switch to the
             // notified frame, in this same animation.
-            if !Self.layoutGuideStalls, top < self.view.bounds.maxY - 40,
+            if !self.layoutGuideStalls, top < self.view.bounds.maxY - 40,
                self.view.keyboardLayoutGuide.layoutFrame.minY > top + 40 {
-                Self.layoutGuideStalls = true
+                Self.layoutGuideProbeStalled = true
+            }
+            // The latch is process-wide, so a page built before it flipped
+            // (any page but the first one to hear this notification) still
+            // rides the stalled guide: it switches here too.
+            if self.layoutGuideStalls, self.keyboardPin?.isActive == true {
                 self.keyboardPin?.isActive = false
                 self.fallbackPin?.isActive = true
                 self.view.setNeedsLayout()
@@ -968,7 +935,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     @objc private func dockPanned(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .changed else { return }
+        // A drag scrolling a draft taller than the field is the field's scroll, not a dismissal.
+        guard pan.state == .changed, !ChatComposerTextView.isScrollingDraft else { return }
         let t = pan.translation(in: view)
         if t.y > 14, t.y > abs(t.x) * 1.5 {
             surface.composerFocused = false
@@ -988,7 +956,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         followDraggedKeyboard(false)
-        if !decelerate { noteReadingPlace() }
         #if DEBUG
         if decelerate, Self.jumpsMidFling { jumpMidFling() }
         #endif
@@ -1038,10 +1005,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             shown = jumpVisibility.update(offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top,
                                           maxOffsetY: bottomOffset.y, keyboardDragging: keyboardDragging)
         }
-        // The soft bottom edge only while rows are under the stack: resting on the newest turn,
-        // nothing is under it and the last row stays crisp (the terminal's rule, 2026-10-14).
-        let under = !isEmpty && scrolledDistanceFromBottom > 1
-        if scrollView.bottomEdgeEffect.isHidden == under { scrollView.bottomEdgeEffect.isHidden = !under }
         guard surface.showJump != shown else { return }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
         jumpHost?.view.isUserInteractionEnabled = shown
@@ -1054,37 +1017,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         surface.following = !toTop
         view.layoutIfNeeded()
         scroll(to: toTop ? CGPoint(x: 0, y: -scrollView.contentInset.top) : bottomOffset, animated: animated)
-        // Back on the newest turn: that is where the next launch opens.
-        if !toTop { surface.onReadingAnchor?(nil) }
-    }
-
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        noteReadingPlace()
-    }
-
-    /// The reader came to rest: the row at the top and how far past its top, or nil on the
-    /// newest turn (`AgentChatSurface.onReadingAnchor`, kept for the next launch).
-    private func noteReadingPlace() {
-        guard let note = surface.onReadingAnchor else { return }
-        let y = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-        guard !surface.following, let row = list.layout.firstRow(below: y) else { return note(nil) }
-        note(ChatReadingAnchor(row: row.id, offset: Double(y - row.top)))
-    }
-
-    /// The first position of a chat with a reading place kept from the last run
-    /// (`AgentChatSurface.restoreAnchor`), used once: its row's top plus the offset, in range. Nil
-    /// (the newest turn) when the row is not among the rows laid out, or the place is that close
-    /// to the bottom that the chat would follow anyway.
-    private func restoredOffset() -> CGPoint? {
-        // The tab grid's card is not where the person reads: the page keeps the place for itself.
-        guard !surface.holdsTranscript, let anchor = surface.restoreAnchor else { return nil }
-        surface.restoreAnchor = nil
-        guard anchor.offset.isFinite, let top = list.layout.top(of: anchor.row) else { return nil }
-        let bottom = bottomOffset.y
-        let y = min(max(-scrollView.contentInset.top, top + CGFloat(anchor.offset) - scrollView.adjustedContentInset.top), bottom)
-        guard bottom - y > 80 else { return nil }
-        surface.following = false
-        return CGPoint(x: 0, y: y)
     }
 
     /// Room the find bar takes under the header (its 44 pt row and its margins).
@@ -1142,13 +1074,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     func revealFindBlock(_ findBlock: String, position: Double, animated: Bool) {
         // A jump ends the reader's own drag and fling first, before its layout pass.
         scrollView.haltScrollMomentum()
-        var id = ChatTranscriptList.rowID(findBlock: findBlock)
-        // A match in a turn's folded work opens its "Worked for", and the reader goes to its line.
-        var position = position
-        if let fold = list.openFold(holding: id) {
-            id = fold
-            position = 0
-        }
+        let id = ChatTranscriptList.rowID(findBlock: findBlock)
         list.layOutNow(id)
         view.layoutIfNeeded()
         guard let top = list.layout.top(of: id) else { return }
@@ -1368,7 +1294,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         // Read here so SwiftUI calls update when the chat's Text and Width change.
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
         // Read here so SwiftUI calls update when the Mac's chat look changes.
-        controller.applyChatLook(CmuxMobileMacTheme.shared.chatLook)
+        controller.applyChatLook(CmuxMobileChatLook.current)
     }
 }
 

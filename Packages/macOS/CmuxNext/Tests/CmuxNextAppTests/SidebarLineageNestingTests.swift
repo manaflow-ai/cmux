@@ -8,9 +8,8 @@ import Testing
 
 /// Leo 2026-10-21 (ask-18a79e54a3): "A LOT OF THESE SESSIONS ID IMAGINE DIDNT NECESSSARILY NEED TO SHOW UP ON THE SIDE
 /// BY DEFAULT"; 2026-11-25, about the nested helper sessions: "idk who asked for those in teh sidebar. it's weird".
-/// A workspace an agent started draws no row by default (`sidebar.showAgentSessions` off), except one that needs the
-/// person or is selected. On, it lists under the workspace whose agent started it, at any depth; a parent below the
-/// top level starts folded behind a count.
+/// Agent-started sessions hide by default, with selected and needs-you exceptions, while lineage nesting stays
+/// controlled by the session-tree setting. A parent below the top level starts folded behind a count.
 @MainActor @Suite(.serialized) struct SidebarLineageNestingTests {
     private static let coordinator = WorkspaceID("coordinator"), lane = WorkspaceID("lane"), sub = WorkspaceID("sub")
     private static let reviewer = WorkspaceID("reviewer"), mine = WorkspaceID("mine")
@@ -356,11 +355,6 @@ import Testing
         #expect(SidebarView.revealsSelection(selectionChanged: false, from: SidebarSessionTreeState(), to: SidebarSessionTreeState(parents: Self.parents)))
     }
 
-    @Test func runsCutAtEachTopLevelEntry() {
-        let runs = SidebarLayout.runs([(0, 0), (1, 1), (2, 2), (3, 0), (4, 1), (5, 0)])
-        #expect(runs.map { $0.map(\.index) } == [[0, 1, 2], [3, 4], [5]])
-    }
-
     /// The row's chevron toggles from what it draws: a deep parent starts folded, so its first press opens it.
     @Test func togglingADeepParentOpensItAndPersists() {
         let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
@@ -456,18 +450,19 @@ import Testing
             $0.filterMatches = [Self.coordinator, Self.lane]
         }
         #expect(found.map(\.id) == [Self.coordinator, Self.lane])
+        #expect(found.allSatisfy { $0.content.treeDepth == 0 }, "a found helper draws flat, not under its parent")
     }
 
-    /// A session that needs the person (a permission or a question: blocked) never hides: it draws under its parent,
-    /// and so does each agent-started ancestor between it and a person's row. A session that only runs, failed or
-    /// finished stays hidden. Its row's own hook state counts as well as acpmux's lane state.
+    /// A session that needs the person (a permission or a question: blocked) never hides: it draws as its own top-level
+    /// row, and its agent-started ancestors stay hidden (Leo 2026-11-27: no nesting under the parent). A session that
+    /// only runs, failed or finished stays hidden. Its row's own hook state counts as well as acpmux's lane state.
     @Test func aSessionThatNeedsYouStaysVisible() {
         var tree = SidebarSessionTreeState(parents: Self.parents, states: [Self.reviewer: .blocked, Self.sub: .running],
                                            foldsDeep: true, hidesStarted: true)
         let order = Self.sections([Self.coordinator, Self.lane, Self.sub, Self.reviewer, Self.mine])
         let drawn = Self.rows(order, tree: tree)
-        #expect(drawn.map(\.id) == [Self.coordinator, Self.lane, Self.sub, Self.reviewer, Self.mine])
-        #expect(drawn.map(\.content.treeDepth) == [0, 1, 2, 3, 0])
+        #expect(drawn.map(\.id) == [Self.coordinator, Self.reviewer, Self.mine])
+        #expect(drawn.map(\.content.treeDepth) == [0, 0, 0])
         // Open: nothing folds while agent-started rows hide, so no fold can hide the one waiting.
         #expect(drawn.allSatisfy { $0.content.treeFold == nil && $0.content.rollUp == nil })
         tree.states = [Self.reviewer: .failed, Self.sub: .running, Self.lane: .finishedUnread]
@@ -476,7 +471,9 @@ import Testing
         tree.states = [:]
         var waiting = order
         waiting[0].nodes[1] = .workspace({ var ws = SidebarWorkspace(id: Self.lane, title: "lane"); ws.activity = .waiting; return ws }())
-        #expect(Self.rows(waiting, tree: tree).map(\.id) == [Self.coordinator, Self.lane, Self.mine])
+        let waitingRows = Self.rows(waiting, tree: tree)
+        #expect(waitingRows.map(\.id) == [Self.coordinator, Self.lane, Self.mine])
+        #expect(waitingRows.map(\.content.treeDepth) == [0, 0, 0])
         // A known idle lane wins over a stale hook-level waiting state after the layout shape filters ordinary lane
         // states. The helper stays hidden instead of reappearing because its hook has not cleared yet.
         var staleHook = Self.sections([Self.coordinator, Self.lane])
@@ -517,16 +514,17 @@ import Testing
     }
 
     /// Selecting a hidden session (Command-K, a notification, the needs-you tray, Go to Chat from its parent chat's
-    /// list) shows it under its parent while it stays selected; selecting a person's row changes nothing drawn.
-    @Test func aSelectedHiddenSessionShowsUnderItsParent() {
+    /// list) shows it as its own top-level row while it stays selected, never under its parent; selecting a person's
+    /// row changes nothing drawn.
+    @Test func aSelectedHiddenSessionShowsAsItsOwnRow() {
         let defaults = UserDefaults(suiteName: "SidebarLineageNestingTests.\(UUID().uuidString)") ?? .standard
         let tree = SidebarSessionTree(defaults: defaults, showsStarted: false)
         tree.state = SidebarSessionTreeState(parents: Self.parents)
         let order = Self.sections([Self.coordinator, Self.lane, Self.sub, Self.reviewer, Self.mine])
         #expect(tree.drawn(keeping: [Self.mine]) == tree.drawn)
         let shown = Self.rows(order, tree: tree.drawn(keeping: [Self.sub]))
-        #expect(shown.map(\.id) == [Self.coordinator, Self.lane, Self.sub, Self.mine])
-        #expect(shown.map(\.content.treeDepth) == [0, 1, 2, 0])
+        #expect(shown.map(\.id) == [Self.coordinator, Self.sub, Self.mine])
+        #expect(shown.map(\.content.treeDepth) == [0, 0, 0])
         #expect(Self.rows(order, tree: tree.drawn).map(\.id) == [Self.coordinator, Self.mine])
     }
 

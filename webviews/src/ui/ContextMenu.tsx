@@ -15,6 +15,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { cx } from "./cx";
+import { Spinner } from "../agent-session/acpmux/conversation/Spinner";
 import { MenuCheckGlyph } from "./MenuCheckGlyph";
 import { useScrollEdges } from "./scrollEdges";
 import { hasNativeMenuPick, nativeMenu, pickedId, type NativeMenuRow } from "./nativeMenu";
@@ -24,12 +25,14 @@ import { usePopupHost } from "./UiProvider";
 import { useNativePopup, type NativePopupDescription } from "./nativePopup";
 import type { NativePopupEvent } from "./popupProtocol";
 import { popupAction } from "./popupDescriptors";
+import { markPopupWithin, popupOpener } from "./popupWithin";
 import { trackHeldMenuRelease } from "./pressRelease";
 import { usePopupSettle } from "./popupSettle";
 import { useExperimentArm } from "../experiments/useExperimentArm";
 import { menuStyleV2 } from "./menuStyleV2.experiment";
 import { menuRowStates } from "./menuRowStates.experiment";
 import { arrangeMenuRows, isThenable, type ArrangedRow } from "./menuArrange";
+import { opensUp, popupSide } from "./contextMenuSide";
 
 /** An action in the standalone context menu. */
 export interface ContextMenuItem {
@@ -49,12 +52,14 @@ export interface ContextMenuItem {
   /** The row's key equivalent, in the trailing column (`⌘D`). */
   shortcut?: ReactNode;
   /** Why a disabled row is disabled, one line under its label ("Needs sign-in"); drawn under the
-   *  menu-row-states experiment. */
+   *  menu-row-states experiment.
+   * @status experimental */
   reason?: string;
   /**
    * Its `onSelect` returns a promise: under the menu-row-states experiment the menu stays open, the
    * row spins in its trailing slot until the promise settles, then the menu closes. Elsewhere it
    * closes at once, as any row.
+   * @status experimental
    */
   async?: boolean;
   /** The rows of a submenu the row opens (to the inline end, flush with the row). The page draws a
@@ -153,9 +158,14 @@ export function ContextMenu({
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const [nativeAnchor, setNativeAnchor] = useState<AnchorBox | null>(null);
   const [nativeOpen, setNativeOpen] = useState(false);
+  // Which side of the pointer the host's panel opens on: up when the page has no room below it.
+  const [nativeSide, setNativeSide] = useState<"top" | "bottom">("bottom");
   const [active, setActive] = useState(0);
   const returnFocus = useRef<HTMLElement | null>(null);
-  const popupTarget = useRef<HTMLElement | null>(null);
+  // The right-clicked thing stays lit while its menu is open, and its row keeps its actions shown
+  // (ui/popupWithin.ts); every close path and unmount clears both.
+  const [popupTarget] = useState(popupOpener);
+  const openMark = useRef<HTMLSpanElement | null>(null);
   const nativeRequest = useRef(0);
   // Follows the press a right-click opened the menu on, to its release (pressRelease.ts).
   const heldPress = useRef<(() => void) | null>(null);
@@ -163,7 +173,10 @@ export function ContextMenu({
   const host = usePopupHost();
   const nativePopup = useNativePopup({
     open: nativeOpen && native !== undefined,
-    model: native?.model ?? { side: "bottom", align: "start", width: 0, rows: [] },
+    model: native?.model
+      ? // Flip up only from the default "bottom"; a side the caller chose is theirs.
+        { ...native.model, side: popupSide(native.model.side, nativeSide) }
+      : { side: "bottom", align: "start", width: 0, rows: [] },
     anchor: () => nativeAnchor,
     onEvent: (event) => {
       const action = event.type === "pick" && native ? popupAction(native.model, event.id) : undefined;
@@ -199,15 +212,22 @@ export function ContextMenu({
     () => () => {
       heldPress.current?.();
       nativeRequest.current += 1;
-      popupTarget.current?.removeAttribute("data-popup-open");
-      popupTarget.current = null;
+      popupTarget.close();
     },
-    [],
+    [popupTarget],
   );
   const anchor = useMemo(() => point && pointerAnchor(point.x, point.y), [point]);
-  useEscapingPopup(host, shown, () => anchor, { side: "bottom", align: "start", gap: 0, shell: "self" });
   const place = usePointerMenuPosition(shown, anchor, shown?.parentElement);
   const placed = place !== null;
+  // No room above or below the pointer in the page: past the window's edge, as a Mac context menu
+  // (popupHost.ts). The side is the one the measured placement chose, so the host's panel opens up when
+  // the page's own menu would.
+  useEscapingPopup(host, shown, () => anchor, {
+    side: place?.side ?? "bottom",
+    align: "start",
+    gap: 0,
+    shell: "self",
+  });
   useLayoutEffect(() => {
     if (placed) menu.current?.focus();
   }, [placed, point]);
@@ -247,8 +267,7 @@ export function ContextMenu({
     setInSub(false);
     setPoint(null);
     setNativeOpen(false);
-    popupTarget.current?.removeAttribute("data-popup-open");
-    popupTarget.current = null;
+    popupTarget.close();
     const target = returnFocus.current;
     returnFocus.current = null;
     if (restoreFocus && target?.isConnected) target.focus({ preventScroll: true });
@@ -372,8 +391,7 @@ export function ContextMenu({
     if (native && nativePopup.available && !nativeTarget) return;
     event.preventDefault();
     onOpen?.();
-    popupTarget.current?.removeAttribute("data-popup-open");
-    popupTarget.current = null;
+    popupTarget.close();
     setPoint(null);
     const requestId = nativeRequest.current + 1;
     nativeRequest.current = requestId;
@@ -382,8 +400,7 @@ export function ContextMenu({
     setOpenSub(null);
     setInSub(false);
     const opener = target?.closest<HTMLElement>(RETURN_FOCUS) ?? null;
-    popupTarget.current = opener;
-    opener?.setAttribute("data-popup-open", "");
+    if (opener) popupTarget.open(opener);
     returnFocus.current = opener;
     const at = { x: event.clientX, y: event.clientY };
     // A Mac sends contextmenu on the press: while it is held, dragging onto a row of the page-drawn
@@ -402,6 +419,7 @@ export function ContextMenu({
           )
         : null;
     if (native && nativePopup.available) {
+      setNativeSide(opensUp(at.y, native.model.rows.length) ? "top" : "bottom");
       setNativeAnchor(pointerAnchor(at.x, at.y));
       setNativeOpen(true);
       return;
@@ -438,6 +456,9 @@ export function ContextMenu({
       },
     );
   };
+  // The open menu's mark where this menu sits (the hidden span below), for its row.
+  const menuOpen = point !== null || nativeOpen;
+  useLayoutEffect(() => (menuOpen ? markPopupWithin(openMark.current) : undefined), [menuOpen]);
   const reasonId = useId();
   // The arms on the menu's root (and a submenu's): popupSurface.css styles each. Off draws none.
   const menuArms = {
@@ -493,7 +514,7 @@ export function ContextMenu({
         {/* The async row's trailing slot, reserved from the start so its spinner moves nothing. */}
         {states !== "off" && item.async ? (
           <span className="ui-menu-async" aria-hidden="true">
-            {pending === item.id ? <span className="ui-menu-spinner" /> : null}
+            {pending === item.id ? <Spinner size={12} loading className="ui-menu-spinner" /> : null}
           </span>
         ) : null}
         {item.submenu ? <span className="ui-submenu-chevron" aria-hidden="true" /> : null}
@@ -502,7 +523,7 @@ export function ContextMenu({
   };
   const rest = (
     <>
-      <span aria-hidden="true" hidden data-popup-open={point || nativeOpen ? "" : undefined} />
+      <span ref={openMark} aria-hidden="true" hidden data-popup-open={menuOpen ? "" : undefined} />
       {point
         ? createPortal(
             // Placement is inline, not only in ui.css: a host that does not load ui.css (the agent
@@ -582,6 +603,7 @@ export function ContextMenu({
                         </button>
                         {item.submenu && subItem === item ? (
                           <div
+                            // one-material-allow: a submenu is a floating menu of its own beside its parent, not a control on the parent's glass; the parent's tree holds it for hover and focus
                             className={cx("ui-popup ui-glass ui-context-menu ui-context-submenu", popupClassName)}
                             role="menu"
                             aria-label={item.ariaLabel ?? (typeof item.label === "string" ? item.label : undefined)}

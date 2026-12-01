@@ -23,6 +23,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cmux_next_step_text import inline_steps  # noqa: E402
 # CMUX_NEXT_WORKFLOW: run the checks against another copy (the detector against an older workflow).
 WORKFLOW = Path(os.environ.get("CMUX_NEXT_WORKFLOW") or ROOT / ".github" / "workflows" / "cmux-next.yml")
 SHA = "a" * 40
@@ -94,11 +96,22 @@ NO_VERDICT_LINE = re.compile(r"cmux-next/compile is not a pass for \S+ \((?!fail
 
 
 def job() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["compile-status"]
+    return yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["compile-status"]
+
+
+def main_step(j: dict) -> dict:
+    """The job's work step: its first run step past the setup ones, the JOB_END_EPOCH record #67214 puts first and
+    the failed checkout's cleanup the checkout retry runs (#70160, only when the first checkout failed)."""
+    return next(step for step in j["steps"] if "run" in step and not DEADLINE_STEP.match(step.get("name", ""))
+                and step.get("if") != CHECKOUT_FAILED)
+
+
+DEADLINE_STEP = re.compile(r"Record the job's deadline")
+CHECKOUT_FAILED = "steps.checkout.outcome == 'failure'"
 
 
 def step_script() -> str:
-    return next(step["run"] for step in job()["steps"] if "run" in step)
+    return main_step(job())["run"]
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is not installed")
@@ -216,11 +229,18 @@ class StatusMapping(unittest.TestCase):
 
     def test_the_superseded_gate_is_a_repo_variable_defaulting_on(self):
         for name in ("compile-status", "release-compile-fast"):
-            job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][name]
+            job = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"][name]
             env = next(step["env"] for step in job["steps"] if "run" in step and "SUPERSEDED_GATE" in step.get("env", {}))
             self.assertEqual(env["SUPERSEDED_GATE"], "${{ vars.CMUX_NEXT_SUPERSEDED_COMPILE_GATE || '1' }}")
-        admission = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["release-compile-fast-admission"]
+        admission = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile-fast-admission"]
         self.assertIn("needs.release-compile-fast.outputs.verdict != 'superseded'", admission["if"])
+
+    def test_a_stale_push_without_a_verdict_skips_the_mac_fallback_behind_a_repo_variable(self):
+        job = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile-fast"]
+        env = next(step["env"] for step in job["steps"] if "run" in step and "STALE_PUSH_GATE" in step.get("env", {}))
+        self.assertEqual(env["STALE_PUSH_GATE"], "${{ vars.CMUX_NEXT_STALE_PUSH_MAC_FALLBACK || '1' }}")
+        script = (WORKFLOW.parents[2] / "scripts/ci/cmux-next-steps/fast-fleet-compile-check.sh").read_text(encoding="utf-8")
+        self.assertIn('"$state" != pass && "$state" != fail && "${STALE_PUSH_GATE:-1}" != 0', script)
 
     def test_a_controller_mark_hands_nothing_off_that_this_job_would_not(self):
         # A verdict in the receipt is relayed as before, marked or not.
@@ -269,16 +289,17 @@ class StatusMapping(unittest.TestCase):
         self.assertTrue(posts[-1]["description"].startswith("[no-verdict] No compile result for this head"))
 
     def test_the_whole_wait_fits_the_step_and_the_token_hour(self):
-        step = next(step for step in job()["steps"] if "run" in step)
-        self.assertIn("timeout \"$left\" curl", step["run"])
-        self.assertIn("WAIT_SECONDS:-2400", step["run"])
-        # The deadline starts before the pending post, and the terminal post (waits of at most POST_BUDGET, then
-        # one try of at most 40 s) fits after it: 40 min + 640 s, inside the step's 56, the job's 58 and the token's 60.
+        step = main_step(job())
         run = step["run"]
+        # Every bound goes through the portable wrapper (#68328), so read the numbers from the script, not a copy.
+        self.assertIn('timeout.sh "$left" curl', run)
+        wait = int(re.search(r"WAIT_SECONDS:-(\d+)", run).group(1))
+        post_budget = int(re.search(r"\$\{POST_BUDGET:-(\d+)\}", run).group(1))
+        per_try = int(re.search(r"timeout\.sh (\d+) curl -sS --connect-timeout", run).group(1))
+        # The deadline starts before the pending post, and the terminal post (waits of at most POST_BUDGET, then
+        # one try of at most per_try s) fits after it, inside the step's, the job's and the token's 60 minutes.
         self.assertLess(run.index("deadline=$((SECONDS"), run.index("post pending"))
-        self.assertIn("timeout 40 curl -sS", run)
-        self.assertIn("${POST_BUDGET:-600}", run)
-        self.assertLessEqual(2400 + 600 + 40, step["timeout-minutes"] * 60 - 300)
+        self.assertLessEqual(wait + post_budget + per_try, step["timeout-minutes"] * 60 - 300)
         self.assertLessEqual(step["timeout-minutes"], job()["timeout-minutes"])
         self.assertLess(job()["timeout-minutes"], 60)
 
@@ -352,7 +373,7 @@ class StatusMapping(unittest.TestCase):
     def test_the_rate_limit_wait_ends_inside_the_step_and_the_token_hour(self):
         for name, j in (("compile-status", job()), ("compile-status-handoff", handoff_job())):
             with self.subTest(job=name):
-                step = next(step for step in j["steps"] if "run" in step)
+                step = main_step(j)
                 self.assertIn("post_end=$((SECONDS + ${POST_END_SECONDS:-3240}))", step["run"])
                 self.assertLessEqual(3240 + 40, step["timeout-minutes"] * 60)
                 self.assertLessEqual(step["timeout-minutes"], j["timeout-minutes"])
@@ -360,7 +381,7 @@ class StatusMapping(unittest.TestCase):
 
     def run_handoff(self, fast: str, mac: str, **env: str) -> tuple[int, list[dict], str]:
         """compile-status-handoff's publish step, as written, against the fake curl."""
-        script = next(step["run"] for step in handoff_job()["steps"] if "run" in step)
+        script = main_step(handoff_job())["run"]
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
             bin_dir.mkdir()
@@ -415,7 +436,7 @@ class StatusMapping(unittest.TestCase):
     def test_every_cmux_next_compile_post_waits_out_a_rate_limit(self):
         """The detector of this class: every step that posts cmux-next/compile uses the one post(), which reads the
         answer, names it, and waits out a GitHub rate limit; no bare curl to the statuses API sits beside it."""
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        workflow = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
         posters = {name: step["run"] for name, j in workflow.items() for step in j.get("steps", [])
                    if '"cmux-next/compile"' in step.get("run", "")}
         self.assertEqual(sorted(posters), ["compile-status", "compile-status-handoff"])
@@ -436,7 +457,7 @@ class StatusMapping(unittest.TestCase):
         self.assertIn("${READ_GAP:-30}", step_script())
         self.assertIn("${BAD_BOUND:-300}", step_script())
         # The shared deadline: each read's --max-time and timeout are what is left, never a fixed wait plus 30 s.
-        self.assertIn('timeout "$left" curl', step_script())
+        self.assertIn('timeout.sh "$left" curl', step_script())
         self.assertIn('--max-time "$left"', step_script())
 
     def test_a_530_hands_off_to_the_fallback_or_says_no_verdict(self):
@@ -453,6 +474,38 @@ class StatusMapping(unittest.TestCase):
         self.assertTrue(posts[-1]["description"].startswith("[no-verdict] "))
         self.assertRegex(self.stdout, NO_VERDICT_LINE)
         self.assertEqual(self.output, "")
+
+    def test_a_superseded_push_with_the_service_down_ends_green(self):
+        """2026-11-24-compile-status-down-superseded.md: at 14:50Z five feat-cmux-next pushes the preflight had
+        found superseded (so FALLBACK false) failed this job in about a minute on "results service down, HTTP 000", each a base red. The branch
+        moved on, so the newer tip's check covers the commit: a no-verdict status, and the job ends green."""
+        newer = "b" * 40
+        for probe in ("530", "000"):
+            with self.subTest(probe=probe):
+                code, posts, reads = self.run_step(self.reply("pass"), PROBE_CODE=probe, HEAD_SHA=newer)
+                self.assertEqual((code, reads, len(self.git_reads)), (0, [], 1))
+                self.assertEqual([p["state"] for p in posts], ["pending", "error"])
+                said = posts[-1]["description"]
+                self.assertTrue(said.startswith(f"[no-verdict] [superseded] Results service down (HTTP {probe}); "), said)
+                self.assertLessEqual(len(said), 140)
+                self.assertRegex(said, base_red_excuse().COMPILE_STATUS_NO_VERDICT)
+                self.assertNotRegex(self.stdout, NO_VERDICT_LINE)
+        # Down after the bad-answer bound, too.
+        code, posts, _ = self.run_step(None, CODES="503", BAD_BOUND="2", READ_GAP="1", WAIT_SECONDS="2400",
+                                       HEAD_SHA=newer)
+        self.assertEqual(code, 0)
+        self.assertTrue(posts[-1]["description"].startswith("[no-verdict] [superseded] Results service down (HTTP 503 for "))
+        # The head not moved, unreadable, or the gate off: no verdict and a red, as before.
+        for env in ({"HEAD_SHA": SHA}, {}, {"HEAD_SHA": newer, "SUPERSEDED_GATE": "0"}):
+            with self.subTest(env=env):
+                code, posts, _ = self.run_step(self.reply("pass"), PROBE_CODE="530", **env)
+                self.assertEqual(code, 1)
+                self.assertIn("no fallback compile runs here, re-run this job", posts[-1]["description"])
+                self.assertRegex(self.stdout, NO_VERDICT_LINE)
+        # A pull request head never reads the branch: the overflow compile takes it.
+        code, posts, _ = self.run_step(self.reply("pass"), PROBE_CODE="530", HEAD_SHA=newer, PR="28059")
+        self.assertEqual((code, self.git_reads), (0, []))
+        self.assertTrue(posts[-1]["description"].startswith("[overflow] "))
 
     def test_a_service_that_answers_nothing_usable_is_down_after_the_bound(self):
         # Probes see a 404 (the service up), then every read is a 503 or a 530: handed off after BAD_BOUND.
@@ -479,27 +532,28 @@ class StatusMapping(unittest.TestCase):
 
 class Placement(unittest.TestCase):
     def test_the_fallback_is_named_where_one_runs(self):
-        fallback = next(step for step in job()["steps"] if "run" in step)["env"]["FALLBACK"]
-        for needle in ("needs.push-head-preflight.outputs.current == 'true'", "github.event_name == 'push'",
-                       "contains(github.event.pull_request.labels.*.name, 'full-ci')",
+        fallback = main_step(job())["env"]["FALLBACK"]
+        for needle in ("(github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true')", "github.event_name == 'push'",
+                       "contains(needs.path_route.outputs.labels, ',full-ci,')",
                        "needs.path_route.outputs.mac_release == 'true'"):
             self.assertIn(needle, fallback)
-        self.assertEqual(job()["needs"], ["path_route", "push-head-preflight"])
+        # A PR head's compile-status waits for the Linux cargo tier and skips on a red one (#58899, note-cheap-gate).
+        self.assertEqual(job()["needs"], ["path_route", "push-head-preflight", "pure-checks-coalesce", "fast-tier-cargo"])
+        self.assertIn("needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped'", job()["if"])
         self.assertEqual(job()["outputs"]["handoff"], "${{ steps.wait.outputs.handoff }}")
         # The fallback's own conditions: release-compile runs for a push (when release-compile-fast has no verdict)
         # and for a full-ci or mac_release same-repository pull request.
-        release = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["release-compile"]["if"]
-        for needle in ("github.event_name != 'pull_request'", "contains(github.event.pull_request.labels.*.name, 'full-ci')",
-                       "needs.path_route.outputs.mac_release == 'true'", "needs.push-head-preflight.outputs.current == 'true'"):
+        release = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile"]["if"]
+        for needle in ("github.event_name != 'pull_request'", "contains(needs.path_route.outputs.labels, ',full-ci,')",
+                       "needs.path_route.outputs.mac_release == 'true'", "(github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true')"):
             self.assertIn(needle, release)
 
-    def test_same_repository_prs_and_base_pushes_only_with_no_checkout(self):
+    def test_same_repository_prs_and_base_pushes_only_with_step_scripts_checkout(self):
         j = job()
         for needle in ("github.event.pull_request.head.repo.full_name == github.repository",
                        "github.ref == 'refs/heads/feat-cmux-next'", "needs.path_route.outputs.native == 'true'"):
             self.assertIn(needle, j["if"])
-        self.assertEqual(j["permissions"], {})
-        self.assertFalse(any("actions/checkout" in str(step.get("uses", "")) for step in j["steps"]))
+        assert_only_step_scripts_checked_out(self, j)
         mint = next(step for step in j["steps"] if "create-github-app-token" in str(step.get("uses", "")))
         self.assertEqual(mint["with"]["permission-statuses"], "write")
         self.assertIn("secrets.CMUX_BOT_APP_KEY", mint["with"]["private-key"])
@@ -518,7 +572,7 @@ class FastCheckLinuxRoute(unittest.TestCase):
         if reply is None or reply.get("state") == "running":
             env = {**env, "WAIT_SECONDS": "5", "READ_GAP": "1"}  # no terminal answer until the deadline: keep it short
         env = {**GAPS, **env}
-        step = next(step for step in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        step = next(step for step in yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
                     ["release-compile-fast"]["steps"] if step.get("id") == "compile")
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
@@ -571,7 +625,7 @@ class FastCheckLinuxRoute(unittest.TestCase):
             with self.subTest(env=env):
                 code, verdict, reads = self.run_step(self.reply("superseded"), WAIT_SECONDS="400", **env)
                 self.assertEqual((code, verdict, len(reads)), (0, "unavailable", 1))
-        release = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["release-compile"]["if"]
+        release = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile"]["if"]
         self.assertIn("needs.release-compile-fast.outputs.verdict == 'unavailable'", release)
 
     def test_a_gateway_runner_submits_its_own_check_and_never_reads_the_result(self):
@@ -589,7 +643,7 @@ class FastCheckLinuxRoute(unittest.TestCase):
         self.assertEqual((code, verdict, reads), (0, "unavailable", []))
 
     def test_the_wait_fits_the_job(self):
-        job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["release-compile-fast"]
+        job = yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["release-compile-fast"]
         run = next(step["run"] for step in job["steps"] if step.get("id") == "compile")
         self.assertIn("WAIT_SECONDS:-1200", run)
         self.assertLessEqual(1200 + 120, job["timeout-minutes"] * 60 - 300)
@@ -603,7 +657,7 @@ def base_red_excuse():
 
 
 def handoff_job() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["compile-status-handoff"]
+    return yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["compile-status-handoff"]
 
 
 class ResultsServer(http.server.ThreadingHTTPServer):
@@ -612,7 +666,7 @@ class ResultsServer(http.server.ThreadingHTTPServer):
 
     def __init__(self, code: int):
         # probe_code: what the first two reads (the probes) answer, else `code`; stall: a later read never answers.
-        self.code, self.probe_code, self.stall, self.posts, self.reads = code, None, False, [], []
+        self.code, self.probe_code, self.stall, self.posts, self.reads, self.tip_reads = code, None, False, [], [], []
         self.release = threading.Event()
         server = self
 
@@ -621,6 +675,11 @@ class ResultsServer(http.server.ThreadingHTTPServer):
                 pass
 
             def do_GET(self):
+                if self.path.endswith("&phase=tip"):  # a PR head's tip read comes before the probes: kept apart
+                    server.tip_reads.append(self.path)
+                    self.send_response(server.code)
+                    self.end_headers()
+                    return
                 server.reads.append(self.path)
                 probe = len(server.reads) <= 2  # the step's two probes come first
                 if server.stall and not probe:
@@ -671,7 +730,7 @@ class ResultsServiceDown(unittest.TestCase):
         return self.bash(step_script(), PROBE_GAP="1", READ_GAP="1", **env)
 
     def handoff(self, down: str, fast: str, mac: str) -> tuple[int, str, str]:
-        script = next(step["run"] for step in handoff_job()["steps"] if "run" in step)
+        script = main_step(handoff_job())["run"]
         return self.bash(script, DOWN=down, FAST=fast, MAC=mac)
 
     def test_a_pull_request_with_a_fallback_gets_the_fallbacks_verdict(self):
@@ -682,6 +741,7 @@ class ResultsServiceDown(unittest.TestCase):
         self.assertEqual(output.strip(), "handoff=HTTP 530")
         self.assertEqual(len(self.server.reads), 2)
         self.assertTrue(all(read.endswith("&pr=40600&wait=1") for read in self.server.reads), self.server.reads)
+        self.assertEqual(self.server.tip_reads, [f"/v1/{SHA}?repo=manaflow-ai%2Fcmux&pr=40600&phase=tip"])
         self.assertEqual([p["state"] for p in self.server.posts], ["pending", "pending"])
         down = output.strip().split("=", 1)[1]
         # A fallback's red is a red (exit 1); with no fallback run it is the needs_verdict rule's no verdict (exit 3),
@@ -717,8 +777,9 @@ class ResultsServiceDown(unittest.TestCase):
         self.assertIn("the overflow compile posts cmux-next/compile", stdout)
 
     def test_a_push_with_no_fallback_says_no_verdict(self):
-        """The overflow compile takes only pull request heads: a superseded push still says no verdict."""
-        code, stdout, output = self.compile_status(FALLBACK="false")
+        """The overflow compile takes only pull request heads: a push with no fallback whose branch head is not read
+        as moved on (here the gate off, so no real `git ls-remote`) still says no verdict and fails."""
+        code, stdout, output = self.compile_status(FALLBACK="false", SUPERSEDED_GATE="0")
         self.assertEqual((code, output), (1, ""))
         self.assertEqual([p["state"] for p in self.server.posts], ["pending", "error"])
         self.assertIn("no fallback compile runs here, re-run this job", self.server.posts[-1]["description"])
@@ -736,28 +797,46 @@ class ResultsServiceDown(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertRegex(output.strip(), r"^handoff=HTTP 000 for [3-9] s$")
         self.assertEqual([p["state"] for p in self.server.posts], ["pending", "pending"])
-        step = next(step for step in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        step = next(step for step in yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
                     ["release-compile-fast"]["steps"] if step.get("id") == "compile")
         self.server.reads.clear()
         started = time.monotonic()
-        code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", BAD_BOUND="4")
+        code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", BAD_BOUND="4", SUPERSEDED_GATE="0")
         self.assertLess(time.monotonic() - started, 15)
         self.assertEqual((code, output.strip()), (0, "verdict=unavailable"))
 
     def test_the_fast_checks_route_hands_the_push_to_the_mac(self):
-        step = next(step for step in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        step = next(step for step in yaml.safe_load(inline_steps(WORKFLOW.read_text(encoding="utf-8")))["jobs"]
                     ["release-compile-fast"]["steps"] if step.get("id") == "compile")
-        code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1")
+        code, _, output = self.bash(step["run"], REF=SHA, GATEWAY="", PROBE_GAP="1", SUPERSEDED_GATE="0")
         self.assertEqual((code, output.strip()), (0, "verdict=unavailable"))
 
-    def test_the_handoff_job_waits_on_the_fallback_and_checks_nothing_out(self):
+    def test_the_handoff_job_waits_on_the_fallback_and_checks_out_only_step_scripts(self):
         j = handoff_job()
-        self.assertEqual(j["needs"], ["compile-status", "release-compile-fast", "release-compile"])
+        self.assertEqual(j["needs"], ["compile-status", "release-compile-fast", "release-compile", "release-compile-fleet"])
+        # The PR fleet step's verdict stands in for the Mac result when that step gave one.
+        mac = next(step["env"]["MAC"] for step in j["steps"] if "MAC" in step.get("env", {}))
+        self.assertIn("needs.release-compile-fleet.outputs.verdict == 'pass' && 'success'", mac)
+        self.assertIn("needs.release-compile-fleet.outputs.verdict == 'fail' && 'failure'", mac)
+        self.assertTrue(mac.endswith("|| needs.release-compile.result }}"))
         self.assertIn("needs.compile-status.outputs.handoff != ''", j["if"])
         self.assertIn("always()", j["if"])
-        self.assertEqual(j["permissions"], {})
-        self.assertFalse(any("actions/checkout" in str(step.get("uses", "")) for step in j["steps"]))
+        assert_only_step_scripts_checked_out(self, j)
         self.assertNotEqual(j["name"], job()["name"])  # one check run per name: the gate's red stays compile-status's
+
+
+def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> None:
+    """#69420: the job reads its step scripts from a sparse scripts/ci checkout, no credentials kept; nothing else."""
+    case.assertEqual(j["permissions"], {"contents": "read"})
+    checkouts = [step for step in j["steps"] if "actions/checkout" in str(step.get("uses", ""))]
+    # One checkout, plus at most its retry (#70160: runs only when the first one failed).
+    case.assertIn(len(checkouts), (1, 2))
+    case.assertNotIn("if", checkouts[0])
+    for retry in checkouts[1:]:
+        case.assertEqual(retry.get("if"), CHECKOUT_FAILED)
+    for checkout in checkouts:
+        case.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci"])
+        case.assertIs(checkout["with"]["persist-credentials"], False)
 
 
 # Our own endpoints: a cmux.com host, named in the curl or through a variable this workflow sets to one.
@@ -841,6 +920,22 @@ class UnboundedRetryDetector(unittest.TestCase):
                 with self.subTest(text=text):
                     path.write_text(text)
                     self.assertEqual(bool(unbounded_retries(path)), bad, unbounded_retries(path))
+
+
+class MovedStepScriptsFindTheirWrapper(unittest.TestCase):
+    """A moved cmux-next step script runs two ways: as `bash -e scripts/ci/cmux-next-steps/X.sh` from the workspace
+    root, and inlined by cmux_next_step_text as `bash -c` text, where ${BASH_SOURCE[0]} is empty. #68328 called
+    timeout.sh as `$(dirname "${BASH_SOURCE[0]}")/../timeout.sh`, which the inlined copy resolved to ./../timeout.sh:
+    every curl and ls-remote exited 127 and 40 of this file's tests went red on base. Name the wrapper from the
+    workspace root (`bash scripts/ci/timeout.sh`), as compile-check-cmuxnext-fleet.sh does."""
+
+    def test_no_moved_step_script_locates_files_through_bash_source(self):
+        offenders = [f"{path.relative_to(ROOT)}:{number}: {line.strip()[:120]}"
+                     for path in sorted((ROOT / "scripts/ci/cmux-next-steps").glob("*.sh"))
+                     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                     if "BASH_SOURCE" in line and not line.lstrip().startswith("#")]
+        self.assertEqual(offenders, [], "inlined as `bash -c`, ${BASH_SOURCE[0]} is empty: name the path from the "
+                         "workspace root (scripts/ci/...)")
 
 
 if __name__ == "__main__":

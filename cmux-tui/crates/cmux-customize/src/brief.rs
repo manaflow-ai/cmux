@@ -28,6 +28,10 @@ pub const SURFACE_KEYS: &[(&str, &[&str])] = &[
         "background and particles (`live:particles` is the drifting particle field; `live:ID` any live wallpaper)",
         &["appearance.background"],
     ),
+    (
+        "settings (`page` opens Settings over the whole window with its sections on the left)",
+        &["window.settingsPresentation"],
+    ),
 ];
 
 /// What to do for `ask`, given where things live and what is live now.
@@ -53,14 +57,19 @@ Where things are:\n\
 - {views}: {views_dir}/ (place a section with `cmux apps place 'local/customize#cmux.section/1'`; \
 a New Tab view (`cmux.newtab/1`, over the composer) shows only once picked: `cmux settings set tabs.newTabApp local/customize`, \
 and only on the web New Tab page, so `tabs.nativeNewTabPage` must be false)\n\
-- {styles}: {config}/agent-pane/theme.css\n\
+- {styles}: {config}/agent-pane/theme.css, and the agent pane's layout in {config}/agent-pane/layout.json \
+(one plain JSON object, no comments; `quickActions` lists the chat header's buttons in order, like \
+[\"terminal\", {{\"id\": \"browser\", \"mode\": \"open\"}}])\n\
 - {automations}: make and change them with `cmux automation create|update …` (`cmux automation --help`)\n\
 \n\
 The keys most asks need ({surfaces}). A feature on or off is a toggle key: find it with \
 `cmux settings list | grep -i WORD`. A saved profile is previewed with `cmux customize use NAME` \
 (`cmux customize profiles` lists them).\n\
 \n\
-Recipes and working templates are in the cmux-customization skill; read the one that fits before you write.\n\
+Recipes and working templates are in the cmux-customization skill; read the one that fits before you write. \
+`cmux customize docs SURFACE` is the reference for one surface (a settings surface above, or a view of \
+your own: section, pane, newtab, widget, command, ...) with a working example; `cmux customize prompts` has \
+tested prompts for common goals.\n\
 \n\
 Do this:\n\
 1. Make the smallest change that does what they asked. Change only what the ask needs.\n\

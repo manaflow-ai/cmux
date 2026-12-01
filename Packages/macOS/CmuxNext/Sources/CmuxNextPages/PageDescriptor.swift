@@ -198,6 +198,10 @@ public nonisolated struct PageNativeOp {
     public static let popupShow = "cmux.app.popup.show"
     public static let popupUpdate = "cmux.app.popup.update"
     public static let popupHide = "cmux.app.popup.hide"
+    /// Built in for every page (RFD 0207): `{surfaces, zoom}`, the boxes of the floating surfaces the
+    /// page marks `data-host-glass` (webviews ui/glass/hostGlass.ts); the page view draws the App's
+    /// own glass under each (``PageHostGlassLayer``). Answers `{drawn}`.
+    public static let hostGlass = "cmux.app.glass"
     /// Stream every page may subscribe to: the popup's `pick`, `highlight` and `dismiss`.
     public static let pagePopup = "cmux.page.popup"
     /// Built in for every page: a right-click menu (`ui/ContextMenu.tsx`) shown as a standard macOS
@@ -308,14 +312,6 @@ public extension PageDescriptor {
         id: "cmux.apps", resource: "apps", namespaces: ["cmux.apps."], nativeOps: [PageNativeOp.actionRun],
         actions: ["app.open", "openSettings"], gestureActions: ["app.open"], dynamicPrefixes: [AppsPageNativeOps.glyphPrefix])
 
-    /// The CodeRouter page (coordinator decision: a separate page for the CodeRouter dashboard;
-    /// Settings > Accounts links to it). Its ops are the CodeRouter app's `coderouter.*` family;
-    /// the page runs only three account actions. Connect adds a credential, so it is the host op
-    /// `cmux.coderouter.accounts.connect` behind the app's native sheet, never a plain action.
-    static let coderouter = PageDescriptor(
-        id: "cmux.coderouter", resource: "coderouter", namespaces: ["cmux.coderouter."], nativeOps: [PageNativeOp.actionRun],
-        actions: ["palette.auth.signIn", "accounts.reauthenticate", "accounts.refresh"])
-
     /// The buttons at the end of each Settings section (`SettingsSchema.actions(in:)`), which the
     /// page runs through cmux.app.action.run with origin page (the actions' own rules still apply).
     static let settingsSectionActions: Set<String> = Set(SettingsSection.allCases.flatMap { section in
@@ -388,9 +384,9 @@ public extension PageDescriptor {
         id: "cmux.history", resource: "history", namespaces: ["cmux.history."],
         nativeOps: [PageNativeOp.actionRun, PageNativeOp.clipboardWrite], actions: ["history.open"])
 
-    /// The Feed page (plans/cmux-next/feed-page.md): the app shows only Chief Home's pinned
-    /// Needs you (`#/needs-you`); the Inbox tab (`#/inbox`) and the right sidebar's Feed
-    /// (`#/list`) have no entry point now. Its `cmux.feed.` ops go to the daemon's feed
+    /// The Feed page (plans/cmux-next/feed-page.md): Chief Home's pinned Needs you
+    /// (`#/needs-you`) and, with `experiments.feed` on, the Feed top page (`#/inbox`, its
+    /// sidebar item and `feed.show`); the right sidebar's Feed (`#/list`) has no entry point now. Its `cmux.feed.` ops go to the daemon's feed
     /// client; it opens an item and runs a GitHub action through the host's actions, and Add
     /// Connection opens Settings > Notifications at `feed.github.enabled` (`openSettings`). In
     /// Chief, `cmux.settings.hub.` draws and answers the integrations hub's approvals

@@ -1,14 +1,11 @@
 #if os(iOS)
 public import SwiftUI
 
-/// The one composer card on the iPhone, the agent chat's and the terminal's (Leo, 2026-11-24:
-/// "for composer in terminal ones just make it the same composer as the ones in the gui chat.
-/// well, unify them and make them better. like the chatgpt and claude composers with proper
-/// theming AND liquid glass"). One rounded Liquid Glass card holding one row
+/// The agent chat's composer card. One rounded Liquid Glass card holding one row
 /// (``ComposerRowLayout``): `+` at the left, the draft between, Send at the right; a draft that
 /// wraps goes above the same controls. Anything over the row (attachments) sits inside the card,
-/// on top. Each host fills in its own field and controls; the card's size, radius, glass and the
-/// controls' 36 pt circles are the same in both.
+/// on top. The host fills in its own field and controls. The terminal keeps its own composer
+/// (its field, `+` and Send): #53764 had it draw this card, and the iOS owner took that back.
 public struct ComposerCard<Top: View, Leading: View, Field: View, Trailing: View>: View {
     public var look: ComposerCardLook
     /// One line of the field's font (``ComposerRowLayout``).
@@ -56,8 +53,7 @@ public struct ComposerCard<Top: View, Leading: View, Field: View, Trailing: View
     }
 }
 
-/// The card's colors: the app's plain glass (the agent chat), or a terminal theme's background
-/// and text over the same glass, so the card reads as part of the pane under it.
+/// The card's colors over its glass; none set is the app's plain glass (the agent chat).
 public struct ComposerCardLook: Equatable, Sendable {
     /// The controls' glyphs; nil: the primary label color.
     public var ink: Color?
@@ -79,19 +75,9 @@ public struct ComposerCardLook: Equatable, Sendable {
 
     /// The app's own glass, untinted: the agent chat.
     public static let app = ComposerCardLook()
-
-    /// A terminal theme's colors: the agent chat jump circle's numbers (a 72 % fill of the
-    /// background over glass tinted 35 % toward it) on the theme's colors.
-    public static func theme(background: Color, ink: Color) -> ComposerCardLook {
-        ComposerCardLook(ink: ink, fill: background.opacity(fillOpacity), tint: background.opacity(tintOpacity),
-                         border: Color.primary.opacity(0.16))
-    }
-
-    public static let fillOpacity: Double = 0.72
-    public static let tintOpacity: Double = 0.35
 }
 
-/// The card's numbers, shared by both composers.
+/// The card's numbers.
 public enum ComposerCardMetrics {
     public static let cornerRadius: CGFloat = 24
     /// One line: the 44 pt row and 2 pt above and below it.
