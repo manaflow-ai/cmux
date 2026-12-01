@@ -437,6 +437,12 @@ async fn claude_token_add_registers_a_reference_whose_value_only_the_person_read
     config.path = Some(dir.path().join("config.json"));
     config.profile_sources = crate::config::ProfileSources::none();
     config.profile_sources.cmux_json = Some(dir.path().join("cmux.json"));
+    // Anthropic is not reached (a port nothing listens on), so the fixture token saves, as a
+    // real one does when Anthropic does not answer; a networked host's 401 refused it.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let nowhere = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let _anthropic = crate::key_check::test_base::set(&nowhere);
     let hub = hub_with_config(config);
     let mut cli = Rpc::connect(&hub, &Who::Bare).await;
     let rejected =
