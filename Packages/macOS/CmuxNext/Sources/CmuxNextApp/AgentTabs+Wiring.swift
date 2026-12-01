@@ -467,6 +467,7 @@ extension AgentTabStore {
                                            servesKeyedReason: daemon.supports(DaemonCapability.agentSessionStartKeyedReason.rawValue))
             host.linksHost = AgentTabStore.registryHost(of: daemon); host.chatNoted = AgentTabRemoteHost.notesChats(of: machineID) // names from this daemon only (cmux#55668)
             host.servesSide = daemon.supports(DaemonCapability.agentSessionSide.rawValue)
+            host.servesFork = daemon.supports(DaemonCapability.agentSessionFork.rawValue); host.knownCapabilities = daemon.connection != nil && daemon.identity != nil
             host.servesMachineLogin = daemon.supports(DaemonCapability.agentSessionLoginMachine.rawValue)
             host.cloudMachineID = services.machines.session(daemon.machineID)?.machineID; host.hostCall = host.cloudMachineID == nil ? nil : services.machines.daemon(machine: key.machine)?.cloudChatCalls(tab: key.key); host.savedChat = host.cloudMachineID.map { CloudSavedChat.reader(machine: $0, auth: services.cloud.auth) } // the tab's store; CloudCallerPolicy decides (cmux#66086); its rows from cmux Cloud's copy while the machine cannot answer (cmux#66354)
             // A composer Cloud send's new chat marks its page's steps on the send's timeline (CloudSendTimelines, cmux#45953).
@@ -495,9 +496,9 @@ extension AgentTabStore {
                 host.claudeSignedIn = { [weak services] in await services?.chatSignIn.closeChatApproval(key.key, onMachine: machineID) }
             }
             if host.cloudMachineID != nil, let ownerLink = links?.ownerLink {
-                host.restoreCloudCredential = { [weak tabs] surface, session in
-                    await tabs?.restoreModelConnection(tab: key.key, machine: key.machine, surface: surface, sessionID: session, ownerLink: ownerLink,
-                                                       reconnect: reconnect, endpoint: endpoint)
+                host.restoreCloudCredential = { [weak tabs, weak daemon] surface, session, allowReconnect in
+                    guard allowReconnect || (await daemon?.connection) != nil else { return false }
+                    return await tabs?.restoreModelConnection(tab: key.key, machine: key.machine, surface: surface, sessionID: session, ownerLink: ownerLink, reconnect: allowReconnect ? reconnect : nil, endpoint: endpoint) ?? false
                 }
             }
             // A start its older daemon refused updates the machine and tries once more on the link it brought back (the owner's machine only).

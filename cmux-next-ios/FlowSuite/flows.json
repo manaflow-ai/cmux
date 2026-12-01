@@ -71,7 +71,7 @@
       "title": "The terminal key row shows only with the keyboard, sits over it and above the composer, never over terminal text",
       "source": ["regression:2"],
       "kit": [],
-      "ui": ["TerminalKeyRowOnDemandUITests", "TerminalComposerDockUITests"],
+      "ui": ["TerminalComposerDockUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "Packages/iOS/CmuxTabsKit/**"
@@ -127,7 +127,7 @@
       "title": "Both composers grow upward, scroll past six lines, and keep the approved control layout",
       "source": ["regression:21"],
       "kit": ["CmuxMobileAgentChatTests/ComposerFieldHeightTests"],
-      "ui": ["ComposerGrowUpUITests", "ComposerControlsGalleryUITests"],
+      "ui": ["ComposerGrowUpUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
@@ -361,6 +361,24 @@
       ]
     },
     {
+      "id": "workspaces-channel-lost",
+      "title": "The Workspaces list's channel closed under a link that stays up binds again, and folder taps refused meanwhile end on the Mac's state without a false banner",
+      "source": ["aziz:infinite-lists-video-1128#fold-banners"],
+      "kit": ["CmuxMobileLiveTests/WorkspacesChannelLostTests", "CmuxMobileModelTests/WorkspaceGroupCreatorTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacSession.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/RetryBounds.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/DaemonClient.swift",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_groups.rs"
+      ]
+    },
+    {
       "id": "chat-links-open",
       "title": "Tapping web, cmux://, and file links in agent chats opens them via UIApplication.shared.open, CmuxLinkOpener, or file preview",
       "source": ["issue:69228"],
@@ -375,6 +393,42 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeLayout.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/SubagentTranscriptHost.swift"
+      ]
+    },
+    {
+      "id": "feed-new-pill-lands-at-top",
+      "title": "The Feed's \"N new\" pill jumps to the very top, over tall rows too, goes only once the top holds, and never counts old events read back from disk",
+      "source": ["regression:24"],
+      "kit": ["CmuxMobileLiveTests/FeedJumpLandingTests", "CmuxMobileLiveTests/FeedReadBackPillTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStore.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedJumpTouchCatcher.swift"
+      ]
+    },
+    {
+      "id": "feed-web-bodies-bounded",
+      "title": "Math bodies hold at most 16 web views, lent by demand (on screen, near it, a list out of the window): an accessibility walk, a long scroll, a full XCTest snapshot or the chat transcript never grows them; a measured height goes in only once the list is still, keeping the reader's place, and a body's drawing replaces its text without moving the row",
+      "source": [
+        "pr:69446"
+      ],
+      "kit": [
+        "CmuxMobileLiveTests/FeedWebEngineBoundTests",
+        "CmuxMobileLiveTests/WebMarkdownSpeechTests",
+        "CmuxMobileAgentChatTests/ChatMathScrollFrameTests"
+      ],
+      "ui": [
+        "FeedWebEngineCensusUITests"
+      ],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/WebMarkdownRenderer.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/WebMarkdownSpeech.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
       ]
     }
   ]

@@ -289,6 +289,13 @@ impl Message {
         match serde_json::to_writer(&mut out, &self.line()) {
             Ok(()) => {
                 out.buf.push(b'\n');
+                // The buffer grew by doubling, so a big line holds up to twice its length, and the
+                // outbound queue counts its length while it waits for a slow reader: 100 stalled
+                // readers of a big chat held their 1 MB pages in 2 MiB blocks (the bigchat duress
+                // leg's heap profile). Give the slack back before it is queued.
+                if out.buf.capacity() - out.buf.len() > out.buf.len() / 8 {
+                    out.buf.shrink_to_fit();
+                }
                 // serde_json writes UTF-8 only; a failure here would be a serde_json bug.
                 String::from_utf8(out.buf).ok()
             }
@@ -434,6 +441,9 @@ pub mod method {
     /// `cmux_host_budget::place::decide`): `{where?, targets: [{place, headroom}]}` ->
     /// `{placement, reason, why, targets}`.
     pub const MUX_PLACE_CHAT: &str = "_acpmux/place_chat";
+    /// Merge-back of a fork's work into its parent's checkout (`server/fork_merge.rs`, RFD 0168
+    /// row 7): `{op: base|pack|apply, sessionId, ...}`.
+    pub const MUX_FORK_MERGE: &str = "_acpmux/fork_merge";
     /// Reconnect one of a Claude Code chat's MCP servers (`hub/tools.rs`):
     /// `{sessionId, server}`.
     pub const MUX_MCP_RECONNECT: &str = "_acpmux/mcp/reconnect";

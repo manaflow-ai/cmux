@@ -360,20 +360,9 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/matrix"
-          udid="$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          found = sorted(
-              (runtime, device["udid"])
-              for runtime, items in devices.items()
-              if ".SimRuntime.iOS-26" in runtime
-              for device in items
-              if device["name"].startswith("iPhone")
-          )
-          print(found[-1][1] if found else "")
-          ')"
+          udid="$(python3 -I ../../scripts/ci/ios_sim_udid.py)"
           if [[ -z "$udid" ]]; then
-            echo "::error::no available iOS 26 iPhone simulator on this runner" >&2
+            echo "::error::no available iPhone simulator on this runner" >&2
             exit 1
           fi
           echo "simulator $udid"
@@ -404,9 +393,14 @@ jobs:
             echo "::warning::no simulator from the matrix cells step; the tick cells read not run"
             exit 0
           fi
-          # The same derived data: the build above is reused, only the tests run.
-          xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$UDID,arch=arm64" \
-            -enableCodeCoverage NO -derivedDataPath "$RUNNER_TEMP/dd-ios-sim" CODE_SIGNING_ALLOWED=NO \
+          # The same derived data as the cells step (it read $RUNNER_TEMP/dd-ios-sim, not the slot, and so rebuilt on
+          # a slotted runner): its products are reused with test-without-building, only the tests run (ask-8897af0345).
+          derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
+          action=test
+          if compgen -G "$derived/Build/Products/*.xctestrun" >/dev/null; then action=test-without-building; fi
+          echo "tick cells: xcodebuild $action"
+          xcodebuild "$action" -scheme CmuxMobileKit-Package -destination "id=$UDID,arch=arm64" \
+            -enableCodeCoverage NO -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO \
             -only-testing:CmuxMobileLiveTests/TickHarnessCellsTests \
             2>&1 | tee "$RUNNER_TEMP/matrix/tick.log" || true
 

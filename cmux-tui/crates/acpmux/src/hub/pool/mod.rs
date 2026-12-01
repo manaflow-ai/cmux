@@ -1281,7 +1281,7 @@ impl Hub {
         if session.read_meta(|m| m.remote_origin) {
             started.set("remoteEnvPolicy", crate::agent::REMOTE_ENV_POLICY_ID.into());
         }
-        self.append(session, "mux", "host_started", started);
+        self.append_host_started(session, started);
         // Its first adoption resumes from a checkpoint, not the whole log (`checkpoint.rs`).
         self.prime_adoption_checkpoint(session, &p.record.incarnation);
         // A new host: its log is read back again under MDM's off, no end is pending for it, and
