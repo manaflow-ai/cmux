@@ -1424,6 +1424,10 @@ public final class LiveCoordinator {
             saveSnapshot()
         }
         snapshots.writeSoon()
+        // The chats' writes wait `writeDelay` for more records: the same suspension can lose them.
+        if UserDefaults.standard.bool(forKey: AgentTranscriptCache.writeOnBackgroundKey) {
+            transcriptCache?.writeSoon()
+        }
     }
 
     /// The app's process (not a test): the connectivity incident watch follows UIKit's app state,

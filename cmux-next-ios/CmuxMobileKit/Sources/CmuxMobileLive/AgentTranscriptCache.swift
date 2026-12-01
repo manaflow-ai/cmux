@@ -176,6 +176,26 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         queue.async { try? FileManager.default.removeItem(at: directory) }
     }
 
+    /// The `UserDefaults` key that makes the app's `background()` write the waiting chats at once
+    /// (`writeSoon`). Off by default (cmuxMobile flags stay off until tested on a real phone).
+    /// Without it, a reply that landed less than `writeDelay` before the app left the screen waits
+    /// on a timer that a suspension or kill never fires, so the next open's head file
+    /// (`firstScreen`) lacks the newest turn and the chat shows an older tail until the Mac answers.
+    /// Leo, 2026-11-30: "it doesnt load the necessary recent stuff nor serve properly cached stuff
+    /// fast enough".
+    public static let writeOnBackgroundKey = "cmuxMobile.settings.transcriptWriteOnBackground"
+
+    /// Writes every waiting chat now, on the queue, without waiting for it (the app going to the
+    /// background, where the `writeDelay` timer may never fire).
+    public func writeSoon() {
+        queue.async { [self] in
+            for key in pending.withLock({ Array($0.keys) }) { write(key) }
+        }
+    }
+
+    /// Returns once the queue has run what it holds, writing nothing new itself (tests).
+    func drain() { queue.sync {} }
+
     /// Makes every waiting write now and returns once the queue is done (tests, never main-thread code).
     public func flush() {
         queue.sync {
