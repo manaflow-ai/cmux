@@ -280,6 +280,9 @@ checkout() {
       git clone -q --filter=blob:none --no-checkout "$repo_url" "$src"
     fi
   fi
+  # The tip by name (`origin/$branch`) is fetched first: the clone's last copy of it resolved without a fetch, so a
+  # pair at "the tip" was built at whatever the tip was days ago (aws-m4pro-7, 2026-12-01: 6470c206, before --hold).
+  if [[ "$ref" == "origin/$branch" ]]; then git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true; fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
