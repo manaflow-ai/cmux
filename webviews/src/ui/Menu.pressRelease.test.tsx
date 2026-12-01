@@ -95,7 +95,16 @@ const holdPastClick = () =>
 /** A mouse pointer event as WebKit sends it (jsdom has no PointerEvent). */
 function pointer(target: EventTarget, type: string, x: number, y: number) {
   const View = (target as Node).ownerDocument?.defaultView ?? dom!.window;
-  const event = new View.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y });
+  // A held button while it moves, as WebKit reports it (a move with none is a release the page never heard).
+  const buttons = type === "pointerup" ? 0 : 1;
+  const event = new View.MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    buttons,
+    clientX: x,
+    clientY: y,
+  });
   Object.defineProperties(event, { pointerId: { value: 1 }, pointerType: { value: "mouse" } });
   act(() => {
     target.dispatchEvent(event);
@@ -238,6 +247,7 @@ test("an App-drawn menu leaves the release to the App: no page row under it runs
         </MenuPopup>
       </Menu>
       {/* A page list row that happens to lie under the App's panel. */}
+      {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/prefer-tag-over-role, jsx-a11y/interactive-supports-focus -- a bare page row fixture: the test clicks it through the panel */}
       <div role="option" aria-selected="false" onClick={() => pageRows.push("clicked")}>
         Page row
       </div>
