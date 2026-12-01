@@ -71,7 +71,8 @@ struct ReaderCounters: Sendable, Equatable {
 }
 
 /// The app's daemon reader pool, for the perf probes: threads, sockets and what reading cost.
-public enum DaemonReaderStats {
+public struct DaemonReaderStats {
+    public init() {}
     public static func snapshot() -> [String: Int] {
         let pool = LineReaderPool.shared
         let counters = pool.counters
