@@ -84,6 +84,10 @@ extension AgentPaneRequest {
             self = AgentPaneCloudEnvironmentRequest(method: method, params: params).map(Self.cloudEnvironment) ?? .unsupported(method)
             return
         }
+        if AgentPaneCloudSnapshotRequest.methods.contains(method) {
+            self = AgentPaneCloudSnapshotRequest(method: method, params: params).map(Self.cloudSnapshotList) ?? .unsupported(method)
+            return
+        }
         if AgentPaneCloudRepositoryRequest.methods.contains(method) {
             self = AgentPaneCloudRepositoryRequest(method: method, params: params).map(Self.cloudRepository) ?? .unsupported(method)
             return

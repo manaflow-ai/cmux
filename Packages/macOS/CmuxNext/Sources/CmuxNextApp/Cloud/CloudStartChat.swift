@@ -59,6 +59,7 @@ struct CloudStartChat {
         do {
             if let team = start.team { try await services.cloud.auth.activeTeam.select(team) } // the plan card's Switch to <team>, then only in it:
             if let refused = CloudStartCore().refusal(cloudDisabled: false, signedIn: true, requestedTeam: start.team, activeTeam: services.cloud.auth.teamID) { return AgentPaneReply.failure(code: refused, message: refused, details: nil, retryable: true, origin: "native") }
+            if let locked = start.requestedSizeRefusal { throw locked } // the Cloud options' size past the plan: its upgrade card, before any machine
             // The copy's preflight (a read of the folder, no machine) runs beside Cloud first use's read below, not after it (cmux#45953).
             let folder = start.home || start.repository != nil ? nil : (start.cwd ?? tab.cwd).flatMap(CloudMoveFolder.init(chat:)).flatMap { $0.isTooBroad ? nil : $0 }
             if start.allowsHybridStart, let tabs, let cli = services.cloud.move.cli, let flags = CloudHybridGUIStart.runsHere(.init(plan: services.cloudPlanID, signedIn: services.cloud.isSignedIn, cloudDisabled: !services.cloud.mayCallCloud, folder: folder != nil, repository: start.repository != nil, team: start.team != nil, replacesChat: start.replacesChat != nil, environment: start.environment != nil, harness: start.harness, catalog: await QuitAgents.environment(services)?.harnessCatalog(), attachments: !start.attachments.isEmpty), logger: services.cloud.logger) {

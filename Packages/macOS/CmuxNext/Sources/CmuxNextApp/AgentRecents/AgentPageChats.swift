@@ -36,6 +36,8 @@ final class AgentPageChats {
     var sandboxRun: (@MainActor (String, String?, String, Bool) async -> [String: Any])?
     /// The signed-in person's platform environment API, through the existing install mint and Rust transport.
     var cloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
+    /// The team's ready snapshots for the composer's Cloud options (`cloud.snapshot.list`).
+    var cloudSnapshotList: (@MainActor (AgentPaneCloudSnapshotRequest) async -> [String: Any])?
     var cloudReservation: (@MainActor (AgentPaneCloudReservationRequest) async -> [String: Any])?
     /// A new chat's first send in Cloud (``CloudStartChat``), one runner for every page, given the pane that sent.
     var cloudStart: (@MainActor (AgentPaneView?, AgentPaneCloudStart) async -> [String: Any])?, cloudSendGesture: (@MainActor (AgentPaneView?) -> Void)?
@@ -114,6 +116,7 @@ final class AgentPageChats {
         view.model.onSandboxRun = sandboxRun
         view.model.sendIsIncognito = { [weak self, weak view] in view.flatMap { self?.runNotices?.sendIsIncognito($0) } ?? true }
         view.model.onCloudEnvironment = cloudEnvironment
+        view.model.onCloudSnapshotList = cloudSnapshotList
         view.model.onCloudReservation = cloudReservation; let sendGesture = cloudSendGesture; view.model.onCloudSendGesture = { @MainActor [weak view] () -> Void in sendGesture?(view) } // typed out: Xcode 26.6 could not type the `map` form
         if let run = handoffTurn {
             view.model.onCloudHandoffTurn = { @MainActor [weak view] (session: String) async -> [String: Any] in
@@ -186,6 +189,17 @@ final class AgentPageChats {
                     let team = try await services.cloud.auth.accessTokenTeam(requested: nil)
                     return (try await services.cloud.installIdentity.accessToken(team: team)).accessToken
                 }
+        }
+        tabs.pageChats.cloudSnapshotList = { [weak services] request in
+            guard let services, !services.registry.disabledFeatures.contains(.cloud), services.cloud.mayCallCloud else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
+            guard services.cloud.isSignedIn else { return AgentPaneReply.failure(code: "not_signed_in", message: "not_signed_in") }
+            var args: [String: JSONValue] = [:]
+            if let machine = request.machine { args["machine"] = .string(machine) }
+            do {
+                return AgentPaneReply.success(["snapshots": CloudStartChat.snapshotRows(try await services.cloud.appOps("cloud.snapshot.list", .object(args), nil, .script))])
+            } catch {
+                return AgentPaneReply.failure(code: (error as? CloudAppOpFailure)?.code ?? "cloud_snapshot_list_failed", message: CloudStrings.errorText(error), details: nil, retryable: true, origin: "native")
+            }
         }
         notices.start()
         let handoffs = HandoffNotices(services: services)

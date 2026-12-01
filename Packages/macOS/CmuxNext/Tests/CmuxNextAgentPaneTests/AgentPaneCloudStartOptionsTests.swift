@@ -1,0 +1,95 @@
+import CmuxNextCloud
+import Foundation
+import Testing
+@testable import CmuxNextAgentPane
+
+/// The composer's Cloud options on a `cloud.startChat` (size, snapshot, environment variables, MCP servers): decoded
+/// whole or the start is refused, the size a floor the plan caps, a snapshot's machine in place of a size or environment.
+@Suite
+struct AgentPaneCloudStartOptionsTests {
+    private static func params(_ extra: [String: Any]) -> [String: Any] {
+        var params: [String: Any] = ["task": "go", "key": UUID().uuidString]
+        params.merge(extra) { $1 }
+        return params
+    }
+
+    @Test func sizeSnapshotVariablesAndServersAreDecoded() throws {
+        let start = try #require(AgentPaneCloudStart(params: Self.params([
+            "size": "lg", "planMax": "xl",
+            "envVars": [["name": "API_URL", "value": "https://x.test", "scope": "folder"],
+                        ["name": "NPM_TOKEN", "secretRef": "npm-token", "scope": "dependency"]],
+            "mcpServers": ["mcp_github", "mcp_github", "mcp_linear"],
+        ])))
+        #expect(start.requestedSize == .lg)
+        #expect(start.size == .lg)
+        #expect(start.envVars == [.init(name: "API_URL", value: "https://x.test", scope: .folder),
+                                  .init(name: "NPM_TOKEN", secretRef: "npm-token", scope: .dependency)])
+        #expect(start.mcpServers == ["mcp_github", "mcp_linear"])
+        #expect(start.hasCloudOptions)
+        #expect(!start.allowsHybridStart) // picked Cloud options never start here first
+        #expect(start.requestedSizeRefusal == nil)
+        #expect(start.envVars[1].planEntry["secret_ref"] as? String == "npm-token")
+        #expect(start.envVars[1].planEntry["value"] == nil)
+    }
+
+    @Test func malformedOptionsRefuseTheStart() {
+        let bad: [[String: Any]] = [
+            ["size": "huge"],
+            ["size": 4],
+            ["snapshot": "snap 1"],
+            ["envVars": [["name": "1BAD", "value": "x", "scope": "folder"]]],
+            ["envVars": [["name": "A", "value": "x", "secretRef": "s", "scope": "folder"]]],
+            ["envVars": [["name": "A", "scope": "folder"]]],
+            ["envVars": [["name": "A", "value": "x", "scope": "machine"]]],
+            ["envVars": [["name": "A", "value": "x", "scope": "folder"], ["name": "A", "value": "y", "scope": "folder"]]],
+            ["envVars": [["name": "A", "value": "x", "scope": "folder", "extra": 1] as [String: Any]]],
+            ["mcpServers": ["has space"]],
+            ["mcpServers": "mcp_github"],
+        ]
+        for extra in bad {
+            #expect(AgentPaneCloudStart(params: Self.params(extra)) == nil, "\(extra)")
+        }
+        // The same name in the other scope is its own variable.
+        #expect(AgentPaneCloudStart(params: Self.params(["envVars": [["name": "A", "value": "x", "scope": "folder"],
+                                                                      ["name": "A", "value": "y", "scope": "dependency"]]])) != nil)
+    }
+
+    @Test func aSizePastThePlanIsItsUpgradeCard() throws {
+        let start = try #require(AgentPaneCloudStart(params: Self.params(["size": "2xl", "planMax": "lg"])))
+        let locked = try #require(start.requestedSizeRefusal)
+        #expect(locked.needed == .xxl)
+        #expect(locked.allowed == .lg)
+        // Plan not known: the server's own refusal answers.
+        #expect(try #require(AgentPaneCloudStart(params: Self.params(["size": "2xl"]))).requestedSizeRefusal == nil)
+    }
+
+    @Test func theRequestedSizeIsAFloorForTheFolder() throws {
+        let start = try #require(AgentPaneCloudStart(params: Self.params(["size": "md"])))
+        #expect(start.atLeastRequested(.sm) == .md)
+        #expect(start.atLeastRequested(.lg) == .lg)
+        #expect(start.atLeastRequested(nil) == .md)
+        let none = try #require(AgentPaneCloudStart(params: Self.params([:])))
+        #expect(none.atLeastRequested(.sm) == .sm)
+        #expect(none.atLeastRequested(nil) == nil)
+        #expect(!none.hasCloudOptions)
+    }
+
+    @Test func aSnapshotReplacesTheSizeAndEnvironmentAndNeverPinsAMachine() throws {
+        let start = try #require(AgentPaneCloudStart(params: Self.params(["snapshot": "snap_1", "size": "lg", "environment": "env_1"])))
+        #expect(start.snapshot == "snap_1")
+        #expect(start.requestedSize == nil)
+        #expect(start.size == nil)
+        #expect(start.environment == nil)
+    }
+
+    @Test func snapshotListRequestIsDecoded() {
+        let team = AgentPaneRequest(body: ["method": "cloud.snapshot.list", "params": [:] as [String: Any]])
+        guard case .cloudSnapshotList(let all) = team else { Issue.record("\(team)"); return }
+        #expect(all.machine == nil)
+        let one = AgentPaneRequest(body: ["method": "cloud.snapshot.list", "params": ["machine": "vm_1"]])
+        guard case .cloudSnapshotList(let request) = one else { Issue.record("\(one)"); return }
+        #expect(request.machine == "vm_1")
+        let bad = AgentPaneRequest(body: ["method": "cloud.snapshot.list", "params": ["other": 1]])
+        guard case .unsupported = bad else { Issue.record("\(bad)"); return }
+    }
+}
