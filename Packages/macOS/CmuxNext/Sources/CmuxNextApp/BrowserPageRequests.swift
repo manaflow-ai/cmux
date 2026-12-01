@@ -9,9 +9,9 @@ import CmuxNextDaemon
 import CmuxNextMacScreen
 import CmuxNextNowPlaying
 import CmuxNextPages
+import CmuxNextRemoteLocalhostService
 import CmuxNextSettings
 import CmuxNextTabs
-
 /// Tabs a page asks for: a link opened in a new tab (Cmd-click, middle
 /// click, `target=_blank` handled as a URL), a popup or `window.open` that
 /// needs its opener (the engine already created the page), and

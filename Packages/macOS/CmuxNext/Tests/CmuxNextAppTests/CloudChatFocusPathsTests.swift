@@ -5,6 +5,7 @@ import CmuxNextAgentPane
 import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextDaemon
+import CmuxNextRemoteLocalhostService
 import CmuxNextTabs
 import Foundation
 import Testing

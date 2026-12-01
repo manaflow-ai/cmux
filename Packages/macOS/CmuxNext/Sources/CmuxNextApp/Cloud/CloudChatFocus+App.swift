@@ -1,11 +1,13 @@
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextBrowser
+import CmuxNextBrowserTabs
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextMacScreen
 import CmuxNextPages
+import CmuxNextRemoteLocalhostService
 import CmuxNextTabs
 import Foundation
 
@@ -20,20 +22,15 @@ extension CloudFrontedChats {
     }
     private static func tabCloudMachine(_ tab: TabModel, services: AppServices) -> String? {
         if tab.kind == .remoteTerminal, let ref = tab.remote, let t = services.machines.daemon(session: ref.sessionID), services.machines.session(t.machineID) != nil { return t.machineID }
-        if tab.kind == .browser, let b = services.remoteLocalhost.boundMachine(ofTab: tab.id), services.machines.session(b) != nil { return b }
-        return nil
+        return tab.kind == .browser ? services.remoteLocalhost.boundMachine(ofTab: tab.id).flatMap { services.machines.session($0) != nil ? $0 : nil } : nil
     }
     static func cloudChat(showingPage page: String?, byPerson: Bool = true, namesPlace: Bool = false, services: AppServices) -> AgentTabKey? {
         guard let page, let origin = services.agentTabs.frontedChats.pageOrigins[page], page.hasPrefix(LocalPageTab.prefix) || services.agentTabs.isNewTabPage(page) else { return nil }
         let shown = CloudChatFocus.Shown(machine: services.machines.local.machineID, key: page, fronts: origin.key.isEmpty ? nil : (origin.machine, origin.key), cloudMachine: origin.key.isEmpty ? origin.machine : nil, onCloud: false, isChat: false)
         return resolveTarget(CloudChatFocus.resolve(byPerson: byPerson, namesPlace: namesPlace, shown: shown))
     }
-    private static func resolveTarget(_ r: CloudChatFocus) -> AgentTabKey? {
-        switch r { case .asBefore: nil; case .cloudChat(let m, let k): AgentTabKey(machine: m, key: k); case .cloudTab(let m): AgentTabKey(machine: m, key: "") }
-    }
-    static func shownTab(of pane: PaneModel, services: AppServices) -> TabModel? {
-        services.paneController(for: pane)?.selectedTab ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : nil)
-    }
+    private static func resolveTarget(_ r: CloudChatFocus) -> AgentTabKey? { switch r { case .asBefore: nil; case .cloudChat(let m, let k): AgentTabKey(machine: m, key: k); case .cloudTab(let m): AgentTabKey(machine: m, key: "") } }
+    static func shownTab(of pane: PaneModel, services: AppServices) -> TabModel? { services.paneController(for: pane)?.selectedTab ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : nil) }
     static func openOnCloud(_ kind: RightColumnPlacement.Kind, pane: PaneModel, invocation: ActionInvocation, namesPlace: Bool = false, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, services: AppServices) -> Bool {
         let named = invocation.target?.kind == .tab ? pane.tabs.first { $0.id == invocation.target?.id } : nil
         let byPerson = invocation.origin == .user, placed = namesPlace || (invocation.besideCaller && !(kind == .browser && invocation.besideTakesFocus))

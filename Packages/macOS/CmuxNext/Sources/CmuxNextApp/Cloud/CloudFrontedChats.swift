@@ -8,6 +8,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextFocus
 import enum CmuxNextHomeEngine.AgentPaneHostKind
+import CmuxNextRemoteLocalhostService
 import CmuxNextTabs
 import Foundation
 

@@ -1,5 +1,6 @@
 import CmuxNextBrowser
 import CmuxNextDaemon
+import CmuxNextRemoteLocalhostService
 import Foundation
 
 /// Duplicate Tab on a browser tab (cx-d0d.56), as in Chrome: the copy
