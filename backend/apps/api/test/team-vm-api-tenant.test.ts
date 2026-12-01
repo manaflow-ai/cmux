@@ -1,9 +1,10 @@
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { vmApiTenantOf } from "../src/team-vm-api-tenant.ts"
 import { teamDomain } from "../src/domains/team.ts"
 import { personalTeamIdFor, stackTeamIdFor } from "../src/domains/user.ts"
 import { call, deliver, mirroredTeam, PROJECT, teamState, teamStub } from "./team-stack-support.ts"
 import { inDO } from "./team-ssh-support.ts"
+import type { PersonalTenantMarker } from "../src/team-vm-api-personal-store.ts"
 
 interface TenantReader {
   vmApiTenant(entity: string, purpose: "operate" | "cleanup"): Promise<{ team: string; tenant: string; project: string } | null>
@@ -76,4 +77,75 @@ it("does not route a valid mirror through a different configured Stack project",
   expect(vmApiTenantOf(state, entity, PROJECT, "operate")).toEqual({ team: entity, tenant, project: PROJECT })
   // Even cleanup cannot use a mapping whose project does not derive its owner.
   expect(vmApiTenantOf(state, entity, "different-project", "cleanup")).toBeNull()
+})
+
+it("answers a personal tenant read whose Stack member list failed with a throw (retry), never null (no tenant)", async () => {
+  // cmux-platform takes null as final: staging's idle-pause probe got "no Cloud provider is configured on this
+  // deployment" (2026-11-28 17:49Z) and "the creation or owner route is no longer active" (20:48Z) from one blip.
+  const t = await mirroredTeam("Personal transient")
+  const personal = personalTeamIdFor(t.user), tenant = crypto.randomUUID()
+  await inDO(teamStub(personal), async (owner) => {
+    let found: Array<{ id: string; marker: PersonalTenantMarker }> = []
+    let fail = false
+    owner.personalStack = {
+      find: async () => found,
+      members: async () => { if (fail) throw new Error("Stack answered 503"); return [t.stackUser] },
+      create: async (marker: PersonalTenantMarker) => { const receipt = { id: tenant, marker }; found = [receipt]; return receipt },
+    }
+    expect(await owner.ensureVmApiTenant(personal)).toMatchObject({ status: "ready", target: { team: personal, tenant } })
+    const solo = (owner as unknown as { personalSolo: { checked: unknown } }).personalSolo
+    fail = true
+    solo.checked = undefined
+    await expect(owner.vmApiTenant(personal, "operate")).rejects.toThrow("Stack answered 503")
+    expect(await owner.vmApiTenant(personal, "cleanup")).toMatchObject({ team: personal, tenant })
+    fail = false
+    expect(await owner.vmApiTenant(personal, "operate")).toMatchObject({ team: personal, tenant })
+    // A definite answer stays null: someone else joined the tenant's Stack team.
+    owner.personalStack = { ...owner.personalStack!, members: async () => [t.stackUser, crypto.randomUUID()] }
+    solo.checked = undefined
+    expect(await owner.vmApiTenant(personal, "operate")).toBeNull()
+  })
+})
+
+it("shares one Stack member-list read among concurrent personal tenant reads, and logs the step that failed", async () => {
+  // Staging cmuxterm-hq#40294 (2026-11-29 06:32Z): "TeamDO's tenant read did not answer" named no inner read.
+  const t = await mirroredTeam("Personal burst")
+  const personal = personalTeamIdFor(t.user), tenant = crypto.randomUUID()
+  await inDO(teamStub(personal), async (owner) => {
+    let found: Array<{ id: string; marker: PersonalTenantMarker }> = []
+    let reads = 0, fail = false
+    let gate: Promise<void> | undefined
+    let release: () => void = () => undefined
+    const hold = () => { gate = new Promise<void>((done) => { release = () => { gate = undefined; done() } }) }
+    owner.personalStack = {
+      find: async () => found,
+      members: async () => { reads += 1; if (gate) await gate; if (fail) throw new Error("Stack answered 503"); return [t.stackUser] },
+      create: async (marker: PersonalTenantMarker) => { const receipt = { id: tenant, marker }; found = [receipt]; return receipt },
+    }
+    const solo = (owner as unknown as { personalSolo: { checked: unknown } }).personalSolo
+    expect(await owner.ensureVmApiTenant(personal)).toMatchObject({ status: "ready" })
+    solo.checked = undefined
+    reads = 0
+    hold()
+    const burst = [owner.vmApiTenant(personal, "operate"), owner.vmApiTenant(personal, "operate"), owner.vmApiTenant(personal, "operate")]
+    await vi.waitFor(() => expect(reads).toBe(1))
+    release()
+    for (const answer of await Promise.all(burst)) expect(answer).toMatchObject({ team: personal, tenant })
+    expect(reads).toBe(1)
+    solo.checked = undefined
+    reads = 0
+    fail = true
+    hold()
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      const failing = owner.vmApiTenant(personal, "operate")
+      await vi.waitFor(() => expect(reads).toBe(1))
+      release()
+      await expect(failing).rejects.toThrow("Stack answered 503")
+      const line = logged.mock.calls.map((args) => String(args[0])).find((text) => text.includes("personal tenant read step failed"))
+      expect(JSON.parse(line ?? "{}")).toMatchObject({ team: personal, step: "stackMembers", error: "Error" })
+    } finally {
+      logged.mockRestore()
+    }
+  })
 })

@@ -96,7 +96,8 @@ class SupersededGateTest(unittest.TestCase):
         self.assertEqual(theirs["env"]["GH_TOKEN"], "${{ env.CI_POOL_GH_TOKEN || github.token }}")
         self.assertTrue(theirs["env"]["GH_TOKEN_SPARES"].endswith("${{ github.token }}"))
         self.assertTrue(all("secrets." not in str(v) for v in mine["env"].values()))
-        checkout = gate["steps"][0]["with"]
+        # The github.com checkout (a host-mirror serve may run first: .github/actions/mirror-checkout).
+        checkout = next(s for s in gate["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]
         self.assertIn(SCRIPT, checkout["sparse-checkout"])
         self.assertEqual(gate["outputs"]["stale"], "${{ steps.stale.outputs.stale }}")
 
@@ -125,7 +126,11 @@ class SupersededGateTest(unittest.TestCase):
             # supersede-feat-runs is a gate of the same kind for feat-cmux-next pushes: it runs beside the
             # preflight on the one-minute control pool and only cancels older never-started runs
             # (tests/test_cmux_tui_feat_latest_wins.py). coalesce (base-coalesce.yml) is the other upfront gate.
-            if name in ("push-gate", "coalesce", "tree-preflight", "reject-untrusted-pin-ref", "supersede-feat-runs"):
+            # keep-feat-channel (#62425) is independent of coalesce on purpose: it advances the feat-cmux-next channel to
+            # an earlier run's tested tree while this window's publisher still builds; its concurrency group keeps
+            # one job running and one pending.
+            if name in ("push-gate", "coalesce", "tree-preflight", "reject-untrusted-pin-ref", "supersede-feat-runs",
+                        "keep-feat-channel"):
                 continue
             with self.subTest(job=name):
                 self.assertIn("needs", job, f"{name} would start beside the gate and take a runner")

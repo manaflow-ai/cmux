@@ -125,13 +125,19 @@ impl TokenAsk {
 
 /// A GitHub App installation token (`ghs_` and token characters): nothing
 /// else, such as a Cloud bearer, is handed to a process on the machine.
+/// GitHub's newer tokens are longer (about 390 bytes) and carry `-` and `.`
+/// (cmux#66109: every mint was refused as `integration.bad_answer`), so the
+/// rule is the prefix, URL-safe token characters and a generous cap.
 pub fn installation_token(token: &str) -> bool {
     token.strip_prefix("ghs_").is_some_and(|rest| {
         !rest.is_empty()
-            && rest.len() <= 251
-            && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && token.len() <= INSTALLATION_TOKEN_MAX
+            && rest.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
     })
 }
+
+/// The longest installation token taken, in bytes (GitHub documents no bound; today's are ~390).
+pub const INSTALLATION_TOKEN_MAX: usize = 2048;
 
 /// A GitHub settings page a refusal may name for granting a repository: https on github.com,
 /// bounded, with no query, fragment, whitespace or control character.

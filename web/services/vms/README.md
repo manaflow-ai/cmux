@@ -728,7 +728,13 @@ tunnel slug (`cmux-<ns>-net-…`, `cmux-<ns>-wg-…`); unset keeps the productio
 `web/scripts/load-dev-env.sh` sets `dev-<hash of the dev database>`, so a dev stack, which
 shares the production Freestyle account, never enrolls tunnels into a production network.
 Namespaced networks keep the platform's account-unique /24, and a namespaced deployment
-replaces a stored network row whose slug is outside its namespace. The app starts a
+replaces a stored network row whose slug is outside its namespace. A personal network outlives
+each machine (the owner's Macs keep their tunnels, the next machine reuses it), so it is not
+deleted with a machine; the hourly `vm-reaper` cron's `reapIdleVmNetworks` deletes it once
+its owner has had no live or recently changed machine and no live tunnel for
+`CMUX_VM_NETWORK_IDLE_AFTER_DAYS` (14), at most `CMUX_VM_NETWORK_REAP_LIMIT` (100) per pass.
+It is a dry run that only counts and logs (`[VM] cron idle network reap`) unless
+`CMUX_VM_NETWORK_REAP=on`; `off` skips it. The app starts a
 user-space WireGuard hub for terminal and metadata traffic. The Network Extension starts
 only when a browser or webview needs the private network. The
 route is then the VM's *private* address — `ws://[<vpc ipv6>]:1337/v1/link` — and creates
@@ -805,7 +811,7 @@ Provisioning is mandatory: a coderouter outage fails the create with
 `vm_model_plane_unavailable` (503, retryable), refunds the create credit, marks the row failed
 with `model_plane_unavailable` (same-key retries reach provisioning again), and creates no
 provider machine. There is no coderouter plan or entitlement gate on the model plane: access to
-coderouter and Subrouter is team membership only, so every member of the billing team gets a
+coderouter and model pool gateway is team membership only, so every member of the billing team gets a
 token. Rows written by the retired gate still carry `model_plane_entitlement` and stay
 retryable. Tokens never rotate; `destroyVm`, account deletion,
 the status reconcile cron, and every create rollback revoke them best-effort.
