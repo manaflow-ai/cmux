@@ -129,7 +129,7 @@ for job, label, needs in ((publish, "publish", "needs: [sign, verify]"), (tip, "
           f"{label} needs verify to succeed with verified 'true'")
 runner = workflow[workflow.index("\n  runner:\n"):workflow.index("\n  verify:\n")]
 check("python3 scripts/ci/e2e_runner_pool.py" in runner and "--queue-rounds" not in runner
-      and "glaeda-*) ;;" in runner and "environment: release" in runner,
+      and "glaeda-*|mac-std|mac-light|mac-gui) ;;" in runner and "environment: release" in runner,
       "the placement job offers an owned Mac only when one is free now, with protected credentials")
 # The checkout runs on every attempt (the Blacksmith pick reads the same helpers); the token and
 # the owned pick are main's own first attempt only.
@@ -195,7 +195,7 @@ check(jobs["runner"]["outputs"]["owned"] == "${{ steps.pool.outputs.owned }}",
 runner_job = jobs["runner"]
 pick = next(step for step in runner_job["steps"] if step.get("id") == "pool")
 check(runner_job["outputs"]["dmg_label"] == "${{ steps.pool.outputs.dmg_label }}"
-      and 'label="$(pick 2 --wait-owned)"' in pick["run"] and 'glaeda-*) dmg_label="$label" ;;' in pick["run"]
+      and 'label="$(pick 2 --wait-owned)"' in pick["run"] and 'glaeda-*|mac-std|mac-light|mac-gui) dmg_label="$label" ;;' in pick["run"]
       and 'label="$(pick 1 --wait-owned)"' in pick["run"] and '--jobs "$1"' in pick["run"],
       "dmg_label is an owned pool with two machines free, or waited on when Blacksmith has no two free, moving slots")
 # The picker counts Blacksmith room only on the label these jobs fall back to (their runs-on).

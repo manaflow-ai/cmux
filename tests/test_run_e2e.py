@@ -1886,8 +1886,9 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         step = next(step for step in self.jobs["filter"]["steps"] if step.get("id") == "filter")
         self.assertIn("runner", self.jobs["filter"]["needs"])
         self.assertEqual(step["env"]["RUNNER_LABEL"], "${{ needs.runner.outputs.label }}")
-        self.assertIn('glaeda-*)', step["run"])
-        self.assertIn('record_video_effective="false"', step["run"].split("glaeda-*)", 1)[1])
+        # Both spellings of an owned Mac: glaeda-<class>-xcode-<v> and glaeda's version-free mac-* labels.
+        self.assertIn('glaeda-*|mac-*)', step["run"])
+        self.assertIn('record_video_effective="false"', step["run"].split("glaeda-*|mac-*)", 1)[1])
 
     def test_the_runner_job_marks_an_owned_run_for_the_rescue(self):
         steps = {step.get("name"): step for step in self.jobs["runner"]["steps"]}
