@@ -206,7 +206,7 @@ pub struct SessionMeta {
     pub cold_batch_due: Option<u64>,
     /// Latest Claude /context (`claude_stdio::context_breakdown`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_breakdown: Option<Value>,
+    pub context_breakdown: Option<SharedValue>,
     /// Cmux additions from creation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cmux_context: Option<Vec<crate::context_inventory::ContextPart>>,
