@@ -4,14 +4,13 @@
 art/manifest.json is the one source of truth: each work's Commons source and license,
 its picker collection, its framing hints and its SHA-256. This writes
 
-- Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt.swift (the enum and titles),
 - the CmuxNextDesign string catalog entries for each title (every locale the catalog carries),
 - Resources/BackdropArt/<id>.avif for the bundled starter set, copied from art/full.
 
-The works' records (BackdropArt+Entries.swift, `BackdropArt.entry`) are not in git: every build writes
-them from art/manifest.json (BackdropArtEntriesPlugin runs this script with --entries-out DIR), so the
-114 KB table is never a committed generated file. --entries-out DIR writes only that file, and only
-when it changed, so an incremental build recompiles nothing.
+The Swift (BackdropArt.swift, the enum and titles, and BackdropArt+Entries.swift, `BackdropArt.entry`,
+the works' records) is not in git: every build writes it from art/manifest.json (BackdropArtEntriesPlugin
+runs this script with --entries-out DIR), so neither is a committed generated file. --entries-out DIR
+writes only those two files, each only when it changed, so an incremental build recompiles nothing.
 
 Thumbnails (Resources/BackdropArt/<id>.thumb.avif) and art/full/*.avif come from
 scripts/cmux-next/art/render_backdrop_art.py. With --check nothing is written; the
@@ -28,8 +27,8 @@ ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "art/manifest.json"
 FULL = ROOT / "art/full"
 DESIGN = ROOT / "Packages/macOS/CmuxNext/Sources/CmuxNextDesign"
-SWIFT = DESIGN / "BackdropArt.swift"
-# The records' file name in the build's plugin work directory (BackdropArtEntriesPlugin).
+# The Swift files' names in the build's plugin work directory (BackdropArtEntriesPlugin).
+SWIFT_NAME = "BackdropArt.swift"
 ENTRIES_NAME = "BackdropArt+Entries.swift"
 CATALOG = DESIGN / "Resources/Localizable.xcstrings"
 RESOURCES = DESIGN / "Resources/BackdropArt"
@@ -186,12 +185,13 @@ def update_omissions(works: list[dict], omissions: dict) -> dict:
 
 
 def write_entries(out_dir: Path, works: list[dict]) -> int:
-    """Writes the records into out_dir, leaving an unchanged file alone so the build does not recompile it."""
+    """Writes the enum and the records into out_dir, leaving an unchanged file alone so the build does
+    not recompile it."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / ENTRIES_NAME
-    text = render_entries(works)
-    if not path.exists() or path.read_text() != text:
-        path.write_text(text)
+    for name, text in [(SWIFT_NAME, render_swift(works)), (ENTRIES_NAME, render_entries(works))]:
+        path = out_dir / name
+        if not path.exists() or path.read_text() != text:
+            path.write_text(text)
     return 0
 
 
@@ -199,18 +199,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="report stale generated files without writing")
     parser.add_argument("--entries-out", type=Path, metavar="DIR",
-                        help=f"write only {ENTRIES_NAME} into DIR (the build's plugin work directory)")
+                        help=f"write only {SWIFT_NAME} and {ENTRIES_NAME} into DIR (the build's plugin work directory)")
     args = parser.parse_args()
     works = json.loads(MANIFEST.read_text())["works"]
     if args.entries_out is not None:
         return write_entries(args.entries_out, works)
     stale = []
-
-    for path, text in [(SWIFT, render_swift(works))]:
-        if not path.exists() or path.read_text() != text:
-            stale.append(path)
-            if not args.check:
-                path.write_text(text)
 
     catalog_text = CATALOG.read_text()
     catalog = update_catalog(works, json.loads(catalog_text))

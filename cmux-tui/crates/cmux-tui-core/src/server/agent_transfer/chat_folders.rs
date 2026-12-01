@@ -26,6 +26,8 @@ use serde_json::{Map, Value, json};
 use crate::mux::Mux;
 use crate::panic_free::JsonFields;
 use crate::server::agent_session_attach::agent_session_link::AcpmuxLink;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::gate::COMMAND_PARAMS;
 use crate::server::responses::send_response_with_details;
 use crate::server::{MessageWriter, Response};
@@ -159,7 +161,7 @@ pub(super) fn try_handle(
         _ => return None,
     }
     let id = object.remove("id");
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Some(reply(writer, id, Err(Refusal::NotTrusted)));
     }
     if !mux.on_cloud_host() {
@@ -174,7 +176,7 @@ pub(super) fn try_handle(
         Ok(add) => add,
         Err(refusal) => return Some(reply(writer, id, Err(refusal))),
     };
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(reply(writer, id, Err(Refusal::Unavailable)));
     };
     let worker_writer = writer.clone();
@@ -251,57 +253,5 @@ fn reply(writer: &MessageWriter, id: Option<Value>, result: Result<Value, Refusa
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn params(value: Value) -> Map<String, Value> {
-        value.as_object().cloned().unwrap_or_default()
-    }
-
-    #[test]
-    fn an_add_takes_a_session_an_absolute_path_and_the_macs_path() {
-        let add = parse(&params(
-            json!({"session": "chat-1", "path": "/root/work/local/x-1/", "from": "~/x"}),
-        ));
-        assert_eq!(
-            add,
-            Ok(Add {
-                session: "chat-1".into(),
-                path: "/root/work/local/x-1".into(),
-                from: Some("~/x".into())
-            })
-        );
-    }
-
-    #[test]
-    fn an_add_refuses_relative_dotted_and_extra_params() {
-        for bad in [
-            json!({"session": "chat-1", "path": "work/x"}),
-            json!({"session": "chat-1", "path": "/root/../etc"}),
-            json!({"session": "chat-1", "path": "/"}),
-            json!({"session": "chat 1", "path": "/root/x"}),
-            json!({"session": "chat-1", "path": "/root/x", "cwd": "/"}),
-            json!({"session": "chat-1", "path": "/root/x", "from": "relative"}),
-            json!({"path": "/root/x"}),
-        ] {
-            assert_eq!(parse(&params(bad.clone())), Err(Refusal::BadRequest), "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_folder_goes_at_the_end_once() {
-        let current = json!(["/a", "/b"]);
-        assert_eq!(
-            with_folder(&current, "/c"),
-            Ok(Some(vec!["/a".into(), "/b".into(), "/c".into()]))
-        );
-        assert_eq!(with_folder(&current, "/b"), Ok(None));
-        assert_eq!(with_folder(&Value::Null, "/c"), Ok(Some(vec!["/c".into()])));
-    }
-
-    #[test]
-    fn a_chat_with_64_folders_takes_no_more() {
-        let full: Vec<String> = (0..MAX_DIRS).map(|n| format!("/d{n}")).collect();
-        assert_eq!(with_folder(&json!(full), "/new"), Err(Refusal::TooMany));
-    }
-}
+#[path = "chat_folders_tests.rs"]
+mod tests;

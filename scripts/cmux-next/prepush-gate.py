@@ -182,8 +182,9 @@ changes a "committed" generator's generator, inputs or outputs (generated-files.
 --check) and the checkout is the pushed head with no uncommitted edits, the generator's --check runs there; a stale
 one is run for real (the fix lands in the checkout) and the push is refused until the rewritten files are committed.
 
-Not here (they stay on CI and the fleet): the other generators (cargo, node and gofmt ones), god files,
-the app size cap, script tests, Swift and Rust builds and tests.
+Not here (they stay on CI and the fleet): the other generators (cargo, node and gofmt ones), god types and Rust
+function counts, the app size cap, script tests, Swift and Rust builds and tests. A file the push grows past its
+god-file line budget is only named, never refused (god_file_warning).
 
   scripts/cmux-next/prepush-gate.py                  # what HEAD adds over the integration branch it left
   scripts/cmux-next/prepush-gate.py --base A --head B  # exactly what B adds over A
@@ -240,6 +241,9 @@ SCOPES = (PKG + "/", "cmux-tui/", "webviews/")
 # The paths the trees hold: SCOPES and the Swift outside the macOS package some scanners judge (the visible-only
 # ratchet's Packages/Shared, Packages/iOS and cmux-next-ios; the App Store rules' cmux-next-ios).
 CHANGED_SCOPES = SCOPES + ("Packages/Shared/", "Packages/iOS/", "cmux-next-ios/")
+# Where a RATCHET_BASELINES row may name a file its scanner reads: CHANGED_SCOPES and the state-roots scanner's extra
+# scopes (its SCANNERS entry). ratchet_row_files puts those files in both trees so the row is judged against them.
+RATCHET_ROW_SCOPES = CHANGED_SCOPES + ("Packages/macOS/", SCRIPTS + "/")
 SWIFT_SCOPE = PKG + "/"
 # Files a scanner reads besides the changed ones: present in both trees, so they never differ.
 CONTEXT = (
@@ -252,6 +256,8 @@ CONTEXT = (
     "schemas/motion-scale/motion-scale.json",  # check-motion-tokens.py reads the scale's steps
     "backend/apps/api/wrangler.jsonc",  # check-build-spaces.py reads every Durable Object binding
     "backend/apps/api/src/build-space.ts",  # and its two lists of them
+    PKG + "/app-ffi-pin.json",  # check-app-ffi-manifest.py reads the pin
+    "scripts/ci/app_ffi_pin.py",  # through the one reader the re-pin uses
 )
 # The cloud API Worker's sources: only check-build-spaces.py reads them.
 BUILD_SPACES_SCOPE = "backend/apps/api/"
@@ -341,6 +347,9 @@ SCANNERS = (
     ("No Swift closed history (the daemon owns it, plans/cmux-next/reopen-closed.md 9)",
      ["/bin/bash", "{s}/check-no-swift-closed-history.sh", "{root}"], (PKG + "/",)),
     ("Tests inject their notification center", ["/bin/bash", "{s}/check-test-notification-centers.sh", "{pkg}"], (PKG + "/",)),
+    # Leo 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+    ("Test arguments read no main-actor value", ["python3", "-I", "{s}/check-test-arguments-isolation.py", "--root", "{root}"],
+     (PKG + "/", "Packages/Shared/", "scripts/cmux-next/check-test-arguments-isolation.py")),
     ("String tables (21 languages)", ["/bin/bash", "{s}/check-l10n.sh", "{root}"], (PKG + "/",)),
     ("Module resource bundles", ["/bin/bash", "{s}/check-module-resources.sh", "{pkg}"], (PKG + "/",)),
     ("Capability texts never say update the app", ["python3", "-I", "{s}/check-capability-text.py", "--root", "{root}"], ("cmux-tui/",)),
@@ -360,6 +369,10 @@ SCANNERS = (
     # Pure Python, no build: it reads the manifest and the pushed Swift files.
     ("Package dependency lists sorted",
      ["python3", "-I", "{s}/check-package-dependency-lists.py", "{pkg}/Package.swift"], (PKG + "/",)),
+    # 2026-11-29: #43444 ended the targets list `] + [appFFI, .plugin(...)]`, a shape the pin reader refuses; nothing
+    # on its pull request read it, and every FFI re-pin failed for five hours after it (run 46236175223).
+    ("Check the app FFI pin (manifest shape)", ["python3", "-I", "{s}/check-app-ffi-manifest.py", "{root}"],
+     (PKG + "/Package.swift", PKG + "/app-ffi-pin.json", "scripts/ci/app_ffi_pin.py")),
     # Dev builds do not intertwine (AGENTS.md "Dev builds are separate"): every Durable Object binding is classified
     # per build or account-wide, and no entry point or object reaches an object outside its build space.
     ("Build spaces (backend/apps/api/src/build-space.ts)",
@@ -601,6 +614,44 @@ def classic_ids_text(text: str) -> str:
 
 # A ratchet baseline whose key text has more than one written form: file -> {key column: its one form}.
 RATCHET_KEY_FORMS = {"classic-ids-baseline.tsv": {1: classic_ids_text}}
+# A ratchet baseline whose rows also live in an entry directory, one file per path (RFD 0212: two pushes that add rows
+# for different files no longer touch one file). The baseline's rows are its frozen file's plus every entry file's.
+RATCHET_ENTRY_DIRS = {"classic-ids-baseline.tsv": "classic-ids-baseline.d"}
+
+
+def ratchet_entry_texts(repo: Path, rev: str) -> dict[str, str]:
+    """{baseline name: the rows REV's RATCHET_ENTRY_DIRS files hold, joined}: one ls-tree and one batch read."""
+    out: dict[str, str] = {}
+    for name, folder in RATCHET_ENTRY_DIRS.items():
+        paths = [p for p in ls_tree(repo, rev, f"{SCRIPTS}/{folder}/") if p.endswith(".tsv")]
+        if not paths:
+            continue
+        try:
+            blobs = git_batch.cat_file(repo, [f"{rev}:{p}" for p in paths])
+        except git_batch.GitError as error:
+            raise CannotDecide(f"prepush-gate: {error}")
+        out[name] = "".join(_with_newline(blobs[f"{rev}:{p}"].decode(errors="replace"))
+                            for p in sorted(paths) if blobs.get(f"{rev}:{p}") is not None)
+    return out
+
+
+def _with_newline(text: str) -> str:
+    return text if not text or text.endswith("\n") else text + "\n"
+
+
+def fold_ratchet_entries(scripts_dir: Path) -> None:
+    """In SCRIPTS_DIR (a gate tree's own copy of the installed scripts), append each RATCHET_ENTRY_DIRS file's rows to
+    its baseline file and drop the folder, so the lowering and the scanners read one file, as before the split."""
+    for name, folder in RATCHET_ENTRY_DIRS.items():
+        entries = scripts_dir / folder
+        if not entries.is_dir():
+            continue
+        rows = "".join(_with_newline(f.read_text(encoding="utf-8")) for f in sorted(entries.glob("*.tsv")))
+        base = scripts_dir / name
+        if base.is_file() or rows:
+            base.write_text(_with_newline(base.read_text(encoding="utf-8") if base.is_file() else "") + rows,
+                            encoding="utf-8")
+        shutil.rmtree(entries)
 # Shrink-only baselines kept as a list of lines (path and the line's text): a push that fixes a listed site removes
 # its line, and the installed copy over both trees then reads the fix as "fixed, remove from the baseline", a new
 # finding (2026-11-17: the act-as-me consent card moved onto the shared dialog card and could not push). Each tree
@@ -820,12 +871,17 @@ def ratchet_row_files(repo: Path, base: str, head: str) -> list[str]:
         blobs = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in RATCHET_BASELINES for rev in (base, head)])
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
+    entries = {rev: ratchet_entry_texts(repo, rev) for rev in (base, head)}
     files: set[str] = set()
     for name, (keys, count) in RATCHET_BASELINES.items():
-        rows = [_ratchet_rows(blob.decode(errors="replace"), keys, count, name) if blob else {}
-                for blob in (blobs[f"{rev}:{SCRIPTS}/{name}"] for rev in (base, head))]
+        rows = [_ratchet_rows(_with_newline(blob.decode(errors="replace") if blob else "") + entries[rev].get(name, ""),
+                              keys, count, name)
+                for rev, blob in ((rev, blobs[f"{rev}:{SCRIPTS}/{name}"]) for rev in (base, head))]
         files.update(key[0] for key in rows[0].keys() | rows[1].keys() if rows[0].get(key) != rows[1].get(key))
-    files = {p for p in files if p.startswith(CHANGED_SCOPES)}
+    # The scopes a ratchet's scanner reads, not just CHANGED_SCOPES: check-state-roots.sh's Classic ids check also
+    # reads Packages/macOS and scripts/cmux-next, so a row added there for an untouched script read as "no longer
+    # has ...: delete its row" (#62254, fast gates 140720698561: agent-conn-chaos/linux_daemon.py).
+    files = {p for p in files if p.startswith(RATCHET_ROW_SCOPES)}
     try:
         present = git_batch.cat_file(repo, [f"{rev}:{p}" for p in sorted(files) for rev in (base, head)])
     except git_batch.GitError as error:
@@ -1764,12 +1820,14 @@ def lower_ratchet_baselines(repo: Path, rev: str, scripts_dir: Path, moved: dict
         texts = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in (*RATCHET_BASELINES, *LINE_BASELINES)])
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
+    entries = ratchet_entry_texts(repo, rev)
+    fold_ratchet_entries(scripts_dir)
     for name, (keys, count) in RATCHET_BASELINES.items():
         path = scripts_dir / name
         own = texts.get(f"{rev}:{SCRIPTS}/{name}")
         if not path.is_file() or own is None:
             continue
-        pushed = _ratchet_rows(own.decode(errors="replace"), keys, count, name)
+        pushed = _ratchet_rows(_with_newline(own.decode(errors="replace")) + entries.get(name, ""), keys, count, name)
         installed_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
         carried = carry_renamed_rows(installed_lines, moved or {},
                                      lambda line: _ratchet_rows(line, keys, count, name),
@@ -4319,6 +4377,103 @@ def perf_cron_tests(repo: Path, ranges: list) -> None:
                 "-p 'test_perf_cron*.py'.")
 
 
+# God files at push time (warns, never refuses). CI's god-file steps (check-no-godfiles.sh, warn-only since Lawrence
+# 2026-10-10) run only in the full-ci `cmux-next checks` job, so a file a push grew past its budget showed up there,
+# after the PR's tests, and the move commit paid a second CI round. 2026-11-28, Aziz's sidebar PRs (cmux#64304,
+# cmux#64305): SidebarListView+Layout.swift (750), SidebarListView.swift (547) and GroupHeaderRowView.swift (830 to
+# 855) were flagged at 18:49, moved at 19:27 and CI ran again until 20:02 and 20:26: about 1 h 20 min per PR that
+# this line, printed at the push, saves (Leo 2026-11-29: "i felt like aziz was taking too long in his own
+# verification loops"). The hook never runs code the push controls, so this counts lines from git objects itself
+# rather than run the pushed check-no-godfiles.sh: each changed file's line count (wc -l) against its file budget
+# (the script's limits: Swift 400, Swift tests 600, Rust 1000, Rust tests 1500) or its godfile-baseline.tsv row at
+# the base. A file over that allowance that the push grew (or added) is named; one it left alone or shrank is not.
+# Swift god types and Rust function counts stay CI's (they span files or need a parser).
+GOD_FILE_PATH = re.compile(r"^(?:Packages/macOS/CmuxNext/(?:Sources|Tests)/.+\.swift|cmux-tui/.+\.rs)$")
+GOD_FILE_BASELINE = "scripts/cmux-next/godfile-baseline.tsv"
+GOD_FILE_SLACK_PCT = 20  # CI's GODFILES_WARN_SLACK: past budget + 20% CI's step reports a failure (shown as a warning)
+GOD_FILE_SHOWN = 8
+
+
+def god_file_budget(path: str) -> int:
+    """check-no-godfiles.sh's line limit for PATH (a GOD_FILE_PATH match)."""
+    if path.endswith(".swift"):
+        return 600 if "/Tests/" in path else 400
+    if re.search(r"/(tests|benches|examples)/", path) or re.search(r"(^|/|_)tests\.rs$", path):
+        return 1500
+    return 1000
+
+
+def _blob_lines(repo: Path, rev: str, paths: list[str]) -> dict[str, int | None]:
+    """wc -l of each REV:PATH (None: no such blob), from one `git cat-file --batch` stream."""
+    if not paths:
+        return {}
+    proc = subprocess.run(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
+                          input="".join(f"{rev}:{p}\n" for p in paths).encode(), capture_output=True, timeout=60)
+    out, at, found = proc.stdout, 0, {}
+    for path in paths:
+        end = out.index(b"\n", at)
+        header = out[at:end].split()
+        at = end + 1
+        if len(header) != 3 or header[1] != b"blob":
+            found[path] = None
+            continue
+        size = int(header[2])
+        found[path] = out[at:at + size].count(b"\n")
+        at += size + 1
+    return found
+
+
+def god_file_rows(repo: Path, base: str, head: str, paths: list[str]) -> list[str]:
+    """One line per PATH that HEAD has over its allowance and longer than BASE has it (or new)."""
+    paths = sorted(p for p in paths if GOD_FILE_PATH.match(p))
+    if not paths:
+        return []
+    allowed: dict[str, int] = {}
+    raw = git(repo, "cat-file", "-p", f"{base}:{GOD_FILE_BASELINE}", check=False).decode(errors="replace")
+    for row in raw.splitlines():
+        cells = row.split("\t")
+        if len(cells) >= 3 and cells[0] == "rust-file" and cells[2].isdigit():
+            allowed[cells[1]] = int(cells[2])
+    before, after = _blob_lines(repo, base, paths), _blob_lines(repo, head, paths)
+    rows = []
+    for path in paths:
+        now, was = after.get(path), before.get(path)
+        budget = god_file_budget(path)
+        allowance = max(budget, allowed.get(path, 0))
+        if now is None or now <= allowance or (was is not None and now <= was):
+            continue
+        ceiling = allowance + budget * GOD_FILE_SLACK_PCT // 100
+        grew = "new" if was is None else f"{was} -> {now}"
+        tier = "past CI's hard ceiling" if now > ceiling else "ratchet debt on CI"
+        rows.append(f"{path}: {now} lines ({grew}; allowance {allowance}, {tier} {ceiling})")
+    return rows
+
+
+def god_file_warning(repo: Path, ranges: list) -> list[str]:
+    """Name the files each pushed head grew past check-no-godfiles.sh's line budget; never refuses. Returns the rows."""
+    rows: list[str] = []
+    for own in ranges:
+        try:
+            changed = [{p for p in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", b, a)
+                        .decode().split("\0") if p} for b, a in [(own.base, own.head), *own.before]]
+            found = god_file_rows(repo, own.base, own.head, sorted(set.intersection(*changed)))
+        except (Exception, SystemExit) as error:  # SystemExit: git() exits on a failed git call
+            log(f"prepush-gate: WARNING: god-file line check skipped for {own.head[:12]} ({type(error).__name__}: {error}).")
+            continue
+        if not found:
+            continue
+        rows += found
+        log(f"prepush-gate: WARNING (never refuses): {own.head[:12]} grows {len(found)} file(s) past the god-file line "
+            "budget; the full-ci `cmux-next checks` job flags them (check-no-godfiles.sh), and moving code out after "
+            "that costs another CI round. Split now, before the PR's tests run:")
+        for row in found[:GOD_FILE_SHOWN]:
+            log(f"  {row}")
+        if len(found) > GOD_FILE_SHOWN:
+            log(f"  ... and {len(found) - GOD_FILE_SHOWN} more")
+        log("  Check a change by hand: bash scripts/cmux-next/check-no-godfiles.sh --base origin/feat-cmux-next --file PATH")
+    return rows
+
+
 # guardrails.py loads count-swift-code-lines.py (CI's lexer) from the installed copy: an old one counts
 # source lines unlike CI's check-app-size.sh. push_range.py decides which commits are the push's own, for the
 # gate, guardrails.py and arch-ratchet.py alike. The arch_rules/*.py modules are compared as a folder
@@ -4862,6 +5017,10 @@ def _main(argv: list[str] | None = None) -> int:
         perf_cron_tests(repo, ranges)  # names the perf cron tests a push changes; never refuses
         if args.timings:
             log(f"  {time.monotonic() - t0:5.2f}s  perf cron (named, not run)")
+        t0 = time.monotonic()
+        god_file_warning(repo, ranges)  # names the files a push grows past the god-file budget; never refuses
+        if args.timings:
+            log(f"  {time.monotonic() - t0:5.2f}s  god-file lines (warned, never refused)")
         t0 = time.monotonic()
         guarded = compile_trailer(repo, compile_ranges(repo, pushed_lines, push_range, args.remote), trusted_scripts) or guarded
         if args.timings:

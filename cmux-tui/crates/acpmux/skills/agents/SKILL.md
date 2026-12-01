@@ -189,7 +189,7 @@ the person's prompt. What the receiver gets depends on who you are to it:
 | --- | --- | --- | --- |
 | the session that started it or first gave it work | a prompt, its own turn | yes | `send --wait` prints it |
 | another session, with `--wait` | a question in its inbox | yes | `send --wait` prints that turn's reply |
-| another session, with `--no-wait` | an action in its inbox | no: it goes with its next turn | it answers with `inbox_reply` or the `send` tool |
+| another session, with `--no-wait` | an action in its inbox | not at once: it goes with its next turn, or wakes it by its deadline (15 minutes for an action, 60 for an FYI; `--within 90s` sooner) | it answers with `inbox_reply` or the `send` tool |
 | another session, `--no-wait --class question` or `block` | a question in its inbox | yes | that turn's report comes back to you (to your subagent, if one asked); not to a session on another machine |
 | the person, in a plain terminal | the person's prompt | yes | streamed |
 
@@ -511,7 +511,7 @@ cmux agent worktree list                       # this machine's worktrees and th
 cmux agent ls --archived                       # archived chats, newest archive first, and who archived each
 cmux agent archive NAME OTHER                  # take chats off the lists (--json says what changed)
 cmux agent unarchive NAME                      # bring an archived chat back
-cmux agent restore NAME                        # one step back: unarchived, undeleted, its log fetched from cloud history
+cmux agent restore NAME                        # an archived or deleted chat back, its log fetched again if offloaded
 cmux agent gh-read repos/OWNER/REPO/pulls/12  # one GitHub read through this machine's one poller (kept answer while fresh)
 cmux agent care status                         # the disk, its budget and what each family would free; `care clean --dry-run`
 cmux agent pr-wait 1234 --sha $(git rev-parse HEAD) --timeout 1800  # block until a PR's checks finish, one shared poller
@@ -529,16 +529,20 @@ several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 groups), `account` (sign the Codex, Claude and GitHub accounts in or out, add,
 switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,
-`machine-auth`, `hand`, `share-host`, `router`, `web`, `board`, `attach`, `resume-here`,
+`machine-auth`, `machine-logout` (break-glass provider sign-out), `audit-export` (the audit log as JSON lines), `hand`, `share-host`, `router`, `web`, `board`, `attach`, `resume-here`,
 `stdio`, `cli-agent`, `uniichat-agent`, `pr-wait` and `ci` (wait on a pull request's checks or a
-workflow run with one shared poller), `scorecard` (tokens and steering per settled pull request),
+workflow run with one shared poller), `gh-read` (one GitHub read through that poller), `gh-write` (one GitHub write, metered with every other agent's here), `gh-content` (which content write a `gh` call is, for a `gh` wrapper), `gh-merged` (the merge line after a `gh` merge, for a `gh` wrapper), `care`
+(keep this machine's disk under budget: `care status`, `care why`, `care clean`), `scorecard` (tokens and steering per settled pull request),
 `fetch` (one large download over parallel ranges), `channel` (named byte channels to an agent on
 another machine: `channel listen SERVICE`, `channel open PEER SERVICE`), `listen` (read a
 teammate's agent address while its grant lets you), `memory` (the memory mount shared by your machines, ~/.cmux/memory), `succeed`
 (make a session the successor of ones that died or moved), `role` (claim `goal:SLUG`-style
 addresses), `exec-router` (where heavy commands like cargo ran and why: `acpmux exec-router trace`;
 `CMUX_EXEC_ROUTE=local|routed` forces a side; `acpmux exec-router conformance` runs a fixed
-corpus both ways and compares exit, output and file tree), and `skill` (this guide).
+corpus both ways and compares exit, output and file tree), `gh-read` (one GitHub read through this
+machine's one poller, kept answers and 304s cost no quota), `restore` (bring an archived chat
+back, its log fetched again when offloaded), `care` (keep this machine's disk under budget:
+`care status`, `care clean`), and `skill` (this guide).
 
 ## 8. Output
 
@@ -569,3 +573,7 @@ turn was denied · 6 `session stop --if-idle` refused (`busy` or
   `cmux agent send NAME --no-wait "…" --attach /abs/shot.png`, or `attach` in the MCP
   `send` tool. It shows as a preview. Never pass a provider's own file id
   (ChatGPT's `libfile_…`, an upload id): nobody here can open one.
+
+## Cloud previews
+
+After starting a server on a cmux Cloud machine, run `cmux cloud preview url --port N` and give the person that plain address (they sign in when opening it). Keep `--bootstrap` / `--open` owner-token URLs out of chat. When they ask to share, run `cmux cloud preview share --port N --link` (or `--team` / `--user ID` for restricted access) and give them the returned URL. On the Mac, add `--target machine:ID`.
