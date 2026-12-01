@@ -96,7 +96,7 @@ pub(crate) fn version_json(facts: &BuildFacts<'_>, executable: Option<&Path>) ->
     let app_commit = executable.and_then(app_commit);
     serde_json::json!({
         "app": "cmux-tui",
-        "version": DISTRIBUTION_VERSION,
+        "version": distribution_version(),
         "crate_version": env!("CARGO_PKG_VERSION"),
         "build_identity": facts.build_identity,
         "build_time": facts.build_time,
