@@ -5,7 +5,9 @@
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::errors;
-use crate::cli::one_shot::{ONE_SHOT_WORKERS, one_shot_kind, workers_for};
+#[cfg(test)]
+use crate::cli::one_shot::ONE_SHOT_WORKERS;
+use crate::cli::one_shot::{one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
 use anyhow::Result;
@@ -268,6 +270,28 @@ struct Parsed {
     json_out: bool,
 }
 
+/// The group words a session list is typed under (`sessions ls`): none of them has an `ls`.
+pub(super) const LIST_GROUPS: &[&str] = &["session", "sessions", "s", "agent", "agents"];
+
+/// `GROUP ls|list …` (a [`LIST_GROUPS`] word) is `ls …`, and a bare `sessions` is `ls`; true when
+/// rewritten. Only the group word goes, so the filters and flags after it stay `ls`'s.
+pub(super) fn list_group_is_ls(argv: &mut Vec<OsString>, at: usize) -> bool {
+    let word = |i: usize| argv.get(i).and_then(|a| a.to_str());
+    let Some(group) = word(at).filter(|w| LIST_GROUPS.contains(w)) else { return false };
+    let next = word(at + 1);
+    if matches!(next, Some("ls" | "list")) {
+        argv.remove(at);
+        return true;
+    }
+    if group == "sessions" && (next.is_none() || next.is_some_and(|w| w.starts_with('-'))) {
+        if let Some(slot) = argv.get_mut(at) {
+            *slot = "ls".into();
+            return true;
+        }
+    }
+    false
+}
+
 fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
     // `acpmux ls | head` must end quietly, not panic on a closed pipe.
     #[cfg(unix)]
@@ -293,6 +317,9 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         *word = "session".into();
         argv.insert(at + 1, "stop".into());
     }
+    // `acpmux sessions ls`, `session list`, `agent ls`, `agents ls` list sessions (`ls`), as
+    // `cmux agent ls` and `cmux chats ls` do (ask-cbd4994acf); `agent ls` ran `ls agent`.
+    list_group_is_ls(&mut argv, at);
     let run_alias = argv.get(at).map(|a| a == "run" || a == "exec").unwrap_or(false);
     let exec_alias = argv.get(at).map(|a| a == "exec").unwrap_or(false);
     // `events`, `log`, `logs`: a guess at `session tail`, run and named so the next call uses it.
@@ -392,6 +419,8 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::PrWait(args)) => crate::cli::pr_wait::run(args, json_out).await,
         Some(Command::GhRead(args)) => crate::cli::gh_read::run(args, json_out).await,
         Some(Command::GhWrite(args)) => crate::cli::gh_write::run(args, json_out).await,
+        Some(Command::GhContent(args)) => crate::cli::gh_content::run(args),
+        Some(Command::GhMerged(args)) => crate::cli::gh_merged::run(args).await,
         Some(Command::Ci(ci)) => crate::cli::ci_wait::run(ci, json_out).await,
         Some(Command::RunAsk { file }) => crate::run_ask::run_cli(file).await,
         // Before anything that reads or writes the home: this runs as root.
@@ -804,6 +833,35 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 errors::exit_with(&anyhow::Error::new(app), cli.json)
             }
         }
+        Some(Command::MachineLogout { provider }) => {
+            let agents = match crate::cli::machine_logout::agents(provider.as_deref()) {
+                Ok(agents) => agents,
+                Err(message) => {
+                    let app = errors::AppError::new(errors::Code::Usage, "usage.invalid", message)
+                        .with_exit(2);
+                    errors::exit_with(&anyhow::Error::new(app), cli.json)
+                }
+            };
+            let report = crate::cli::machine_logout::report(&agents).await;
+            if cli.json {
+                println!("{report}");
+            } else {
+                for line in crate::cli::machine_logout::lines(&report) {
+                    println!("{line}");
+                }
+            }
+            if report["ok"] == true {
+                Ok(())
+            } else {
+                let app = errors::AppError::new(
+                    errors::Code::Runtime,
+                    "machine_logout_not_ok",
+                    "a provider login is still on this machine",
+                )
+                .with_exit(1);
+                errors::exit_with(&anyhow::Error::new(app), cli.json)
+            }
+        }
         Some(Command::Capabilities) => {
             use std::io::Write;
             let _ = std::io::stdout().write_all(crate::capabilities::render(cli.json).as_bytes());
@@ -849,6 +907,6 @@ where
     logs.with(crate::perf_trace::from_env()).init();
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "entry_tests.rs"]
 mod tests;

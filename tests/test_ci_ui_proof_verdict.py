@@ -307,6 +307,19 @@ class SwiftDrawsTest(unittest.TestCase):
         self.assertEqual(u.affects([root + "A.swift", root + "B.swift"], read=read), "app")
         self.assertEqual(u.affects([root + "A.swift"], read=read), "")
 
+    def test_markdown_wrapped_declaration_counts(self) -> None:
+        # cmux#68796 (2026-11-30): "**Visual:** none (...)" read as undeclared and stopped its land twice.
+        for body in ("**Visual:** none (launch ordering only)", "**Visual: none** (launch ordering only)",
+                     "- Visual: none (launch ordering only)", "* __Visual:__ none: launch ordering only",
+                     "_Visual: none_ (launch ordering only)"):
+            with self.subTest(body=body):
+                state, why = u.verdict("app", body, {}, [], 7)
+                self.assertEqual(state, "success")
+                self.assertIn("launch ordering only", why)
+        self.assertNotEqual(u.verdict("app", "no Visual: none here", {}, [], 7)[0], "success")
+        self.assertTrue(u.DECLARED_COMPLETE.search("**Visible-UI:** complete"))
+        self.assertTrue(u.DECLARED_NOT_NEW.search("- **Visible-UI: none** (a fix)"))
+
     def test_declared_none_still_passes_a_drawing_file(self) -> None:
         state, why = u.verdict("app", "Visual: none (logging only)", {}, [], 7)
         self.assertEqual(state, "success")
@@ -865,6 +878,12 @@ class BaseMergeCarryTest(unittest.TestCase):
                    f"{self.B2}...{self.NEW}": {"webviews/src/a.tsx": self.OWN_SHIFTED}}
         chain = {self.NEW: [self.MID, self.B2], self.MID: [self.OLD, self.B1]}
         self.assertEqual(self.carry(chain, moved, patches=patches), "")
+
+    def test_seven_base_merges_carry(self) -> None:
+        # cmux#39685: a look at e6768a42, then 7 base merges (the train and cmux-bot, 11 h); the old cap of 6 refused it
+        shas = [self.OLD] + [f"{i:040x}" for i in range(1, 7)] + [self.NEW]
+        chain = {shas[i + 1]: [shas[i], f"{0xb0 + i:040x}"] for i in range(7)}
+        self.assertEqual(self.carry(chain), "")
 
     def test_caps_and_unread_carry_nothing(self) -> None:
         far = {self.NEW: [self.MID, self.B1], self.MID: [self.MID, self.B2]}  # never reaches OLD

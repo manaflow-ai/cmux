@@ -68,7 +68,7 @@ fn the_pill_reaches_the_lights_line_where_the_card_can_move() {
             let center = m.top_row_pill_center(c, RIM, scale);
             match name {
                 "compact" | "cozy" => {
-                    assert!((center - 16.0).abs() <= 1.0 / scale, "{name} @{scale}x: {center}")
+                    assert!((center - 16.0).abs() <= 1.0 / scale, "{name} @{scale}x: {center}");
                 }
                 "comfortable" | "spacious" => {
                     assert!(center > 16.0 && c <= RIM + 1.0 / scale, "{name} @{scale}x: {center}");

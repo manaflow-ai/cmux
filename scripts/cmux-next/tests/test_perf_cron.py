@@ -800,6 +800,18 @@ class FinishTests(OneRunRule):
         self.assertEqual(state["last_good"]["sha"], "d" * 40)
         self.assertEqual(state["regressions"], [])
 
+    def test_a_rows_history_is_dated_when_its_part_ran_not_when_the_tip_was_judged(self):
+        # 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262, the tip was judged at 18:17Z, and NOW kept
+        # that pre-fix 10 ms for 48 h from 18:17Z. A row's history value is dated by its part's store.
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": row(5.0)}, 0)
+        state["part_rows"] = {"t.e2e": {"p95": 5.1, "sha": "b" * 40, "at": cron.iso(at(1))}}
+        self.measured(state, "b" * 40, {"t.e2e": row(5.1)}, 15)
+        self.assertEqual(state["row_history"]["t.e2e"][-1]["at"], cron.iso(at(1)))
+        # A store of another commit, or none, leaves the judging time.
+        self.measured(state, "c" * 40, {"t.e2e": row(5.0)}, 16)
+        self.assertEqual(state["row_history"]["t.e2e"][-1]["at"], cron.iso(at(16)))
+
     def test_bisect_narrows_the_range(self):
         state = cron.empty_state(T0)
         self.measured(state, "a" * 40, {"t.e2e": row(5.0)}, 0)
@@ -5614,6 +5626,42 @@ class UnreadPartFirstTests(unittest.TestCase):
         self.assertIn("superseded", cur, "no Mac part done: the hold keeps nothing")
         self.assertFalse([n for n in cur["parts_todo"] if not cron.is_linux_part(n)], "its Mac parts gave way")
 
+    def test_a_tip_whose_running_batch_finished_a_mac_part_keeps_its_parts(self):
+        # 2026-11-29: tip e21b12629599's batch had infinite-tabs done on the controller (17:54Z) and chat-anim running
+        # at the 18:16Z tick; the state had no Mac part done (a batch's results come when it ends), so the tip gave
+        # way at once and its chat-anim, tabs and memory-agents results were dropped when they came.
+        state = cron.empty_state(T0)
+        cron.decide(state, T0, self.OLD, None, self.supported, None)
+        cur = state["current"]
+        cron.record_part(cur, "build", {"state": "done", "worker": cron.BENCH_WORKER}, "u", T0)
+        state["part_stored"] = {n: {"sha": self.OLD, "at": cron.iso(T0), "rows": 1}
+                                for n in ALL if n not in ("build", "chat-size")}
+        feed = {"results": [
+            {"sha": self.OLD, "part": "build", "state": "done", "step_id": "s0", "ended_at": cron.iso(at(0.2))},
+            {"sha": self.OLD, "part": "infinite-tabs", "state": "done", "step_id": "s1",
+             "ended_at": cron.iso(at(0.5)).replace("Z", ".99518Z")}]}
+        done = cron.controller_done_parts(feed, cur)
+        self.assertEqual(done, {"infinite-tabs"}, "the build is not headway; a done Mac part is")
+        cron.decide(state, at(1), None, None, self.supported, None, newest=self.NEW, controller_done=done)
+        cur = state["current"]
+        self.assertNotIn("superseded", cur, "a Mac part done on the controller is headway: the hold keeps it")
+        self.assertIn("chat-anim", cur["parts_todo"])
+
+    def test_controller_done_parts_reads_only_this_measurement(self):
+        cur = {"sha": self.OLD, "started_at": cron.iso(at(1))}
+        feed = {"results": [
+            {"sha": self.NEW, "part": "tabs", "state": "done", "step_id": "a", "ended_at": cron.iso(at(2))},
+            {"sha": self.OLD, "part": "tabs", "state": "done", "step_id": "b", "ended_at": cron.iso(at(0.5))},
+            {"sha": self.OLD, "part": "chat-anim", "state": "yielded", "step_id": "c", "ended_at": cron.iso(at(2))},
+            {"sha": self.OLD, "part": "web-ui", "state": "done", "step_id": "d", "ended_at": cron.iso(at(2))},
+            {"sha": self.OLD, "part": "../x", "state": "done", "step_id": "e", "ended_at": cron.iso(at(2))},
+            {"sha": self.OLD, "part": "memory-agents", "state": "done", "step_id": "f", "ended_at": cron.iso(at(2))}]}
+        self.assertEqual(cron.controller_done_parts(feed, cur), {"memory-agents"},
+                         "another SHA, an older measurement, a yield, a Linux part and a bad name are no headway")
+        self.assertEqual(cron.controller_done_parts({"results": "x"}, cur), set())
+        self.assertEqual(cron.controller_done_parts(None, cur), set())
+        self.assertEqual(cron.controller_done_parts(feed, None), set())
+
     def test_a_superseded_tip_stops_waiting_for_an_unanswered_linux_part(self):
         # 2026-11-23: tip 12aa19c2 gave its Mac parts up, then its web-ui-growth request went unanswered 23 h, and the
         # newer tip with chat-size waited for ABANDON_WALL_HOURS.
@@ -5974,6 +6022,27 @@ class UnreadPartFirstTests(unittest.TestCase):
         self.assertEqual([p for p in cron.part_order(state, nxt["parts_todo"], at(3)) if p != "build"][0], "chat-anim")
         with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
             self.assertEqual(cron.goal_product_fixed(state, nxt, "d" * 40), [], "once in a row: no thrash")
+
+    def test_a_tip_after_a_goal_give_way_of_any_kind_keeps_its_mac_pass(self):
+        # 2026-11-29: tip e21b12629599 gave its Mac parts up at 18:17Z for web-ui-ladder-500 (never produced a
+        # reading); tip ea55962b89f8 then gave its own up at 22:31Z for chat-anim's product change before any Mac part
+        # ran, and NOW's hot_swap_mac_unfocused_pane_p95_ms had no reading for a day more.
+        for prior in (cron.UNREAD_MARK, cron.HARNESS_FIX_MARK, cron.PRODUCT_FIX_MARK):
+            state = self.product_tip()
+            state.setdefault("history", []).append(
+                {"kind": "tip", "sha": "e" * 40, "failed_parts": ["hot-swap"],
+                 "failed_why": {"hot-swap": f"web-ui-ladder-500 {prior} {self.OLD[:12]} has it"}})
+            with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+                self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [], prior)
+                self.assertEqual(cron.goal_harness_fixed(state, state["current"], self.NEW), [], prior)
+                cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+            self.assertNotIn("superseded", state["current"], f"after a give-way for {prior!r} the tip keeps its Mac")
+        state = self.product_tip()
+        state.setdefault("history", []).append(
+            {"kind": "tip", "sha": "e" * 40, "failed_parts": ["launch"], "failed_why": {"launch": "exit 1"}})
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), ["chat-anim"],
+                             "a tip that only failed parts gave nothing away: the product fix still takes the Mac")
 
     def test_a_goal_part_keeps_the_rotation_without_a_product_change_or_once_fresh_or_run(self):
         state = self.product_tip()

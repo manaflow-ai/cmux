@@ -462,8 +462,8 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "machine broker-forward",
         &[(
-            "Reach huge-blue's lane-gh broker over the carrier for lane-gh here",
-            "acpmux machine broker-forward huge-blue --socket ~/.cache/lane-gh/carrier.sock",
+            "Reach build-box's lane-gh broker over the carrier for lane-gh here",
+            "acpmux machine broker-forward build-box --socket ~/.cache/lane-gh/carrier.sock",
         )],
     ),
     (
@@ -606,49 +606,5 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "machine approvals grant",
         &[("Record a standing pre-grant on this machine", "acpmux machine approvals grant")],
-    ),
-    (
-        "machine working-set",
-        &[
-            ("Measure this user's sessions' working set", "acpmux machine working-set"),
-            (
-                "Measure one cgroup in smaller steps",
-                "acpmux machine working-set --cgroup user.slice --step-permille 10",
-            ),
-        ],
-    ),
-    (
-        "machine pipe",
-        &[
-            ("Carry ssh to another machine, held across restarts", "acpmux machine pipe my-mac"),
-            ("Another loopback port there", "acpmux machine pipe my-mac --port 2222"),
-        ],
-    ),
-    (
-        "machine working-set",
-        &[
-            (
-                "Measure this machine's session working set, on an idle machine",
-                "acpmux machine working-set",
-            ),
-            (
-                "Measure one cgroup in finer steps",
-                "acpmux machine working-set --cgroup user.slice --step-permille 10",
-            ),
-        ],
-    ),
-    (
-        "machine pipe",
-        &[
-            ("Carry stdin and stdout to ssh on a machine, held", "acpmux machine pipe build-1"),
-            ("The same to another loopback port there", "acpmux machine pipe build-1 --port 2222"),
-        ],
-    ),
-    (
-        "machine echo",
-        &[
-            ("Time 20 round trips to a hub-listed machine", "acpmux machine echo build-1"),
-            ("Time 200 for steadier percentiles", "acpmux machine echo build-1 -n 200"),
-        ],
     ),
 ];

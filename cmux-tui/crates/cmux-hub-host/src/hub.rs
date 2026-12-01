@@ -3,11 +3,11 @@
 //! renewal of a host-scoped session; or a joined machine's sign-in with its machine
 //! credential), and the hub's two WebSockets.
 
+use crate::Res;
 use crate::b64;
 use crate::identity::{Device, Signer};
 use crate::net::{self, Url, WebSocket};
-use crate::Res;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -231,10 +231,10 @@ impl Hub {
     /// The account session, renewed when it is about to end.
     pub fn session(&self) -> Res<String> {
         let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((token, expires)) = slot.as_ref() {
-            if *expires > now_ms() + RENEW_BEFORE_MS {
-                return Ok(token.clone());
-            }
+        if let Some((token, expires)) = slot.as_ref()
+            && *expires > now_ms() + RENEW_BEFORE_MS
+        {
+            return Ok(token.clone());
         }
         let fresh = self.renew()?;
         let token = fresh.0.clone();

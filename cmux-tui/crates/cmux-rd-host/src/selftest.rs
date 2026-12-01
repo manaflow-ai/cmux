@@ -17,6 +17,10 @@
 //! captured surface; `encode_ms` then counts the scale and the encode, and `scale_ms` is the
 //! scale alone. `CMUX_RD_VT_CODEC=hevc` (also a measurement) has VideoToolbox encode HEVC; the
 //! structure check then reads HEVC's NAL types.
+//! `--scale F --prescale 1` (also a measurement, off by default) stands in for the capture
+//! delivering the smaller picture itself (ScreenCaptureKit's output size): the picture is
+//! scaled on the CPU outside the timed region and encoded by a session of the smaller size, so
+//! `encode_ms` is the encode alone and `scale_ms` the untimed scale.
 
 use crate::args::Opts;
 use crate::clock::{now_ns, Rng};
@@ -261,6 +265,23 @@ pub fn run(opts: &Opts) -> Res<()> {
 }
 
 /// Rows `[top, top + rows)` of `pic` as a picture of their own (`top` and `rows` even).
+/// Nearest-sample scale of `pic` (`h` rows) into `out` (`oh` rows), for `--prescale`.
+#[cfg(target_os = "macos")]
+fn downscale(pic: &I420, h: usize, out: &mut I420, oh: usize) {
+    fn plane(src: &[u8], sw: usize, sh: usize, dst: &mut [u8], dw: usize, dh: usize) {
+        for r in 0..dh {
+            let sr = r * sh / dh;
+            for c in 0..dw {
+                dst[r * dw + c] = src[sr * sw + c * sw / dw];
+            }
+        }
+    }
+    let (w, ow) = (pic.width, out.width);
+    plane(&pic.y, w, h, &mut out.y, ow, oh);
+    plane(&pic.u, w / 2, h / 2, &mut out.u, ow / 2, oh / 2);
+    plane(&pic.v, w / 2, h / 2, &mut out.v, ow / 2, oh / 2);
+}
+
 fn copy_band(pic: &I420, top: usize, rows: usize, out: &mut I420) {
     let w = pic.width;
     out.y.copy_from_slice(&pic.y[top * w..(top + rows) * w]);
@@ -442,25 +463,46 @@ fn run_scaled(
     }
     let even = |v: u32| ((f64::from(v) * scale).round() as u32) & !1;
     let (sw, sh) = (even(width), even(height));
-    let mut vt = cmux_encode::videotoolbox::VideoToolbox::new(
-        width,
-        height,
-        60,
-        kbps,
-        profile == "baseline",
-    )?;
-    vt.set_picture_size(Some((sw, sh)));
+    let prescale = _opts.flag("prescale");
+    // With --prescale the session is the smaller size; otherwise full size, scaled on the GPU.
+    let (vw, vh) = if prescale { (sw, sh) } else { (width, height) };
+    let mut vt =
+        cmux_encode::videotoolbox::VideoToolbox::new(vw, vh, 60, kbps, profile == "baseline")?;
+    if !prescale {
+        vt.set_picture_size(Some((sw, sh)));
+    }
     let (w, h) = (width as usize, height as usize);
     let mut pic = I420::new(w, h);
     draw_text(&mut pic, 0, 7);
+    let mut small = I420::new(sw as usize, sh as usize);
     let mut au = Vec::new();
+    let step = |vt: &mut cmux_encode::videotoolbox::VideoToolbox,
+                pic: &I420,
+                small: &mut I420,
+                idr: bool,
+                pts: i64,
+                au: &mut Vec<u8>|
+     -> Res<(bool, f64, f64)> {
+        if prescale {
+            let t = now_ns();
+            downscale(pic, h, small, sh as usize);
+            let sms = (now_ns() - t) as f64 / 1e6;
+            let t0 = now_ns();
+            let idr = cmux_encode::H264Encoder::encode(vt, small, idr, pts, au)?;
+            Ok((idr, sms, (now_ns() - t0) as f64 / 1e6))
+        } else {
+            let t0 = now_ns();
+            let (idr, sms) = vt.encode_i420_scaled(pic, idr, pts, au)?;
+            Ok((idr, sms, (now_ns() - t0) as f64 / 1e6))
+        }
+    };
     let warm: usize = match std::env::var("CMUX_RD_VT_KEEPWARM").ok().as_deref().map(str::trim) {
         Some("1") => 12,
         Some(n) => n.parse::<usize>().map_or(0, |n| n.min(60)),
         None => 0,
     };
     for i in 0..warm {
-        vt.encode_i420_scaled(&pic, i == 0, i as i64 * 16_667, &mut au)?;
+        step(&mut vt, &pic, &mut small, i == 0, i as i64 * 16_667, &mut au)?;
     }
     let base_pts = warm as i64 * 16_667;
     let (mut encode_ms, mut scale_ms, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
@@ -478,10 +520,9 @@ fn run_scaled(
         if gap_ms > 0 {
             std::thread::sleep(std::time::Duration::from_millis(gap_ms));
         }
-        let t0 = now_ns();
-        let (idr, sms) =
-            vt.encode_i420_scaled(&pic, i == 0, base_pts + i as i64 * 16_667, &mut au)?;
-        encode_ms.push((now_ns() - t0) as f64 / 1e6);
+        let (idr, sms, ems) =
+            step(&mut vt, &pic, &mut small, i == 0, base_pts + i as i64 * 16_667, &mut au)?;
+        encode_ms.push(ems);
         scale_ms.push(sms);
         if au.is_empty() {
             continue;
@@ -505,6 +546,7 @@ fn run_scaled(
             "size": format!("{width}x{height}"),
             "encoded_size": format!("{sw}x{sh}"),
             "scale": scale,
+            "prescale": prescale,
             "frames": frames,
             "gap_ms": gap_ms,
             "power_efficient": std::env::var("CMUX_RD_VT_POWER_EFFICIENT").ok(),

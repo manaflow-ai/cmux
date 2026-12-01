@@ -50,7 +50,7 @@ fi
 bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3
 '''
 # The iOS job's toolchain: the Xcode pr-pipeline.yml's "Select Xcode" step chose, its Swift, and
-# the iOS simulator runtimes the runner has (the steps pick an iOS 26 iPhone from them).
+# the iOS simulator runtimes the runner has (scripts/ci/ios_sim_udid.py picks an iPhone: the pinned runtime, else the newest).
 ios = '''
 echo "DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"
 xcrun swift --version
@@ -245,6 +245,20 @@ inputs = [
   "tests/test_cmux_next_static_capability_runtime_only.py",
 ]
 run = "python3 tests/test_cmux_next_static_capability_runtime_only.py"
+
+[step.fixture-daemon-capabilities]
+job = "linux"
+timeout = 120
+title = "Test stand-in daemons advertise what their commands need"
+about = "every stand-in daemon in the cmux-next Swift tests advertises the capability each generated request it answers requires, so the app does not refuse to send it (LayoutSizeCommandsTests, #69977)"
+inputs = [
+  "Packages/macOS/CmuxNext/Tests/**",
+  "cmux-tui/bindings/codegen/swift_app/bindings.json",
+  "cmux-tui/spec/sdk-schema.json",
+  "scripts/cmux-next/check-fixture-daemon-capabilities.py",
+  "tests/test_cmux_next_fixture_daemon_capabilities.py",
+]
+run = "python3 tests/test_cmux_next_fixture_daemon_capabilities.py"
 
 [step.update-replay-diagnostics]
 job = "linux"
@@ -989,81 +1003,6 @@ python3 -I scripts/ci/check-swift-acpmux-protocol.py || rc=1
 exit "$rc"
 '''
 
-# Transport lockstep (cmux-tui/crates/cmux-wire-lockstep): each wire protocol's manifest (cmux-tui/spec/wire/*.json,
-# printed by the protocol's own snapshot test) at this merge commit against the base's (HEAD^1). Red on a message one
-# side would send that the other never said it knows: a new name not behind a new capability, a capability whose
-# contract changed under the same id, a capability or legacy name dropped unretired, a hard version an old peer can no
-# longer decode. Leo, 2026-11-24: "of course acpmux/cmux protocols need to be able to work in lockstep with these".
-[step.wire-lockstep]
-job = "linux"
-tier = "push"
-timeout = 300
-title = "Wire protocols stay in lockstep, old against new"
-about = "every message acpmux, cmux-mobile-link or cmux-remote adds is behind a new capability negotiated in the handshake, so an old peer and a new one still talk in both directions"
-needs = ["rust"]
-inputs = [
-  "cmux-tui/spec/wire/**",
-  "cmux-tui/crates/cmux-wire-lockstep/**",
-  "cmux-tui/crates/acpmux/spec/**",
-  "cmux-tui/crates/acpmux/src/capabilities.rs",
-  "cmux-tui/crates/acpmux/src/protocol/**",
-  "cmux-tui/crates/acpmux/src/peer_*.rs",
-  "cmux-tui/crates/cmux-remote-protocol/**",
-  "cmux-tui/crates/cmux-remote/**",
-  "cmux-next-ios/rust/crates/cmux-mobile-link/**",
-  "cmux-next-ios/rust/crates/cmux-mobile-host/**",
-  "cmux-next-ios/PROTOCOL.md",
-]
-run = '''
-cd cmux-tui
-cargo test --locked -p cmux-wire-lockstep
-wire_base="$(mktemp -d)"
-cargo run --locked -q -p cmux-wire-lockstep --bin wire-lockstep-check -- --root .. --base HEAD^1 --export-base "$wire_base"
-'''
-
-# The protocols' own old-against-new tests: the new code against a peer emulated from the PR base's wire
-# manifest (exported by wire-lockstep-check), in both directions, and each manifest's snapshot test, so a stale
-# manifest is caught too. They compile acpmux, cmux-remote and cmux-mobile-link from an empty target, so the
-# step is routed only by the protocol crates themselves and runs alone: a pull request into feat-cmux-next skips
-# acpmux's full suite (cmux-tui-spec.yml acpmux-tests), and this is the one place its wire is checked on the PR.
-[step.wire-lockstep-peers]
-job = "linux"
-tier = "push"
-alone = true
-timeout = 1800
-title = "Old and new peers talk in both directions"
-about = "acpmux, cmux-remote, cmux-mobile-link and the relay frame run their new code against a peer that knows only the PR base's messages, both ways, and fail on a message the other side never listed; each protocol's wire manifest matches its code"
-needs = ["rust"]
-inputs = [
-  "cmux-tui/spec/wire/**",
-  "cmux-tui/crates/cmux-wire-lockstep/**",
-  "cmux-tui/crates/acpmux/spec/**",
-  "cmux-tui/crates/acpmux/src/capabilities.rs",
-  "cmux-tui/crates/acpmux/src/protocol/**",
-  "cmux-tui/crates/acpmux/src/peer*.rs",
-  "cmux-tui/crates/acpmux/tests/wire_lockstep.rs",
-  "cmux-tui/crates/cmux-remote-protocol/**",
-  "cmux-tui/crates/cmux-remote/**",
-  "cmux-next-ios/rust/crates/cmux-mobile-link/**",
-  "cmux-next-ios/rust/crates/cmux-mobile-host/**",
-  "cmux-tui/crates/cmux-transport/src/relay_frame.rs",
-  "cmux-tui/crates/cmux-transport/tests/wire_lockstep.rs",
-]
-run = '''
-export CMUX_WIRE_BASE_DIR="$(mktemp -d)"
-cd cmux-tui
-# Do not run peer tests against a partial export: missing base files fall back to the head.
-cargo run --locked -q -p cmux-wire-lockstep --bin wire-lockstep-check -- --root .. --base HEAD^1 --export-base "$CMUX_WIRE_BASE_DIR" || exit $?
-rc=0
-cargo test --locked -p cmux-remote-protocol --lib wire_lockstep || rc=1
-cargo test --locked -p cmux-remote --lib wire_lockstep || rc=1
-cargo test --locked -p acpmux --test wire_lockstep || rc=1
-cargo test --locked -p cmux-transport --test wire_lockstep || rc=1
-cd ../cmux-next-ios/rust
-cargo test --locked -p cmux-mobile-link --test wire_lockstep || rc=1
-exit "$rc"
-'''
-
 # cmux-tui-spec.yml's api-compat job is Tier A of pull_request_skip, so a pull request into feat-cmux-next
 # never ran it and the snapshots went stale on the base instead: #65208 added record-notification-delivery to
 # spec/sdk-schema.json without spec/api-compat.surface.json, and api-compat was red on feat-cmux-next until
@@ -1365,6 +1304,8 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
+  "scripts/ci/toolchain-r2.sh",
+  "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-vm-clients.yml",
 ]
 run = '''
@@ -1602,28 +1543,6 @@ run = '''
 base="$(git rev-parse HEAD^1)"
 git cat-file -e "$base^{commit}"
 scripts/ci/new_red_only.sh "No new SwiftUI" -- python3 -I scripts/cmux-next/check-no-swiftui.py --base "$base" .
-'''
-
-# Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". cmux#67167
-# put a main-actor static in @Test(arguments:) and feat-cmux-next's CmuxNextAppTests did not compile for 3 h 45 min:
-# the only check that compiles a pull request's test targets (fleet test-compile) runs once at the ready-to-land
-# label, and the head that merged was pushed after it. This reads the source in seconds on every Swift test change and
-# on its landing head (land_gate).
-[step.next-test-arguments-isolation]
-job = "linux"
-timeout = 300
-title = "Test arguments read no main-actor value"
-about = "check-test-arguments-isolation.py: no @Test(arguments:) that reads a main-actor static or a default-main-actor file-scope value, the Swift 6 'expression is async' compile error of cmux#67167 (the cmux-next.yml checks step of the same name)"
-land_gate = true
-inputs = [
-  "Packages/**/Tests/**/*.swift",
-  "Packages/**/Package.swift",
-  "scripts/cmux-next/check-test-arguments-isolation.py",
-  "scripts/cmux-next/tests/test_check_test_arguments_isolation.py",
-]
-run = '''
-python3 -I scripts/cmux-next/tests/test_check_test_arguments_isolation.py
-python3 -I scripts/cmux-next/check-test-arguments-isolation.py --root .
 '''
 
 [step.next-ui-text-budget]
@@ -2223,6 +2142,7 @@ if want tt-deferred-terminate; then python3 tests/test_cmux_next_deferred_termin
 if want tt-check-paths; then python3 tests/test_check_paths.py || status=1; fi
 if want tt-toast-targets; then python3 tests/test_check_toast_targets.py || status=1; fi
 if want tt-crash-class-fast-gate; then python3 tests/test_crash_class_fast_gate.py || status=1; fi
+if want tt-crash-gate-no-socket; then python3 tests/test_crash_gate_no_socket.py || status=1; fi
 if want tt-localization-catalog; then python3 tests/test_localization_catalog.py || status=1; fi
 if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
 if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
@@ -3370,6 +3290,46 @@ git cat-file -e "$base^{commit}"
 python3 -I scripts/ci/fast_gate_webviews_checks.py --base "$base" --skip typecheck
 '''
 
+# n/n-1 between acpmux and cmux (Leo: "of course acpmux/cmux protocols need to be able to work in lockstep with these
+# and improve ever further"): a live swap restarts one daemon beside the other's older build. The NEXT nightly's
+# shipped acpmux against this tree's cmux, this tree's acpmux against the nightly's cmux, one real prompt through each
+# pair; the pass/total report is the number rust-live.py's skew_verdict reads before a swap of one daemon.
+[step.acpmux-skew-matrix]
+job = "linux"
+# Its cargo build takes every core; 40 minutes is a cold debug build of both binaries and the two pairs.
+alone = true
+timeout = 2400
+title = "acpmux and cmux n/n-1"
+about = "the shipped NEXT nightly's acpmux answers this tree's cmux, and this tree's acpmux answers the nightly's cmux, one prompt each"
+needs = ["rust", "zig"]
+inputs = [
+  "cmux-tui/**",
+  "ghostty-next",
+  "scripts/cmux-next/acpmux-skew-matrix.py",
+  "scripts/cmux-next/rust-live.py",
+  "scripts/ci/cmux-tui-test-target.sh",
+  "tests/test_acpmux_skew_matrix.py",
+]
+run = '''
+root="$PWD"
+python3 -I tests/test_acpmux_skew_matrix.py
+cd cmux-tui
+channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
+rustup toolchain install "$channel" --profile minimal
+export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false TMPDIR=/tmp CMUX_GHOSTTY_SRC=""
+export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
+unset CMUX_ZIG ZIG
+# The last feat-cmux-next push's build (read only; a miss builds cold).
+../scripts/ci/cmux-tui-test-target.sh restore
+cargo build --locked -p cmux-tui --bin cmux-tui -p acpmux --bin acpmux
+target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+cd "$root"
+out="${RUNNER_TEMP:-$root/.ci-tmp}/acpmux-skew-matrix.json"
+mkdir -p "$(dirname "$out")"
+python3 -I scripts/cmux-next/acpmux-skew-matrix.py --old shipped \
+  --new-acpmux "$target_dir/debug/acpmux" --new-cmux "$target_dir/debug/cmux-tui" --out "$out"
+'''
+
 # acpmux's hot paths in instructions, not time (Leo: "are we also doing more work on perf while we're here? for the
 # app especially?"): Callgrind counts each case of cmux-tui/crates/acpmux/benches/icount.rs (an MCP connect to the
 # chat's tool servers, the chat pane's client core on v2 chat frames, a JSON-RPC parse and serialize) and the step
@@ -3724,6 +3684,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/hosts/*",
   "cmux-tui/crates/acpmux/src/hub/journal_restore/*",
   "cmux-tui/crates/acpmux/src/hub/ledger/*",
+  "cmux-tui/crates/acpmux/src/hub/mcp_connect/*",
   "cmux-tui/crates/acpmux/src/hub/lineage/*",
   "cmux-tui/crates/acpmux/src/hub/list_tee/*",
   "cmux-tui/crates/acpmux/src/hub/peer_snapshot/*",
@@ -3781,6 +3742,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/subscriptions/openrouter/*",
   "cmux-tui/crates/acpmux/src/tailnet/*",
   "cmux-tui/crates/acpmux/src/test_support/*",
+  "cmux-tui/crates/acpmux/src/testdata/cmux_vm_image/*",
   "cmux-tui/crates/acpmux/src/time_breakdown/*",
   "cmux-tui/crates/acpmux/src/vault/*",
   "cmux-tui/crates/acpmux/src/vault/store/*",
@@ -4200,6 +4162,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/tests/support/*",
   "cmux-tui/crates/cmux-tui/tests/terminal_host_recovery/*",
   "cmux-tui/crates/cmux-tui/tests/ws_cloud_conversations/*",
+  "cmux-tui/persisted-formats/window-docks/*",
 ]
 run = '''
 python3 -I tests/test_ci_daemon_pr_member_steps.py
@@ -4549,6 +4512,8 @@ inputs = [
   "backend/catalog/cloud-operations.json",
   "backend/catalog/cloud-vectors.json",
   "cmux-tui/Cargo.*",
+  ".github/actions/setup-cmux-tui-rust/action.yml",
+  "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-cloud-cli.yml",
 ]
 run = '''
@@ -4658,6 +4623,8 @@ inputs = [
   "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/**",
   ".github/actions/runner-cargo-home/**",
+  "scripts/ci/toolchain-r2.sh",
+  "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-vm-clients.yml",
 ]
 run = '''
@@ -5047,10 +5014,15 @@ status=0
 # CmuxMobileRealtimeTests and CmuxMobileTransportTests run on Linux (swift-linux-packages.yml, group ios-kit, which
 # pr-router.yml starts for every change this step's inputs reach in those modules), as cmux-next-ios-kit.yml's macOS
 # swift test already skips them; the simulator run below still runs all six.
-swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests \
+# A test that never finishes (2026-11-30, run 46344262185: four main-actor Chief tests sat open for 40 min, the
+# whole 2700 s, and the log named none of them) fails in 5 min instead: the watchdog names the open tests and
+# samples the test helper's stacks, so the red says which test hung and where.
+python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS swift test" -- \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --skip CmuxMobileInstantPerfTests --skip TerminalSelfRecoveryTests --skip MockTerminalStreamMemoryTests \
   --skip CmuxMobileAuthTests --skip CmuxMobileDesignCoreTests --skip CmuxMobileModelTests --skip CmuxMobileNotificationsTests \
   --skip CmuxMobileRealtimeTests --skip CmuxMobileTransportTests || status=1
-swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter TerminalSelfRecoveryTests --filter MockTerminalStreamMemoryTests || status=1
+python3 scripts/ci/hung_test_watchdog.py --stall-seconds 300 --sample-seconds 5 --label "CmuxMobileKit macOS serial swift test" -- \
+  swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter TerminalSelfRecoveryTests --filter MockTerminalStreamMemoryTests || status=1
 exit $status
 '''
 
@@ -5061,7 +5033,7 @@ alone = true
 # 60 min, plus up to 20 for the fleet pool's verdict before a Mac fallback (vars.CMUX_IOS_SIM_LINUX=on).
 timeout = 4800
 title = "CmuxMobileKit tests (iOS simulator)"
-about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iOS 26 iPhone simulator; the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
+about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iPhone simulator (scripts/ci/ios_sim_udid.py); the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
 # The kit and every local package it links (scripts/ci/ios_app_package_paths.py --check keeps the list exact), and
 # its toolchain. A change to only notes or cmux-next-ios/verify/ evidence builds nothing new (cmux#43251 took a
 # simulator Mac for SECURITY.md and verify/parity-mac.md). A note under a package's Resources/ ships in the bundle,
@@ -5282,7 +5254,7 @@ job = "ios"
 alone = true
 timeout = 2700
 title = "iOS matrix: phone cells (iOS simulator)"
-about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iOS 26 iPhone simulator, then the matrix report for the ios suite"
+about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iPhone simulator (scripts/ci/ios_sim_udid.py), then the matrix report for the ios suite"
 needs = ["rust"]
 inputs = [
   "cmux-next-ios/rust/**",
@@ -5594,6 +5566,7 @@ inputs = [
   "cmux-tui/crates/cmux-mobile-core/**",
   "cmux-tui/crates/cmux-output-paint/**",
   "cmux-tui/crates/cmux-phone-page/**",
+  "cmux-tui/crates/cmux-process/**",
   "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-engine/**",
@@ -5603,11 +5576,13 @@ inputs = [
   "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-tab-snapshots/**",
+  "cmux-tui/crates/cmux-tailnet-local/**",
   "cmux-tui/crates/cmux-terminal-projection/**",
   "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-transport-rewrite/**",
   "cmux-tui/crates/cmux-unix-socket/**",
+  "cmux-tui/crates/cmux-wire-lockstep/**",
   "cmux-tui/crates/cmux-wg/**",
   "cmux-tui/crates/ghostty-vt/**",
   "cmux-tui/crates/ghostty-vt-sys/**",

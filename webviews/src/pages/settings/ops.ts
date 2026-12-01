@@ -509,10 +509,8 @@ export type AccountsRow = {
   statusKind: "success" | "attention" | "neutral" | "quiet";
   busy: boolean;
   buttons: AccountsButton[];
-  linked: Array<{ id: string; label: string; state: string; healthy: boolean; busy: boolean }>;
   note: string | null;
   outcome: { kind: "success" | "neutral" | "danger" | "attention"; text: string } | null;
-  confirm: { text: string; confirm: string; cancel: string } | null;
   paste: { title: string; body: string; placeholder: string; buttons: AccountsButton[] } | null;
 };
 
@@ -876,6 +874,8 @@ export type ModelsState = {
   deviceTarget?: string | null;
   claudeLogin?: ClaudeLogin;
   cloudClaudeLogin?: ClaudeLogin;
+  cloudAntigravityLogin?: ClaudeLogin;
+  cloudGeminiLogin?: ClaudeLogin;
   /** Connect Claude's one-click run (`connectClaudeToken`): the app runs `claude setup-token`, opens the sign-in page in cmux's browser and saves the printed token, which the page never sees.
    * `attempt`: run in flight; `phase`: where it is; `error`: last failure, host-worded. Older hosts omit it. */
   claudeToken?: ClaudeTokenState;
@@ -937,6 +937,11 @@ export type ModelsRun =
       machineName?: string;
     }
   | { action: "finishClaudeLogin"; cloud: boolean; code: string; machine?: string; recoverySession?: string }
+  | { action: "checkGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
+  | { action: "connectGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
+  | { action: "finishGoogleLogin"; agent: "antigravity" | "gemini"; code: string; machine?: string }
+  | { action: "cancelGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
+  | { action: "signOutGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
   | { action: "cancelChatGPTDevice" }
   | { action: "setCloud"; id: string; instance: string; keyRevision: string; on: boolean }
   | {
@@ -972,7 +977,6 @@ export type AccountsState = {
   refreshing: boolean;
   /** cmux's own account: sign in, switch, sign out. */
   cmux: AccountsCmux;
-  removeTitle: string;
   groups: Array<{ id: string; title: string; rows: AccountsRow[] }>;
   /** The daemon's sign-in accounts (`account.list` rows: GitHub, ChatGPT, Claude, several each).
    * Only from a host that signs in in place (shared/signIn/accountSignIn.ts); else the page keeps terminal sign-in. */
@@ -1462,6 +1466,8 @@ export type Look = {
   tagline: string;
   repo: string;
   tags: string[];
+  /** Two or three plain words that sum it up ("Dark", "Compact"); absent from older CLIs. */
+  traits?: string[];
   /** Its `stack` row when installed, else null. */
   installed: LookLayer | null;
 };

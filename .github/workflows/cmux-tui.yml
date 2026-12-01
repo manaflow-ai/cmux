@@ -41,8 +41,8 @@ permissions:
   actions: write
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # libghostty-vt always builds from the ghostty-next gitlink: an empty
   # value overrides any runner-level CMUX_GHOSTTY_SRC (build.rs treats it
   # as unset).
@@ -216,7 +216,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -508,10 +510,15 @@ jobs:
         working-directory: cmux-tui
         run: |
           # A crate whose tests/ files are modules of one `it` binary (tests/it/main.rs, #56677) reaches
-          # them through a generated list cargo fmt cannot follow, so they are named to rustfmt.
+          # them through a generated list cargo fmt cannot follow, so they are named to rustfmt. They
+          # go to rustfmt on their own, as edition 2024: appended to `cargo fmt`, they were parsed
+          # with every package's edition, and the 2021 packages refused their let chains.
           fmt_tests=()
           for it_main in crates/*/tests/it/main.rs; do [[ -f "$it_main" ]] && fmt_tests+=("${it_main%/it/main.rs}"/*.rs); done
-          if ! cargo fmt --check ${fmt_tests[@]+-- "${fmt_tests[@]}"}; then
+          formatted=true
+          cargo fmt --check || formatted=false
+          if (( ${#fmt_tests[@]} )); then rustfmt --edition 2024 --check "${fmt_tests[@]}" || formatted=false; fi
+          if [[ "$formatted" != true ]]; then
             echo "unformatted=true" >> "$GITHUB_OUTPUT"
             echo "::warning title=cmux-tui rustfmt::cmux-tui is not rustfmt-clean; run cargo fmt in cmux-tui"
             [[ "$CMUX_NEXT_STYLE_GUARDS" == warn ]] || exit 1
@@ -523,7 +530,8 @@ jobs:
         run: |
           fmt_tests=()
           for it_main in crates/*/tests/it/main.rs; do [[ -f "$it_main" ]] && fmt_tests+=("${it_main%/it/main.rs}"/*.rs); done
-          cargo fmt ${fmt_tests[@]+-- "${fmt_tests[@]}"}
+          cargo fmt
+          if (( ${#fmt_tests[@]} )); then rustfmt --edition 2024 "${fmt_tests[@]}"; fi
           git diff --binary -- . > "$RUNNER_TEMP/rustfmt.patch"
           # The later lint and test steps check the commit as pushed, not the reformatted tree.
           git checkout -- .
@@ -1005,7 +1013,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -1537,6 +1547,7 @@ jobs:
           ../scripts/ci/cmux-tui-focused-test.sh "$TEST_FILTER"
 
       - name: Optional Iroh route and auth tests
+        timeout-minutes: 15
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1554,6 +1565,7 @@ jobs:
           done
 
       - name: crossterm parser tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1566,6 +1578,7 @@ jobs:
           cargo test --manifest-path vendor/crossterm/Cargo.toml --lib -- --test-threads=1
 
       - name: smoltcp patch tests
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1577,6 +1590,9 @@ jobs:
           cargo test --manifest-path vendor/smoltcp/Cargo.toml --lib --features socket-tcp-cubic,socket-tcp-bbr
 
       - name: TUI smoke test (scripted pty)
+        # Bounded: after a red `cargo test` it ran on to the 90 min job timeout (run 46346178470, test (linux)
+        # cancelled at 90 min against a 9.3 min mean). A hang ends at this step, and the job reports the red.
+        timeout-minutes: 20
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1588,6 +1604,7 @@ jobs:
           python3 scripts/smoke-tui.py
 
       - name: Detach/reattach smoke test
+        timeout-minutes: 10
         # Runs after a red `cargo test` step too, so one run shows every red,
         # but not when setup failed before `cargo test` ran.
         if: ${{ !cancelled() && inputs.mode == 'full' && (steps.focused.outcome == 'success' || steps.focused.outcome == 'failure') }}
@@ -1709,6 +1726,14 @@ jobs:
           # cmux-cas (acpmux's content store) on its own, tests included:
           # its Unix inode/block reads stay behind cfg(unix).
           cargo check --locked --target x86_64-pc-windows-gnu -p cmux-cas --all-targets
+          # Screen Sharing's Open Terminal and Run Command on a Windows PC (Leo, 2026-11-29: "mac
+          # or linux or windows"): the hub carrier's session circuit reaches only this user's own
+          # daemon socket, its gate refuses without the person's consent, and an admitted circuit
+          # opens a workspace whose PowerShell runs the command (ConPTY) and prints its output.
+          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
+            --lib -- --test-threads=1 session_service::tests:: hub_carrier_session_windows::
+          cargo test --locked --target x86_64-pc-windows-gnu -p acpmux --features hub-carrier \
+            --test windows_session_circuit -- --test-threads=1 --nocapture
           # acpmux on Windows through its CLI and socket: daemon run, status,
           # the start lock, the saved token, shutdown.
           cargo test --locked --target x86_64-pc-windows-gnu -p acpmux \
@@ -2013,7 +2038,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Restore pinned Node from the CI cache bucket
         shell: bash

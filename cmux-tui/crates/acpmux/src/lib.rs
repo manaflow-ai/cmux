@@ -13,6 +13,9 @@
 // The Windows port lands in steps (src/platform.rs): until the daemon runs
 // there, code only its Unix paths reach is unused on Windows.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables, unused_mut))]
+// A test shard (build.rs `test_shards`) compiles only some test modules: the shared test
+// helpers the other shards use are unused there.
+#![cfg_attr(acpmux_test_shard, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
 pub mod abi_compat;
 pub mod abi_hello;
@@ -148,10 +151,12 @@ pub mod git_state;
 pub mod github_app_token;
 pub mod github_broker;
 pub mod github_budget;
+pub mod github_content;
 #[cfg(unix)]
 pub mod github_lane_mint;
 #[cfg(unix)]
 pub mod github_mcp;
+pub mod github_merged;
 pub mod github_pool;
 pub mod github_rest_op;
 #[cfg(unix)]
@@ -166,6 +171,7 @@ pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
 pub mod parked_wait;
+pub(crate) mod pause_quiet;
 pub mod spec_exec;
 mod subscription_store;
 mod subscriptions;
@@ -209,7 +215,7 @@ pub mod heap_sample;
 pub mod heavy_precheck;
 pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod home_writers_by_path_tests;
 pub(crate) mod host_fingerprint;
 pub mod host_load;
@@ -223,6 +229,8 @@ pub mod hub_carrier;
 /// The process that holds the far end of each held pipe past a daemon restart (`hub_carrier_pipe_host.rs`).
 #[cfg(all(unix, feature = "hub-carrier"))]
 pub mod hub_carrier_pipe_host;
+#[cfg(all(windows, feature = "hub-carrier"))]
+mod hub_carrier_session_windows;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
@@ -230,8 +238,9 @@ mod job;
 mod joined_model_plane;
 pub mod terminal_autocompact;
 pub mod turns_file;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod unbuffered_json_reads_tests;
+pub mod update_pending;
 pub mod working_set;
 /// `cmux github` and the GitHub MCP bridge on a joined machine ask its hub (`joined_model_plane`).
 #[cfg(unix)]
@@ -254,6 +263,7 @@ pub mod listener_record;
 pub mod listening_ports;
 pub mod live_models;
 pub mod local_stream;
+pub mod lockdown;
 pub mod log_keep;
 pub mod log_sink;
 pub mod login_env;
@@ -317,6 +327,7 @@ pub mod peer;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
+pub mod peer_verbs;
 pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
@@ -427,6 +438,7 @@ pub mod share_approval;
 /// The share host: a joined Mac's daemon serves screen shares with no app running (`share_host/`).
 pub mod share_host;
 pub(crate) mod single_flight;
+mod stamp_pool;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).
 #[cfg(feature = "hub-carrier")]
 pub mod transfer_service;
@@ -446,9 +458,9 @@ pub(crate) mod slow_notice;
 pub mod perf_watch;
 pub mod scorecard;
 pub mod scorecard_replay;
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod single_shot_list_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod source_scan_smoke;
 pub mod sr2_cost_labels;
 pub mod sr2_priority;
@@ -461,7 +473,7 @@ pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
 pub mod store;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod stress;
 pub mod subagent_call;
 pub mod subagent_notice;
@@ -482,7 +494,7 @@ pub mod tailnet_carrier;
 pub(crate) mod term_sender;
 #[cfg(test)]
 mod test_exec;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod test_hooks_tree;
 #[cfg(test)]
 mod test_stack;
@@ -507,6 +519,7 @@ pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
 pub(crate) mod update_caller;
 pub mod update_inventory;
+pub mod update_turns;
 pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
