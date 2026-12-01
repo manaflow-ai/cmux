@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "turn.signIn.error.deviceAuthOff" : {
+      "comment" : "Agent pane: Cloud sign-in card, Codex's device code sign-in is turned off for the person's ChatGPT account or workspace. 'ChatGPT Settings > Security' names OpenAI's own menu; keep it in English.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device code sign-in is off for this ChatGPT account. Turn it on in ChatGPT Settings > Security (a workspace owner may need to allow it), then try again."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تسجيل الدخول برمز الجهاز متوقف لحساب ChatGPT هذا. شغّله من ChatGPT ‏Settings > Security (قد يلزم أن يسمح به مالك مساحة العمل)، ثم حاول مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijava kodom uređaja je isključena za ovaj ChatGPT račun. Uključi je u ChatGPT Settings > Security (vlasnik radnog prostora će je možda morati dozvoliti), pa pokušaj ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Login med enhedskode er slået fra for denne ChatGPT-konto. Slå det til under ChatGPT Settings > Security (en ejer af arbejdsområdet skal måske tillade det), og prøv igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Anmeldung per Gerätecode ist für dieses ChatGPT-Konto aus. Schalte sie in ChatGPT unter Settings > Security ein (eventuell muss ein Workspace-Owner sie erlauben) und versuche es erneut."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El inicio de sesión con código de dispositivo está desactivado para esta cuenta de ChatGPT. Actívalo en ChatGPT, Settings > Security (puede que el propietario del espacio de trabajo deba permitirlo) y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion par code d’appareil est désactivée pour ce compte ChatGPT. Activez-la dans ChatGPT, Settings > Security (un propriétaire de l’espace de travail devra peut-être l’autoriser), puis réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’accesso con codice dispositivo è disattivato per questo account ChatGPT. Attivalo in ChatGPT, Settings > Security (potrebbe servire il permesso di un proprietario del workspace), poi riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この ChatGPT アカウントではデバイスコードでのサインインがオフです。ChatGPT の Settings > Security でオンにしてから(ワークスペースのオーナーの許可が必要な場合があります)、もう一度お試しください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការចូលដោយកូដឧបករណ៍ត្រូវបានបិទសម្រាប់គណនី ChatGPT នេះ។ បើកវានៅក្នុង ChatGPT Settings > Security (ម្ចាស់កន្លែងធ្វើការប្រហែលជាត្រូវអនុញ្ញាត) រួចសាកល្បងម្ដងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 ChatGPT 계정에서는 기기 코드 로그인이 꺼져 있습니다. ChatGPT Settings > Security에서 켠 다음(워크스페이스 소유자의 허용이 필요할 수 있음) 다시 시도하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pålogging med enhetskode er slått av for denne ChatGPT-kontoen. Slå det på under ChatGPT Settings > Security (en eier av arbeidsområdet må kanskje tillate det), og prøv igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logowanie kodem urządzenia jest wyłączone dla tego konta ChatGPT. Włącz je w ChatGPT, Settings > Security (może być potrzebna zgoda właściciela obszaru roboczego), i spróbuj ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O login com código de dispositivo está desativado para esta conta do ChatGPT. Ative-o no ChatGPT em Settings > Security (talvez um proprietário do workspace precise permitir) e tente de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вход по коду устройства отключён для этого аккаунта ChatGPT. Включите его в ChatGPT: Settings > Security (возможно, это должен разрешить владелец рабочего пространства), и попробуйте снова."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การลงชื่อเข้าด้วยรหัสอุปกรณ์ปิดอยู่สำหรับบัญชี ChatGPT นี้ เปิดได้ที่ ChatGPT Settings > Security (เจ้าของเวิร์กสเปซอาจต้องอนุญาต) แล้วลองอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ChatGPT hesabında cihaz koduyla oturum açma kapalı. ChatGPT Settings > Security bölümünden açın (bir çalışma alanı sahibinin izin vermesi gerekebilir), sonra yeniden deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вхід за кодом пристрою вимкнено для цього облікового запису ChatGPT. Увімкніть його в ChatGPT: Settings > Security (можливо, це має дозволити власник робочого простору), і спробуйте ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đăng nhập bằng mã thiết bị đang tắt cho tài khoản ChatGPT này. Hãy bật trong ChatGPT Settings > Security (có thể cần chủ sở hữu workspace cho phép), rồi thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 ChatGPT 账户已关闭设备码登录。请在 ChatGPT 的 Settings > Security 中开启(可能需要工作区所有者允许),然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 ChatGPT 帳號已關閉裝置碼登入。請在 ChatGPT 的 Settings > Security 中開啟(可能需要工作區擁有者允許),然後再試一次。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
