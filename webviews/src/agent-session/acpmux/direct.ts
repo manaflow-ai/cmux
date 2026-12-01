@@ -11980,6 +11980,12 @@ export class AcpmuxDirectClient {
     const progressSource = this.subagents.progressSource;
     markAgentProgressSource(shownRows, progressSource);
     const changedProgress = progressSource.takeChangedProgress();
+    const canLoadOlder = fromStore
+      ? fromStore.canLoadOlder
+      : this.seqHistoryLeft() || this.nativeBefore() !== undefined;
+    const earlierPrompts = this.shownEarlierPrompts();
+    const promptCount = this.promptCountAwaited();
+    const noOlderTurns = this.hasNoOlderTurns(canLoadOlder, shownRows, earlierPrompts.length);
     this.listener({
       type: "snapshot",
       protocolVersion: 1,
@@ -12087,9 +12093,10 @@ export class AcpmuxDirectClient {
       groupedAsks: this.asks.listGrouped(),
       catalog: NO_CATALOG,
       commands: this.commands,
-      canLoadOlder: fromStore ? fromStore.canLoadOlder : this.seqHistoryLeft() || this.nativeBefore() !== undefined,
-      ...(this.shownEarlierPrompts().length ? { earlierPrompts: this.shownEarlierPrompts() } : {}),
-      ...(this.promptCountAwaited() !== undefined ? { promptCount: this.promptCountAwaited() } : {}),
+      canLoadOlder,
+      ...(noOlderTurns ? { noOlderTurns: true } : {}),
+      ...(earlierPrompts.length ? { earlierPrompts } : {}),
+      ...(promptCount !== undefined ? { promptCount } : {}),
       historyFrom: this.firstSeq,
       heldFromAt: this.events[0]?.at,
       ...(this.newerLeft && !fromStore
@@ -16821,6 +16828,36 @@ export class AcpmuxDirectClient {
           : PromptHeads.merged(heads, PromptHeads.heads(this.shedPrompts), -Infinity, before);
     this.earlierShown = { heads, before, list, shed: this.shedPromptsVersion };
     return list;
+  }
+
+  /// Whether `canLoadOlder` holds only pre-turn metadata (e.g. `available_commands_update` > 16 KB),
+  /// with zero older user turns left: brand-new (`turnCount <= 0`), all turns already loaded (v1 or
+  /// store), or `promptIndex` finished cleanly with none.
+  private hasNoOlderTurns(canLoadOlder: boolean, shownRows: readonly AcpmuxRow[], earlierCount: number): boolean {
+    if (!canLoadOlder || earlierCount > 0 || this.nativeBefore() !== undefined) return false;
+    const sessionId = this.selectedSessionId;
+    if (!sessionId) return false;
+    const index = this.promptIndex;
+    if (
+      index?.heads &&
+      !index.failed &&
+      index.olderCursor === undefined &&
+      index.sessionId === sessionId &&
+      index.generation === this.selectionGeneration
+    )
+      return true;
+    const summary = this.summary?.sessionId === sessionId ? this.summary : undefined;
+    if (typeof summary?.turnCount !== "number") return false;
+    if (summary.turnCount <= 0) return true;
+    let loaded = 0;
+    for (let i = 0; i < shownRows.length; i += 1) {
+      const row = shownRows[i]!;
+      if (row.kind === "user" && !row.steer && !row.pending) {
+        loaded += 1;
+        if (loaded >= summary.turnCount) return true;
+      }
+    }
+    return false;
   }
 
   /// The chat's prompt count from its summary (`turnCount`) while the rail lacks some prompts:
