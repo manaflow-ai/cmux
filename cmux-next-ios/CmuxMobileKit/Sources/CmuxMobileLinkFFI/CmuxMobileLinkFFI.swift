@@ -28799,7 +28799,7 @@ public func terminalChatFaces(facts: TerminalChatFacts) -> TerminalChatFaces  {
 }
 /**
  * The acpmux harness (`claude` or `codex`) an agent or chat harness names, a profile
- * (`claude-cr`) as its family; None for one acpmux does not adopt.
+ * (`claude-sr`) as its family; None for one acpmux does not adopt.
  */
 public func terminalChatHarness(agent: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {

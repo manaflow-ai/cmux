@@ -493,7 +493,6 @@ public struct ChiefSettingsView: View {
         switch id {
         case "claude": "Claude"
         case "codex": "Codex"
-        case "claude-cr": "Claude (CodeRouter)"
         default: id
         }
     }

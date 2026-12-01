@@ -123,7 +123,7 @@ public struct CloudTaskTarget: Hashable, Sendable, Identifiable {
 public struct TaskAgentPick: Hashable, Sendable, Identifiable, Codable {
     public var harness: String
     public var model: String?
-    /// The agent's name as the Mac lists it ("Claude Code Router"), for the workspace title.
+    /// The agent's name as the Mac lists it ("Claude Code (subrouter)"), for the workspace title.
     public var name: String?
     /// The agent's family (`claude`, `codex`): its CLI when the task opens in a terminal.
     public var family: String?

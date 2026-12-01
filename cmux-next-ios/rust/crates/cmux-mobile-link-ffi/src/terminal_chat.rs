@@ -247,13 +247,13 @@ pub fn terminal_chat_pairing(
 }
 
 /// The acpmux harness (`claude` or `codex`) an agent or chat harness names, a profile
-/// (`claude-cr`) as its family; None for one acpmux does not adopt.
+/// (`claude-sr`) as its family; None for one acpmux does not adopt.
 #[uniffi::export]
 pub fn terminal_chat_harness(agent: String) -> Option<String> {
     family_of(&agent).map(str::to_owned)
 }
 
-/// The acpmux family of a chat's harness: a profile (`claude-cr`) is its family's.
+/// The acpmux family of a chat's harness: a profile (`claude-sr`) is its family's.
 fn family_of(harness: &str) -> Option<&'static str> {
     tabs::harness(Some(harness)).or_else(|| {
         let head = harness.split(['-', '_', ':']).next()?;
@@ -503,7 +503,7 @@ mod tests {
             Some("a-run")
         );
         // A profile of the harness counts as the harness.
-        let profile = vec![candidate("p", "claude-cr", "h-2", true, "idle")];
+        let profile = vec![candidate("p", "claude-sr", "h-2", true, "idle")];
         assert_eq!(terminal_chat_session(profile, "claude".into(), "h-2".into()).as_deref(), Some("p"));
         // None shows it, an empty session, or an agent acpmux does not adopt: ask acpmux.
         assert_eq!(terminal_chat_session(chats.clone(), "claude".into(), "h-5".into()), None);
@@ -514,7 +514,7 @@ mod tests {
     #[test]
     fn a_harness_profile_names_its_family() {
         assert_eq!(terminal_chat_harness("claude-code".into()).as_deref(), Some("claude"));
-        assert_eq!(terminal_chat_harness("claude-cr".into()).as_deref(), Some("claude"));
+        assert_eq!(terminal_chat_harness("claude-sr".into()).as_deref(), Some("claude"));
         assert_eq!(terminal_chat_harness("Codex".into()).as_deref(), Some("codex"));
         assert_eq!(terminal_chat_harness("opencode".into()), None);
     }
@@ -546,7 +546,7 @@ mod tests {
             (vec![other.clone()], false, None, some("a-kept"), pairing(Some("a-kept"), false, false)),
             // Listed and still the session's: it shows, nothing new to keep.
             (
-                vec![candidate("a-kept", "claude-cr", "h-1", false, "idle")],
+                vec![candidate("a-kept", "claude-sr", "h-1", false, "idle")],
                 true,
                 None,
                 some("a-kept"),

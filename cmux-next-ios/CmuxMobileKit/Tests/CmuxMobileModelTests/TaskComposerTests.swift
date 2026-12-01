@@ -97,13 +97,13 @@ import Testing
     @Test func severalAgentsMakeOneWorkspaceEachNoneFocused() async throws {
         let (store, creator, backend) = make()
         let draft = TaskDraft(prompt: "Write the release notes",
-                              picks: [TaskAgentPick(harness: "claude"), TaskAgentPick(harness: "claude-cr", model: "kimi-k2", name: "Claude Code Router")])
+                              picks: [TaskAgentPick(harness: "claude"), TaskAgentPick(harness: "claude-sr", model: "kimi-k2", name: "Claude Code (subrouter)")])
         let made = creator.startTask(Self.chat(draft))
         // The agent first: rows of one task differ only by it, and a long task title truncates.
-        #expect(made.map(\.title) == ["Claude · Write the release notes", "Claude Code Router · Write the release notes"])
+        #expect(made.map(\.title) == ["Claude · Write the release notes", "Claude Code (subrouter) · Write the release notes"])
         #expect(made.allSatisfy { !store.takeFocusOnOpen($0.id) })
         await creator.settle()
-        #expect(backend.requests.map(\.start) == [.agent("claude"), .agent("claude-cr")])
+        #expect(backend.requests.map(\.start) == [.agent("claude"), .agent("claude-sr")])
         #expect(backend.requests.map { $0.task?.model } == [nil, "kimi-k2"])
         #expect(Set(backend.requests.map(\.directory)).count == 1)
     }
@@ -113,7 +113,7 @@ import Testing
         backend.result = { _ in .failure(WorkspaceCreationError("Trust web on the Mac first.", isForPerson: true)) }
         var failures: [String] = []
         creator.onFailure = { _, message in failures.append(message) }
-        let draft = Self.chat(TaskDraft(prompt: "Try this", picks: [TaskAgentPick(harness: "claude"), TaskAgentPick(harness: "claude-cr")]))
+        let draft = Self.chat(TaskDraft(prompt: "Try this", picks: [TaskAgentPick(harness: "claude"), TaskAgentPick(harness: "claude-sr")]))
         let made = creator.startTask(draft)
         await creator.settle()
         #expect(made.allSatisfy { store.workspace(id: $0.id) == nil })
@@ -138,7 +138,7 @@ import Testing
         // are kept; the newest is the one refused over the task being written.
         let saved = try #require(creator.taskDrafts.drafts.first)
         #expect(saved.prompt == "Try again")
-        #expect(saved.picks.map(\.harness) == ["claude", "claude-cr"])
+        #expect(saved.picks.map(\.harness) == ["claude", "claude-sr"])
         #expect(Set(creator.taskDrafts.drafts.map(\.prompt)) == ["Try this", "Try again"])
     }
 
@@ -207,10 +207,10 @@ import Testing
     @Test func onlyTheRefusedAgentComesBack() async throws {
         let (_, creator, backend) = make()
         backend.result = { placeholder in
-            placeholder.title.hasPrefix("Claude Code Router") ? .failure(WorkspaceCreationError("Router is down", isForPerson: true)) : .success(placeholder)
+            placeholder.title.hasPrefix("Claude Code (subrouter)") ? .failure(WorkspaceCreationError("Router is down", isForPerson: true)) : .success(placeholder)
         }
         let claude = TaskAgentPick(harness: "claude", name: "Claude Code")
-        let router = TaskAgentPick(harness: "claude-cr", name: "Claude Code Router")
+        let router = TaskAgentPick(harness: "claude-sr", name: "Claude Code (subrouter)")
         let made = creator.startTask(Self.chat(TaskDraft(prompt: "Ship it", picks: [claude, router])))
         await creator.settle()
         #expect(creator.taskDraft.prompt == "Ship it")

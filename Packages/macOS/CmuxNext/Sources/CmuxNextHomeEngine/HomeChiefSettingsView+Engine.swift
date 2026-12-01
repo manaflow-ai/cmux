@@ -211,8 +211,8 @@ extension HomeChiefSettingsView {
     /// and another harness's model would not run on this one. On this Mac's brain a new harness
     /// first passes its backend check (`checkHarness`, one real hello turn), as the editor
     /// requires; one that fails is not set, and the note says so. Only the official engines are
-    /// checked: the check runs on the app's acpmux, and a route the Chief's own acpmux config adds
-    /// (`claude-cr`) is not there. While the check runs the pickers stay off and the note says so;
+    /// checked: the check runs on the app's acpmux, and a profile only the Chief's own acpmux config
+    /// adds is not there. While the check runs the pickers stay off and the note says so;
     /// a newer pick or another Chief drops its answer. Rust's `chief_settings.harnessPick`.
     @discardableResult
     func pickHarness(_ value: String?) -> Task<Void, Never> {

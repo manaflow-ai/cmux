@@ -95,9 +95,9 @@ pub fn backend_badge(harness: Option<&str>, strings: &Strings) -> Option<String>
 }
 
 /// The harness picker's ids: the official engines, then this Mac's other acpmux harnesses. The
-/// CodeRouter Claude route (`claude-cr`) is no longer offered (Leo: "For cmux next, just rip it
-/// out for now then"); `route_configured` stays in the signature until the app stops sending it.
-pub fn harnesses(_route_configured: bool, listed: &[String]) -> Vec<String> {
+/// CodeRouter Claude route (`claude-cr`) is not offered (Leo: "For cmux next, just rip it out for
+/// now then"); a harness file that still lists it shows like any other listed harness.
+pub fn harnesses(listed: &[String]) -> Vec<String> {
     let mut offered: Vec<String> = OFFICIAL.iter().map(|(id, _)| (*id).to_owned()).collect();
     for id in listed {
         if !id.is_empty() && !offered.contains(id) {
@@ -115,8 +115,8 @@ pub struct Pick {
 }
 
 /// The harness picker's items: each harness with the name the app shows for it.
-pub fn harness_items(route_configured: bool, listed: &[String], strings: &Strings) -> Vec<Pick> {
-    harnesses(route_configured, listed)
+pub fn harness_items(listed: &[String], strings: &Strings) -> Vec<Pick> {
+    harnesses(listed)
         .into_iter()
         .map(|id| Pick { title: backend_title(&id, strings), value: id })
         .collect()
@@ -263,8 +263,6 @@ struct BadgeRequest {
 #[serde(rename_all = "camelCase")]
 struct ItemsRequest {
     #[serde(default)]
-    route_configured: bool,
-    #[serde(default)]
     listed: Vec<String>,
 }
 
@@ -286,7 +284,7 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "harnessItems" => {
             let request: ItemsRequest = ops::parse(request)?;
-            ops::reply(&harness_items(request.route_configured, &request.listed, &words))
+            ops::reply(&harness_items(&request.listed, &words))
         }
         _ => Err(OpError::Unknown),
     }

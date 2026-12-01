@@ -81,7 +81,6 @@ pub struct Snapshot {
     pub speed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
-    pub route_configured: bool,
     pub models: Vec<Model>,
     pub efforts: Vec<String>,
     pub speeds: Vec<String>,
@@ -135,7 +134,7 @@ pub fn titles(
     listed: &[String],
     strings: &Strings,
 ) -> Titles {
-    let harnesses = harness_items(snapshot.route_configured, listed, strings);
+    let harnesses = harness_items(listed, strings);
     let menu = model_menu::menu(&snapshot.models, snapshot.model.as_deref(), recents, strings);
     let mut seen: Vec<&str> = Vec::new();
     let mut models = Vec::new();
@@ -488,7 +487,7 @@ pub fn recents_remember(model: &str, list: &[String]) -> Vec<String> {
 }
 
 /// The snapshot from engine.json and profile.json's objects (`HomeChiefFiles.snapshot`).
-pub fn engine_choice(choice: &Value, profile: &Value, route_configured: bool) -> Snapshot {
+pub fn engine_choice(choice: &Value, profile: &Value) -> Snapshot {
     let text =
         |object: &Value, key: &str| object.get(key).and_then(Value::as_str).map(str::to_owned);
     let filled = |value: Option<String>| value.filter(|value| !value.is_empty());
@@ -503,7 +502,6 @@ pub fn engine_choice(choice: &Value, profile: &Value, route_configured: bool) ->
         effort: text(choice, "effort"),
         speed: text(choice, "speed"),
         avatar: filled(text(profile, "avatar")),
-        route_configured,
         classifier_harness: text(choice, "classifier_harness"),
         classifier_model: text(choice, "classifier_model"),
         classifier_prompt: text(choice, "classifier_prompt"),
@@ -533,17 +531,6 @@ pub fn snapshot_offering(snapshot: &Snapshot, report: &Report) -> Snapshot {
     }
     out.computer = choice.computer.clone();
     out
-}
-
-/// Whether the Chief's acpmux has a CodeRouter Claude route: `ACPMUX_CODEROUTER_CLAUDE_ROUTE` when the
-/// environment has it, else the config's `coderouterClaudeRoute`. Blank values do not count.
-pub fn route_configured(environment: Option<&str>, config: &Value) -> bool {
-    let configured =
-        |value: Option<&str>| !value.unwrap_or("").trim_matches([' ', '\t']).is_empty();
-    match environment {
-        Some(value) => configured(Some(value)),
-        None => configured(config.get("coderouterClaudeRoute").and_then(Value::as_str)),
-    }
 }
 
 // MARK: Ops
@@ -615,7 +602,6 @@ struct RecentsRequest {
 struct ChoiceRequest {
     choice: Value,
     profile: Value,
-    route_configured: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -623,13 +609,6 @@ struct ChoiceRequest {
 struct OfferingRequest {
     snapshot: Snapshot,
     report: Report,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct RouteRequest {
-    environment: Option<String>,
-    config: Value,
 }
 
 fn object(request: &Value) -> Value {
@@ -682,15 +661,11 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "engineChoice" => {
             let request: ChoiceRequest = ops::parse(request)?;
-            ops::reply(&engine_choice(&request.choice, &request.profile, request.route_configured))
+            ops::reply(&engine_choice(&request.choice, &request.profile))
         }
         "snapshotOffering" => {
             let request: OfferingRequest = ops::parse(request)?;
             ops::reply(&snapshot_offering(&request.snapshot, &request.report))
-        }
-        "routeConfigured" => {
-            let request: RouteRequest = ops::parse(request)?;
-            ops::reply(&route_configured(request.environment.as_deref(), &request.config))
         }
         _ => Err(OpError::Unknown),
     }

@@ -253,7 +253,7 @@ public nonisolated struct HomeChiefRemoteEngine: HomeChiefEngineSource {
 
     private func snapshot(_ report: ChiefEngineReport) -> HomeChiefSnapshot {
         var snapshot = HomeChiefSnapshot(harness: report.choice.harness, model: report.choice.model, effort: report.choice.effort,
-                                         avatar: files.avatar(), routeConfigured: false,
+                                         avatar: files.avatar(),
                                          turns: report.recent.map(HomeEngineTurn.init(report:)))
         snapshot.speed = report.choice.speed
         return snapshot.offering(report)

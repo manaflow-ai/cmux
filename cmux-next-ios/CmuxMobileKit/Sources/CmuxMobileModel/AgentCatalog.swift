@@ -3,7 +3,7 @@ import Foundation
 /// What a new agent chat starts with. Both nil is the Mac's choice, as the Mac's
 /// New Agent Chat: its default agent and that agent's default model.
 public struct AgentChatStart: Hashable, Sendable {
-    /// The acpmux harness id (`claude`, `claude-cr`), or nil for the Mac's default.
+    /// The acpmux harness id (`claude`, `claude-sr`), or nil for the Mac's default.
     public var harness: String?
     /// The model id, or nil for the harness's default model.
     public var model: String?
@@ -237,7 +237,7 @@ public struct AgentCatalog: Hashable, Sendable, Codable {
     public var defaultChoice: AgentHarnessChoice? {
         if let mac = harnesses.first(where: { $0.isDefault && $0.canStart }) { return mac }
         let startable = harnesses.filter(\.canStart)
-        // The family's own profile (`claude`) before its variants (`claude-cr`).
+        // The family's own profile (`claude`) before its variants (`claude-sr`).
         return startable.first { $0.id == "claude" } ?? startable.first { $0.family == "claude" }
             ?? startable.first { $0.id == $0.family } ?? startable.first
     }
