@@ -470,9 +470,17 @@ export type TurnView = {
   /// Position of each failed turn's summary in `rows`, and the last completed turn summary
   /// (`markRecovered`), -1 for none.
   failures: number[];
+  /// Positions of rows where the chat switched harnesses (`forked` / `failover`), with the harness
+  /// that ran before each boundary (`markFailureHarnesses`).
+  harnessSwitches: HarnessSwitch[];
   lastCompleted: number;
   rows: AcpmuxRow[];
 };
+
+type HarnessSwitch = { at: number; from: string };
+
+const harnessSwitchOf = (row: AcpmuxRow): string | undefined =>
+  row.kind === "notice" ? row.forkFromHarness : row.kind === "failover" ? row.failover?.from : undefined;
 
 /// ``turnView`` building on `previous`: turns before the first row that differs from
 /// `previous.source` (by object) keep their drawn rows, so a snapshot shapes only the last turns.
@@ -711,6 +719,7 @@ export function turnViewFrom(
   let ends: TurnView["ends"];
   let nextSteps: NextStepAt[];
   let failures: number[];
+  let harnessSwitches: HarnessSwitch[];
   let lastCompleted: number;
   if (reuse > 0) {
     lead = previous!.lead;
@@ -726,6 +735,7 @@ export function turnViewFrom(
     ends = previous!.ends.slice(0, reuse);
     nextSteps = previous!.nextSteps.filter((card) => card.at < out.length);
     failures = previous!.failures.filter((at) => at < out.length);
+    harnessSwitches = previous!.harnessSwitches.filter((entry) => entry.at < out.length);
     lastCompleted = previous!.lastCompleted < out.length ? previous!.lastCompleted : -1;
   } else {
     out = [];
@@ -749,10 +759,13 @@ export function turnViewFrom(
     nextSteps = [];
     // A failed turn paged in without its prompt is tracked too, so a later turn recovers it.
     failures = [];
+    harnessSwitches = [];
     lastCompleted = -1;
     out.forEach((row, at) => {
       if (isFailed(row)) failures.push(at);
       else if (row.kind === "turnSummary" && row.status === "completed") lastCompleted = at;
+      const from = harnessSwitchOf(row);
+      if (from) harnessSwitches.push({ at, from });
     });
   }
   // A chat with no prompt so far (first record a compaction) draws a running one as the live line too.
@@ -953,6 +966,8 @@ export function turnViewFrom(
       if (row.kind === NEXT_STEP && row.nextStep) nextSteps.push({ at: out.length, row });
       else if (isFailed(row)) failures.push(out.length);
       else if (row.kind === "turnSummary" && row.status === "completed") lastCompleted = out.length;
+      const from = harnessSwitchOf(row);
+      if (from) harnessSwitches.push({ at: out.length, from });
       out.push(row);
     }
     ends.push({
@@ -972,6 +987,7 @@ export function turnViewFrom(
   while (settleFrom > 0 && (!nextSteps[settleFrom - 1]!.settled || nextSteps[settleFrom - 1]!.outOfOrder))
     settleFrom -= 1;
   reusedRows = Math.min(reusedRows, settleNextSteps(out, nextSteps, settleFrom));
+  reusedRows = Math.min(reusedRows, markFailureHarnesses(out, failures, harnessSwitches));
   reusedRows = Math.min(reusedRows, markRecovered(out, failures, lastCompleted));
   // Drawn rows start with `previous.rows`' first `reusedRows`, except the two the reused boundary put
   // back (a later joined "Worked for" may have replaced them): say so, so later passes (layout, rail,
@@ -1007,10 +1023,69 @@ export function turnViewFrom(
     ends,
     nextSteps,
     failures,
+    harnessSwitches,
     lastCompleted,
     rows: out,
   };
 }
+
+/// Stamps an inferred `harness` on each failed summary that lacks its own (`turn_result.harness`)
+/// when a later cross-harness fork or failover names what ran before it. Runs before
+/// `markRecovered` in O(failures + switches) and caches wrapped rows so unchanged prefixes keep
+/// object identity and bump version cleanly when a switch arrives after the failure was drawn.
+function markFailureHarnesses(
+  out: AcpmuxRow[],
+  failures: readonly number[],
+  switches: readonly HarnessSwitch[],
+): number {
+  let changed = Number.POSITIVE_INFINITY;
+  let switchAt = 0;
+  for (const at of failures) {
+    // ends: `switchAt` rises by one each pass, to switches.length
+    while (switchAt < switches.length && switches[switchAt]!.at <= at) switchAt += 1;
+    const inferred = switchAt < switches.length ? switches[switchAt]!.from : undefined;
+    const row = out[at]!;
+    // A row whose harness came from `turn_result` itself (not inferred) keeps it forever.
+    const base = inferredHarnessBase.get(row);
+    if (!base && row.harness) continue;
+    const root = base ?? row;
+    if (row.harness === inferred) continue;
+    let next: AcpmuxRow;
+    if (!inferred) {
+      next = root;
+    } else {
+      let byHarness = inferredHarnessRows.get(root);
+      if (!byHarness) {
+        byHarness = new Map();
+        inferredHarnessRows.set(root, byHarness);
+      }
+      let cached = byHarness.get(inferred);
+      if (!cached) {
+        cached = {
+          ...root,
+          harness: inferred,
+          version: root.version + 4 * VERSION_SPAN + harnessVersionTag(inferred),
+        };
+        byHarness.set(inferred, cached);
+        inferredHarnessBase.set(cached, root);
+      }
+      next = cached;
+    }
+    out[at] = next;
+    changed = Math.min(changed, at);
+  }
+  return changed;
+}
+
+function harnessVersionTag(harness: string): number {
+  let hash = 0;
+  for (let index = 0; index < harness.length; index += 1)
+    hash = (hash * 31 + harness.charCodeAt(index)) % (VERSION_SPAN - 1);
+  return hash + 1;
+}
+
+const inferredHarnessRows = new WeakMap<AcpmuxRow, Map<string, AcpmuxRow>>();
+const inferredHarnessBase = new WeakMap<AcpmuxRow, AcpmuxRow>();
 
 /// Marks `recovered` each failed summary that a later completed turn follows: the chat went on
 /// (Continue, a fork, a new message), so its error card is history and no longer draws (cmux#48434:
@@ -3011,7 +3086,30 @@ function shapeTurn(
     settled.pop();
   shaped.push(...settled);
   const rest = settledEnd === 0 ? answered : answered.slice(settledEnd);
-  if (live && (tail.some((row) => row.kind === "activity") || tail.slice(lastSummary + 1).some(isReply)))
+  // A running background turn (a wake, a task's end) stands under its own line, as its end folds under it
+  // (`foldTailTurn`): "Working for" over its work from the first call, in the row its "Worked for" takes
+  // (one id, `tailWorkedId`). Under the old summary it drew no header (Leo, 2026-11-30: "this isn't
+  // showing a Working for?", over "Running 3 commands").
+  // Inline (backgroundTurnLook.experiment.ts) the line is not drawn, so its rows name it (`inBackground`)
+  // and the anchor is the line `foldTailTurn` keys the fold by.
+  const lineAt = live
+    ? rest.findIndex(
+        (row) =>
+          (row.kind === BACKGROUND_TURN && row.background?.running === true) ||
+          (row.inBackground !== undefined && !endedBackground.has(row.inBackground)),
+      )
+    : -1;
+  const first = lineAt >= 0 ? rest[lineAt]! : undefined;
+  const drawsLine = first?.kind === BACKGROUND_TURN;
+  const anchor: AcpmuxRow | undefined = drawsLine
+    ? first
+    : first && { id: backgroundTurnRowId(first.inBackground!), version: 1, at: first.at, kind: BACKGROUND_TURN };
+  const running = drawsLine ? rest.slice(lineAt + 1) : rest.slice(Math.max(lineAt, 0));
+  if (anchor && running.some((row) => row.kind === "activity")) {
+    shaped.push(...rest.slice(0, drawsLine ? lineAt + 1 : lineAt));
+    const workOpen = expanded.has(turnHeaderId(anchor.id));
+    shaped.push(...liveTurn(anchor, running, clockOffset, trayAgents, turnStartedAtMs, false, workOpen));
+  } else if (live && (tail.some((row) => row.kind === "activity") || tail.slice(lastSummary + 1).some(isReply)))
     shaped.push(...liveTurn({ ...summary, at: since }, rest, clockOffset, trayAgents, turnStartedAtMs));
   else shaped.push(...(live ? rest : endedTail(rest)));
   return shaped;
@@ -4136,7 +4234,7 @@ function steeredLiveTurn(
 /// Whether the running turn draws "Working for" over its work (`shapeLiveRows`). Only once the turn
 /// has work, which its end folds under "Worked for" here: a reply-only turn ends with no fold line, so
 /// a line drawn over it would leave and move the reply up. Work the agent started on its own after an
-/// ended stretch, or in the background, has no prompt to stand under.
+/// ended stretch with no background line has no prompt to stand under; a background turn stands under its line.
 function livesUnderHeader(
   user: AcpmuxRow,
   drawn: readonly AcpmuxRow[],
@@ -4145,6 +4243,8 @@ function livesUnderHeader(
   worked: boolean,
 ): boolean {
   if (experimentArm(liveTurnClock) !== "top") return false;
+  // A running background turn's work stands under its line's "Working for" (the tail in `shapeTurn`).
+  if (user.kind === BACKGROUND_TURN) return drawn.some((row) => row.kind === "activity");
   if (drawn.some((row) => row.kind === "turnSummary" || row.kind === BACKGROUND_TURN)) return false;
   // Another agent's message that started the turn folds under its "Worked for" when it ends
   // (`foldsPrompt`, shapedTurn), so its "Working for" stands from the start, in that place: the line
