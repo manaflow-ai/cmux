@@ -34,6 +34,9 @@ Claude Code 2.1 does it: user lines written during the step wait; at the
 interrupt the step's result comes first, then each waiting line is echoed and
 answered ("read: TEXT") as one more turn (cosmic-gray, 2026-10-20); a
 cancel_async_message drops a waiting line by its uuid.
+"reject-step" is "long-step" in a Bash call, as Claude Code answers an interrupt there: the
+call's result is the person's rejection (`REJECTED`) before the step's result. Each waiting line
+then runs as a turn of one Bash call too, which an interrupt within 1.5 s rejects the same way.
 "gated: PATH" runs turn after turn on gates PATH.1, PATH.2, ...: user lines written meanwhile
 wait. A gate that says "read" reads them at a tool boundary (each echoed), then the turn ends and
 the prompt is done. One that says "end" ends the turn first; the lines waiting then run as the
@@ -462,6 +465,74 @@ def long_step(prompt):
     for msg in waiting:
         said = command_text((msg.get("message") or {}).get("content") or [])
         send({"type": "user", "isReplay": True, "uuid": msg.get("uuid"), "message": msg.get("message")})
+        send({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                                 "delta": {"type": "text_delta", "text": "read: " + said}}})
+        send({"type": "result", "subtype": "success", "result": "read: " + said, "num_turns": 1,
+              "duration_api_ms": 5, "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+
+REJECTED = ("The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it "
+            "was a file edit, the new_string was NOT written to the file). STOP what you are doing and "
+            "wait for the user to tell you how to proceed.")
+
+
+def bash_call(tool):
+    send({"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": tool, "name": "Bash", "input": {"command": "sleep 25"}}]}})
+
+
+def tool_result(tool, text, error):
+    send({"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tool, "is_error": error, "content": text}]}})
+
+
+def reject_step(prompt):
+    """The "reject-step" turn (module doc)."""
+    send({"type": "user", "isReplay": True, "uuid": prompt.get("uuid"), "message": prompt.get("message")})
+    send({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
+                                             "delta": {"type": "text_delta", "text": "stepping"}}})
+    bash_call("toolu_step")
+    waiting = []
+
+    def until_interrupt(timeout):
+        """Reads lines until an interrupt (True) or `timeout` (False); user lines wait."""
+        deadline = time.time() + timeout
+        while True:
+            try:
+                got = LINES.get(timeout=max(0.01, deadline - time.time()))
+            except queue.Empty:
+                return False
+            if got is None:
+                sys.exit(0)
+            msg = json.loads(got)
+            if msg.get("type") == "user":
+                waiting.append(msg)
+            elif msg.get("type") == "control_request":
+                send({"type": "control_response", "response": {"subtype": "success",
+                      "request_id": msg.get("request_id"), "response": {}}})
+                if (msg.get("request") or {}).get("subtype") == "interrupt":
+                    return True
+            if time.time() >= deadline:
+                return False
+
+    until_interrupt(20)
+    tool_result("toolu_step", REJECTED, True)
+    send({"type": "result", "subtype": "error_during_execution", "is_error": True, "result": None,
+          "num_turns": 1, "duration_api_ms": 5})
+    n = 0
+    while waiting:
+        msg = waiting.pop(0)
+        n += 1
+        said = command_text((msg.get("message") or {}).get("content") or [])
+        send({"type": "user", "isReplay": True, "uuid": msg.get("uuid"), "message": msg.get("message")})
+        tool = "toolu_read%d" % n
+        bash_call(tool)
+        if until_interrupt(1.5):
+            tool_result(tool, REJECTED, True)
+            send({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                  "result": None, "num_turns": 1, "duration_api_ms": 5})
+            continue
+        tool_result(tool, "ran", False)
         send({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0,
                                                  "delta": {"type": "text_delta", "text": "read: " + said}}})
         send({"type": "result", "subtype": "success", "result": "read: " + said, "num_turns": 1,
@@ -1044,6 +1115,9 @@ while True:
             continue
         if said.strip() == "compact-stop":
             compact_stop()
+            continue
+        if without_sender_line(said).strip() == "reject-step":
+            reject_step(msg)
             continue
         if without_sender_line(said).strip() == "long-step":
             long_step(msg)
