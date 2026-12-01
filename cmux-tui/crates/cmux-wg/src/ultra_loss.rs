@@ -6,9 +6,9 @@ use crate::ultra_auto::LossSample;
 
 /// Datagrams the loss window spans before it halves.
 const LOSS_WINDOW: u64 = 2000;
-/// Datagrams the window must hold before this side reports itself lossy to
-/// the peer: one lost of a handful is not 1 %.
-const LOSSY_MIN_DATAGRAMS: u64 = 100;
+/// Datagrams lost in the window before this side reports itself lossy to
+/// the peer: one loss is not a lossy link.
+const LOSSY_MIN_LOST: u64 = 2;
 
 /// Benches only: `ON,OFF` in basis points (hundredths of a percent) sets the
 /// line where the lossy report turns on (above ON) and off (at or below
@@ -29,7 +29,8 @@ pub(crate) struct LossyLine {
 impl LossyLine {
     /// The line #66405 shipped: on above 1 %, off at or below 0.5 %. At 1 %
     /// link loss it sits on the link's rate, so repair ran part of the time
-    /// and 20 of 596 frames were lost (always-on: 1).
+    /// and 20 of 596 frames were lost (always-on: 1). Kept for the tests.
+    #[cfg(test)]
     pub(crate) const ONE_PERCENT: Self = Self { on_bp: 100, off_bp: 50 };
     /// Media's line (RFD 0164 B6 second pass; numbers in the PR).
     pub(crate) const MEDIA: Self = Self { on_bp: 25, off_bp: 5 };
@@ -49,15 +50,13 @@ impl LossyLine {
         *LINE.get_or_init(|| Self::from_setting(std::env::var(LOSSY_LINE_ENV).ok().as_deref()))
     }
 
-    /// Datagrams the window must hold before the report can turn on: at
-    /// least [`LOSSY_MIN_DATAGRAMS`], and enough that two losses are needed
-    /// to cross a low line.
-    fn min_datagrams(self) -> u64 {
-        LOSSY_MIN_DATAGRAMS.max(2 * 10_000 / self.on_bp)
-    }
-
+    /// Whether the report turns on: at least [`LOSSY_MIN_LOST`] lost (one
+    /// loss is noise at any rate), and the window above the line. A count
+    /// of losses, not of datagrams, so 5 % loss turns it on after about 40
+    /// datagrams, not after a fixed few hundred: media sent before then goes
+    /// unrepaired.
     fn above_on(self, lost: u64, total: u64) -> bool {
-        total >= self.min_datagrams() && lost * 10_000 > self.on_bp * total
+        lost >= LOSSY_MIN_LOST && lost * 10_000 > self.on_bp * total
     }
 
     fn above_off(self, lost: u64, total: u64) -> bool {
@@ -169,10 +168,10 @@ mod tests {
     fn medias_line_reports_loss_below_one_percent() {
         let line = LossyLine::MEDIA;
         let mut loss = InboundLoss::default();
-        assert!(!feed(&mut loss, line, 1, 399), "one loss is not enough");
-        assert!(!feed(&mut loss, line, 0, 400), "800 datagrams, 1 lost: 0.125 %");
-        assert!(feed(&mut loss, line, 2, 198), "3 of 1000 is above 0.25 %");
-        assert!(feed(&mut loss, line, 0, 800), "3 of 1800 (0.17 %) stays on");
+        assert!(!feed(&mut loss, line, 1, 9), "one loss is not enough");
+        assert!(!feed(&mut loss, line, 1, 989), "2 of 1000 is 0.2 %");
+        assert!(feed(&mut loss, line, 1, 0), "3 of 1001 is above 0.25 %");
+        assert!(feed(&mut loss, line, 0, 799), "3 of 1800 (0.17 %) stays on");
         for _ in 0..8 {
             feed(&mut loss, line, 0, 1000);
         }
