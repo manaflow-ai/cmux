@@ -33,12 +33,18 @@ export function DefaultMachineSizeEditor({ row, value, disabled, labelId }: Edit
     };
   }, [store]);
 
-  const { selected, options, selectedLockedPlan } = defaultMachineSizeOptions(value, plan);
+  const { selected, options, selectedLockedPlan, cloudLocked } = defaultMachineSizeOptions(value, plan);
+  // No Cloud plan: Cloud itself is locked (every size needs at least cmux NEXT Plus); else the picked size's plan.
+  const lockNote = cloudLocked ? "Cloud needs cmux NEXT Plus" : selectedLockedPlan && `Requires ${selectedLockedPlan}`;
   return (
     <span className="inline-flex items-center gap-2">
-      {selectedLockedPlan && (
-        <span className="text-detail text-dim" data-default-machine-size-locked={selectedLockedPlan}>
-          Requires {selectedLockedPlan}
+      {lockNote && (
+        <span
+          className="inline-flex items-center gap-1 text-detail text-dim"
+          data-default-machine-size-locked={cloudLocked ? "Plus" : selectedLockedPlan}
+        >
+          <PlanLockIcon />
+          {lockNote}
         </span>
       )}
       <Select
@@ -63,5 +69,26 @@ export function DefaultMachineSizeEditor({ row, value, disabled, labelId }: Edit
         ))}
       </Select>
     </span>
+  );
+}
+
+/** The plan lock, drawn as the agent pane's (acpmux GitHubIcons LockIcon). */
+function PlanLockIcon() {
+  return (
+    <svg
+      width={12}
+      height={12}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+    </svg>
   );
 }

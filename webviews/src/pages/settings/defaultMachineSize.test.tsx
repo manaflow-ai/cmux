@@ -46,6 +46,14 @@ test("Plus locks Large, XL, and 2XL; Pro unlocks Large and locks XL/2XL; Max unl
   expect(downgraded.selectedLockedPlan).toBe("Max");
 });
 
+test("no Cloud plan locks Cloud: every size but Automatic needs a plan, and the editor says Plus with a lock", async () => {
+  const none = defaultMachineSizeOptions("auto", { plan_id: "none" });
+  expect(none.cloudLocked).toBe(true);
+  expect(none.options.filter((o) => !o.locked).map((o) => o.value)).toEqual(["auto"]);
+  expect(defaultMachineSizeOptions("auto", { plan_id: "next_plus", max_cpu: 4 }).cloudLocked).toBe(false);
+  expect(defaultMachineSizeOptions("auto", null).cloudLocked).toBe(false);
+});
+
 test("picking a concrete size writes the key and picking Automatic resets it", async () => {
   const page = await renderCard(<DefaultMachineSizeEditor row={row} value="auto" disabled={false} labelId="size" />);
   const select = page.container.querySelector<HTMLSelectElement>("select")!;
