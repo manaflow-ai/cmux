@@ -189,6 +189,10 @@ impl Hub {
         if let Some(e) = harness_failure {
             result = Err(e);
         }
+        // A session's first turn, ended: failed or answered (`first_turns.rs`). A stop is neither.
+        if turn == 1 && !was_stopping_turn(&result) {
+            crate::first_turns::record(result.is_err());
+        }
         // The agent messages that went in with it go back before anything here waits, so one sent
         // from now on goes behind them (`digest.rs`).
         // A turn the account's limit refused before its model read a word: every agent message in
@@ -782,4 +786,9 @@ impl Hub {
         // Opt-in team usage sharing (`usage_share.rs`): nothing while it is off.
         super::usage_share::turn_ended(session, turn_result);
     }
+}
+
+/// Whether a turn's end is a stop (cancelled), which says nothing about the host.
+fn was_stopping_turn(result: &Result<Value, RpcError>) -> bool {
+    matches!(result, Ok(v) if v.get("stopReason").and_then(Value::as_str) == Some("cancelled"))
 }

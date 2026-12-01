@@ -120,6 +120,9 @@ pub(crate) async fn host_health_with(
     if let Some(problems) = super::machine_health::problems().await {
         v.set("problems", problems);
     }
+    // How this daemon's recent first turns ended (`first_turns.rs`): placement sends no starts here
+    // while its new sessions die before they do any work.
+    v.set("firstTurns", crate::first_turns::reading());
     // The harnesses whose sign-in is broken here (`placement::sign_in`): placement skips this
     // machine for a new lane of one of them. A Claude session started here from another machine
     // would also fail at create with no sign-in (`claude_cloud_auth::remote_sign_in_missing`):
