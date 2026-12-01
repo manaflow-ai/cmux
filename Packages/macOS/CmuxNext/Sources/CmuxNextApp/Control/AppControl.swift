@@ -4,7 +4,6 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserImport
-import CmuxNextCompat
 public import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -141,11 +140,6 @@ final class AppControl {
             .mainActor("browser.extensions") { [weak services] _ in .value(services.map { ExtensionControl.report($0) } ?? .null) }, // installed Chrome extensions, shortcuts, toolbar badges
             // `browser.import_offer`: where the Chrome import card stands, read-only (a NIGHTLY read-back; BrowserImportOfferReadout).
             .mainActor("browser.import_offer") { [weak services] _ in .value(services?.onboarding.browserImportOffer.readout() ?? .null) },
-            // `children.launches`: child processes this app started, by what they run (`cmux cloud api`), since launch or
-            // the last `reset`; NIGHTLY too: two reads 10 s apart are its idle spawn count (perf-gate.py idle).
-            .async("children.launches") { call in
-                .object(ChildLaunches.shared.snapshot(reset: call.params["reset"]?.boolValue == true).mapValues { .number(Double($0)) })
-            },
             .mainActor("themes.reloads") { [weak services] _ in .value(.object(["reload": services?.settings?.reloadTimeline.report ?? .array([])])) }, // ThemeReloadTimeline, read-only, NIGHTLY too (debug.themes is DEV only)
             // `apps.views`: each open extension view and the words it shows now (read-only).
             .mainActor("apps.views") { [weak services] call in .value(services?.apps.client.viewsReport(app: call.params["app"]?.stringValue) ?? .null) },
@@ -157,7 +151,7 @@ final class AppControl {
                 guard tab.agentSession != nil else { return .notAgentChat }
                 return services.madeAgentTabs.map { tabs in let key = tabs.tabKey(of: tab); return tabs.views[key].map { .page($0) } ?? tabs.pageStampBook.log("\(key)").map { .notLoadedStamped($0) } ?? .notLoaded } ?? .notLoaded
             }.controlMethod(sources: { [weak services] in services?.madeAgentTabs?.retirer.sources }, pages: { [weak services] in services?.madeAgentTabs.map { .init(views: $0.views.count, newTab: $0.views.marked.count, frozen: services?.cache.hibernation?.agentPages?.pages.frozen.count ?? 0, released: services?.cache.hibernation?.agentPages?.pages.releasedCount ?? 0) } }),
-            AgentChatMemoryControl(chats: { [weak services] in services?.madeAgentTabs.map { store in store.views.entries.map { ($0.key.machine, $0.key.key, $0.value, store.views.marked.contains($0.key)) } } ?? [] }, daemonPid: { [weak services] in services?.machines.local.identity?.pid }).controlMethod, ClickTraceControl.method(), // `cmux app chat memory` (pids only; Rust reads the footprints) and `cmux app clicks` (where the last presses went, every build)
+            AgentChatMemoryControl(chats: { [weak services] in services?.madeAgentTabs.map { store in store.views.entries.map { ($0.key.machine, $0.key.key, $0.value, store.views.marked.contains($0.key)) } } ?? [] }, daemonPid: { [weak services] in services?.machines.local.identity?.pid }).controlMethod, ClickTraceControl.method(), ChildLaunchesControl.method(), // `cmux app chat memory` (pids only; Rust reads the footprints), `cmux app clicks` (where the last presses went, every build) and `children.launches` (child processes by kind)
         ])
         // Frames, hangs, layout counters and switch times in Release too, off by default (PerfProbes):
         // `perf.probes.enable {"on": true}` opens them for `cmux perf profile --frames`.
