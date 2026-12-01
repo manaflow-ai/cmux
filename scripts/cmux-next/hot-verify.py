@@ -113,6 +113,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
 import look_page_log  # noqa: E402
+import control_settings  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
 NO_APP = "/nonexistent/hot-verify-no-app"
@@ -925,6 +926,18 @@ class Side:
 
     def dir(self) -> Path:
         return self.app().parent
+
+    def running_pid(self) -> int | None:
+        """The copy's pid while the process side-instance.sh launch recorded still runs from the copy (its
+        `running`: the pid file, then that pid's executable under the copy); else None."""
+        try:
+            app = self.app()
+            pid = int((app.parent / "pid").read_text().strip())
+        except (OSError, ValueError, LookError):
+            return None
+        done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
+        exe = done.stdout.strip()
+        return pid if exe.startswith(f"{app}/Contents/MacOS/") else None
 
     def env(self) -> dict:
         """The copy's web overlay environment (side-instance.sh env)."""
@@ -2214,9 +2227,11 @@ def set_theme(sock: str, mode: str) -> None:
     """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
     theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
     rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
-    answer = rpc(sock, "settings.set", {"path": "appearance.theme", "value": THEMES[mode]}, timeout=30)
+    # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
+    answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
+                                           "appearance.theme", THEMES[mode])
     if "error" in answer:
-        raise LookError(f"settings.set appearance.theme: {answer['error']}")
+        raise LookError(control_settings.failure("settings.set appearance.theme", answer))
 
 
 def png_pixels(path: Path) -> str:
@@ -2376,6 +2391,10 @@ def command_look_recorded(args) -> int:
 def finish(out: Path, receipt: dict, phases, began: float, code: int) -> int:
     receipt["phases"] = {**phases.rounded(), "total": round(time.monotonic() - began, 3)}
     write_receipt(out, receipt)
+    # Why it failed, in the log too: a fleet step keeps no receipt.json when it fails (no artifact), so a look that
+    # printed only its phases said nothing of the error it held (cmux#64610's look, 2026-11-29: "0 screens").
+    for error in receipt.get("errors") or []:
+        log(f"look error: {str(error)[:600]}")
     log("look " + ", ".join(f"{k} {v:.1f}" for k, v in receipt["phases"].items()) + f" (exit {code})")
     return code
 
@@ -3152,7 +3171,15 @@ def command_run(args) -> int:
             if side.exists():
                 remake = "an app was built" if built_app is not None else \
                     reusable_copy(side.state(), the_app, label, layers)
-                side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                # A reused copy that still runs and takes only web: no stop and no relaunch. The overlay install
+                # below rewrites web-dev.json, which the running copy watches and reloads every page on
+                # (web-overlay.sh), so its session, windows and daemon stay up. A stop and warm relaunch cost a
+                # re-try 2.2 s of side phase and 3.5 s more before the copy answered signed in (goal
+                # team-dev-build-is-swap, row 2026-11-30T18:12Z: 7120 ms against its 5000 ms bound).
+                if remake is None and layers == ["web"] and side.running_pid() is not None:
+                    result["copy_kept_running"] = True
+                else:
+                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True

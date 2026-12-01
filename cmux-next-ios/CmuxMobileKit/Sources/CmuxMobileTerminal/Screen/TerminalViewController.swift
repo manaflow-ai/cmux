@@ -71,6 +71,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private let tuiHeaderRule = CALayer()
     /// Rows `tuiHeader` shows now (0: hidden).
     private(set) var tuiHeaderRows = 0
+    /// Points under the header rows it also covers: a body row cut by its edge.
+    private(set) var tuiHeaderCover: CGFloat = 0
+    private let tuiHeaderCoverLayer = CALayer()
     /// Clips the area's height (`tuiHost`): rows the surface shifts above it
     /// (the cursor row kept on screen while a taller grid is fed behind the
     /// held still) never show in the sub-row band over row 1. As wide as
@@ -610,6 +613,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         tuiHeader.layer.contentsGravity = .resize
         tuiHeader.layer.masksToBounds = true
         tuiHeaderRule.backgroundColor = UIColor.separator.cgColor
+        tuiHeader.layer.addSublayer(tuiHeaderCoverLayer)
         tuiHeader.layer.addSublayer(tuiHeaderRule)
         view.insertSubview(tuiHeader, aboveSubview: tuiClip)
         hostGridNote.font = UIFont.preferredFont(forTextStyle: .caption2)
@@ -1293,10 +1297,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         embeddedInsets = insets
         tuiTop.constant = insets.top
         // Solid under the status bar, then an 18 pt fade that ends at the top
-        // inset: row 0 at rest is at full brightness, and only rows scrolled
-        // up under the status bar fade (R1-5).
-        statusScrimHeight?.constant = insets.top
-        if insets.top > 18 { statusScrim.gradient.locations = [0, NSNumber(value: Double((insets.top - 18) / insets.top)), 1] }
+        // inset; at rest, solid down to the first whole row (`TerminalStatusScrim`).
+        updateStatusScrim()
         // The composer rests 8 pt above the toolbar capsule, like a tab
         // accessory; the 8 pt below the (hidden) key bar are inside the stack.
         stackRestingLimit.constant = -(insets.bottom - 8)
@@ -3088,6 +3090,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if scrollView.contentInset != insets {
             let previousOffset = scrollView.contentOffset.y
             scrollView.contentInset = insets
+            defer { updateStatusScrim() }
             scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
             if following || dragPinsToComposer, !model.isTUI {
                 // Rides the keyboard: the offset changes inside the keyboard's
@@ -3138,6 +3141,20 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if let document { setContentHeight(document.contentHeight(cellHeight: cell.height)) }
         // Ghostty rewraps at the new columns: the next update measures the rows again.
         outputSinceProbe = true
+    }
+
+    /// The embedded status scrim's reach and fade for the page's offset now.
+    private func updateStatusScrim() {
+        guard chrome == .embedded, statusScrim.superview != nil, let heightConstraint = statusScrimHeight else { return }
+        let top = embeddedInsets.top
+        let shape = TerminalStatusScrim.shape(
+            topInset: top, contentYAtInset: scrollView.contentOffset.y + top, rowHeight: cell.height,
+            resting: !model.isTUI && scrollView.contentOffset.y >= maxOffsetY - 0.5)
+        let locations = shape.locations.map { NSNumber(value: $0) }
+        guard heightConstraint.constant != shape.height || statusScrim.gradient.locations != locations else { return }
+        heightConstraint.constant = shape.height
+        statusScrim.gradient.locations = locations
+        if groundInstalled { scrimGround.setFade(alphas: [1, 1, 0], locations: locations) }
     }
 
     private var maxOffsetY: CGFloat {
@@ -3751,6 +3768,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return
         }
         updateViewport(visibleMinY: scrollView.contentOffset.y)
+        updateStatusScrim()
         if !settingOffset { scroll.scrolled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY) }
         if cell.height > 0 {
             // A rotation's re-wrap keeps the lines being read (the projection).
@@ -5112,6 +5130,7 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
                 tuiClip.bounds.origin.y = -placement.lift
             }
             tuiHeaderRows = placement.headerRows
+            tuiHeaderCover = placement.headerCover
             applyTUIHeader()
         }
         positionHostGridNote()
@@ -5140,7 +5159,10 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
             return
         }
         let width = max(0, tuiClip.frame.width - 2 * Self.sidePadding)
-        let height = CGFloat(rows) * cell.height
+        // The header's rows, then the visible part of a body row its edge cuts,
+        // painted over in the terminal's background (`tuiHeaderCover`).
+        let rowsHeight = CGFloat(rows) * cell.height
+        let height = rowsHeight + min(tuiHeaderCover, cell.height)
         let frame = CGRect(x: tuiClip.frame.minX + Self.sidePadding, y: tuiClip.frame.minY, width: width, height: height)
         // The host's first rows, where they would sit unclipped: host point
         // (x, y) is surface point (x, y) - surface.frame.origin, then the
@@ -5161,6 +5183,9 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         tuiHeader.layer.contents = contents
         tuiHeader.layer.contentsRect = unit
         let hairline = 1 / (view.window?.screen.scale ?? surface.renderScale)
+        tuiHeaderCoverLayer.frame = CGRect(x: 0, y: rowsHeight, width: width, height: height - rowsHeight)
+        tuiHeaderCoverLayer.backgroundColor = surface.backgroundColor?.cgColor
+        tuiHeaderCoverLayer.isHidden = height <= rowsHeight
         tuiHeaderRule.frame = CGRect(x: 0, y: height - hairline, width: width, height: hairline)
         CATransaction.commit()
         if tuiHeader.isHidden {
@@ -5248,7 +5273,7 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
             // (#53958), and the chip drawn at that top covered the header's own
             // rows, the clash Leo saw (2026-11-29: "there's an extra row above
             // and the thing clashes").
-            let header = model.isTUI && !tuiHeader.isHidden ? CGFloat(tuiHeaderRows) * cell.height : 0
+            let header = model.isTUI && !tuiHeader.isHidden ? tuiHeader.frame.height : 0
             frame = CGRect(x: view.bounds.width - Self.sidePadding - size.width, y: areaTop + header + 4, width: size.width, height: size.height)
         case .letterbox(let gridHeight, let offset):
             let gridBottom: CGFloat?

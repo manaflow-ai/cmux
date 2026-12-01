@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 use super::*;
 use serde_json::json;
 

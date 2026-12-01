@@ -264,6 +264,17 @@ def boot_work():
 boot_work()
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def send(obj):
     send_all([obj])
 
@@ -1165,6 +1176,24 @@ def handle_prompt(rid, params):
                 return
             time.sleep(0.1)
         done("et-fg", "test result: ok. 412 passed")
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # "dev-server: PATH PORT": a background shell gone on running, as Claude Code reports a dev
+    # server: it prints its loopback URL to PATH (its output file, named in `_meta.acpmux.outputFile`
+    # as the Claude translator names it), then a short reply; the shell is never ended. The test
+    # holds PORT open itself, so the hub's preview watch finds it listening.
+    if text.startswith("dev-server: "):
+        path, port = text[len("dev-server: "):].rsplit(" ", 1)
+        with open(path, "w") as f:
+            f.write("  VITE ready\n  Local:   http://localhost:%s/\n" % port)
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "ds-1", "title": "npm run dev", "kind": "execute",
+                     "status": "in_progress", "rawInput": {"command": "npm run dev"}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "ds-1", "status": "completed",
+                     "content": [{"type": "content", "content": {"type": "text", "text": "Command running in background with ID: ds-task."}}]})
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": {
+            "sessionUpdate": "background_task_update", "taskId": "ds-task", "toolCallId": "ds-1",
+            "command": "npm run dev", "state": "running"}, "_meta": {"acpmux": {"outputFile": path}}}})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "dev server up"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "plan-json: [ENTRIES]" reports a plan with those entries (as Claude's TodoWrite or Codex's
@@ -2563,7 +2592,7 @@ def main():
     if gate:
         import select
         while not os.path.exists(gate):
-            if select.select([sys.stdin.fileno()], [], [], 0.02)[0]:
+            if _readable([sys.stdin.fileno()], 0.02):
                 chunk = os.read(sys.stdin.fileno(), 65536)
                 if not chunk:
                     return

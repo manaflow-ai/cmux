@@ -116,10 +116,30 @@ def now() -> str:
 GH_TRIES = max(int(os.environ.get("CMUX_IOS_VERIFY_GH_TRIES", "4")), 1)
 GH_BACKOFF_S = float(os.environ.get("CMUX_IOS_VERIFY_GH_BACKOFF_S", "5"))
 
+# A pool token (CI_POOL_GH_TOKEN) lives an hour from its mint; a verify run that waits on the Mac queue outlives it,
+# and the last `gh pr view` came back "HTTP 401: Bad credentials" after every step passed (job 141654347767,
+# 2026-11-30, 96 min). The job's own github.token lives as long as the job, so a 401 is tried once more on it.
+GH_FALLBACK_ENV = "IOS_VERIFY_GH_FALLBACK_TOKEN"
+
+
+def gh_expired(stderr: str) -> bool:
+    return "HTTP 401" in stderr or "Bad credentials" in stderr
+
+
 def sh(*cmd: str, check: bool = True, cwd: Path | None = None, env: dict | None = None) -> str:
     tries = GH_TRIES if cmd and cmd[0] == "gh" else 1
+    fallback = os.environ.get(GH_FALLBACK_ENV, "") if cmd and cmd[0] == "gh" else ""
     for i in range(tries):
         p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
+        if p.returncode and fallback and gh_expired(p.stderr):
+            base = dict(env if env is not None else os.environ)
+            if base.get("GH_TOKEN") != fallback:
+                print(f"ios verify: {' '.join(cmd[:3])} got 401 (token expired); trying once on the job's token",
+                      file=sys.stderr, flush=True)
+                env = {**base, "GH_TOKEN": fallback}
+                env.pop("GITHUB_TOKEN", None)
+                p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
+            fallback = ""
         if not p.returncode or i + 1 == tries or not proof_record.gh_transient(p.returncode, p.stderr):
             break
         print(f"ios verify: {' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-200:]}; "
@@ -504,6 +524,21 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
     return run
 
 
+# A signed-in pair-e2e step had no bound: its client must follow it (cmux-ci --sign-in), so it was never parked, and
+# it held a mac-gateway runner to the 150 min job timeout. Run 46305556466 (cmux#64126, 11-29 20:16-22:46Z): 75 min
+# in the simulator queue, a 9 min build, then 62 min with no output after app launch, cancelled with nothing posted.
+# Cancelled `cmux ios verify` jobs were 4,835 runner-min/day (NOW, 11-29 22:30Z). Now the step's run stops at
+# SIGNED_RUN_S from its claim (cmux-ci --timeout; compile excluded), and with IOS_VERIFY_SIGNED_QUEUE_S its queue wait
+# is bounded too: past it the step is cancelled and this exits QUEUED_EXIT, so the next run re-sends it.
+SIGNED_RUN_S = int(os.environ.get("IOS_VERIFY_SIGNED_RUN_S") or 2700)
+
+
+def signed_queue_s(environ=os.environ) -> int:
+    """Seconds a signed-in step may wait in the fleet queue (IOS_VERIFY_SIGNED_QUEUE_S); unset: no bound, as before."""
+    raw = (environ.get("IOS_VERIFY_SIGNED_QUEUE_S") or "").strip()
+    return int(raw) if raw.isdigit() else 0
+
+
 def queue_timeout(environ=os.environ) -> int | None:
     """Seconds a step may wait in the fleet queue (IOS_VERIFY_QUEUE_TIMEOUT_S); unset or not a positive int: no
     bound, the client waits as it always did."""
@@ -515,8 +550,9 @@ def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=
     """Seconds an unsigned step may wait in the fleet queue before it parks (0: no bound).
 
     No signed-in step: --queue-timeout, else IOS_VERIFY_QUEUE_TIMEOUT_S. A signed-in pair-e2e step needs this client
-    to follow it to the end (cmux-ci --sign-in) and is never parked (dispatch_step), so its run keeps the others
-    waiting longer than the short flag, but still to IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
+    to follow it until the worker takes its session (cmux-ci --sign-in) and waits to signed_queue_bound, not this
+    bound (dispatch_step), so its run keeps the others waiting longer than the short flag, but still to
+    IOS_VERIFY_QUEUE_TIMEOUT_S, never unbounded: run 46229212428
     (11-29 05:27Z) held a gateway Mac 150 min to its timeout-minutes, cancelled with nothing posted, while one unsigned
     shard sat 130 min in the fleet queue and the signed step had already been refused at 05:28. Parked, the head's
     next run reuses each step that ran by its key.
@@ -525,6 +561,116 @@ def step_queue_bound(steps: list[dict], reused: dict, flag: int | None, environ=
     if any(sign_in(s) for s in steps if s["name"] not in reused):
         return fallback
     return fallback if flag is None else max(flag, 0)
+
+
+# #69034's IOS_VERIFY_SIGNED_QUEUE_S is a fixed wait; a verify step that starts late in its job (a slot try, the base
+# merge, a rate-limit wait) could still be taken too late to finish: job 141518316374 was taken after 102 min and cut
+# 36 min into its test at the 150 min timeout-minutes. The wait is also clamped to SIGNED_RUN_S plus SIGNED_BUILD_S
+# (the build, which --timeout does not count) before the job's deadline (JOB_END_EPOCH).
+SIGNED_BUILD_S = int(os.environ.get("IOS_VERIFY_SIGNED_BUILD_S") or 900)
+
+
+def signed_queue_bound(now: float | None = None, environ=os.environ) -> int | None:
+    """Seconds a signed-in step may wait in the fleet queue: signed_queue_s, clamped to leave SIGNED_RUN_S and
+    SIGNED_BUILD_S before JOB_END_EPOCH (0 or less: no time to run it in this job). None: neither is set, no bound."""
+    fixed = signed_queue_s(environ) or None
+    end = (environ.get("JOB_END_EPOCH") or "").strip()
+    if not end.isdigit():
+        return fixed
+    left = int(end) - int(time.time() if now is None else now) - SIGNED_RUN_S - SIGNED_BUILD_S
+    return left if fixed is None else min(fixed, left)
+
+
+# A signed step waited its whole bound and was cancelled whenever the simulator queue ran longer than it: the
+# cancel drops its queue place, so the requeue's next run starts at the back again. 11-30 (1,000 runs, ~4.3 h): 30
+# runs held a mac-gateway runner ~62 min each (1,952 of 3,138 dispatched runner-min) and parked with nothing posted,
+# while the controller reported a 16,649 s simulator p90 queue wait. When that p90 is over SIGNED_P90_FACTOR times
+# the bound the step is not sent and the run parks at once (QUEUED_EXIT); an unread status sends it as before.
+# IOS_VERIFY_SIGNED_P90_PARK=1 (the auto workflow) turns it on; a hand run sends as it always did.
+SIGNED_P90_FACTOR = float(os.environ.get("IOS_VERIFY_SIGNED_P90_FACTOR") or 2)
+FLEET_CONTROLLER = "http://100.89.225.106:18765"
+
+
+def controller_url(environ=os.environ) -> str:
+    """The fleet controller: FLEET_CONTROLLER, CMUX_CI_CONTROLLER, the fleet client's client.json, else the fleet's."""
+    for name in ("FLEET_CONTROLLER", "CMUX_FLEET_CONTROLLER", "CMUX_CI_CONTROLLER"):
+        if (environ.get(name) or "").strip():
+            return environ[name].strip().rstrip("/")
+    try:
+        config = Path.home() / ".local/share/cmux-fleet-client/client.json"
+        found = str(json.loads(config.read_text()).get("controller") or "").strip()
+    except (OSError, ValueError, AttributeError):
+        found = ""
+    return (found or FLEET_CONTROLLER).rstrip("/")
+
+
+def simulator_p90(read=None, environ=os.environ) -> float | None:
+    """The controller's simulator-class p90 queue wait in seconds (/v1/status), or None when unread."""
+    url = f"{controller_url(environ)}/v1/status"
+    try:
+        if read is None:
+            import urllib.request
+            with urllib.request.urlopen(url, timeout=10) as response:
+                body = response.read()
+        else:
+            body = read(url)
+        value = float(json.loads(body)["step_queue_wait_p90_seconds"]["simulator"])
+    except Exception:
+        return None
+    return value if value >= 0 and value != float("inf") else None
+
+
+def signed_queue_futile(bound: int | None, p90: float | None) -> bool:
+    """True when the simulator queue's p90 wait is over SIGNED_P90_FACTOR times a signed step's queue bound."""
+    return bool(bound and bound > 0 and p90 is not None and p90 > SIGNED_P90_FACTOR * bound)
+
+
+def signed_key_fresh(step: dict, head: str, pr: int, strict: bool, attempt: str) -> bool:
+    """True when the controller holds no step under this signed key (a send would start at the back of the queue);
+    False when it does or the head's jobs are unread."""
+    jobs = head_jobs(head)
+    return jobs is not None and not keyed_job(jobs, step_key(step, head, pr, strict, attempt))
+
+
+def cancel_step(step_id: str, why: str) -> bool:
+    """`cmux-ci cancel STEP_ID`; True when the controller took it."""
+    try:
+        p = subprocess.run(["cmux-ci", "cancel", step_id, "--reason", f"cmux ios verify: {why}"],
+                           capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    print(f"ios verify: cancelled step {step_id} ({why})" if p.returncode == 0 else
+          f"ios verify: could not cancel step {step_id} ({why}): {(p.stderr or p.stdout).strip()[-200:]}",
+          file=sys.stderr, flush=True)
+    return p.returncode == 0
+
+
+def signed_attempt(step: dict, head: str, pr: int, strict: bool, attempt: str) -> str | None:
+    """The attempt a signed-in STEP is sent under, or None when every key is spent.
+
+    The controller answers a key with the step it already has, cancelled or done (main.go existingStep and
+    archivedStep), so a signed step this verify cancelled at its bound, or one orphaned when a job was cancelled,
+    would come back under its old key as a fail. A key whose step finished after the worker took its session
+    (sign_in_taken) is the verdict and is kept. One still queued or running has no client attached (this run is the
+    only verify of this head: the workflow's concurrency group cancels the older one), so it can only build and fail
+    without its session: it is cancelled, and the next key is used. A head whose jobs are unread keeps ATTEMPT."""
+    jobs = head_jobs(head)
+    if jobs is None:
+        return attempt
+    for n in range(RESUBMITS + 1):
+        tries = attempt if n == 0 else f"{attempt}-signed{n}"
+        job = keyed_job(jobs, step_key(step, head, pr, strict, tries))
+        if not job:
+            return tries
+        state = str(job.get("state") or "")
+        if state in DONE_STATES | DEAD_STATES:
+            if job.get("sign_in_taken") and state not in ("cancelled", "canceled", "superseded", "dropped", "expired"):
+                return tries
+            continue
+        if job.get("sign_in_taken"):
+            return tries  # it holds its session: following it again needs none, and its exit is the verdict
+        cancel_step(str(job.get("id")), f"signed step {state or 'open'} with no client attached")
+    return None
 
 
 def detach_on(environ=os.environ) -> bool:
@@ -604,6 +750,24 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
         jobs = head_jobs(head)
         if jobs is not None:
             return detached_step(step, head, pr, strict, attempt, jobs)
+    signed_wait = None
+    if sign_in(step) and not detach:
+        signed_wait = signed_queue_bound()
+        tries = signed_attempt(step, head, pr, strict, attempt) if signed_wait is not None else attempt
+        p90 = (simulator_p90() if os.environ.get("IOS_VERIFY_SIGNED_P90_PARK") == "1" and tries is not None
+               and signed_wait and signed_wait > 0 else None)
+        # A key the controller already holds (a verdict, a session the worker took) is read, never parked.
+        futile = signed_queue_futile(signed_wait, p90) and signed_key_fresh(step, head, pr, strict, tries)
+        if tries is None or futile or (signed_wait is not None and signed_wait <= 0):
+            why = (f"its keys are spent ({RESUBMITS + 1} sent)" if tries is None else
+                   f"the simulator queue's p90 wait is {int(p90)} s, over {SIGNED_P90_FACTOR:g}x its {signed_wait} s "
+                   "bound" if futile else
+                   f"the job's deadline leaves under the {SIGNED_RUN_S + SIGNED_BUILD_S} s it builds and runs")
+            if tries is None:
+                return step_result(step, {}, "error", f"signed step not sent: {why}")
+            print(f"ios verify: {step['name']}: not sent, {why}; parked for the next run", file=sys.stderr, flush=True)
+            return step_result(step, {}, "queued", f"signed step not sent: {why}")
+        attempt = tries
     cmd = ["cmux-ci", "run", "--class", "simulator", "--script", SIM_SCRIPT, "--ref", head,
            "--key", step_key(step, head, pr, strict, attempt),
            "--sim-features", "none", "--artifact", ARTIFACT, "--priority", "agent",
@@ -626,10 +790,16 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     wait = None if detach else queue_timeout() if queue_s is None else max(queue_s, 0)
     if detach:
         cmd += ["--report-check", report_check_name(step), "--detach"]
-    elif wait and not sign_in(step):
+    elif sign_in(step):
+        wait = signed_wait or 0
+        if wait:
+            cmd += ["--queue-timeout", str(wait)]
+    elif wait:
         cmd += ["--queue-timeout", str(wait)]
     else:
         wait = 0
+    if sign_in(step):
+        cmd += ["--timeout", str(SIGNED_RUN_S)]
     t0 = time.monotonic()
     # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
     # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
@@ -648,6 +818,11 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
            "exit": code, "seconds": round(time.monotonic() - t0), "tail": text.strip()[-400:]}
     if run["result"] == "error":
         run["reason"] = not_run_reason(text)
+    if run["result"] == "queued" and sign_in(step) and sid:
+        # Its sign-in session is delivered only by this client, so a signed step left queued would later run
+        # unsigned and fail at pairing: drop it; the head's next run sends it again.
+        subprocess.run(["cmux-ci", "cancel", sid, "--reason", "cmux ios verify: signed step past its queue bound"],
+                       capture_output=True, text=True, timeout=120)
     return run
 
 
@@ -719,8 +894,38 @@ def head_takes_slim(head: str) -> bool:
 # auto.yml) runs this tool from the protected branch, so the head's scripts run in a worktree of the head, with no
 # token in their environment (SCRUBBED): head code never sees the token that posts the record.
 SCRUBBED = ("GH_TOKEN", "GITHUB_TOKEN", "TOKENS", "GH_TOKEN_SPARES", "CI_POOL_GH_TOKEN", "CI_POOL_GH_TOKEN_SPARES",
-            "CMUX_IOS_VERIFY_POST_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", *AGENT_KEYS)
+            "CMUX_IOS_VERIFY_POST_TOKEN", "IOS_VERIFY_GH_FALLBACK_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", *AGENT_KEYS)
 SCRIPTS_AT: Path | None = None
+
+
+def manifest_toolchain(argv: list[str], cwd: Path) -> str | None:
+    """The channel pinned by the rust-toolchain.toml nearest a cargo command's --manifest-path, or None.
+
+    rustup reads rust-toolchain.toml from the working directory only, not from the manifest's directory. flows.json's
+    `cargo check --manifest-path cmux-next-ios/rust/Cargo.toml` runs at the repo root, where no toolchain file is, so
+    on a host with no rustup default it failed before compiling ("no default is configured"; cmux#69693's proof on a
+    lane VM, 2026-11-30), a red unrelated to the PR. The script now runs on the toolchain its crate pins."""
+    if not argv or Path(argv[0]).name != "cargo":
+        return None
+    manifest = next((a.split("=", 1)[1] for a in argv if a.startswith("--manifest-path=")), None)
+    if manifest is None and "--manifest-path" in argv[:-1]:
+        manifest = argv[argv.index("--manifest-path") + 1]
+    if manifest is None:
+        return None
+    d = (cwd / manifest).resolve().parent
+    for parent in (d, *d.parents):
+        for name in ("rust-toolchain.toml", "rust-toolchain"):
+            f = parent / name
+            if f.is_file():
+                text = f.read_text(errors="replace")
+                m = re.search(r'^\s*channel\s*=\s*"([^"]+)"', text, re.M)
+                if m:
+                    return m.group(1)
+                line = text.strip().splitlines()[0].strip() if text.strip() else ""
+                return line if line and "=" not in line and "[" not in line else None
+        if parent == cwd.resolve():
+            break
+    return None
 
 
 def run_script(script: str) -> dict:
@@ -728,8 +933,12 @@ def run_script(script: str) -> dict:
     cwd, env = REPO_ROOT, None
     if SCRIPTS_AT is not None:
         cwd, env = SCRIPTS_AT, {k: v for k, v in os.environ.items() if k not in SCRUBBED}
+    argv = shlex.split(script)
+    toolchain = manifest_toolchain(argv, Path(cwd))
+    if toolchain and not (env if env is not None else os.environ).get("RUSTUP_TOOLCHAIN"):
+        env = {**(env if env is not None else os.environ), "RUSTUP_TOOLCHAIN": toolchain}
     try:
-        p = subprocess.run(shlex.split(script), capture_output=True, text=True, cwd=cwd, env=env)
+        p = subprocess.run(argv, capture_output=True, text=True, cwd=cwd, env=env)
     except FileNotFoundError as e:
         # A tool this machine lacks (cargo on a Linux runner without Rust) cannot judge the script: skipped, as a
         # macOS-only helper's exit 2 is, never a pass. pr-pipeline's own jobs build the same code.
