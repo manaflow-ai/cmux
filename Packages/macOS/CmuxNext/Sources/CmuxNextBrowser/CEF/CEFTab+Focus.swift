@@ -138,7 +138,7 @@ extension CEFTab {
                 traceGrant("skipped: has the keys")
                 return host.lifecycleTrace.record(id, "grant skipped: the page's view has the keyboard")
             }
-            // The fork never makes the page's headless window key (fork API 36, cef#48 one window): SetFocus makes the
+            // The fork never makes the page's headless window key (fork API 39, cef#48 one window): SetFocus makes the
             // page view the first responder of this window, which keeps the keys. A grant that leaves the keyboard on no
             // view of this page keeps the ask: the page had no view yet, or Chromium did not show it in the container yet
             // (a tab that joined its pane's live window is granted inside `tab_add`). Its first load grants it again

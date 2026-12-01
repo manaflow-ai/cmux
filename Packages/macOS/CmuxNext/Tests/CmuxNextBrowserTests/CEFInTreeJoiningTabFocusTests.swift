@@ -5,7 +5,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// In-tree pages (fork API 36): a page opened as a new tab of a pane whose Chromium window is live never took the
+/// In-tree pages (fork API 39): a page opened as a new tab of a pane whose Chromium window is live never took the
 /// keyboard after its first load, so keys typed with no click reached nothing. The pane showed a page before it: the
 /// stand-in page a new browser tab shows first, or another page. Other-Mac runs flf-after-tabterm1, flf-after-tabterm2
 /// and flf-after-tabchat2 on 7400b188 (`--no-click`, the page opened beside a workspace's own tab): 0 keydowns, the

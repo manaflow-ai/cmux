@@ -375,7 +375,7 @@ CMUX_SHIM_EXPORT int cmux_shim_browser_resize_fence(int browser_id, unsigned int
 // Detached hosting: a layer-hosted page window that never orders in, visible
 // to Chromium while the parent view shows; input only by forwarding.
 CMUX_SHIM_EXPORT int cmux_shim_browser_set_detached_hosting(int browser_id, int enabled);
-// Fork API 36: in-tree pages (plans/cmux-next/in-tree-pages.md). UI thread only; NULL, 0 or -1 when the fork
+// Fork API 39: in-tree pages (plans/cmux-next/in-tree-pages.md). UI thread only; NULL, 0 or -1 when the fork
 // lacks the call or off the UI thread.
 // Puts the page's WebContentsViewCocoa as the bottom subview of container_view (an NSView* in the parent view's
 // window, or in none yet), frame = bounds; the page window goes headless. Returns the page NSView (unretained),

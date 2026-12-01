@@ -2,7 +2,7 @@
 import Testing
 
 /// alert, confirm and prompt of an in-tree Chromium page go to cmux's own dialog. The fork cancels a JavaScript
-/// dialog of an in-tree page that no CEF handler takes (fork API 36): live step ff9c0eb4 on cmux19, in tree,
+/// dialog of an in-tree page that no CEF handler takes (fork API 39): live step ff9c0eb4 on cmux19, in tree,
 /// `alert()` showed nothing while with in-tree pages off Chromium's "… says" window showed. The shim now sends them
 /// to the host as JS_DIALOG (53) and JS_DIALOG_DISMISSED (54); the tab asks with the same prompt as a WebKit tab.
 @MainActor struct CEFJSDialogTests {

@@ -51,7 +51,7 @@ final class CEFHostView: NSView {
     let fileDrag = CEFFileDragRelay()
     /// Layer hosting (fork API 26) of the page window over this view (`CEFLayerHosting`).
     let layerHosting = CEFLayerHosting()
-    /// In-tree hosting (fork API 36) of the page over this view: its own view in this view, no page window.
+    /// In-tree hosting (fork API 39) of the page over this view: its own view in this view, no page window.
     let inTree = CEFInTreeHosting()
     /// At most one geometry post a display frame while the page is detached for a drag (``postGeometryChange()``).
     private(set) lazy var postCoalescer = CEFGeometryPostCoalescer(view: self)

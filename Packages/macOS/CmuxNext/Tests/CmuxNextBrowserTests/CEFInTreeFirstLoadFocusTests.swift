@@ -5,7 +5,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// In-tree pages (fork API 36): a page opened for the first time never had Chromium's focus after its first load, so
+/// In-tree pages (fork API 39): a page opened for the first time never had Chromium's focus after its first load, so
 /// keys typed with no click reached nothing (other-Mac run osr-func-17, `--no-click`: 0 keydowns, document.hasFocus()
 /// false, document.activeElement BODY, first responder WebContentsViewCocoa). NIGHTLY's child-window mode keeps the
 /// focus (osr-func-18). The order in the app's focus log:

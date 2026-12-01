@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextDesign
 
-/// The fork's in-tree page calls (fork API 36, `include/cef_cmux.h` "In-tree pages"), resolved as optional shim
+/// The fork's in-tree page calls (fork API 39, `include/cef_cmux.h` "In-tree pages"), resolved as optional shim
 /// symbols: nil on an older engine, where the mode stays inert (``InTreePages/engineResolved(_:)``). Every name the
 /// app uses lives here, so a rename touches one place.
 struct CEFInTreeCalls {
@@ -13,7 +13,7 @@ struct CEFInTreeCalls {
     }
 
     /// The first fork API with the in-tree calls.
-    nonisolated static let forkAPI: Int32 = 36
+    nonisolated static let forkAPI: Int32 = 39
 
     /// Puts the page into `container` (its `WebContentsViewCocoa` as the container's bottom subview) and returns the
     /// page's view; nil when the fork refused. A nil container ends it.
@@ -37,7 +37,7 @@ struct CEFInTreeCalls {
         self.resizeFence = resizeFence
     }
 
-    /// The shim's calls; nil without a shim, below fork API 36, or when a symbol is missing.
+    /// The shim's calls; nil without a shim, below fork API 39, or when a symbol is missing.
     init?(shim: CEFShimLibrary?, apiVersion: Int32) {
         guard Self.support(shim: shim, apiVersion: apiVersion) == .supported, let shim,
               let set = shim.browserSetInTreeHosting, let view = shim.browserInTreeContentView else { return nil }
@@ -155,7 +155,7 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
     }
 }
 
-/// In-tree hosting of the page over one ``CEFHostView`` (fork API 36): the page's own view is a subview of the host,
+/// In-tree hosting of the page over one ``CEFHostView`` (fork API 39): the page's own view is a subview of the host,
 /// in the cmux window, and draws itself. Its page window is headless; no layer hosting, detached hosting or resize
 /// sync runs for it.
 ///

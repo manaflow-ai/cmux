@@ -10,7 +10,7 @@ public import CmuxNextDesignTokens
 ///
 /// - ``isRequested``: the switch, from `CMUX_IN_TREE_PAGES` (`1` or `0`, for benches), else the Debug Settings file's
 ///   `browser.inTreePages`, else the build's default (on only for a dev build tagged `in-tree-pages…`).
-/// - ``isActive``: requested, and the engine has the fork's in-tree API (API 36). With an older engine the mode falls
+/// - ``isActive``: requested, and the engine has the fork's in-tree API (API 39). With an older engine the mode falls
 ///   back to child-window pages (``engine`` says why) and every window-side part goes back to today's path too.
 ///
 /// What reads it: the overlay host (in-window overlays, no `OverlayHostPanel`), the divider handles (scroll goes to the
@@ -26,7 +26,7 @@ public final class InTreePages {
     public enum Engine: Equatable, Sendable {
         /// Chromium has not loaded yet: no page exists, so nothing differs.
         case unknown
-        /// The engine has the in-tree calls (fork API 36).
+        /// The engine has the in-tree calls (fork API 39).
         case supported
         /// The engine lacks them (the reason, for `debug.cef`): pages stay child windows.
         case unsupported(String)
@@ -45,7 +45,7 @@ public final class InTreePages {
     public static let tunable = Tunable<Bool>(
         descriptor: TunableDescriptor(
             key: key, section: section, label: "Pages in the window's view tree",
-            help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 36; an older engine keeps child-window pages. The default is this build's own (the CMUX_IN_TREE_PAGES environment variable, else On for a build tagged in-tree-pages).",
+            help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 39; an older engine keeps child-window pages. The default is this build's own (the CMUX_IN_TREE_PAGES environment variable, else On for a build tagged in-tree-pages).",
             kind: .bool, defaultSource: .derived { .bool(InTreePages.shared.buildDefault) }, codeName: "InTreePages.tunable"),
         defaultValue: false)
 

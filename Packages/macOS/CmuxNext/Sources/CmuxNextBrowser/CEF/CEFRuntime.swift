@@ -510,7 +510,7 @@ final class CEFRuntime {
             let started = clock.now
             try CEFStartSteps.shared.initialize { () throws(BootError) in try initialize(library, prep: prep, environment: environment) }
             state = .ready
-            // In-tree pages need fork API 36; an older engine keeps child-window pages, and says so in debug.cef.
+            // In-tree pages need fork API 39; an older engine keeps child-window pages, and says so in debug.cef.
             InTreePages.shared.engineResolved(CEFInTreeCalls.support(shim: library.shim, apiVersion: library.shim.forkAPIVersion()))
             // The fork cancels an in-tree page's alert, confirm or prompt that no handler takes: cmux asks them
             // (`CEFTab+JSDialogs`). Child-window pages keep Chromium's own dialog.

@@ -23,7 +23,7 @@ extension CEFRuntime {
         if isOn != wasOn { shim?.setFileDialogs(isOn ? 1 : 0); fileDialogTrace.routedToApp = isOn }
     }
 
-    /// Every chooser goes to the app: while an agent's offer stands, and always with in-tree pages (fork API 36),
+    /// Every chooser goes to the app: while an agent's offer stands, and always with in-tree pages (fork API 39),
     /// where the fork cancels a chooser no CEF handler takes (Chromium's panel would anchor to the page's headless
     /// window; live step ff9c0eb4: in tree `<input type=file>` opened nothing). The person then picks in the App's
     /// panel, without the page's accept filters.

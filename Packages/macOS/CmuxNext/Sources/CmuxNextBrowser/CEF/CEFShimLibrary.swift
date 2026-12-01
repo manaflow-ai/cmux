@@ -71,7 +71,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     /// Fork API 35: `cmux_shim_draw_on_input_key_frames` (frames that mode drew for a key on this page,
     /// -1 without the call); nil in an older shim. Proves the mode is live, not inert (`CEFDrawOnInput`).
     let drawOnInputKeyFrames: (@convention(c) (Int32) -> Int32)?
-    /// Fork API 36, in-tree pages (``CEFInTreeCalls``): nil in an older shim.
+    /// Fork API 39, in-tree pages (``CEFInTreeCalls``): nil in an older shim.
     let browserSetInTreeHosting: (@convention(c) (Int32, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?)?
     let browserInTreeContentView: (@convention(c) (Int32) -> UnsafeMutableRawPointer?)?
     let browserInTreeWidgetDrawing: (@convention(c) (Int32) -> Int32)?

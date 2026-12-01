@@ -54,7 +54,7 @@ posts real events at screen points (desktop scope: the WindowServer routes them,
 (get_desktop_state). The run records the daemon's `permissions status` in its facts; a host without the daemon or
 its grants fails the input rows with the daemon's answer.
 
---mode intree runs the build with in-tree pages (fork API 36; `CMUX_IN_TREE_PAGES=1` and `browser.inTreePages` in the
+--mode intree runs the build with in-tree pages (fork API 39; `CMUX_IN_TREE_PAGES=1` and `browser.inTreePages` in the
 tunables file): `valid` needs debug.cef in_tree == "on", `hosted` stays 0, and `hosted.fork` becomes `in_tree` (every
 shown page presentation in_tree, rwhv_in_window, widget_drawing 0, listed in page_views, no page child window, no
 child-window violation). Every other mode turns the switch off explicitly.
@@ -79,7 +79,7 @@ parser.add_argument("--app", required=True)
 parser.add_argument("--tag", required=True)
 parser.add_argument("--out", default="/tmp")
 parser.add_argument("--mode", default="on", choices=["on", "off", "intree"],
-                    help="off = page child windows, on = layer hosting, intree = in-tree pages (fork API 36)")
+                    help="off = page child windows, on = layer hosting, intree = in-tree pages (fork API 39)")
 parser.add_argument("--keep", action="store_true", help="leave the app running")
 parser.add_argument("--input", default="hid", choices=["hid", "debug", "cua"],
                     help="hid: real CGEvents (nx-remote --needs input); debug: debug.mouse/debug.key into the app's queue "

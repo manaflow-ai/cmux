@@ -1,4 +1,4 @@
-// Fork API 36 wrappers: in-tree pages (plans/cmux-next/in-tree-pages.md). Each returns NULL, 0 or -1 when the
+// Fork API 39 wrappers: in-tree pages (plans/cmux-next/in-tree-pages.md). Each returns NULL, 0 or -1 when the
 // fork lacks the call. UI thread only.
 
 #include "shim_internal.h"

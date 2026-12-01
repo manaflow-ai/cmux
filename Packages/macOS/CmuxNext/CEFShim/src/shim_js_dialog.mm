@@ -1,6 +1,6 @@
 // A page's alert, confirm and prompt go to the host app while it asks for
 // them (cmux_shim_set_js_dialogs), which shows them as its own dialog in the
-// tab. cmux asks while its pages are in its window's view tree (fork API 36):
+// tab. cmux asks while its pages are in its window's view tree (fork API 39):
 // the fork cancels a JavaScript dialog of an in-tree page that no CEF handler
 // takes, because Chrome's own dialog would anchor to the page's headless
 // window (fork-notes 4.x, cmux::IsInvisiblePageWindow). Off, Chromium shows

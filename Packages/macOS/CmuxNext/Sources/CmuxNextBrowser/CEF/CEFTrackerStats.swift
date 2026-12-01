@@ -86,7 +86,7 @@ public nonisolated struct CEFTrackerStats: Equatable, Sendable {
     public var commitAnswersLate = 0
     public var commitAnswersFailed = 0
     public var commitAnswerSeconds = 0.0
-    /// In-tree pages (fork API 36, ``CEFInTreeHosting``): pages the fork put into the tree, and requests it refused.
+    /// In-tree pages (fork API 39, ``CEFInTreeHosting``): pages the fork put into the tree, and requests it refused.
     public var inTreeAttaches = 0
     public var inTreeRefused = 0
     /// Window page-update fan-outs an in-tree page skipped (``CEFHostView/pagesNeedUpdate(force:geometryOnly:)``).
