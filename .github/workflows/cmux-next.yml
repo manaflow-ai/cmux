@@ -5061,6 +5061,7 @@ jobs:
             /scripts/
             /plans/cmux-next/
             /schemas/
+            /art/manifest.json
             /docs/mdm/
             /cmux-tui/
             /Packages/macOS/CmuxNext/
