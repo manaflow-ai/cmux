@@ -5,9 +5,11 @@ import CmuxNextDesign
 
 /// The cmux item in the macOS menu bar (`app.showMenuBarIcon`, on by default; user 2026-10-27,
 /// after Raycast's): a template cmux icon, with a dot while an agent acts through Computer Use
-/// (``computerUseActive``), whose menu (``MenuBarMenuSpec``) shows Computer Use, the
-/// Unread and Active chats (each by its name and workspace), opens cmux, shows the account and the agents that work or wait, and
-/// offers help, cmux's community, updates, logs and Quit. Every fixed row runs a registry action.
+/// (``computerUseActive``), whose menu (``MenuBarMenuSpec``) shows the Unread and Active chats
+/// (each by its name and workspace), opens cmux, shows the account and the agents that work or wait,
+/// and offers help, cmux's community, updates, logs and Quit. Active Computer Use controls live
+/// exclusively in the dedicated ``ComputerUseStatusItem`` so Computer Use never appears in two menu
+/// bars at once. Every fixed row runs a registry action.
 ///
 /// The menu is built as it opens (`menuNeedsUpdate`) from ``MenuBarExtraHost``, so nothing is read
 /// or observed while it is closed; while open, its chat rows follow the chats. The App's services own one; it shows while the setting is on.
@@ -25,7 +27,7 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     private var following: Task<Void, Never>?
     /// The chat rows' target (a row holds it weakly).
     private lazy var commands = MenuBarCommandTarget { [weak self] command in self?.run(command) }
-    /// The open menu (its Computer Use row follows the worker's sessions), nil while closed.
+    /// The open menu (its chat rows follow the chats), nil while closed.
     private weak var openMenu: NSMenu?
     /// Follows the chats while the menu is open (``followChats(in:)``), so a chat renamed,
     /// answered or finished while the menu shows reads right at once; nil while it is closed.
@@ -72,15 +74,13 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         item?.button?.image = currentIcon
     }
 
-    /// The worker's sessions changed: an open menu's Computer Use row shows them in place (no row
-    /// moves); a closed menu reads them when it opens. Also updates the dedicated Computer Use item.
+    /// The worker's sessions changed: updates the dedicated Computer Use menu bar item.
     public func computerUseSessionsChanged() {
         computerUseItem?.sync(active: computerUseActive)
-        guard let menu = openMenu, let host, host.menuBarComputerUseAvailable else { return }
-        MenuBarMenuBuilder(registry: registry).updateComputerUse(in: menu, MenuBarMenuState.ComputerUse(sessions: host.menuBarComputerUseSessions,
-                                                                                                      floatingPreview: floatingPreview?.shown()),
-                                                                 commands: commands)
     }
+
+    /// Whether the dedicated Computer Use menu bar item is currently shown.
+    internal var isComputerUseShown: Bool { computerUseItem?.isShown ?? false }
 
     /// The floating Computer Use preview's Show/Hide row (`computerUse.floatingPreview`, prototype),
     /// installed by the panel's owner when it starts following (`ComputerUseFloatingPreview`); nil
@@ -242,8 +242,7 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         return MenuBarMenuState(account: host.menuBarAccount, agentsWorking: host.menuBarAgentsWorking,
                                 agentsNeedingInput: host.menuBarAgentsNeedingInput, updateReady: host.menuBarUpdateReady,
                                 showsGlobalKey: host.menuBarShowsGlobalKey,
-                                computerUse: host.menuBarComputerUseAvailable
-                                    ? .init(sessions: host.menuBarComputerUseSessions, floatingPreview: floatingPreview?.shown()) : nil,
+                                computerUse: nil,
                                 // Whole lists (up to `listLimit`): Rust sorts each newest first, then caps it.
                                 unread: .init(host.menuBarUnread, limit: Self.listLimit), running: .init(host.menuBarRunning, limit: Self.listLimit),
                                 keepingAwake: keepingAwake, signInBackend: host.menuBarSignInBackend)
