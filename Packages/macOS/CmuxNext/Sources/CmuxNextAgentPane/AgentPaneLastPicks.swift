@@ -103,4 +103,33 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
         self.model = model
         self.folder = folder
     }
+
+    /// Decodes a `newTab.remember` request's params; nil when no recognized choice is present.
+    public init?(params: [String: Any]?) {
+        if let agent = params?["agent"] as? String, !agent.isEmpty, agent.count <= 128 {
+            let model = (params?["model"] as? String).flatMap { !$0.isEmpty && $0.count <= 256 ? $0 : nil }
+            let folder = (params?["folder"] as? String).flatMap { !$0.isEmpty && $0.count <= 4096 ? $0 : nil }
+            self.init(agent: agent, model: model, folder: folder)
+            // A pick for a Cloud machine: Cloud's own last pick, apart from this Mac's.
+            self.forCloud = params?["place"] as? String == "cloud"
+            if self.forCloud {
+                self.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
+                self.exact = params?["exact"] as? Bool == true
+            }
+        } else if let started = params?["started"] as? String, started.hasPrefix("/"), started.count <= 4096 {
+            // The project of a chat the person picked and started (a page choice like the agent pick).
+            self.init(agent: "")
+            self.started = started
+        } else if let cloud = params?["cloudStarted"] as? String, Self.isCloudPick(cloud) {
+            // The folder or repository of a Cloud chat the person started (Cloud's own default, cmux#53226).
+            self.init(agent: "")
+            self.cloudStarted = cloud
+        } else if params?["harnessHint"] as? String == "dismissed" {
+            // Integrate a harness dismissed for good (a page choice like the agent pick).
+            self.init(agent: "")
+            self.dismissesHarnessHint = true
+        } else {
+            return nil
+        }
+    }
 }
