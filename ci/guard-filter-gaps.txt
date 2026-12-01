@@ -2,31 +2,3 @@
 # (scripts/ci/guard_read_paths.py) that no pull-request route takes (ci/steps.toml guard-steps-reached and
 # nightly-guards, cmux-next-guards.yml's release-notary job). A pull request can change one with the guard skipped
 # (hosted#1651). tests/test_guard_filter_coverage.py fails on a gap not listed here and on a closed one.
-Validate cmux-next self-hosted checkouts retry once	art/manifest.json
-Validate fleet fallback reporting	art/manifest.json
-Validate nightly builds and signers never cancel or replace a waiting run	art/manifest.json
-Validate no Python waits with select.select	cmux-tui/crates/acpmux-tui/tests/tui_terminal.py
-Validate no Python waits with select.select	cmux-tui/crates/cmux-terminal-prediction/examples/echo_traces/capture_echo.py
-Validate no Python waits with select.select	cmux-tui/scripts/smoke-attach.py
-Validate no Python waits with select.select	cmux-tui/scripts/smoke-tui.py
-Validate no Python waits with select.select	scripts/agent-cli-render/record_session.py
-Validate no Python waits with select.select	scripts/cmux-next/clipboard-read-live-check.py
-Validate no Python waits with select.select	scripts/cmux-next/cpu-duress.py
-Validate no Python waits with select.select	scripts/cmux-next/quit-launch-bound.py
-Validate no Python waits with select.select	scripts/cmux-next/shell-integration-bench.py
-Validate no Python waits with select.select	scripts/cmux-next/tab_switch_foreign.py
-Validate no Python waits with select.select	scripts/cmux-next/tests/test_terminal_throughput_bench.py
-Validate no Python waits with select.select	scripts/journeys/tui-kit/test_tuikit.py
-Validate no Python waits with select.select	scripts/journeys/tui-kit/tuikit.py
-Validate no Python waits with select.select	scripts/measure/claude-vs-acpmux.py
-Validate no Python waits with select.select	tests_v2/test_mobile_terminal_paste_submit.py
-Validate registered cancel superseded pr runs	art/manifest.json
-Validate registered cmux next dev daily tree wait	art/manifest.json
-Validate registered ios mobile core linux only	scripts/cmux-next/check-per-call-temp-files.py
-Validate registered job reuse	art/manifest.json
-Validate shared CAS replay producer and consumers	scripts/cas/acpmux_update_replay.py
-Validate stalled CI paths use the runner set	art/manifest.json
-Validate the PR perf section check	scripts/cmux-next/daemon_capability_needs.py
-Validate the base-red skip of PR jobs	art/manifest.json
-Validate the layout reducer test reuses a warm target dir	art/manifest.json
-Validate the step table	art/manifest.json
