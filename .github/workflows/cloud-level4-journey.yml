@@ -228,9 +228,21 @@ jobs:
           creds_before["tokens"].add(pat_id)
           agent_env = {**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": os.environ["AGENT_OAUTH"], "CMUX_TOKEN": pat}
           run = f"cd {HOME}/work && exec timeout {MINUTES * 60} claude -p \"$(cat {HOME}/prompt.txt)\" --output-format stream-json --verbose --dangerously-skip-permissions"
-          started = time.time()
-          with open(f"{RAW}/transcript.jsonl", "w") as so, open(f"{RAW}/agent.stderr", "w") as se:
-              agent_exit = as_user("bash", "-c", run, pass_env=("CLAUDE_CODE_OAUTH_TOKEN", "CMUX_TOKEN"), env=agent_env, stdout=so, stderr=se).returncode
+          def revoke_pat():
+              # The agent's API token, revoked as soon as the agent stops (it would end in a day anyway), and checked gone.
+              try:
+                  s = sign_in()
+                  st, b = http("DELETE", f"{API}/v1/tokens/{urllib.parse.quote(pat_id, safe='')}", headers={"authorization": f"Bearer {s}"})
+                  state = "revoked" if st == 200 and b.get("revoked") is True else f"revoke HTTP {st}"
+                  return state + (", still listed" if pat_id in credentials(s)["tokens"] else "")
+              except SystemExit as e:
+                  return f"revoke failed: {e}"
+          started, pat_state = time.time(), "not revoked"
+          try:
+              with open(f"{RAW}/transcript.jsonl", "w") as so, open(f"{RAW}/agent.stderr", "w") as se:
+                  agent_exit = as_user("bash", "-c", run, pass_env=("CLAUDE_CODE_OAUTH_TOKEN", "CMUX_TOKEN"), env=agent_env, stdout=so, stderr=se).returncode
+          finally:
+              pat_state = revoke_pat()
           secs = int(time.time() - started)
           text = scrub(open(f"{RAW}/transcript.jsonl", encoding="utf-8", errors="replace").read())
           open(f"{OUT}/transcript.jsonl", "w").write(text)
@@ -319,19 +331,9 @@ jobs:
               stays = sorted((left["tokens"] - creds_before["tokens"]) | (left["github_trust"] - creds_before["github_trust"]))
               if stays:
                   minted["failed"].append(f"still present after revoke: {stays}")
-          # The agent's own API token: revoked now (it would end in a day anyway), and checked gone.
-          pat_state = "not revoked"
-          try:
-              token = token or sign_in()
-              st, b = http("DELETE", f"{API}/v1/tokens/{urllib.parse.quote(pat_id, safe='')}", headers={"authorization": f"Bearer {token}"})
-              pat_state = "revoked" if st == 200 and b.get("revoked") is True else f"revoke HTTP {st}"
-              if pat_id in credentials(token)["tokens"]:
-                  pat_state += ", still listed"
-          except SystemExit as e:
-              pat_state = f"revoke failed: {e}"
           if pat_state != "revoked":
               minted["failed"].append(f"the agent's API token: {pat_state}")
-          # Removals are the agent's to make (its token can delete its own machines only); listed so a run that did shows it.
+          # Removals the agent made (its token can stop or delete any machine on the team, not only its own); listed so a run that did shows it.
           removed = sorted((creds_before["tokens"] - {pat_id} - creds_after["tokens"]) | (creds_before["github_trust"] - creds_after["github_trust"]))
 
           ok = (installed and not cloned and bool(real) and claimed and not cleanup["failed"]
