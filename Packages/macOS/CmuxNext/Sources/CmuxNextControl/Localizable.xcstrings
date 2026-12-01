@@ -525,6 +525,137 @@
         }
       }
     },
+    "control.error.responseTooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Response of %1$lld bytes is over the %2$lld-byte limit for one reply; ask for less"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الرد بحجم %1$lld بايت يتجاوز حد الرد الواحد البالغ %2$lld بايت؛ اطلب أقل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odgovor od %1$lld bajtova prelazi ograničenje od %2$lld bajtova za jedan odgovor; zatražite manje"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Svaret på %1$lld byte overskrider grænsen på %2$lld byte for ét svar; bed om mindre"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Die Antwort mit %1$lld Bytes überschreitet das Limit von %2$lld Bytes pro Antwort; fordere weniger an"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La respuesta de %1$lld bytes supera el límite de %2$lld bytes por respuesta; pide menos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La réponse de %1$lld octets dépasse la limite de %2$lld octets par réponse ; demandez moins"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "La risposta di %1$lld byte supera il limite di %2$lld byte per risposta; chiedine meno"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "応答 (%1$lld バイト) が 1 回の応答の上限 %2$lld バイトを超えています。要求を減らしてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការឆ្លើយតប %1$lld បៃ លើសដែនកំណត់ %2$lld បៃ សម្រាប់ការឆ្លើយតបមួយ; សូមស្នើតិចជាងនេះ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "응답 크기 %1$lld바이트가 응답 1회 한도 %2$lld바이트를 넘습니다. 더 적게 요청하세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Svaret på %1$lld byte er over grensen på %2$lld byte for ett svar; be om mindre"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odpowiedź o rozmiarze %1$lld B przekracza limit %2$lld B na jedną odpowiedź; poproś o mniej"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "A resposta de %1$lld bytes passa do limite de %2$lld bytes por resposta; peça menos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ответ размером %1$lld байт превышает лимит %2$lld байт на один ответ; запросите меньше"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "การตอบกลับขนาด %1$lld ไบต์เกินขีดจำกัด %2$lld ไบต์ต่อการตอบกลับหนึ่งครั้ง โปรดขอให้น้อยลง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "%1$lld baytlık yanıt, tek yanıt için %2$lld baytlık sınırı aşıyor; daha azını isteyin"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відповідь розміром %1$lld байт перевищує ліміт %2$lld байт на одну відповідь; запитайте менше"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Phản hồi %1$lld byte vượt giới hạn %2$lld byte cho một phản hồi; hãy yêu cầu ít hơn"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "响应大小 %1$lld 字节，超过单次响应 %2$lld 字节的上限；请减少请求的内容"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "回應大小 %1$lld 位元組，超過單次回應 %2$lld 位元組的上限；請減少要求的內容"
+          }
+        }
+      }
+    },
     "control.error.scrollOffset": {
       "extractionState": "manual",
       "localizations": {

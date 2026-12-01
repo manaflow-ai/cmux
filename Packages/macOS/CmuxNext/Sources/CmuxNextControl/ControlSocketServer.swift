@@ -35,7 +35,8 @@ public final class ControlSocketServer: Sendable {
         public var maxLineBytes: Int
         /// Parsed request lines that may wait per connection before reading pauses.
         public var maxQueuedLinesPerConnection: Int
-        /// Unsent response bytes per connection before the client is dropped.
+        /// Unsent response bytes per connection before the client is dropped. One reply
+        /// longer than this is answered with a `response_too_large` error instead.
         public var maxOutboxBytesPerConnection: Int
         /// A symlink to `path` kept at the socket's old name, for tools that
         /// still use it; made only where nothing is, removed on stop.
@@ -336,13 +337,31 @@ public final class ControlSocketServer: Sendable {
                         break
                     }
                     let (response, keepOpen) = await authorizer.respond(to: line, router: router, connection: id)
-                    if let response { connection.send(response) }
+                    if let response { connection.send(Self.fitting(response, request: line, limit: limits.maxOutboxBytes)) }
                     connection.lineConsumed()
                     if !keepOpen { break }
                 }
                 connection.close()
             }
         }
+    }
+
+    /// `response`, or, when that one line alone is longer than the outbox cap, a `response_too_large` error for the
+    /// same request that names the cap. Such a line could never be sent: the connection would drop it by closing, and
+    /// the client would read only EOF, with nothing saying why. A client that stops reading is still disconnected once
+    /// its unsent replies pass the cap (`ControlConnection.send`).
+    static func fitting(_ response: String, request: String, limit: Int) -> String {
+        let bytes = response.utf8.count + 1
+        guard bytes > limit else { return response }
+        let line = ControlAuthorizer.unwrapEnvelopes(request.trimmingCharacters(in: .whitespacesAndNewlines))
+        let id = try? ControlWire.decode(line).get().id
+        let error = ControlError(
+            code: "response_too_large",
+            message: ControlStrings.format("control.error.responseTooLarge",
+                                           "Response of %1$lld bytes is over the %2$lld-byte limit for one reply; ask for less", bytes, limit),
+            data: ["bytes": JSONValue(bytes), "limit": JSONValue(limit)]
+        )
+        return ControlWire.encode(id: id, error: error)
     }
 
     struct Peer: Sendable {
