@@ -12,6 +12,7 @@ afterAll(() => restore());
 const { changeValue, click, fire, ops, renderPage, resetRow, rowElement, run, settle } = await import("./testing");
 const { isDuration } = await import("./editors/DurationEditor");
 const { ROW_LEVELS } = await import("./rowLevelsData");
+const { ROW_GATES } = await import("./rowGates");
 const { DENSITY_CARD_ROWS } = await import("./density");
 const { BACKDROP_ROWS } = await import("./components/HostCards");
 const { CHIEF_PET_ROWS } = await import("./components/ChiefPetCard");
@@ -112,6 +113,14 @@ describe("editors", () => {
         if (hidden) {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`))
             failures.push(`${row.key}: drawn on ${category.id}`);
+          continue;
+        }
+        // A gated row (rowGates.ts) is not drawn while its gate switch is off, as it is by default
+        // (autoCloudShare.test.tsx checks it drawn with the gate on).
+        const gate = ROW_GATES[row.key];
+        if (gate !== undefined && rowsByKey.get(gate)?.default !== true) {
+          if (page.container.querySelector(`[data-row-key="${row.key}"]`))
+            failures.push(`${row.key}: drawn with ${gate} off`);
           continue;
         }
         // The Theme section draws appearance.theme as its theme picker.
