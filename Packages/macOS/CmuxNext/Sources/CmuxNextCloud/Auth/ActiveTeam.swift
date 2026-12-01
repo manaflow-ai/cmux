@@ -39,6 +39,8 @@ public final class ActiveTeam {
     public var managedTeamID: String?
     /// True while a switch is being saved.
     public private(set) var isSwitching = false
+    /// Rust's team rows for the last teams and active team read (``rows``).
+    @ObservationIgnored var rowsMemo: (input: RowsInput, rows: [Row])?
 
     public init(source: any ActiveTeamSource) {
         self.source = source
