@@ -548,6 +548,24 @@ try {
       let rebuilds = 0;
       // And the holds that kept a grown hidden page from it (hiddenRebuild.ts `cmux.hiddenRebuildHeld`), by reason.
       const held = new Map<string, number>();
+      // The renderers' PSS (MB) and what the launch was doing, last read: a crashed renderer (Playwright's "Target
+      // crashed", an out-of-memory kill) is reported with it, not as a bare wait failure.
+      let lastPss = 0;
+      let doing = "loading";
+      const crashed: string[] = [];
+      const rendererPss = () =>
+        renderers(root).reduce((sum, pid) => {
+          try {
+            return sum + pssMB(pid);
+          } catch {
+            return sum;
+          }
+        }, 0);
+      const crashReason = () =>
+        crashed.length
+          ? `renderer crashed (pages ${crashed.join(", ")}) while ${doing}; renderers' PSS last read ${lastPss.toFixed(0)} MB; ` +
+            `${rebuilds} hidden rebuilds; ${dropped} records dropped on backpressure`
+          : "";
       for (let index = 0; index < count; index++) {
         const page = await context.newPage();
         const said: string[] = [];
@@ -564,6 +582,19 @@ try {
           if (said.length > 40) said.shift();
         });
         page.on("pageerror", (error) => said.push(`pageerror: ${String(error).slice(0, 300)}`));
+        page.on("crash", () => {
+          crashed.push(String(index));
+          console.log(
+            `  ${name}: page ${index} crashed while ${doing} (renderers' PSS last read ${lastPss.toFixed(0)} MB)`,
+          );
+          // A CDP call to a crashed page never returns: fixed-wait 60 s for the launch to report it, then fail the
+          // bench (fleet job 95404bc33cb864bbb461b10a hung 50 min in HEAP_SNAPSHOT after its renderer died).
+          if (crashed.length === 1)
+            setTimeout(() => {
+              console.error(`${name}: ${crashReason()}; the launch hung after it`);
+              process.exit(1);
+            }, 60_000).unref();
+        });
         // A resource or socket that failed names its URL (a console 404 line does not).
         page.on("response", (response) => {
           if (response.status() >= 400) said.push(`http ${response.status()}: ${response.url().slice(0, 200)}`);
@@ -711,7 +742,18 @@ try {
           await growProfiler.send("Profiler.enable");
           await growProfiler.send("Profiler.start");
         }
+        // Each 30 s of the grow: how far it got and what the renderers hold, so a grow that dies shows its curve.
+        let grownTurns = 0;
+        const growTrace = setInterval(() => {
+          lastPss = rendererPss();
+          console.log(
+            `  ${name}: grow ${doing}, turn ${grownTurns}/${grow} at ${((performance.now() - began) / 1000).toFixed(0)} s: ` +
+              `renderers' PSS ${lastPss.toFixed(0)} MB, ${rebuilds} hidden rebuilds, ${dropped} dropped`,
+          );
+        }, 30_000);
+        doing = "growing";
         for (let turn = 1, batch = 0; turn <= grow; turn++) {
+          grownTurns = turn;
           for (let index = 0; index < count && GROW_OPEN; index++) {
             const id = sessionId(index);
             const said = (sessionUpdate: string, fields: Record<string, unknown>) =>
@@ -787,17 +829,25 @@ try {
           }
         }
         const lastText = `Grown answer ${grow}:`;
+        doing = "waiting for the grown turns to show";
         try {
           for (const { page } of pages)
-            await page.waitForFunction((text) => document.body.textContent?.includes(text), lastText, {
-              timeout: GROW_WAIT_MS,
-              polling: 1000,
-            });
+            await page
+              .waitForFunction((text) => document.body.textContent?.includes(text), lastText, {
+                timeout: GROW_WAIT_MS,
+                polling: 1000,
+              })
+              .catch((error) => {
+                // One line: the suite keeps only a failure's last few lines.
+                throw crashed.length ? new Error(`${name}: ${crashReason()} (${String(error).split("\n")[0]})`) : error;
+              });
           console.log(
             `  ${name}: grew ${grow} turns a chat live in ${((performance.now() - began) / 1000).toFixed(1)} s` +
               (dropped ? `; ${dropped} records dropped on backpressure` : ""),
           );
         } finally {
+          clearInterval(growTrace);
+          doing = "measuring";
           if (dropped) console.log(`  ${name}: ${dropped} records dropped on backpressure during the grow`);
           // A grow that never shows its last turn still writes its profile: what the page was busy with instead.
           if (growProfiler) {
