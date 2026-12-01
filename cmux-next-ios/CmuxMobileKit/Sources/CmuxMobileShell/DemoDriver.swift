@@ -303,6 +303,13 @@ struct DemoDriver {
                 TerminalFitDefault.restoreLiteralMirrorOnce()
                 UserDefaults.standard.set(false, forKey: CmuxMobilePreferences.Key.terminalFitToPhone)
             }
+            if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-seed-projection-off") {
+                // A phone from the projection era: Off stored before the one-time restore ran
+                // (ask-9fbf2faf9a); the page opens on the literal mirror anyway.
+                UserDefaults.standard.removeObject(forKey: TerminalFitDefault.restoredKey)
+                UserDefaults.standard.set(false, forKey: TerminalFitToPhoneMemory.keyPrefix + "zsh")
+                UserDefaults.standard.set(false, forKey: CmuxMobilePreferences.Key.terminalFitToPhone)
+            }
             // Feed a simulated Mac through the production session choice and title
             // action, including its rebuild and persisted per-program preference.
             shell.terminalTabs.sessionProvider = { _, _ in MockTerminalSession(instantIntro: true) }
