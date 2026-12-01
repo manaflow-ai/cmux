@@ -7107,8 +7107,12 @@ class NoVerdictCompileStatus(InheritedCompileRed):
                         self.judge_status()
 
     def test_the_marker_is_what_cmux_next_yml_posts(self):
-        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")
-        self.assertGreaterEqual(workflow.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} '), 5)
+        # cmux-next.yml moved its step bodies into scripts/ci/cmux-next-steps/ (its size budget), so the posts
+        # are read from the workflow and the step scripts it runs.
+        root = Path(__file__).resolve().parents[1]
+        texts = [(root / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")]
+        texts += [p.read_text(encoding="utf-8") for p in sorted((root / "scripts/ci/cmux-next-steps").glob("*.sh"))]
+        self.assertGreaterEqual(sum(t.count(f'"{excuse.COMPILE_STATUS_NO_VERDICT_MARKER} ') for t in texts), 5)
 
     def test_a_no_verdict_status_with_nothing_compiled_is_refused(self):
         for description in ("No compile result for this head in 40 minutes (last: running)",
@@ -11030,6 +11034,81 @@ subprocess.run(["git", "--git-dir", where, "fetch", "-q", os.environ["FAKE_LANE_
         excuse.ws_check_tested_tree(self.REPO, "main", self.late,
                                     {"run": "7", "tree": self.squashed(self.late, self.tip)}, self.tip, github)
         self.assertEqual(self.fetched(), [self.lane_gh_fetch()])
+
+
+class SetupFailsAsRefused(unittest.TestCase):
+    """dep-fleet-6 on cmux#41386 (F1 follow-up): a cache, mirror, temp dir or git setup that fails is a Refused (or,
+    for a cache that only saves reads, no cache), never a traceback out of the classifier. Each setup call runs inside
+    the block that guards it. An unwritable place is a path under a regular file, which refuses root as well (chmod
+    does not), and, when not root, also a directory with no write permission."""
+    REPO = "teamleaderleo/leo-workspace"
+    HEAD_SHA, TIP_SHA = "a" * 40, "c" * 40
+
+    def setUp(self):
+        top = tempfile.TemporaryDirectory(prefix="bre-setup-")
+        self.addCleanup(top.cleanup)
+        self.top = Path(top.name)
+        blocker = self.top / "a-file"
+        blocker.write_text("not a directory\n")
+        self.unwritable = [blocker / "cache"]
+        if os.geteuid() != 0:
+            locked = self.top / "locked"
+            locked.mkdir()
+            locked.chmod(0o500)
+            self.addCleanup(locked.chmod, 0o700)
+            self.unwritable.append(locked / "cache")
+
+    def no_home(self):
+        """Path.home() as on a host with no HOME and no passwd entry: RuntimeError."""
+        def home():
+            raise RuntimeError("Could not determine home directory.")
+        env = {k: v for k, v in os.environ.items() if k not in ("XDG_CACHE_HOME", "GH_MIRROR_ROOT",
+                                                                 excuse.SOURCE_CACHE_ENV, excuse.JOBS_CACHE_ENV)}
+        return (unittest.mock.patch.object(Path, "home", staticmethod(home)),
+                unittest.mock.patch.dict(os.environ, env, clear=True))
+
+    def test_an_unwritable_cache_path_refuses_the_squash_tree_check(self):
+        for where in self.unwritable:
+            with self.subTest(where=str(where)), unittest.mock.patch.dict(os.environ, {
+                    excuse.SOURCE_CACHE_ENV: str(where), "GH_MIRROR_ROOT": str(self.top / "no-mirrors")}):
+                with self.assertRaisesRegex(excuse.Refused, "no git repository for teamleaderleo/leo-workspace"):
+                    excuse.ws_check_squash_tree(self.REPO, self.HEAD_SHA, self.TIP_SHA)
+                with self.assertRaisesRegex(excuse.Refused, "no git repository"):
+                    excuse.ws_check_tested_tree(self.REPO, "main", self.HEAD_SHA, {"run": "7", "tree": "5" * 40},
+                                                self.TIP_SHA)
+                self.assertIsNone(excuse.git_cache(self.REPO))
+                self.assertIsNone(excuse.git_commit(self.REPO, "main"))
+                self.assertIsNone(excuse.git_text(self.REPO, "main", "README.md"))
+
+    def test_no_home_for_the_cache_or_the_mirror_refuses_and_never_raises(self):
+        home, env = self.no_home()
+        with home, env:
+            self.assertIsNone(excuse.ws_check_mirror(self.REPO))
+            self.assertIsNone(excuse.git_cache(self.REPO))
+            self.assertIsNone(excuse.git_commit(self.REPO, "main"))
+            with self.assertRaisesRegex(excuse.Refused, "no git repository"):
+                excuse.ws_check_squash_tree(self.REPO, self.HEAD_SHA, self.TIP_SHA)
+
+    def test_no_home_for_the_jobs_cache_reads_the_jobs_uncached(self):
+        page = {"jobs": [{"id": 1, "name": "a", "run_id": 77, "run_attempt": 1}]}
+        run = {"id": 77, "status": "completed", "run_attempt": 1, "updated_at": "2026-11-08T11:00:00Z"}
+
+        class Reader:
+            def json(self, route, paginate=False):
+                return [page]
+        home, env = self.no_home()
+        with home, env:
+            self.assertEqual(excuse.base_run_jobs("manaflow-ai/cmux", run, Reader())[0]["id"], 1)
+
+    def test_an_artifact_download_with_no_temp_dir_is_refused(self):
+        with unittest.mock.patch.object(tempfile, "tempdir", str(self.unwritable[0])), \
+                self.assertRaisesRegex(excuse.Refused, "artifact 7 could not be downloaded: .*Error"):
+            excuse.GitHub().artifact_file_whole("manaflow-ai/cmux", 7, "health.json")
+
+    def test_an_artifact_download_with_no_gh_is_refused(self):
+        with unittest.mock.patch.dict(os.environ, {"PATH": str(self.top / "no-bin")}), \
+                self.assertRaisesRegex(excuse.Refused, "artifact 7 could not be downloaded: FileNotFoundError"):
+            excuse.GitHub().artifact_file_whole("manaflow-ai/cmux", 7, "health.json")
 
 
 class WsCheckFixedOnBase(unittest.TestCase):
@@ -19481,6 +19560,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-scale-fixture.yml",
             # iPhone DEV built ahead (#51721): an advisory fleet build per PR head; never a required check.
             "cmux-next-ios-try-ahead.yml",
+            # PagedList stress (cmux#45778): an iOS simulator run over product code, never a guard.
+            "cmux-next-ios-pagedlist-stress.yml",
             # cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
             # ios-flows proof record; cmux/ios-fast (pr-router.yml) is the gate, this job never is.
             "cmux-next-ios-verify-auto.yml",
@@ -19513,9 +19594,11 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Staging journeys, perf reports and the self-host chart, path-gated on the code they drive.
             "app-store-shelf.yml", "chat-open-perf-report.yml", "cloud-chief-machine.yml", "cloud-chief-start.yml",
             "cloud-chief-turn-proof.yml", "cloud-fork-placement.yml", "cloud-resume-matrix.yml",
-            "cloud-wake-echo.yml", "executor-journey.yml", "forum-two-owner-run.yml", "helm-chart.yml",
+            "cloud-wake-echo.yml", "executor-journey.yml", "helm-chart.yml",
             "migrate-journey-pr.yml", "repro-capsule-journey.yml", "rfd0135-gates.yml", "runnable-link.yml", "tailnet-stable-node-move.yml",
             "vm-hassle.yml", "zero-to-going.yml",
+            # RFD 0087 §9.3 two-owner forum run on staging (#69483), path-gated on its own script.
+            "forum-two-owner-run.yml",
             # RFD 0166's cas/1 replay: cmux-cas's tests and the web bundle replay (reports, does not gate).
             "cas-replay.yml",
             # Its W1 row (RFD 0166): the web OTA bundles replayed through cas/1, path-gated on cmux-cas (reports).
@@ -19547,7 +19630,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # Closes the issues a feat-cmux-next merge fixes ("Fixes #N" closes only on main).
             "cmux-next-closes-issues.yml",
             # Cancels a pull request's runs on its older heads (scripts/ci/cancel_superseded_pr_runs.py).
-            "ci-pr-superseded-cancel.yml"),
+            "ci-pr-superseded-cancel.yml",
+            # Runs on a feat-cmux-next merge (closed), reads the merged head's compile jobs over the API and
+            # comments; it checks out only its own script (scripts/ci/merged_before_compile.py), never base's tree.
+            "cmux-next-merged-before-compile.yml"),
         "guard checks of their own whose reds are judged as any job's: no guard test declares its reads yet": (
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",

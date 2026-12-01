@@ -21,6 +21,7 @@ STEP = next(step for step in JOB["steps"] if step.get("name") == "Dispatch the v
 FAKE_GH = """#!/usr/bin/env bash
 # `workflow run` reads its outcomes from $FAKE_DIR/dispatches (one per line: ok, ratelimit, other).
 if [ "$1" = "workflow" ]; then
+  echo "$*" >> "$FAKE_DIR/dispatched"
   n=$(cat "$FAKE_DIR/count" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$FAKE_DIR/count"
   case "$(sed -n "${n}p" "$FAKE_DIR/dispatches")" in
     ok) exit 0 ;;
@@ -36,6 +37,12 @@ if [ "$1" = "api" ] && [[ "$*" == *"/runs"* ]]; then
   [[ "$*" == *"status=in_progress"* ]] && echo "$live" || echo 0
   exit 0
 fi
+if [ "$1" = "api" ] && [[ "$2" == repos/*/pulls/* ]]; then
+  # The live-head read: $FAKE_DIR/head holds the pull request's head, `fail` (or no file) an unreadable read.
+  head="$(cat "$FAKE_DIR/head" 2>/dev/null || echo fail)"
+  [ "$head" = fail ] && exit 1
+  echo "$head"; exit 0
+fi
 if [ "$1" = "api" ]; then cat "$FAKE_DIR/reset"; exit 0; fi
 exit 2
 """
@@ -46,7 +53,7 @@ echo "$1" >> "$FAKE_DIR/slept"
 
 
 class IosVerifyAutoRequestTest(unittest.TestCase):
-    def run_step(self, dispatches, reset_in=60, tokens="ghs_github_token", live=None):
+    def run_step(self, dispatches, reset_in=60, tokens="ghs_github_token", live=None, head=None):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             bin_dir = tmp / "bin"
@@ -58,6 +65,8 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
             (tmp / "dispatches").write_text("\n".join(dispatches) + "\n")
             if live is not None:
                 (tmp / "live").write_text(str(live))
+            if head is not None:
+                (tmp / "head").write_text(head)
             (tmp / "reset").write_text(str(int(time.time()) + reset_in) if reset_in is not None else "")
             summary = tmp / "summary.md"
             summary.write_text("")
@@ -72,6 +81,7 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
             count = int((tmp / "count").read_text()) if (tmp / "count").exists() else 0
             self.lookups = (tmp / "lookups").read_text() if (tmp / "lookups").exists() else ""
             self.output = output.read_text()
+            self.dispatched = (tmp / "dispatched").read_text() if (tmp / "dispatched").exists() else ""
             return proc, summary.read_text(), slept, count
 
     def test_requested_first_try(self):
@@ -79,6 +89,26 @@ class IosVerifyAutoRequestTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("requested for #65473 at f875e01622cc", summary)
         self.assertEqual((slept, count), ([], 1))
+
+    def test_a_stale_event_head_verifies_the_live_head(self):
+        # #66206: ready-to-land's payload named 804b7f03, 72 s after 772d2fcc was pushed; 772d2fcc merged unverified.
+        live = "772d2fccefe9501f737ac868802c22a7e0f60acd"
+        proc, summary, slept, count = self.run_step(["ok"], head=live)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(f"sha={live}", self.dispatched)
+        self.assertIn("requested for #65473 at 772d2fccefe9", summary)
+        self.assertIn("is stale; verifying the live head 772d2fccefe9", proc.stdout)
+        self.assertIn(live, self.lookups)
+
+    def test_an_unreadable_live_head_verifies_the_event_head(self):
+        proc, summary, slept, count = self.run_step(["ok"], head="fail")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("sha=f875e01622cc290358bd7fd772af709e183f2ab2", self.dispatched)
+
+    def test_a_garbled_live_head_verifies_the_event_head(self):
+        proc, summary, slept, count = self.run_step(["ok"], head="not-a-sha")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("sha=f875e01622cc290358bd7fd772af709e183f2ab2", self.dispatched)
 
     def test_a_head_already_verifying_is_not_dispatched_again(self):
         # land-judge's ready-to-land pulse at the head it lands cancelled the verify running there (run 46313011606).
