@@ -37,13 +37,13 @@ extension HomeChiefSettingsView {
         }
     }
 
-    /// Shows whether this Chief is primary; nil hides the row (a Chief with no account record).
+    /// Shows whether this Chief is primary; nil hides the row (a Chief with no account record). Rust's `chief_settings.primaryRow`.
     public func setPrimary(_ isPrimary: Bool?) {
-        let hidden = isPrimary == nil
-        let changed = primaryRowView.isHidden != hidden || (primaryBox.state == .on) != (isPrimary == true)
-        primaryRowView.isHidden = hidden
-        primaryBox.state = isPrimary == true ? .on : .off
-        primaryBox.isEnabled = isPrimary == false
+        let row = HomeChiefCardRules.primaryRow(isPrimary)
+        let changed = primaryRowView.isHidden != row.hidden || (primaryBox.state == .on) != row.on
+        primaryRowView.isHidden = row.hidden
+        primaryBox.state = row.on ? .on : .off
+        primaryBox.isEnabled = row.enabled
         if changed { onResize() }
     }
 

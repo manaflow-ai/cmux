@@ -201,7 +201,7 @@ jobs:
           CI_GUARDS_REACHED_BASE_VERDICTS: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS || '1' }}
           GH_TOKEN: ${{ format('{0}', vars.CI_GUARDS_REACHED_BASE_VERDICTS) != '0' && github.token || '' }}
           # Fail-fast is a pull request's: on a push the expression is '0', the batch runs every step.
-          CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && steps.tooling-tests-base-red.outputs.base_red != 'true' && '1' || '0' }}
+          CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && '1' || '0' }}
           # On a red job (CI_RUN_ALONE_ON_RED above) the 30 alone steps of 6 to 110 minutes ran one after another with
           # no budget: the row took 176 min (job 141198680755) and 207+ min (141246839536, cancelled with no result),
           # and every batch's judge waited on it. As cmux-next-base-linux.yml does, they run one turn of the order a
@@ -222,6 +222,11 @@ jobs:
               echo "No linux step is routed but tooling-tests-1..5, which the base's red skips."
               exit 0
             fi
+          elif [ "${TOOLING_TESTS_BASE_RED:-}" = true ]; then
+            # The route could not be read: every step runs, the base's red tooling-tests too, so fail-fast must
+            # not stop the head's own steps on it.
+            echo "::notice title=Step table::route unreadable on a red base: every step runs, fail-fast off" >&2
+            export CI_RUN_FAIL_FAST=0
           fi
           ci/run run --job linux --tier "$TIER" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} ${only:+--only "$only"} "${scope[@]}"
       # A type check (the `web-typecheck` step) whose every error had one safe language-service fix, and passed with
