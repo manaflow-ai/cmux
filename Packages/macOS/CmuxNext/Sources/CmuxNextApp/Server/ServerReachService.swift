@@ -300,17 +300,7 @@ final class ServerReachService {
         session.close()
         logger.info("server \(session.reach.name, privacy: .public) removed")
         guard let sessionID, sessionID != machines.local.identity?.sessionID else { return }
-        // A cold launch reads the team directory before the home daemon answers: wait for it, or the
-        // record stays and the removed server is back at the next launch.
-        guard let home = await machines.local.connectionOnceStarted(), machines.local.supports(DaemonCapability.profiles.rawValue) else {
-            logger.error("forget-session \(sessionID, privacy: .public) skipped: no home daemon with profiles")
-            return
-        }
-        do {
-            _ = try await home.forgetSession(sessionID, force: true)
-        } catch {
-            logger.error("forget-session \(sessionID, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-        }
+        await machines.local.forgetRecord(sessionID)
     }
 
     /// Sign-out: the servers belong to the account; their records stay for

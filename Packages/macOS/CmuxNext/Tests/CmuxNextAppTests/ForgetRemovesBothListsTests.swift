@@ -50,12 +50,12 @@ import Testing
         let pending = ssh.hide(session)
         #expect(picked.isEmpty, "the Undo toast is still up: the peer stays")
         ssh.unhide(pending)
-        await ssh.commitForget(pending)
+        _ = await ssh.commitForget(pending)
         #expect(picked.isEmpty, "an undone Forget writes nothing, so the peer stays")
 
         ssh.machines.add(session)
         let again = ssh.hide(session)
-        await ssh.commitForget(again)
+        _ = await ssh.commitForget(again)
         #expect(picked == [["leo@studio.example.ts.net"]], "the written Forget takes out the peer at its route, and only that one")
         #expect(ssh.machines.sshSession(session.machineID) == nil, "and the SSH machine is out of the list too")
     }
@@ -109,9 +109,9 @@ import Testing
         ssh.peerForgets.remove = { matches in calls += ["leo@studio.example.ts.net"].filter(matches).count }
         let first = ssh.hide(work)
         let second = ssh.hide(main)
-        await ssh.commitForget(first)
+        _ = await ssh.commitForget(first)
         #expect(calls == 0, "the second Forget's Undo would bring back a machine with no peer")
-        await ssh.commitForget(second)
+        _ = await ssh.commitForget(second)
         #expect(calls == 1, "written with nothing else on the route: the peer goes")
     }
 
@@ -126,7 +126,7 @@ import Testing
             ssh.machines.add(session) // the person connects it again while `host ls` runs
             removed += ["leo@studio.example.ts.net"].filter(matches)
         }
-        await ssh.commitForget(ssh.hide(session))
+        _ = await ssh.commitForget(ssh.hide(session))
         #expect(removed.isEmpty)
     }
 

@@ -29,7 +29,7 @@ import Testing
 
         #expect(!forgot, "the caller learns the Forget did not land")
         #expect(writes == 1)
-        #expect(!ssh.isForgotten(session.machineID), "undone: the machine is restored to the list, not shown as forgotten")
+        #expect(!ssh.forgotten.contains(session.machineID), "undone: the machine is restored to the list, not shown as forgotten")
         #expect(removedPeers == 0, "nothing after the failed write runs: the peer stays")
     }
 
@@ -43,7 +43,7 @@ import Testing
         let pending = ssh.hide(session)
         #expect(await !ssh.commitForget(pending), "no home daemon took it, so it is not written")
         #expect(removedPeers == 0)
-        #expect(ssh.isForgotten(session.machineID), "the caller (toast or forget) decides to bring it back")
+        #expect(ssh.forgotten.contains(session.machineID), "the caller (toast or forget) decides to bring it back")
     }
 
     @Test func aWrittenForgetStaysForgotten() async throws {
@@ -54,7 +54,7 @@ import Testing
         ssh.forgetWrites = { _ in true }
 
         #expect(await ssh.forget(session))
-        #expect(ssh.isForgotten(session.machineID))
+        #expect(ssh.forgotten.contains(session.machineID))
         #expect(ssh.machines.sshSession(session.machineID) == nil)
     }
 

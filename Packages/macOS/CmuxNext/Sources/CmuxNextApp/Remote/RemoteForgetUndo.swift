@@ -8,9 +8,7 @@ import CmuxNextDesign
 /// the home session's record are written only when the toast ends another
 /// way (time out, close, a newer toast, its window closing). A quit while
 /// the toast shows writes nothing, so the machine is back at the next
-/// launch: a lost Forget, never a lost machine. A write the home daemon did not
-/// take brings the machine back with "Couldn't forget <machine>" (never shown
-/// as forgotten while its record stays). Automation forgets at once.
+/// launch: a lost Forget, never a lost machine. Automation forgets at once.
 @MainActor
 enum RemoteForgetUndo {
     static let toastID = "remote-forgot"
@@ -22,10 +20,9 @@ enum RemoteForgetUndo {
         handle.onAction = { [weak ssh] in ssh?.unhide(pending) }
         handle.onDismiss = { [weak ssh] reason in
             guard reason != .action, let ssh else { return }
-            // task-owner: the home-daemon writes, each bounded by the request timeout
-            Task { @MainActor [weak ssh, weak window] in
-                guard let ssh, !(await ssh.commitForget(pending)) else { return }
-                // Not written: the next launch would bring it back, so it comes back now, said.
+            // task-owner: home-daemon writes, each bounded by the request timeout
+            Task { @MainActor [weak window] in
+                guard !(await ssh.commitForget(pending)) else { return }
                 ssh.unhide(pending)
                 CmuxToastCenter.shared.showNotice(RemoteStrings.forgetFailed(pending.label), id: toastID, in: window)
             }
