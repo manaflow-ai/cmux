@@ -15,11 +15,18 @@ every socket call refused). This mode makes its own:
      --drive-scroll, perf.frames start + perf.drive.scroll {px_per_s: -3000 then +3000, seconds: S/2 each way} +
      perf.frames stop: the frame intervals of a real scroll of that chat; without it, S seconds of idle pacing;
   5. per size: p50/p95/p99/max interval, missed frames (over 1.5 refresh periods), intervals over 8.33 ms, and the
-     ratio of each to the 1k chat's (the goal's "<= 1.2x a 1k-row chat").
+     ratio of each to the 1k chat's (the goal's "<= 1.2x a 1k-row chat");
+  6. per chat, after the frames: key-to-glyph. perf.drive.keys {focus: true} gives the chat's composer the keyboard
+     and types KEYS letters (then as many Deletes) at --key-interval-ms, while agent.chat.perf captures the page over
+     the drive: its typing.to_paint (keydown to after the frame that drew the glyph) is the reading, its p99 judged
+     against 50 ms and the 1k chat's (key_to_glyph_p99<50ms). No key delivered, or no key the page timed, is
+     unreadable, never a pass. --keys=0 skips it.
 
 The 120 Hz bounds are judged against the display: on a panel that is not 120 Hz (fleet Macs' virtual screens are
-60 Hz) a frame bound is `met: false, why: "unmet: <hz> Hz panel"`, never a pass. Jump-to-bottom and key-to-glyph have
-no Release driver and stay `unreadable` with the reason.
+60 Hz) a frame bound is `met: false, why: "unmet: <hz> Hz panel"`, never a pass. A virtual display that
+chats-felt-nightly.sh --vdisplay=HZ made (passed here as --vdisplay-line=, its `ready ID MS` line) counts as the
+panel: system_profiler never lists it, so without this a measured 8.33 ms read still printed "unmet: 120 Hz panel".
+Jump-to-bottom has no Release driver and stays `unreadable` with the reason.
 
 Exits 5 when the run read no frame interval for some size (or none ran): the report is still written, with why.
 
@@ -27,18 +34,20 @@ Refuses (exit 4) off a fleet Mac: it needs CMUX_CI_STEP_KEY (a cmux-ci step) and
 (cosmic-gray, air-blue, cmux16). It stops and deletes only what it started: the daemon by its process group, the app
 copy through the smoke harness (its own PIDs under its private root), the scratch dirs.
 
-  chats-felt-fleet.py REPORT [--seconds=N] [--drive-scroll] [--sizes=1000,100000,1000000]
+  chats-felt-fleet.py REPORT [--seconds=N] [--drive-scroll] [--sizes=1000,100000,1000000] [--keys=60] [--key-interval-ms=120]
 """
 
 import importlib.util
 import json
 import os
+import plistlib
 import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -49,6 +58,7 @@ BATCH = 10_000
 HARNESS = "felt-fleet"
 ROWS_PER_ITEM = 2
 FRAME_120 = 1000 / 120
+KEY_TO_GLYPH_MS = 50
 
 
 def load(name, path):
@@ -209,7 +219,8 @@ def main():
             return 4
         return 0
     report_path = sys.argv[1]
-    seconds, drive, sizes, cpu = 20, False, [1000, 100_000, 1_000_000], None
+    seconds, drive, sizes, cpu, keys, key_interval = 20, False, [1000, 100_000, 1_000_000], None, 60, 120
+    vdisplay_line = ""
     for arg in sys.argv[2:]:
         if arg.startswith("--seconds="):
             seconds = int(arg.split("=", 1)[1])
@@ -217,8 +228,14 @@ def main():
             drive = True
         elif arg.startswith("--sizes="):
             sizes = [int(x) for x in arg.split("=", 1)[1].split(",") if x]
+        elif arg.startswith("--vdisplay-line="):
+            vdisplay_line = arg.split("=", 1)[1]
         elif arg.startswith("--cpu-json="):
             cpu = json.loads(arg.split("=", 1)[1] or "null")  # the shell's spinners, already running
+        elif arg.startswith("--keys="):
+            keys = int(arg.split("=", 1)[1])
+        elif arg.startswith("--key-interval-ms="):
+            key_interval = int(arg.split("=", 1)[1])
         elif arg == "--fleet":
             pass
         else:
@@ -234,11 +251,20 @@ def main():
     app = next((a for a in ("/Applications/cmux NIGHTLY.app", os.path.expanduser("~/Applications/cmux NIGHTLY.app"))
                 if os.path.exists(os.path.join(a, "Contents", "Info.plist"))), None)
     report = {"schema": "chats-felt-nightly/fleet-v1", "mode": "fleet", "sizes": sizes, "seconds": seconds, "drive_scroll": drive,
-              "cpu_load": cpu, "request_120hz": request_120hz(), "facts": display_facts()}
+              "cpu_load": cpu, "keys": keys, "key_interval_ms": key_interval, "request_120hz": request_120hz(),
+              "facts": display_facts(vdisplay_line)}
     if not app:
         report["error"] = "no cmux NIGHTLY.app installed"
         json.dump(report, open(report_path, "w"), indent=1)
         return 0
+    # Which build was measured: nightly.yml stamps CMUXCommit (short sha) and CFBundleVersion into Info.plist.
+    try:
+        with open(os.path.join(app, "Contents", "Info.plist"), "rb") as f:
+            info = plistlib.load(f)
+        report["app_commit"], report["app_version"] = info.get("CMUXCommit"), info.get("CFBundleVersion")
+    except (OSError, plistlib.InvalidFileException) as e:
+        report["app_commit"] = None
+        report["app_info_error"] = str(e)[:200]
     acpmux = next((os.path.join(app, r) for r in ("Contents/Resources/bin/acpmux", "Contents/MacOS/acpmux", "Contents/Helpers/acpmux")
                    if os.path.exists(os.path.join(app, r))), None)
     report["acpmux"] = acpmux
@@ -318,8 +344,11 @@ def main():
                     if not read:
                         row["p99_ms"] = None
                 row["refresh_ms"] = next((x["refresh_ms"] for x in all_iv if x["refresh_ms"]), None)
+                if keys > 0:
+                    row["key_to_glyph"] = key_drive(process, app_copy, sock, opened, chat, keys, key_interval, rpc)
                 rows.append(row)
-                log(f"{chat['size']} rows: p99 {row['p99_ms']} ms missed {row['missed']} over8.33 {row['over_8_33_ms']}")
+                log(f"{chat['size']} rows: p99 {row['p99_ms']} ms missed {row['missed']} over8.33 {row['over_8_33_ms']}"
+                    f" key-to-glyph p99 {(row.get('key_to_glyph') or {}).get('p99_ms')}")
             rpc(sock, "perf.probes.enable", {"on": False})
             report["rows"] = rows
             report["smoke_snapshot_ok"] = smoke_report.get("rendered_at") is not None
@@ -387,6 +416,73 @@ def drive_start(process, app_copy, sock, speed, secs, attempts=3, rpc=None):
     return d, keyed
 
 
+def find_tab(value):
+    """The chat tab's id in agent.openSessionTab's answer (its `tab` field, wherever action.run nests it)."""
+    if isinstance(value, dict):
+        if isinstance(value.get("tab"), str) and value["tab"]:
+            return value["tab"]
+        for v in value.values():
+            found = find_tab(v)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for v in value:
+            found = find_tab(v)
+            if found:
+                return found
+    return None
+
+
+def key_drive(process, app_copy, sock, opened, chat, keys, interval_ms, rpc):
+    """Type `keys` letters into the open chat's composer (perf.drive.keys, focus first) while agent.chat.perf captures
+    the page over the drive, and read key-to-glyph from both: the page's keydown-to-paint is the reading."""
+    tab = find_tab(opened.get("result")) or chat.get("session")
+    drive_s = keys * 2 * interval_ms / 1000
+    capture_s = max(1, min(60, int(drive_s + 4)))
+    captured = {}
+    page = threading.Thread(target=lambda: captured.update(rpc(sock, "agent.chat.perf", {"tab": tab, "seconds": capture_s},
+                                                               timeout=capture_s + 30)))
+    keyed = make_key(process, app_copy)  # the copy is key, so the composer's page window can be
+    page.start()
+    time.sleep(0.5)  # bench: the page capture is listening before the first key
+    start = rpc(sock, "perf.drive.keys", {"action": "start", "count": keys, "interval_ms": interval_ms, "focus": True})
+    page.join(capture_s + 40)
+    read = rpc(sock, "perf.drive.keys", {"action": "read"})
+    if (read.get("result") or {}).get("running"):
+        read = rpc(sock, "perf.drive.keys", {"action": "stop"})
+    return key_reading(tab, start, read, captured, keyed)
+
+
+def key_reading(tab, start, read, captured, keyed=None):
+    """The key-to-glyph reading of one drive: the page's typing.to_paint (keydown to after the frame that drew the
+    glyph), with the app side's dispatch and frame times beside it. No key delivered, a driver error, or no key the
+    page timed is `unreadable` with why, its p99 null."""
+    drive = read.get("result") if read.get("ok") else None
+    page = captured.get("result") if captured.get("ok") else None
+    typing = (page or {}).get("typing") or {}
+    paint = typing.get("to_paint") or {}
+    out = {"tab": tab, "driver": drive or {"error": read.get("error")},
+           "page_typing": {k: typing.get(k) for k in ("keys", "to_frame", "to_paint", "dropped_frames", "keys_with_drops",
+                                                      "frame_interval_ms")} if typing else None,
+           "p50_ms": paint.get("p50_ms"), "p95_ms": paint.get("p95_ms"), "p99_ms": paint.get("p99_ms"),
+           "max_ms": paint.get("max_ms"),
+           **({"make_key": keyed} if keyed else {})}
+    err = None
+    if not start.get("ok"):
+        err = f"perf.drive.keys start failed: {start.get('error')}"
+    elif (start.get("result") or {}).get("error") or (drive or {}).get("error"):
+        err = f"key drive error: {(start.get('result') or {}).get('error') or drive.get('error')}"
+    elif not (drive or {}).get("delivered"):
+        err = "no typed key reached the chat page"
+    elif not captured.get("ok"):
+        err = f"agent.chat.perf failed: {captured.get('error')}"
+    elif not typing.get("keys") or paint.get("p99_ms") is None:
+        err = "the page timed no typed key (typing.keys 0)"
+    if err:
+        out.update({"p50_ms": None, "p95_ms": None, "p99_ms": None, "max_ms": None, "unreadable": err})
+    return out
+
+
 def drive_unreadable(speed, d, dr):
     """Why a driven run is not a scroll reading, or None. A drive error or no scroll event landing in the measured
     window means the frames are idle vsync, not a scroll."""
@@ -419,7 +515,7 @@ def request_120hz():
     return {"tried": True, "ok": r.returncode == 0, "mode": modes[0], "stderr": r.stderr[-300:]}
 
 
-def display_facts():
+def display_facts(vdisplay_line=""):
     """The displays and whether any runs at 120 Hz. A fleet Mac's virtual screen is fixed at 60 Hz: no API here makes
     it 120, so a 60 Hz panel is reported, and the frame bounds stay unmet, never passed."""
     try:
@@ -433,7 +529,14 @@ def display_facts():
             res = str(d.get("_spdisplays_resolution") or d.get("spdisplays_resolution") or "")
             m = re.search(r"@\s*([\d.]+)\s*Hz", res)
             shown.append({"name": d.get("_name"), "resolution": res, "hz": float(m.group(1)) if m else None})
-    return {"displays": shown, "any_120hz": any((d["hz"] or 0) >= 119 for d in shown)}
+    facts = {"displays": shown, "any_120hz": any((d["hz"] or 0) >= 119 for d in shown)}
+    if vdisplay_line:
+        m = re.match(r"ready (\d+) ([\d.]+)", vdisplay_line)
+        facts["vdisplay"] = {"ok": bool(m), "display": int(m.group(1)) if m else None,
+                             "refresh_ms": float(m.group(2)) if m else None, "line": vdisplay_line}
+        if m and float(m.group(2)) <= 8.4:
+            facts["any_120hz"] = True  # the virtual display the NIGHTLY's windows sit on runs at 120 Hz
+    return facts
 
 
 def bounds(report):
@@ -453,7 +556,21 @@ def bounds(report):
             **({"unreadable": r["unreadable"]} if r.get("unreadable") else {}),
             **({} if panel_120 else {"why": f"unmet: {hz} Hz panel" if hz else "unmet: no frame read"})}
     out["jump_to_bottom<100ms"] = {"reading": None, "unreadable": "no Release timing or driver for jump-to-bottom"}
-    out["key_to_glyph_p99<50ms"] = {"reading": None, "unreadable": "nothing types on a fleet Mac and Release drops debug.key"}
+    keyed = {size: r.get("key_to_glyph") for size, r in rows.items() if r.get("key_to_glyph")}
+    if not keyed:
+        out["key_to_glyph_p99<50ms"] = {"reading": None, "unreadable": "no key drive ran (--keys=0 or no chat opened)"}
+        return out
+    base = (keyed.get(min(rows)) or {}).get("p99_ms")
+    for size, k in sorted(keyed.items()):
+        p99 = k.get("p99_ms")
+        ratio = round(p99 / base, 3) if (p99 is not None and base) else None
+        out[f"key_to_glyph_p99<50ms @{size} rows"] = {
+            "reading": p99, "p95_ms": k.get("p95_ms"), "max_ms": k.get("max_ms"),
+            "keys": (k.get("page_typing") or {}).get("keys"),
+            "app_frame_p99_ms": (k.get("driver") or {}).get("app_frame_p99_ms"),
+            "ratio_to_1k": ratio, "ratio_met": None if ratio is None else ratio <= 1.2,
+            "met": p99 is not None and p99 <= KEY_TO_GLYPH_MS and ratio is not None and ratio <= 1.2,
+            **({"unreadable": k["unreadable"]} if k.get("unreadable") else {})}
     return out
 
 

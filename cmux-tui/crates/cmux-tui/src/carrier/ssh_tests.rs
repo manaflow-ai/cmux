@@ -809,6 +809,115 @@ async fn a_killed_route_fails_its_links_and_the_reconnect_goes_on_without_it() {
     assert!(routes.connect(1, ssh_request(&route), AuthKind::Grant).await.is_err());
 }
 
+/// A source whose ssh-endpoint answers `mesh_pending` until `admit_at` (a fresh VM's mesh
+/// access rules, cmux-platform#2780), then a live carrier key; counts its asks.
+struct AdmittedAt {
+    admit_at: Instant,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl CarrierSource for AdmittedAt {
+    async fn fetch(&self, _: &str, _: Option<&[u8; 32]>) -> Result<CarrierAnswer, SourceError> {
+        Err(SourceError::fatal("not here"))
+    }
+
+    async fn ssh_endpoint(&self, _: &str, _: &str) -> Result<SshEndpoint, SourceError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if Instant::now() < self.admit_at {
+            let body = json!({"ok": false, "error": {"code": "cloud.machine.ssh_mesh_pending"}});
+            return read_ssh_endpoint(503, &body, super::now_unix());
+        }
+        endpoints("10.20.0.7", super::now_unix() + 900).endpoint.clone()
+    }
+}
+
+/// cloud-carrier-ssh-failover on Nightly b38d70c9: the first event over ssh came 25978 ms after
+/// the drill killed the relay. The VM's mesh did not admit the carrier key for its first ~25 s;
+/// the pre-warm made one bounded ask and gave up, so the failover asked from zero after the kill
+/// and waited out the mesh. Now the pre-warm keeps asking until the key holds, the session is
+/// ready for ssh before the drill's turn, and after the relay's kill the session connects ssh
+/// and its link's authorization asks nothing: well under 2 s.
+#[tokio::test(start_paused = true)]
+async fn a_killed_relay_moves_to_ssh_in_under_2_s_once_the_prewarm_outlasts_a_pending_mesh() {
+    let dir = tempfile::tempdir().unwrap();
+    let (full, _hub) = setup(dir.path(), true);
+    let with_ssh = answer(Some(candidate()));
+    let source = Arc::new(AdmittedAt {
+        admit_at: Instant::now() + Duration::from_secs(25),
+        calls: AtomicUsize::new(0),
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let route =
+        ssh_route(&full, &with_ssh, MACHINE, source.clone(), deadline, &SshRefusal::default())
+            .unwrap();
+    let relay_group = CachedGroup::killable(Arc::new(QuietGroup), true);
+    let current = Arc::new(CurrentRoute::default());
+    current.set("relay:0");
+    let set = carrier_routes(&with_ssh, relay(), Some(route.clone()));
+    let routes =
+        CarrierRoutes::new(set, 0, relay_group.clone(), SessionId([7; 16]), current.clone());
+
+    // The session is up on the relay: one pre-warm, while the mesh is still pending.
+    route.prewarm();
+    let started = Instant::now();
+    routes.ssh_ready(started + Duration::from_secs(90)).await.unwrap();
+    let waited = started.elapsed();
+    assert!(waited >= Duration::from_secs(25), "ready only once admitted: {waited:?}");
+    assert!(waited < Duration::from_secs(25 + 9), "asked again soon after: {waited:?}");
+    assert!(route.is_authorized());
+    let asks = source.calls.load(Ordering::SeqCst);
+    assert!(asks > 1, "the pre-warm asked past its first answer");
+
+    // The drill's kill, then the session's resume onto ssh.
+    let kill = Instant::now();
+    assert_eq!(routes.kill(super::super::fault::Route::Relay).await, 1);
+    let Err(refused) = routes.connect(0, ssh_request(&route), AuthKind::Grant).await else {
+        panic!("the killed relay connected again")
+    };
+    assert!(refused.to_string().contains("killed"), "{refused}");
+    routes.connect(1, ssh_request(&route), AuthKind::Grant).await.unwrap();
+    route.authorize().await.unwrap();
+    let resumed = kill.elapsed();
+    assert!(resumed < Duration::from_secs(2), "{resumed:?}");
+    assert_eq!(current.get(), "ssh:0");
+    assert_eq!(
+        source.calls.load(Ordering::SeqCst),
+        asks,
+        "the failover asked the platform nothing"
+    );
+}
+
+/// A session with no ssh route is ready for the drill at once; one whose key the platform
+/// never grants says so at its bound.
+#[tokio::test(start_paused = true)]
+async fn ssh_ready_ends_at_once_without_ssh_and_at_its_bound_when_never_admitted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (full, _hub) = setup(dir.path(), true);
+    let with_ssh = answer(Some(candidate()));
+    let alone = carrier_routes(&with_ssh, relay(), None);
+    let group = CachedGroup::killable(Arc::new(QuietGroup), true);
+    let current = Arc::new(CurrentRoute::default());
+    let routes = CarrierRoutes::new(alone, 0, group, SessionId([7; 16]), current.clone());
+    let started = Instant::now();
+    routes.ssh_ready(started + Duration::from_secs(5)).await.unwrap();
+    assert_eq!(started.elapsed(), Duration::ZERO);
+
+    let never = Arc::new(AdmittedAt {
+        admit_at: Instant::now() + Duration::from_secs(3600),
+        calls: AtomicUsize::new(0),
+    });
+    let route = ssh_route(&full, &with_ssh, MACHINE, never, far(), &SshRefusal::default()).unwrap();
+    let set = carrier_routes(&with_ssh, relay(), Some(route.clone()));
+    let group = CachedGroup::killable(Arc::new(QuietGroup), true);
+    let routes = CarrierRoutes::new(set, 0, group, SessionId([7; 16]), current);
+    route.prewarm();
+    let started = Instant::now();
+    let error = routes.ssh_ready(started + Duration::from_secs(5)).await.unwrap_err();
+    assert!(error.contains("not authorized within 5000 ms"), "{error}");
+    assert_eq!(started.elapsed(), Duration::from_secs(5));
+}
+
 /// The relay failing while the first mux stream opens: the session's reconnect moves it to ssh before the first
 /// dial gets to name its route, and the first dial's relay never overwrites that, so the drill labels each record
 /// by the carrier it came on and kills the route in use. With no failover the first dial names its own route.
@@ -1189,4 +1298,129 @@ async fn an_open_queued_behind_a_refused_prewarm_skips_ssh_without_asking() {
     );
     assert_eq!(source.calls.load(Ordering::SeqCst), 1, "the queued open asked nothing");
     assert!(refusal.get().is_some());
+}
+
+/// A source whose ssh-endpoint answers the platform's 429 (with its
+/// `retry-after`, when `retry_after`) until `after` is past, then a live key.
+struct RateLimited {
+    retry_after: Option<u64>,
+    after: Instant,
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl CarrierSource for RateLimited {
+    async fn fetch(&self, _: &str, _: Option<&[u8; 32]>) -> Result<CarrierAnswer, SourceError> {
+        Err(SourceError::fatal("not here"))
+    }
+
+    async fn ssh_endpoint(&self, _: &str, _: &str) -> Result<SshEndpoint, SourceError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if Instant::now() < self.after {
+            let body = json!({"ok": false, "error": {"code": "cloud.rate_limited"}});
+            return read_ssh_endpoint(429, &body, super::now_unix())
+                .map_err(|error| error.retry_after(self.retry_after));
+        }
+        endpoints("10.20.0.7", super::now_unix() + 900).endpoint.clone()
+    }
+}
+
+/// A 429 keeps the platform's `retry-after` (else a minute) and the route
+/// line's code stays `ssh_key_429_cloud_rate_limited`.
+#[test]
+fn a_429_says_how_long_it_holds() {
+    let body = json!({"ok": false, "error": {"code": "cloud.rate_limited"}});
+    let named = read_ssh_endpoint(429, &body, 0).unwrap_err().retry_after(Some(30));
+    assert!(named.retryable);
+    assert_eq!(named.rate_limit_hold(), Some(Duration::from_secs(30)));
+    let bare = read_ssh_endpoint(429, &body, 0).unwrap_err().retry_after(None);
+    assert_eq!(bare.rate_limit_hold(), Some(super::super::answer::RATE_LIMIT_HOLD));
+    let huge = read_ssh_endpoint(429, &body, 0).unwrap_err().retry_after(Some(86_400));
+    assert_eq!(huge.rate_limit_hold(), Some(Duration::from_secs(300)), "capped");
+    let busy = read_ssh_endpoint(503, &body, 0).unwrap_err().retry_after(Some(30));
+    assert_eq!(busy.rate_limit_hold(), None, "only a 429 holds");
+    assert!(!busy.detail.contains("retry after"));
+    let line = format!("carrier ssh key: {} (held 12 s more)", named.detail);
+    assert_eq!(
+        super::super::contract::why_codes(&line).as_deref(),
+        Some("ssh_key_429_cloud_rate_limited")
+    );
+}
+
+/// A 429 holds every later ask of the dial, from any of its routes, until
+/// its `retry-after` is over: a resume's attempts fail at once with the
+/// 429's words instead of spending the budget again, and the first ask
+/// after the hold authorizes.
+#[tokio::test(start_paused = true)]
+async fn a_429_holds_the_dial_s_asks_until_its_retry_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let (full, _hub) = setup(dir.path(), true);
+    let with_ssh = answer(Some(candidate()));
+    let source = Arc::new(RateLimited {
+        retry_after: Some(30),
+        after: Instant::now() + Duration::from_secs(20),
+        calls: AtomicUsize::new(0),
+    });
+    let refusal = SshRefusal::default();
+    let route = ssh_route(&full, &with_ssh, MACHINE, source.clone(), far(), &refusal).unwrap();
+    let error = route.authorize().await.unwrap_err();
+    assert!(error.to_string().contains("cmux-platform answered 429 cloud.rate_limited"), "{error}");
+    assert!(ConnectionError::Provider(error).is_retryable_carrier_failure());
+    assert_eq!(source.calls.load(Ordering::SeqCst), 1);
+    // A resume's 12 attempts inside the hold: none asks.
+    for _ in 0..12 {
+        let again = ssh_route(&full, &with_ssh, MACHINE, source.clone(), far(), &refusal).unwrap();
+        let error = again.authorize().await.unwrap_err();
+        assert!(error.to_string().contains("held"), "{error}");
+        tokio::time::advance(Duration::from_secs(1)).await;
+    }
+    assert_eq!(source.calls.load(Ordering::SeqCst), 1, "no ask inside the hold");
+    assert_eq!(refusal.get(), None, "a 429 is never a refusal for good");
+    // Close to the hold's end, an authorization waits it out and asks once.
+    tokio::time::advance(Duration::from_secs(12)).await;
+    route.authorize().await.unwrap();
+    assert_eq!(source.calls.load(Ordering::SeqCst), 2);
+}
+
+/// A key the dial authorized is reused by every later route of the dial
+/// (each attempt builds its own): no second ask while it is live.
+#[tokio::test]
+async fn a_dial_s_later_routes_reuse_its_authorized_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let (full, _hub) = setup(dir.path(), true);
+    let with_ssh = answer(Some(candidate()));
+    let source = endpoints("10.20.0.7", super::now_unix() + 900);
+    let refusal = SshRefusal::default();
+    let first = ssh_route(&full, &with_ssh, MACHINE, source.clone(), far(), &refusal).unwrap();
+    first.authorize().await.unwrap();
+    let later = ssh_route(&full, &with_ssh, MACHINE, source.clone(), far(), &refusal).unwrap();
+    later.authorize().await.unwrap();
+    assert_eq!(source.calls.load(Ordering::SeqCst), 1);
+    let other_dial =
+        ssh_route(&full, &with_ssh, MACHINE, source.clone(), far(), &SshRefusal::default())
+            .unwrap();
+    other_dial.authorize().await.unwrap();
+    assert_eq!(source.calls.load(Ordering::SeqCst), 2, "another dial asks for its own");
+}
+
+/// A mesh that stays pending through a whole failover (authorizations back
+/// to back for a minute, as a resume's attempts make them) is asked at most
+/// half of ssh-endpoint's budget (30 a minute per person): the backoff goes
+/// on across authorizations instead of starting over at 250 ms. Before, one
+/// failover asked about 48 times a minute, and every ask past 30 was a 429.
+#[tokio::test(start_paused = true)]
+async fn a_pending_mesh_through_a_failover_stays_inside_the_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let (full, _hub) = setup(dir.path(), true);
+    let with_ssh = answer(Some(candidate()));
+    let never = Arc::new(MeshPending { pending: usize::MAX, calls: AtomicUsize::new(0) });
+    let refusal = SshRefusal::default();
+    let start = Instant::now();
+    while Instant::now() < start + Duration::from_secs(60) {
+        let route = ssh_route(&full, &with_ssh, MACHINE, never.clone(), far(), &refusal).unwrap();
+        let error = route.authorize().await.unwrap_err();
+        assert!(ConnectionError::Provider(error).is_retryable_carrier_failure());
+    }
+    let asked = never.calls.load(Ordering::SeqCst);
+    assert!((2..=22).contains(&asked), "{asked} asks in a minute");
 }
