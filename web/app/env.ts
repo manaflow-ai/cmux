@@ -313,6 +313,9 @@ export const env = createEnv({
     STRIPE_PRICE_NEXT_PLUS_MONTHLY: z.string().min(1).optional(),
     STRIPE_PRICE_NEXT_PRO_MONTHLY: z.string().min(1).optional(),
     STRIPE_PRICE_NEXT_MAX_MONTHLY: z.string().min(1).optional(),
+    STRIPE_PRICE_NEXT_PLUS_YEARLY: z.string().min(1).optional(),
+    STRIPE_PRICE_NEXT_PRO_YEARLY: z.string().min(1).optional(),
+    STRIPE_PRICE_NEXT_MAX_YEARLY: z.string().min(1).optional(),
     // Optional pin for the Pro <-> Max portal configuration; otherwise the
     // configuration is found by its metadata (see services/billing/stripe.ts).
     STRIPE_PERSONAL_PLAN_SWITCH_PORTAL_CONFIGURATION_ID: z.string().min(1).optional(),
@@ -561,6 +564,9 @@ export const env = createEnv({
     STRIPE_PRICE_NEXT_PLUS_MONTHLY: trimEnv(process.env.STRIPE_PRICE_NEXT_PLUS_MONTHLY) || undefined,
     STRIPE_PRICE_NEXT_PRO_MONTHLY: trimEnv(process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY) || undefined,
     STRIPE_PRICE_NEXT_MAX_MONTHLY: trimEnv(process.env.STRIPE_PRICE_NEXT_MAX_MONTHLY) || undefined,
+    STRIPE_PRICE_NEXT_PLUS_YEARLY: trimEnv(process.env.STRIPE_PRICE_NEXT_PLUS_YEARLY) || undefined,
+    STRIPE_PRICE_NEXT_PRO_YEARLY: trimEnv(process.env.STRIPE_PRICE_NEXT_PRO_YEARLY) || undefined,
+    STRIPE_PRICE_NEXT_MAX_YEARLY: trimEnv(process.env.STRIPE_PRICE_NEXT_MAX_YEARLY) || undefined,
     STRIPE_PERSONAL_PLAN_SWITCH_PORTAL_CONFIGURATION_ID: trimEnv(
       process.env.STRIPE_PERSONAL_PLAN_SWITCH_PORTAL_CONFIGURATION_ID,
     ),

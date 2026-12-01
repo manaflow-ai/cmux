@@ -72,7 +72,7 @@ const resolveMaxPrice = mock(async (interval: unknown) => interval === "year" ? 
 const resolveGoPrice = mock(async () => "price_go_month");
 // Captured by value before the module is mocked below.
 const { NextPlanUnavailableError } = await import("../services/billing/stripe");
-const resolveNextPlanPrice = mock(async (plan: unknown): Promise<string> => `price_${String(plan)}_month`);
+const resolveNextPlanPrice = mock(async (plan: unknown, interval: unknown = "month"): Promise<string> => `price_${String(plan)}_${String(interval)}`);
 const stripeLimit = mock(async () => []);
 let useStubDb = false;
 
@@ -180,6 +180,9 @@ afterAll(() => {
   delete process.env.STRIPE_PRICE_NEXT_PLUS_MONTHLY;
   delete process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY;
   delete process.env.STRIPE_PRICE_NEXT_MAX_MONTHLY;
+  delete process.env.STRIPE_PRICE_NEXT_PLUS_YEARLY;
+  delete process.env.STRIPE_PRICE_NEXT_PRO_YEARLY;
+  delete process.env.STRIPE_PRICE_NEXT_MAX_YEARLY;
 });
 
 describe("billing checkout route", () => {
@@ -258,10 +261,13 @@ describe("billing checkout route", () => {
     resolveGoPrice.mockClear();
     resolveTeamPrice.mockClear();
     resolveNextPlanPrice.mockClear();
-    resolveNextPlanPrice.mockImplementation(async (plan: unknown) => `price_${String(plan)}_month`);
+    resolveNextPlanPrice.mockImplementation(async (plan: unknown, interval: unknown = "month") => `price_${String(plan)}_${String(interval)}`);
     delete process.env.STRIPE_PRICE_NEXT_PLUS_MONTHLY;
   delete process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY;
     delete process.env.STRIPE_PRICE_NEXT_MAX_MONTHLY;
+    delete process.env.STRIPE_PRICE_NEXT_PLUS_YEARLY;
+    delete process.env.STRIPE_PRICE_NEXT_PRO_YEARLY;
+    delete process.env.STRIPE_PRICE_NEXT_MAX_YEARLY;
     captureBillingCheckoutStarted.mockClear();
     stripeLimit.mockClear();
     stripeLimit.mockResolvedValue([]);
@@ -750,7 +756,7 @@ describe("billing checkout route", () => {
       "https://cmux.test/api/billing/checkout?plan=next_pro&returnTo=%2Fdashboard%2Fbilling",
     ));
     expect(response.headers.get("location")).toBe("https://checkout.stripe.com/c/session");
-    expect(resolveNextPlanPrice).toHaveBeenCalledWith("next_pro");
+    expect(resolveNextPlanPrice).toHaveBeenCalledWith("next_pro", "month");
     expect(resolveProPrice).not.toHaveBeenCalled();
     expect(createdStripeSessions[0]).toMatchObject({
       mode: "subscription",
@@ -768,7 +774,7 @@ describe("billing checkout route", () => {
     userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
     const response = await GET(new NextRequest("https://cmux.test/api/billing/checkout?plan=next_plus"));
     expect(response.headers.get("location")).toBe("https://checkout.stripe.com/c/session");
-    expect(resolveNextPlanPrice).toHaveBeenCalledWith("next_plus");
+    expect(resolveNextPlanPrice).toHaveBeenCalledWith("next_plus", "month");
     expect(createdStripeSessions[0]).toMatchObject({
       mode: "subscription",
       line_items: [{ price: "price_next_plus_month", quantity: 1 }],
@@ -841,7 +847,32 @@ describe("billing checkout route", () => {
     expect(createStripeSession).not.toHaveBeenCalled();
   });
 
-  test("cmux NEXT plans are monthly only", async () => {
+  test("a cmux NEXT plan sells yearly once its yearly Price is configured", async () => {
+    stripeConfigured = true;
+    process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY = "price_configured_pro";
+    process.env.STRIPE_PRICE_NEXT_PRO_YEARLY = "price_configured_pro_year";
+    userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
+    const response = await GET(new NextRequest("https://cmux.test/api/billing/checkout?plan=next_pro&interval=year"));
+    expect(response.headers.get("location")).toBe("https://checkout.stripe.com/c/session");
+    expect(resolveNextPlanPrice).toHaveBeenCalledWith("next_pro", "year");
+    expect(createdStripeSessions[0]).toMatchObject({
+      mode: "subscription",
+      line_items: [{ price: "price_next_pro_year", quantity: 1 }],
+      metadata: expect.objectContaining({ plan: "next_pro", app: "cmux", billingInterval: "year" }),
+      subscription_data: { metadata: expect.objectContaining({ plan: "next_pro" }) },
+    });
+  });
+
+  test("a cmux NEXT plan with only its yearly Price sells yearly, not monthly", async () => {
+    stripeConfigured = true;
+    process.env.STRIPE_PRICE_NEXT_MAX_YEARLY = "price_configured_max_year";
+    userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
+    const monthly = await GET(new NextRequest("https://cmux.test/api/billing/checkout?plan=next_max"));
+    expect(new URL(monthly.headers.get("location")!).searchParams.get("billing")).not.toBeNull();
+    expect(createStripeSession).not.toHaveBeenCalled();
+  });
+
+  test("cmux NEXT plans without a yearly Price are monthly only", async () => {
     stripeConfigured = true;
     process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY = "price_configured_pro";
     const response = await GET(new NextRequest("https://cmux.test/api/billing/checkout?plan=next_pro&interval=year"));

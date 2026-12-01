@@ -23,6 +23,16 @@ describe("provision-next-plans.sh (the cmux NEXT Stripe catalog)", () => {
     }
   });
 
+  test("sells each plan yearly at the site's amount and lookup key", async () => {
+    const out = await runChild("bash", [SCRIPT, "test"], { env: { ...process.env, CMUX_NEXT_PLANS_PRINT_YEARLY: "1" } });
+    expect(out.status).toBe(0);
+    const rows = out.stdout.trim().split("\n").map((line: string) => line.split("|"));
+    const prices = [NEXT_PLUS_PRICING_USD, NEXT_PRO_PRICING_USD, NEXT_MAX_PRICING_USD];
+    expect(rows.map(([plan, cents, lookup]) => [plan, Number(cents) / 100, lookup])).toEqual(
+      prices.map((p, i) => [NEXT_PLAN_OFFERS[i]!.id, p.year.billedAmount, p.year.lookupKey]),
+    );
+  });
+
   test("a live write needs the explicit confirmation", async () => {
     const out = await runChild("bash", [SCRIPT, "live", "--apply"], { env: { ...process.env, CMUX_STRIPE_LIVE_CONFIRM: "" } });
     expect(out.status).toBe(1);
@@ -112,6 +122,9 @@ describe("provision-next-plans.sh against Stripe (a fake one)", () => {
     expect(out.calls).toContain("Idempotency-Key: cmux-next-test-v1-price-cmux-next-plus-monthly-20");
     expect(out.calls).toContain("Idempotency-Key: cmux-next-test-v1-price-cmux-next-max-monthly-200");
     expect(out.stdout).toContain("STRIPE_PRICE_NEXT_PLUS_MONTHLY=price_new");
+    expect(out.calls).toContain("Idempotency-Key: cmux-next-test-v1-price-cmux-next-pro-yearly-480");
+    expect(out.calls).toContain("recurring[interval]=year");
+    expect(out.stdout).toContain("STRIPE_PRICE_NEXT_MAX_YEARLY=price_new");
     const current = await runAgainstFakeStripe(goodPrice(), ["test"]);
     expect(current.stderr).toContain("price price_ok (cmux-next-plus-monthly-20, 2000 cents a month) is current on product prod_existing");
   });

@@ -95,9 +95,25 @@ export const NEXT_PLAN_PRICE_ENV = {
 
 type EnvSource = Readonly<Record<string, string | undefined>>;
 
-/** The configured Price id for a NEXT plan, or null when it is not for sale. */
-export function nextPlanPriceId(plan: NextPlanId, source: EnvSource = process.env): string | null {
-  const value = source[NEXT_PLAN_PRICE_ENV[plan]]?.trim();
+/** Env var holding the Stripe Price id each NEXT plan is sold at yearly (20% off); unset = no yearly sale. */
+export const NEXT_PLAN_YEARLY_PRICE_ENV = {
+  [NEXT_PLUS_PLAN_ID]: "STRIPE_PRICE_NEXT_PLUS_YEARLY",
+  [NEXT_PRO_PLAN_ID]: "STRIPE_PRICE_NEXT_PRO_YEARLY",
+  [NEXT_MAX_PLAN_ID]: "STRIPE_PRICE_NEXT_MAX_YEARLY",
+} as const satisfies Record<NextPlanId, string>;
+
+/** The env var naming a NEXT plan's Price on `interval`. */
+export function nextPlanPriceEnv(plan: NextPlanId, interval: "month" | "year" = "month"): string {
+  return interval === "year" ? NEXT_PLAN_YEARLY_PRICE_ENV[plan] : NEXT_PLAN_PRICE_ENV[plan];
+}
+
+/** The configured Price id for a NEXT plan on `interval` (monthly by default), or null when it is not for sale. */
+export function nextPlanPriceId(
+  plan: NextPlanId,
+  source: EnvSource = process.env,
+  interval: "month" | "year" = "month",
+): string | null {
+  const value = source[nextPlanPriceEnv(plan, interval)]?.trim();
   return value ? value : null;
 }
 
@@ -131,10 +147,11 @@ export function nextPlanIdForSubscription(
   const prices = (subscription.items?.data ?? []).map((item) => item.price).filter((price) => price != null);
   // A Price id only one plan's variable holds names that plan. One that two variables hold (a miscopied id) names
   // none, so it can never relabel another plan's subscribers; the lookup key and the metadata below still decide.
-  const byPriceId = NEXT_PLAN_IDS.filter((plan) => {
-    const priceId = nextPlanPriceId(plan, source);
-    return priceId !== null && prices.some((price) => price.id === priceId);
-  });
+  const byPriceId = NEXT_PLAN_IDS.filter((plan) =>
+    (["month", "year"] as const).some((interval) => {
+      const priceId = nextPlanPriceId(plan, source, interval);
+      return priceId !== null && prices.some((price) => price.id === priceId);
+    }));
   if (byPriceId.length === 1) return byPriceId[0]!;
   const lookupKey = prices.find((price) => typeof price.lookup_key === "string" && price.lookup_key.trim())?.lookup_key;
   if (lookupKey) {

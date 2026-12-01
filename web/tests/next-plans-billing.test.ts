@@ -12,6 +12,7 @@ import {
 import { nextPlanCards } from "../dashboard-app/screens/billing/next-plan-model";
 import { nextPlanMirrorMetadata, syncNextPlanMetadata } from "../services/billing/nextPlanBilling";
 import { NextPlanUnavailableError, resolveNextPlanPrice } from "../services/billing/stripe";
+import { NEXT_MAX_PRICING_USD, NEXT_PLUS_PRICING_USD, NEXT_PRO_PRICING_USD } from "../services/billing/plans";
 
 function subscription(price: { id: string; lookup_key?: string | null }, plan?: string) {
   const metadata: Record<string, string> = plan ? { plan } : {};
@@ -108,6 +109,26 @@ describe("cmux NEXT subscription plans", () => {
     expect(nextPlanIdForSubscription(subscription({ id: "p" }, "max"), null, {})).toBeNull();
   });
 
+  test("a yearly Price comes only from its own variable and names its plan", () => {
+    expect(nextPlanPriceId("next_pro", { STRIPE_PRICE_NEXT_PRO_MONTHLY: "price_m" }, "year")).toBeNull();
+    expect(nextPlanPriceId("next_pro", { STRIPE_PRICE_NEXT_PRO_YEARLY: " price_y " }, "year")).toBe("price_y");
+    expect(nextPlanPriceId("next_pro", { STRIPE_PRICE_NEXT_PRO_YEARLY: "price_y" })).toBeNull();
+    const env = { STRIPE_PRICE_NEXT_PRO_YEARLY: "price_y", STRIPE_PRICE_NEXT_MAX_MONTHLY: "price_m" };
+    expect(nextPlanIdForSubscription(subscription({ id: "price_y" }), null, env)).toBe("next_pro");
+    expect(nextPlanIdForSubscription(subscription({ id: "p", lookup_key: "cmux-next-max-yearly-1920" }), null, {})).toBe("next_max");
+    expect(nextPlanIdForSubscription(subscription({ id: "p", lookup_key: "cmux-next-plus-yearly-192" }), null, {})).toBe("next_plus");
+    // The same id under two plans' variables names neither (a miscopied id never relabels subscribers).
+    expect(nextPlanIdForSubscription(subscription({ id: "price_y" }), null, { ...env, STRIPE_PRICE_NEXT_MAX_YEARLY: "price_y" })).toBeNull();
+  });
+
+  test("the yearly NEXT prices are 12 months at 20% off", () => {
+    for (const p of [NEXT_PLUS_PRICING_USD, NEXT_PRO_PRICING_USD, NEXT_MAX_PRICING_USD]) {
+      expect(p.year.billedAmount).toBe(p.month.billedAmount * 12 * 0.8);
+      expect(p.year.monthlyEquivalent).toBe(p.month.billedAmount * 0.8);
+      expect(p.year.lookupKey).toBe(p.month.lookupKey.replace(/monthly-\d+$/, `yearly-${p.year.billedAmount}`));
+    }
+  });
+
   test("checkout availability follows each plan's Price env var", () => {
     expect(nextPlanCheckoutAvailability({})).toEqual({ next_plus: false, next_pro: false, next_max: false });
     expect(nextPlanCheckoutAvailability({ STRIPE_PRICE_NEXT_PRO_MONTHLY: "price_np", STRIPE_PRICE_NEXT_MAX_MONTHLY: "  " }))
@@ -121,6 +142,7 @@ describe("cmux NEXT subscription plans", () => {
     await expect(resolveNextPlanPrice("next_plus")).rejects.toThrow("STRIPE_PRICE_NEXT_PLUS_MONTHLY is unset");
     await expect(resolveNextPlanPrice("next_pro")).rejects.toBeInstanceOf(NextPlanUnavailableError);
     await expect(resolveNextPlanPrice("next_max")).rejects.toThrow("STRIPE_PRICE_NEXT_MAX_MONTHLY is unset");
+    await expect(resolveNextPlanPrice("next_pro", "year")).rejects.toThrow("STRIPE_PRICE_NEXT_PRO_YEARLY is unset");
   });
 });
 

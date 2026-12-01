@@ -73,10 +73,10 @@ export const MAX_PRICING_USD = {
 } as const satisfies MonthlyOrYearlyPlanPricing;
 
 /**
- * cmux NEXT Cloud plans, sold monthly only. Their Stripe Prices come from
- * STRIPE_PRICE_NEXT_PLUS_MONTHLY / STRIPE_PRICE_NEXT_PRO_MONTHLY /
- * STRIPE_PRICE_NEXT_MAX_MONTHLY; with a variable unset that plan is not for
- * sale (see services/billing/nextPlans.ts).
+ * cmux NEXT Cloud plans, monthly and yearly at 20% off. Their Stripe Prices
+ * come from STRIPE_PRICE_NEXT_{PLUS,PRO,MAX}_MONTHLY and
+ * STRIPE_PRICE_NEXT_{PLUS,PRO,MAX}_YEARLY; with a variable unset that plan is
+ * not for sale on that interval (see services/billing/nextPlans.ts).
  */
 export const NEXT_PLUS_PRICING_USD = {
   month: {
@@ -85,7 +85,15 @@ export const NEXT_PLUS_PRICING_USD = {
     discountPercent: 0,
     lookupKey: "cmux-next-plus-monthly-20",
   },
-} as const satisfies MonthlyOnlyPlanPricing;
+  // Yearly at 20% off, as Pro and Max: 12 months for the price of 9.6. Sold only where
+  // STRIPE_PRICE_NEXT_PLUS_YEARLY names its Price.
+  year: {
+    billedAmount: 192,
+    monthlyEquivalent: 16,
+    discountPercent: 20,
+    lookupKey: "cmux-next-plus-yearly-192",
+  },
+} as const satisfies MonthlyOrYearlyPlanPricing;
 
 export const NEXT_PRO_PRICING_USD = {
   month: {
@@ -94,7 +102,15 @@ export const NEXT_PRO_PRICING_USD = {
     discountPercent: 0,
     lookupKey: "cmux-next-pro-monthly-50",
   },
-} as const satisfies MonthlyOnlyPlanPricing;
+  // Yearly at 20% off, as Pro and Max: 12 months for the price of 9.6. Sold only where
+  // STRIPE_PRICE_NEXT_PRO_YEARLY names its Price.
+  year: {
+    billedAmount: 480,
+    monthlyEquivalent: 40,
+    discountPercent: 20,
+    lookupKey: "cmux-next-pro-yearly-480",
+  },
+} as const satisfies MonthlyOrYearlyPlanPricing;
 
 export const NEXT_MAX_PRICING_USD = {
   month: {
@@ -103,7 +119,15 @@ export const NEXT_MAX_PRICING_USD = {
     discountPercent: 0,
     lookupKey: "cmux-next-max-monthly-200",
   },
-} as const satisfies MonthlyOnlyPlanPricing;
+  // Yearly at 20% off, as Pro and Max: 12 months for the price of 9.6. Sold only where
+  // STRIPE_PRICE_NEXT_MAX_YEARLY names its Price.
+  year: {
+    billedAmount: 1_920,
+    monthlyEquivalent: 160,
+    discountPercent: 20,
+    lookupKey: "cmux-next-max-yearly-1920",
+  },
+} as const satisfies MonthlyOrYearlyPlanPricing;
 
 /**
  * New checkouts default to monthly. Pro and Max also sell yearly Prices; Go
