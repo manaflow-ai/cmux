@@ -6,8 +6,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useSyncExternalStore } from "react";
 import type { Root } from "react-dom/client";
-import { effortLevel } from "./support/effortDropdown";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { effortLevel } = await importWithDom(() => import("./support/effortDropdown"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -270,8 +272,7 @@ async function mountNewTab({
   const columns = () => doc.querySelector<HTMLElement>(".acpmux-cols");
   // A click on the chip toggles the menu (usePopoverTrigger's keyboard click).
   const clickChip = async () => act(async () => host.querySelector<HTMLElement>("[data-menu=Model]")!.click());
-  // A pick closes the columns menu; one that left it open (a rail tab, Fast) closes on the chip, as a
-  // person's second press does.
+  // A pick leaves the columns menu open; the chip closes it, as a person's second press does.
   const closeMenu = async () => {
     if (columns()) await clickChip();
     expect(columns()).toBeNull();
@@ -324,8 +325,7 @@ async function mountNewTab({
     });
   // The model's level in the menu. The columns menu, by keys: the model's row and then its level are
   // highlighted, and Return lands both as one pick, as the list menu's "Model · Level" item did. By
-  // clicks: the row lands the model and closes the menu, and the level, picked in the menu opened
-  // again, lands its effort. A menu with no rail (a
+  // clicks: the row lands the model at once, the level then lands its effort. A menu with no rail (a
   // started chat's) is the list menu, whose effort is a dropdown beside the row.
   const pickLevel = async (model: string, level: string, via: "keys" | "clicks" = "keys") => {
     if (!columns()) {
@@ -340,8 +340,6 @@ async function mountNewTab({
       );
       expect(row).not.toBeUndefined();
       await act(async () => row!.click());
-      expect(columns()).toBeNull();
-      await clickChip();
       const radio = [...columns()!.querySelectorAll<HTMLElement>('.acpmux-cols-tune [role="radio"]')].find(
         (candidate) => candidate.querySelector(".acpmux-cols-name")?.textContent === level,
       );
@@ -381,7 +379,8 @@ async function mountNewTab({
   };
   const pickInline = async () => {
     await clickChip();
-    expect(Boolean(doc.querySelector(".acpmux-cols-rail"))).toBe(!startedChat || rail);
+    // Every composer opens the one shared picker, rail and all, forkable or not (cmux#55750).
+    expect(Boolean(doc.querySelector(".acpmux-cols-rail"))).toBe(true);
     await pickLevel("Sonnet 5.5", "High");
   };
   return {
@@ -611,8 +610,8 @@ test("a New Tab replaces held Sonnet High with Medium after switching to Codex a
   ]);
 });
 
-// The columns menu's mouse path: a click on the row lands the model and closes the menu; reopened,
-// a click on its level lands the effort. On a New Tab both are held for the first turn.
+// The columns menu's mouse path: a click on the row lands the model at once and the menu stays
+// open, so a click on its level then lands the effort. On a New Tab both are held for the first turn.
 test("a New Tab click on Sonnet's row, then on its High level, starts the first turn with both", async () => {
   const { wire, pickLevel, clickChip, send } = await mountNewTab({
     model: "claude-fable-5-1",
@@ -626,9 +625,10 @@ test("a New Tab click on Sonnet's row, then on its High level, starts the first 
   expect(wire).toEqual(["new claude", "model claude-sonnet-5-5", "reasoning_effort=high", "prompt hello"]);
 });
 
-// David Beyer 2026-11-20: the model menu closes after a switch, on New Tab as in a chat.
+// A click on a model's row lands it at once and the menu stays open for its level, Fast or account, on New Tab as
+// in a chat (#50998, #51049, which reversed the Nov 20 close-on-pick); the chip closes it, as a second press does.
 for (const startedChat of [false, true])
-  test(`a click on a model's row lands it and closes the model menu (${startedChat ? "started chat" : "New Tab"})`, async () => {
+  test(`a click on a model's row lands it and keeps the model menu open (${startedChat ? "started chat" : "New Tab"})`, async () => {
     const { clickChip } = await mountNewTab({
       model: "claude-fable-5-1",
       opened: [effortOption("reasoning_effort")],
@@ -641,6 +641,9 @@ for (const startedChat of [false, true])
     );
     expect(row).not.toBeUndefined();
     await act(async () => row!.click());
+    expect(menu()).not.toBeNull();
+    expect(host.querySelector(".acpmux-model-name")?.textContent).toBe("Sonnet 5.5");
+    await clickChip();
     expect(menu()).toBeNull();
     expect(host.querySelector(".acpmux-model-name")?.textContent).toBe("Sonnet 5.5");
   });

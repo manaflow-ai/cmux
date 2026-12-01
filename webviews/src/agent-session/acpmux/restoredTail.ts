@@ -7,6 +7,12 @@ import { observeHostTail } from "./tailCache";
 const RESTORED_CHAT = "__cmuxRestoredChat";
 const RESTORED_EVENT = "cmux-restored-chat";
 
+/// The chat the native document names (the tab's bound chat, set before the handshake), if any.
+export function restoredChatSession(): string | undefined {
+  const session = (window as unknown as Record<string, unknown>)[RESTORED_CHAT];
+  return typeof session === "string" && session ? session : undefined;
+}
+
 /// `draw` gets the tail's rows and whether the chat was running when it was kept: the rows say
 /// nothing of what it does now (`retainedSnapshot` strips its status), so they never draw it working.
 export function watchRestoredTail(draw: (snapshot: AcpmuxSnapshot, keptRunning: boolean) => void): () => void {
