@@ -42,6 +42,8 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     /// The machine's daemon relays a chat's own sign-in (`agent-session-login-v1`) and opens its side
     /// chats there (`agent-session-side-v1`): a new chat's page offers Sign in and New side chat.
     var servesLogin = false, servesSide = false
+    /// The machine's daemon forks a chat through a turn there (`agent-session-fork-v1`): a new chat's page offers Fork.
+    var servesFork = false
     /// A new chat signs its agent in there before it has a session (`agent-session-login-machine-v1`).
     var servesMachineLogin = false
     /// After Claude Code signs in from a chat, retire the Mac's legacy model connections.
@@ -126,7 +128,7 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
                     let client = AgentSessionAttachClient(surface: started.surface, reconnect: reconnect, endpoint: endpoint)
                     return (AgentTabRemoteClient(client: client, mode: .attach), started.session, started.surface)
                 }, host: hostID, linksAlias: linksHost, trust: servesTrust ? ask : nil, ownerCloud: ownerCloud, cloudRepositoryStart: AgentSessionAttachClient.forwardingStartedCloudRepository(reconnect: reconnect, endpoint: endpoint),
-                servesLogin: servesLogin, servesSide: servesSide, machineSignIn: machineSignIn, machineLogin: servesMachineLogin ? machineLogin : nil, claudeSignedIn: claudeSignedIn, milestone: cloudSendMark.map { mark -> RemoteAcpmuxWire.Milestone in { step in mark(step, nil) } }, chatNoted: chatNoted, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: hostCall)
+                servesLogin: servesLogin, servesSide: servesSide, servesFork: servesFork, machineSignIn: machineSignIn, machineLogin: servesMachineLogin ? machineLogin : nil, claudeSignedIn: claudeSignedIn, milestone: cloudSendMark.map { mark -> RemoteAcpmuxWire.Milestone in { step in mark(step, nil) } }, chatNoted: chatNoted, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: hostCall)
             }
         } else {
             throw AgentRemoteStartRefusal.startUnsupported(machine: machine)
