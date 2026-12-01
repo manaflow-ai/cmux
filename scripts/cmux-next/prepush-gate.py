@@ -359,7 +359,7 @@ SCANNERS = (
     ("Perf source guard (no window capture or CATransaction.flush)",
      ["python3", "-I", "{s}/check-perf-source-guard.py", "{root}"], (PKG + "/",)),
     ("No fleet host names in gallery fixtures",
-     ["python3", "-I", "{s}/check-fixture-host-names.py", "{root}"], ("Packages/", "webviews/src/")),
+     ["python3", "-I", "{s}/check-fixture-host-names.py", "{root}"], ("Packages/", "webviews/src/", "cmux-tui/")),
     # Leo 2026-11-18: "we draw the visible area, right? ... there are so many places where I'm pretty sure we're just
     # drawing the whole list. And we need to be able to guard against that."
     (VISIBLE_ONLY_CHECK, ["python3", "-I", "{s}/check-visible-only.py", "{root}"],
