@@ -1642,6 +1642,11 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_paths_tree_key.py
 
+      # backend.yml's push.paths hold every source its push jobs build from, and its push-scope gate (hq#44000).
+      - name: Validate backend.yml push paths and push scope
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_backend_push_scope.py
+
       # A same-repository Linux job starts on the persistent pool (cmux-linux), not a Blacksmith size. No
       # workflow ran this from #49215 until 2026-11-24, and in that time five jobs went back to RUNNER_POOLS reads.
       - name: Validate that same-repository Linux jobs start on the persistent pool
@@ -2581,6 +2586,10 @@ jobs:
       - name: Validate kit simulator tests reuse the pool build
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_kit_sim_test_without_building.py
+
+      - name: Validate the dev loop and benches split build-for-testing from test-without-building
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: python3 tests/test_ios_sim_kit_build_test_split.py
 
       - name: Validate iOS live lease ownership
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
