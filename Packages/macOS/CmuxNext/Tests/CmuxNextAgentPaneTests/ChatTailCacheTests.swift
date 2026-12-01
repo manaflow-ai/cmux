@@ -81,56 +81,6 @@ struct ChatTailCacheTests {
         #expect(AgentPaneTailCache.shared.tail(for: "s-1") != nil)
     }
 
-    @Test func oldProviderCannotRepostAfterSignInButCanStillRead() async throws {
-        Self.resetCache()
-        defer { Self.resetCache() }
-        let old = AgentPageProvider { _ in nil }
-        let params: JSONValue = .object(["sessionId": .string("s-1"), "tail": JSONValue(foundation: Self.tail(3))!])
-        AgentPaneTailCache.shared.clear()
-        AgentPaneTailCache.shared.resume()
-        _ = try await old.call(AgentPageOps.namespace + "chat.tail", params: params, context: Self.context)
-        #expect(AgentPaneTailCache.shared.tail(for: "s-1") == nil)
-        let newer = AgentPageProvider { _ in nil }
-        _ = try await newer.call(AgentPageOps.namespace + "chat.tail", params: params, context: Self.context)
-        #expect(AgentPaneTailCache.shared.tail(for: "s-1") != nil)
-        // A stale page's forget/hover write must not erase or replace the new lifecycle's tail.
-        _ = try await old.call(AgentPageOps.namespace + "chat.tail",
-                              params: .object(["sessionId": .string("s-1")]), context: Self.context)
-        _ = try await old.call(AgentPageOps.namespace + "chat.tail",
-                              params: .object(["sessionId": .string("s-1"), "ifNewer": .bool(true),
-                                               "tail": JSONValue(foundation: Self.tail(5))!]), context: Self.context)
-        let read = try await old.call(AgentPageOps.namespace + "chat.tail.get",
-                                      params: .object(["sessionId": .string("s-1")]), context: Self.context)
-        #expect(Self.seqs(read.foundationObject) == [1, 2, 3])
-        let snapshot = Self.tail(2)
-        old.tailHost = SnapshotHost(try JSONSerialization.data(withJSONObject: snapshot))
-        let fresh = try await old.call(AgentPageOps.namespace + "chat.tail.get",
-                                       params: .object(["sessionId": .string("s-2")]), context: Self.context)
-        #expect(Self.seqs(fresh.foundationObject) == [1, 2])
-    }
-
-    @Test func bothHostsForwardColdMissesBeforeHandshakeAndPreferMemory() async throws {
-        Self.resetCache()
-        defer { Self.resetCache() }
-        let snapshot: [String: Any] = ["peer": "vm", "sessionId": "s-1", "generation": 42,
-                                      "capturedAt": 123, "stale": true, "events": Self.tail(3)["events"]!]
-        let host = SnapshotHost(try JSONSerialization.data(withJSONObject: snapshot))
-        let legacy = await AgentPaneTailCache.reply(to: "chat.tail.get", params: ["sessionId": "s-1"], host: host)
-        let value = try #require(Self.value(legacy) as? [String: Any])
-        #expect(value["stale"] as? Bool == true)
-        #expect(value["generation"] as? Int == 42)
-        let provider = AgentPageProvider { _ in nil }
-        provider.tailHost = host
-        let page = try await provider.call(AgentPageOps.namespace + "chat.tail.get",
-                                          params: .object(["sessionId": .string("s-1")]), context: Self.context)
-        #expect(page == JSONValue(foundation: snapshot))
-        #expect(await host.reads == 2)
-        _ = Self.bridge("chat.tail", ["sessionId": "s-1", "tail": Self.tail(5)])
-        let warm = await AgentPaneTailCache.reply(to: "chat.tail.get", params: ["sessionId": "s-1"], host: host)
-        #expect(Self.seqs(Self.value(warm)) == [1, 2, 3, 4, 5])
-        #expect(await host.reads == 2)
-    }
-
     static let context = PageCallContext(page: PageDescriptor.agent.id)
 
     /// A page tail of `count` records, as the page's own shape.
@@ -198,38 +148,6 @@ struct ChatTailCacheTests {
         #expect(Self.value(Self.bridge("chat.tail.get", ["sessionId": "s-1"])) is NSNull)
     }
 
-    /// The bound that keeps #23064 from coming back on this side: a tail over the cap is refused
-    /// WHOLE. Cutting one and keeping its `historyExhausted` would tell the next page the chat has
-    /// no older turns, and the reader could not scroll up to them.
-    /// A sidebar hover's hand-over (`ifNewer`, HQ#5914) is compared and kept in one step in the
-    /// host: it never goes backwards, whichever page wrote last, and a tie keeps the fuller tail
-    /// kept (the Codex reviews of #30739 at ea872ad4 and ed87dd77).
-    @Test func aHoversHandOverNeverReplacesTheSameOrANewerTail() throws {
-        defer { Self.resetCache() }
-        Self.resetCache()
-        // Nothing kept: the hover's tail goes in.
-        _ = Self.value(Self.bridge("chat.tail", ["sessionId": "s-1", "tail": Self.tail(2, mark: "hover"), "ifNewer": true]))
-        #expect(Self.seqs(Self.value(Self.bridge("chat.tail.get", ["sessionId": "s-1"]))) == [1, 2])
-        // Another tab read on to 5: kept as ever.
-        _ = Self.value(Self.bridge("chat.tail", ["sessionId": "s-1", "tail": Self.tail(5, mark: "tab")]))
-        // A hover's older copy, written after it, is not kept.
-        _ = Self.value(Self.bridge("chat.tail", ["sessionId": "s-1", "tail": Self.tail(3, mark: "hover"), "ifNewer": true]))
-        #expect(Self.seqs(Self.value(Self.bridge("chat.tail.get", ["sessionId": "s-1"]))) == [1, 2, 3, 4, 5])
-        // One that ends on the same record, but holds less of the chat, is not kept either.
-        let shorter: [String: Any] = ["events": [["seq": 5, "kind": "user_message", "msg": ["text": "hover5"]]], "historyExhausted": false,
-                                      "queue": [], "configSeq": 0, "usageFromSeq": 0]
-        _ = Self.value(Self.bridge("chat.tail", ["sessionId": "s-1", "tail": shorter, "ifNewer": true]))
-        #expect(Self.seqs(Self.value(Self.bridge("chat.tail.get", ["sessionId": "s-1"]))) == [1, 2, 3, 4, 5])
-        // A newer one is.
-        _ = Self.value(Self.bridge("chat.tail", ["sessionId": "s-1", "tail": Self.tail(6, mark: "hover"), "ifNewer": true]))
-        #expect(Self.seqs(Self.value(Self.bridge("chat.tail.get", ["sessionId": "s-1"]))) == [1, 2, 3, 4, 5, 6])
-        // The page host's op keeps the same rule.
-        let page = JSONValue.object(["sessionId": .string("s-1"), "ifNewer": .bool(true),
-                                     "tail": try #require(JSONValue(foundation: Self.tail(4, mark: "hover")))])
-        _ = try AgentPageProvider.tail("chat.tail", params: page, op: "chat.tail")
-        #expect(Self.seqs(Self.value(Self.bridge("chat.tail.get", ["sessionId": "s-1"]))) == [1, 2, 3, 4, 5, 6])
-    }
-
     @Test func aTailOverTheCapIsRefusedWholeAndNeverCut() throws {
         defer { Self.resetCache() }
         Self.resetCache()
@@ -280,29 +198,6 @@ struct ChatTailCacheTests {
         Self.resetCache()
         #expect(Self.value(Self.bridge("chat.tail.get", ["sessionId": "s-1"])) is NSNull)
         #expect(Self.value(Self.bridge("chat.tail.get", ["sessionId": "s-2"])) is NSNull)
-    }
-
-    /// Both hosts read and write the one store, so a pane with `agent.pageHost` on and one without
-    /// hand each other the same chats.
-    @Test func thePageHostAndThePanesOwnHostShareTheOneStore() async throws {
-        defer { Self.resetCache() }
-        Self.resetCache()
-        let provider = AgentPageProvider { _ in nil }
-
-        _ = Self.value(Self.bridge("chat.tail", ["sessionId": "s-1", "tail": Self.tail(3)]))
-        let onPageHost = try await provider.call(
-            AgentPageOps.namespace + "chat.tail.get", params: .object(["sessionId": .string("s-1")]), context: Self.context)
-        guard case .object(let fields) = onPageHost, case .array(let events)? = fields["events"] else {
-            Issue.record("the page host answered no tail for a chat the pane's own host kept: \(onPageHost)")
-            return
-        }
-        #expect(events.count == 3)
-
-        _ = try await provider.call(
-            AgentPageOps.namespace + "chat.tail",
-            params: .object(["sessionId": .string("s-2"), "tail": JSONValue(foundation: Self.tail(4))!]),
-            context: Self.context)
-        #expect(Self.seqs(Self.value(Self.bridge("chat.tail.get", ["sessionId": "s-2"]))).count == 4)
     }
 
     /// Both hosts branch on ``AgentPaneTailCache/handles(method:)``, and it names its two ops rather

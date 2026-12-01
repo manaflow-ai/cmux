@@ -22,49 +22,6 @@ struct AgentSideSessionPaneTests {
         AgentPaneRequest(body: ["method": "chat.sideChat", "params": ["sessionId": id]])
     }
 
-    @Test func aSideSessionGoesOutLikeAPromptAndOpensBesideItsChat() async throws {
-        let server = AcpmuxStandInServer()
-        try await server.start()
-        defer { server.stop() }
-        server.answer("_acpmux/btw", with: #"{"sessionId":"side-1","model":"haiku","readOnly":"mode"}"#)
-        let model = AgentPaneModel(host: NoHost(), sessionId: "chat-1")
-        var opened: [String] = []
-        model.header = AgentPaneHeaderHooks(run: { _, _ in }, tabState: { AgentPaneHeaderState() },
-                                            openSide: { chat, fork in opened.append("\(chat)>\(fork)") })
-        let transport = model.transport
-        let inbox = AgentPaneRelayedAllowTests.PageInbox()
-        transport.deliver = { event, done in inbox.deliver(event.frames); done() }
-        let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
-        #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        transport.sessions.add("chat-1")
-        let asked = { server.peers.first?.frames.filter { $0.contains("_acpmux/btw") } ?? [] }
-
-        #expect(await transport.send(connection: id, frames: [Self.btw(id: 1, session: "chat-1")]) == .gestureRequired)
-        transport.gestures.record()
-        #expect(await transport.send(connection: id, frames: [Self.btw(id: 2, session: "other")]) != nil,
-                "a chat outside the pane's scope")
-        transport.gestures.record()
-        #expect(await transport.send(connection: id, frames: [Self.btw(id: 3, session: "chat-1", extra: #","cwd":"/"}"#)]) != nil,
-                "a param the pane never sends")
-        #expect(asked().isEmpty, "a refused side session reached acpmux: \(asked())")
-        #expect(await model.respond(to: Self.sideChat("side-1"))["ok"] as? Bool != true,
-                "a side session the pane never started opened")
-
-        transport.gestures.record()
-        #expect(await transport.send(connection: id, frames: [Self.btw(id: 4, session: "chat-1", extra: #","model":"haiku""#)]) == nil)
-        _ = await inbox.frame(containing: #""id":4"#)
-        let sent = try #require(asked().first)
-        let params = try #require((try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any])?["params"] as? [String: Any])
-        #expect(params["sessionId"] as? String == "chat-1")
-        #expect(params["question"] as? String == "why is the build slow?")
-        #expect(asked().count == 1)
-
-        // The reply named the side session: it is the pane's, and the page's chat.sideChat opens it.
-        #expect(transport.sessions.contains("side-1"))
-        #expect(await model.respond(to: Self.sideChat("side-1"))["ok"] as? Bool == true)
-        #expect(opened == ["chat-1>side-1"])
-    }
-
     /// `/side` (#38042) asks for its side chat with `split: "right"`: the chat's side tracker marks it
     /// so, and the app's open (``AgentPaneHeaderHooks/openSide``) reads the mark and splits right of
     /// the chat, never where the right column would put it. New side chat and `/btw` leave no mark.

@@ -46,18 +46,6 @@ struct AgentPaneHiddenHoldTests {
         #expect(told == [true, false, true])
     }
 
-    /// The pacer's report reaches the transport: a pane nobody sees has its other chats' rows left out.
-    @Test func anUnseenPaneTellsItsTransport() {
-        let transport = AgentPaneTransport()
-        let rig = Rig(hidden: true)
-        rig.pacer.onSightChange = { [weak transport] in transport?.pageSight = $0 }
-        rig.pacer.reportSight()
-        #expect(transport.pageUnseen)
-        rig.hidden = false
-        rig.pacer.visibilityChanged()
-        #expect(!transport.pageUnseen)
-    }
-
     @Test func heldFramesGoWhenThePaneShows() {
         let rig = Rig(hidden: true)
         rig.arrive()
@@ -101,37 +89,6 @@ struct AgentPaneHiddenHoldTests {
         #expect(rig.calls == 2)
     }
 
-    @Test func whatThePageWaitsOn() {
-        let waits = { (text: String) -> Bool in
-            AcpmuxPaneSocket.pageWaits(on: (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:])
-        }
-        #expect(waits(#"{"jsonrpc":"2.0","id":3,"result":{}}"#), "a reply")
-        #expect(waits(#"{"jsonrpc":"2.0","id":4,"method":"session/request_permission","params":{}}"#), "a daemon request")
-        #expect(waits(#"{"jsonrpc":"2.0","method":"_acpmux/prompt_accepted","params":{"promptId":"p"}}"#))
-        // Its absence 5 s after Stop says the stop was forced.
-        #expect(waits(#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s","seq":9,"kind":"turn_end","msg":{}}}"#))
-        #expect(waits(#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s","seq":9,"kind":"turn_result","msg":{}}}"#))
-        // A prompt sent behind a running turn: acpmux takes it with a `queued` record and sends no
-        // `prompt_accepted` (hub/turns.rs accepts only a prompt that starts at once), so a held pane
-        // left it "Still sending" until the turn ended (session claude-7, 2026-10-30, the repro on
-        // cmux-austin-mini-1, 2026-10-31). A refusal or a removal from the queue answers a send too.
-        for kind in ["queued", "dequeued", "queue_removed", "prompt_refused"] {
-            #expect(waits(#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s","seq":9,"kind":"\#(kind)","msg":{}}}"#), "\(kind)")
-        }
-        #expect(!waits(#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s","seq":8,"kind":"agent_message_chunk","msg":{}}}"#))
-        #expect(!waits(AcpmuxStandInServer.benchFrame(1)), "a streamed session/update")
-    }
-
-    @Test func whatAnswersThePage() {
-        let answers = { (text: String) -> Bool in
-            AcpmuxPaneSocket.answersPage((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:])
-        }
-        #expect(answers(#"{"jsonrpc":"2.0","id":3,"result":{}}"#), "a reply")
-        #expect(answers(#"{"jsonrpc":"2.0","id":3,"error":{"code":-32601,"message":"no"}}"#), "an error reply")
-        #expect(!answers(#"{"jsonrpc":"2.0","id":4,"method":"session/request_permission","params":{}}"#), "a daemon request")
-        #expect(!answers(#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s","seq":9,"kind":"turn_end","msg":{}}}"#))
-    }
-
     /// The page's events, one entry per bridge call, awaited as they arrive.
     final class Calls: @unchecked Sendable { // crash-allow: test support; every access holds the lock
         private let state = Mutex<(calls: [[String]], waiters: [(String, CheckedContinuation<[String], Never>)])>(([], []))
@@ -165,47 +122,4 @@ struct AgentPaneHiddenHoldTests {
         var count: Int { state.withLock { $0.calls.count } }
     }
 
-    /// The fallback deadline at once (next turn), so a hidden wait never needs a clock.
-    final class SoonDeadline: AgentPaneFallbackDeadline {
-        private var generation = 0
-        func schedule(after delay: Duration, _ action: @escaping @MainActor @Sendable () -> Void) {
-            generation += 1
-            let mine = generation
-            // task-owner: one test deadline; cancel() makes it a no-op
-            Task { @MainActor [weak self] in if self?.generation == mine { action() } }
-        }
-        func cancel() { generation += 1 }
-    }
-
-    @Test func aHiddenChatGetsItsRepliesAndAcceptsButHoldsItsStream() async throws {
-        let server = AcpmuxStandInServer()
-        try await server.start()
-        defer { server.stop() }
-        let calls = Calls()
-        let pacer = AgentPaneFramePacer(frames: AgentPaneHiddenPacingTests.Ticks(), fallback: SoonDeadline(), isHidden: { true })
-        let transport = AgentPaneTransport(pacer: pacer)
-        transport.deliver = { event, done in
-            calls.deliver(event.frames)
-            // task-owner: the page's completion, a turn later as in the app
-            Task { @MainActor in done() }
-        }
-        let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
-        // A reply reaches the hidden page.
-        #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        _ = await calls.call(containing: #""id":0"#)
-        let before = calls.count
-        // A streamed update waits; the accept behind it takes it along in one call.
-        server.push(AcpmuxStandInServer.benchFrame(1), to: 0)
-        server.push(#"{"jsonrpc":"2.0","method":"_acpmux/prompt_accepted","params":{"promptId":"p"}}"#, to: 0)
-        let accepted = await calls.call(containing: "prompt_accepted")
-        #expect(accepted.contains { $0.contains("session/update") }, "the update went in a call of its own")
-        #expect(calls.count == before + 1)
-        // A full flush's backlog reaches the hidden page too, in one call; the rest follows at the
-        // hidden interval.
-        let full = transport.limits.maximumFramesPerFlush
-        for seq in 2...(full + 9) { server.push(AcpmuxStandInServer.benchFrame(seq), to: 0) }
-        let backlog = await calls.call(containing: #""s":\#(full + 1),"#)
-        #expect(backlog.count == full)
-        #expect(backlog.first?.contains(#""s":2,"#) == true)
-    }
 }

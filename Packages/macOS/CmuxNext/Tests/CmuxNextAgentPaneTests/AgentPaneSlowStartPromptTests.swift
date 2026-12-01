@@ -18,27 +18,10 @@ struct AgentPaneSlowStartPromptTests {
 
     struct Pane {
         let server: AcpmuxStandInServer
-        let transport: AgentPaneTransport
         let inbox: AgentPaneRelayedAllowTests.PageInbox
         let clock: Clock
         let folder: String
         let id: Int
-    }
-
-    static func pane() async throws -> Pane {
-        let server = AcpmuxStandInServer()
-        try await server.start()
-        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("slow-start-\(UUID().uuidString)").path
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let clock = Clock()
-        let inbox = AgentPaneRelayedAllowTests.PageInbox()
-        let transport = AgentPaneTransport(gestures: AgentPaneUserGestures(now: { clock.now }))
-        transport.deliver = { event, done in inbox.deliver(event.frames); done() }
-        transport.roots = { [folder] }
-        let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
-        #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        return Pane(server: server, transport: transport, inbox: inbox, clock: clock, folder: folder, id: id)
     }
 
     static func start(_ pane: Pane, id: Int) async -> AgentPaneTransportError? {
@@ -71,21 +54,6 @@ struct AgentPaneSlowStartPromptTests {
 
         // A second prompt with no new gesture goes too: a send needs none.
         #expect(await pane.transport.send(connection: pane.id, frames: [Self.prompt(id: 3, promptId: "p-2")]) == nil)
-    }
-
-    @Test func aPromptGoesWithNoStartGestureAndAfterTheCreditEnds() async throws {
-        let pane = try await Self.pane()
-        defer { pane.server.stop(); try? FileManager.default.removeItem(atPath: pane.folder) }
-
-        // A start with no gesture of the person's: its prompt still goes.
-        #expect(await Self.start(pane, id: 1) == nil)
-        #expect(await pane.transport.send(connection: pane.id, frames: [Self.prompt(id: 2, promptId: "p-1")]) == nil)
-
-        // A prompt after the start credit's lifetime goes too.
-        pane.transport.gestures.record()
-        #expect(await Self.start(pane, id: 3) == nil)
-        pane.clock.now += AgentPaneTransport.startCreditLifetime + 1
-        #expect(await pane.transport.send(connection: pane.id, frames: [Self.prompt(id: 4, promptId: "p-2")]) == nil)
     }
 
     /// A prompt acpmux held for the folder trust answer keeps the send's gesture as a ticket

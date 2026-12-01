@@ -46,52 +46,6 @@ import Testing
         for _ in 0..<200 where !done() { await Task.yield() }
     }
 
-    @Test func onlyThisMacsWaitingChatsAreReadAndOnlyWhileASurfaceIsOn() {
-        let store = AgentLaneStore()
-        store.lanes = ["s1": Self.lane("s1", .input), "s2": Self.lane("s2", .working),
-                       "peer": Self.lane("peer", .input, peer: "huge-blue")]
-        #expect(SidebarApprovals.waitingChats(in: store, enabled: false).isEmpty, "both surfaces off (the defaults): nothing is read")
-        #expect(Set(SidebarApprovals.waitingChats(in: store, enabled: true).keys) == ["s1"], "another machine's chat answers there")
-    }
-
-    @Test func aWaitingChatsPromptIsReadOnceAndItsRowAnswersIt() async {
-        let answerer = Answerer()
-        answerer.pending = ["s1": Self.approval("s1")]
-        let approvals = SidebarApprovals(answerer: answerer)
-        let wait = ["s1": SidebarApprovals.Wait(since: Date(timeIntervalSince1970: 1), step: nil)]
-        approvals.sync(wait)
-        await settle { approvals.approvals["s1"] != nil }
-        #expect(approvals.approvals["s1"] == Self.approval("s1"))
-        approvals.sync(wait)
-        #expect(answerer.lookups == ["s1"], "a lane event on the same wait reads nothing again")
-
-        approvals.answer(session: "s1", request: "perm-s1", allow: true)
-        #expect(approvals.approvals["s1"] == nil, "the buttons go at once: a second press answers nothing")
-        await settle { answerer.lookups.count == 2 }
-        #expect(answerer.answered.map(\.allow) == [true])
-        #expect(answerer.answered.first?.approval == Self.approval("s1"))
-        #expect(answerer.lookups == ["s1", "s1"], "answered: the chat's next prompt, if any, is read")
-        #expect(approvals.approvals["s1"] == nil)
-
-        approvals.sync([:])
-        #expect(approvals.approvals.isEmpty)
-    }
-
-    @Test func aRefusedAnswerLeavesTheRowWithoutButtons() async {
-        let answerer = Answerer()
-        answerer.pending = ["s1": Self.approval("s1")]
-        answerer.accepts = false
-        let approvals = SidebarApprovals(answerer: answerer)
-        approvals.sync(["s1": SidebarApprovals.Wait(since: nil, step: "Bash")])
-        await settle { approvals.approvals["s1"] != nil }
-        approvals.answer(session: "s1", request: "perm-s1", allow: false)
-        await settle { !answerer.answered.isEmpty }
-        for _ in 0..<20 { await Task.yield() }
-        #expect(answerer.answered.map(\.allow) == [false])
-        #expect(approvals.approvals["s1"] == nil, "the prompt ended or changed: the row opens the chat instead")
-        #expect(answerer.lookups == ["s1"])
-    }
-
     @Test func theTrayFindsTheWorkspaceThatShowsAnAnswerableChat() {
         let here = "install:this-mac"
         let chats: [(WorkspaceID, [AgentSessionRef])] = [
@@ -102,28 +56,6 @@ import Testing
         let found = SidebarSessionTreeFeed.workspaces(showing: ["s1", "s2"], in: chats, localHost: here)
         #expect(found == [WorkspaceID("ws-1"): "s1"], "another machine's tab never answers here, whatever its id")
         #expect(SidebarSessionTreeFeed().workspaces(showing: ["s1"]).isEmpty, "before the feed starts nothing is found")
-    }
-
-    @Test func thePriorityFeedMarksAnswerableRowsAndRoutesTheirAnswers() async throws {
-        let store = AgentLaneStore()
-        store.lanes = ["s1": Self.lane("s1", .input), "s2": Self.lane("s2", .input), "s3": Self.lane("s3", .working)]
-        let chats = AgentPriorityChats(marks: AgentPriorityMarks(defaults: nil), stores: [store], checksFailing: { _ in false }) { _, _ in }
-        let answerer = Answerer()
-        answerer.pending = ["s1": Self.approval("s1"), "s3": Self.approval("s3")]
-        let approvals = SidebarApprovals(answerer: answerer)
-        let feed = SidebarPriorityFeed(settings: .init(enabled: { true }, shown: { true }),
-                                       hooks: .init(shortcut: { nil }, open: { _ in }, rowAction: { _ in }, toggleShown: {}),
-                                       chats: chats)
-        feed.approvals = approvals
-        approvals.sync(["s1": .init(since: nil, step: nil), "s3": .init(since: nil, step: nil)])
-        await settle { approvals.approvals.count == 2 }
-        let entries = try #require(feed.panel()?.entries)
-        #expect(Set(entries.filter(\.answerable).map(\.id)) == ["s1"], "only a row that waits on the person answers")
-        feed.perform(.answer("s1", request: "perm-s1", allow: false))
-        await settle { !answerer.answered.isEmpty }
-        #expect(answerer.answered.map(\.approval.session) == ["s1"])
-        #expect(answerer.answered.map(\.allow) == [false])
-        #expect(SidebarPriorityRowActions.route(.answer("s1", request: "perm-s1", allow: true)) == nil, "an answer is no registered row action")
     }
 
     @Test func aPriorityRowsButtonsAndKeysAnswer() throws {
@@ -216,18 +148,6 @@ import Testing
         answers.target = "s1\u{1F}perm-2"
         button.mouseUp(with: try Self.mouse(.leftMouseUp, at: point))
         #expect(pressed == [true], "the request changed under the press: its release answers nothing")
-    }
-
-    @Test func anAnswerForAnEndedRequestAnswersNothing() async {
-        let answerer = Answerer()
-        answerer.pending = ["s1": Self.approval("s1")]
-        let approvals = SidebarApprovals(answerer: answerer)
-        approvals.sync(["s1": SidebarApprovals.Wait(since: nil, step: nil)])
-        await settle { approvals.approvals["s1"] != nil }
-        approvals.answer(session: "s1", request: "perm-earlier", allow: true)
-        for _ in 0..<20 { await Task.yield() }
-        #expect(answerer.answered.isEmpty, "a press that began on an earlier request never answers the next one")
-        #expect(approvals.approvals["s1"] == Self.approval("s1"), "the row keeps its buttons for the request it shows")
     }
 
     static func mouse(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {

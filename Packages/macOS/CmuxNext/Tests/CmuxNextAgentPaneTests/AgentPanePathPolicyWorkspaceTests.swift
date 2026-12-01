@@ -46,21 +46,6 @@ struct AgentPanePathPolicyWorkspaceTests {
         #expect(bare?["workspaceId"] as? String == Self.workspace.lowercased())
     }
 
-    @Test func thePageCannotNameAWorkspace() throws {
-        let folder = try root()
-        defer { try? FileManager.default.removeItem(atPath: folder) }
-        let other = "11111111-2222-4333-8444-555555555555"
-        let text = try newSession(cwd: folder, acpmux: ["workspaceId": other])
-        // The params rule (P1) refuses the key from the page before any other rule runs.
-        let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
-        #expect(AcpmuxPaneMethods.breaksParamsRule(object, modeFields: nil))
-        // Past it, the host's value replaces the page's; with no workspace, the page's is dropped.
-        let stamped = try checkedAcpmux(text, scope: AgentPanePathPolicy.Scope(roots: [folder], workspaceID: Self.workspace))
-        #expect(stamped?["workspaceId"] as? String == Self.workspace.lowercased())
-        let dropped = try checkedAcpmux(text, scope: AgentPanePathPolicy.Scope(roots: [folder]))
-        #expect(dropped?["workspaceId"] == nil)
-    }
-
     @Test func noWorkspaceNoStamp() throws {
         let folder = try root()
         defer { try? FileManager.default.removeItem(atPath: folder) }

@@ -15,11 +15,6 @@ struct ChatDraftAttachmentsTests {
     static let context = PageCallContext(page: PageDescriptor.agent.id)
     typealias Chip = AgentPaneWakeState.Attachment
 
-    static func call(_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue {
-        let provider = AgentPageProvider { _ in nil }
-        return try await provider.call(AgentPageOps.namespace + method, params: .object(params), context: context)
-    }
-
     /// Writes chat `session`'s chips as the page does; answers the ids whose contents the host keeps.
     @discardableResult
     static func keep(_ chips: [Chip], for session: String) async throws -> [String] {

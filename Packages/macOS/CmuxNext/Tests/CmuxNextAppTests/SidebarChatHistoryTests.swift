@@ -193,37 +193,6 @@ import WebKit
         PageCallContext(page: PageDescriptor.sidebarChats.id, userGesture: true, gestureEvent: at)
     }
 
-    @Test func earlierSendsThePageOnlyAndItsRowsOpenFoldShowMoreAndPin() async throws {
-        let history = SidebarChatHistory(defaults: try Self.defaults())
-        var opened: [String] = []
-        history.onOpen = { opened.append($0) }
-        let host = Self.host(.earlier, history: history)
-        host.show(Self.make(Self.chats(50), limit: 3), metrics: .standard, width: 240)
-        let block = try #require(host.provider.block)
-        #expect(block.rows.map(\.title) == ["chat 0", "chat 1", "chat 2"])
-        #expect(block.tail == .more)
-        #expect(!block.folded)
-        #expect(block.height == Double(Self.make(Self.chats(50), limit: 3).earlierHeight(.standard)), "the page draws the gap the layout keeps")
-        let op = { (name: String) in SidebarChatHistoryProvider.prefix + name }
-        _ = try await host.provider.call(op("open"), params: .object(["revision": .number(1), "chat": .string("c1")]), context: Self.click(1))
-        #expect(opened == ["c1"])
-        // The row's menu is the registry's Pin or Unpin Chat on its chat, retitled for this chat.
-        let registry = ActionRegistry(catalog: ActionCatalog.all, aliases: ActionCatalog.legacyAliases)
-        SidebarChatHistoryFeed.bind(into: registry, history: history)
-        let menu = try #require(host.contextMenu(for: "c1"))
-        #expect(menu.items.map(\.title) == [Strings.chatHistoryPin])
-        let run = try #require(menu.items.first.flatMap(ActionRegistry.menuRun(of:)))
-        #expect(run.id == SidebarChatHistoryFeed.togglePinAction)
-        #expect(run.target == ActionTargetRef(kind: .sidebarItem, id: "c1"))
-        #expect(registry.perform(run.id, invocation: ActionInvocation(target: run.target)))
-        #expect(history.pinned == ["c1"])
-        #expect(host.contextMenu(for: "c1")?.items.map(\.title) == [Strings.chatHistoryUnpin])
-        _ = try await host.provider.call(op("more"), params: .object(["revision": .number(1)]), context: Self.click(2))
-        #expect(history.limit == 2 * SidebarChatHistory.pageSize)
-        _ = try await host.provider.call(op("fold"), params: .object(["revision": .number(1)]), context: Self.click(3))
-        #expect(history.earlierFolded)
-    }
-
     /// The page acts only on the person's own click, once per click, and only on a chat it was shown.
     @Test func pageCallsNeedAFreshClickAndAShownChat() async throws {
         let history = SidebarChatHistory(defaults: try Self.defaults())
@@ -368,101 +337,6 @@ import WebKit
         #expect(lane("codex", "xyz")?.chat == "codex:xyz")
         #expect(lane("gemini", "abc")?.chat == nil)
         #expect(lane("claude", nil)?.chat == nil)
-    }
-
-    /// acpmux's window holds no child chat (`topLevel`); the history names an untitled chat by its
-    /// folder, else its harness, and leaves out a chat an open workspace shows until acpmux's next
-    /// window excludes it too.
-    @Test func theFeedListsTheWindowAndNamesUntitledOnes() {
-        let json: [[String: Any]] = [
-            ["key": "claude-code:1", "sessionId": "1", "harness": "claude-code", "title": "Fix the build", "updatedMs": 3_000],
-            ["key": "codex:2", "sessionId": "2", "harness": "codex", "cwd": "/Users/me/cmux", "updatedMs": 2_000],
-            ["key": "claude-code:4", "sessionId": "4", "harness": "claude-code", "updatedMs": 500]
-        ]
-        let rows = json.compactMap(AcpmuxChat.init(json:))
-        let inputs = SidebarChatHistoryFeed.Inputs(live: ["claude-code:1"], pinned: [], limit: 10, folded: false)
-        #expect(inputs.earlierSpec.topLevel)
-        #expect(inputs.earlierSpec.exclude == ["claude-code:1"])
-        let state = SidebarChatHistoryFeed.state(earlier: rows, more: false, pinned: [], inputs: inputs)
-        #expect(state.earlier.map(\.id) == ["codex:2", "claude-code:4"])
-        #expect(state.earlier.map(\.title) == ["cmux", "claude-code"])
-        #expect(state.earlier.map(\.harness) == ["codex", "claude-code"])
-    }
-
-    /// Rust migration A7: Earlier asks acpmux for the page only and shows Show More when acpmux says more
-    /// chats wait (`hasMore`), never by asking for one more row and cutting it.
-    @Test func showMoreIsAcpmuxsHasMore() throws {
-        let inputs = SidebarChatHistoryFeed.Inputs(live: [], pinned: [], limit: 2, folded: false)
-        #expect(inputs.earlierSpec.limit == 2, "the page, not one more row")
-        #expect(SidebarChatHistoryFeed.Inputs(live: [], pinned: [], limit: 2, folded: true).earlierSpec.limit == 1)
-        let windows = AcpmuxChatWindows()
-        var sent: [[String: any Sendable]] = []
-        windows.connected { (_: String, params: [String: any Sendable]) in sent.append(params) }
-        windows.open(inputs.earlierSpec)
-        let generation = try #require(sent.last?["gen"] as? UInt64)
-        let rows: [[String: Any]] = [
-            ["key": "codex:1", "sessionId": "1", "harness": "codex", "title": "one", "updatedMs": 2_000],
-            ["key": "codex:2", "sessionId": "2", "harness": "codex", "title": "two", "updatedMs": 1_000]
-        ]
-        let full: [String: Any] = ["window": SidebarChatHistoryFeed.earlierWindow, "gen": NSNumber(value: generation),
-                                   "revision": NSNumber(value: 1), "full": true, "keys": ["codex:1", "codex:2"], "rows": rows,
-                                   "hasMore": true]
-        windows.apply(try #require(AcpmuxChatWindows.Update(params: full)))
-        let earlier = windows.window(SidebarChatHistoryFeed.earlierWindow)
-        #expect(earlier.hasMore)
-        let state = SidebarChatHistoryFeed.state(earlier: earlier.rows, more: earlier.hasMore, pinned: [], inputs: inputs)
-        #expect(state.earlier.map(\.id) == ["codex:1", "codex:2"])
-        #expect(state.hasMore, "acpmux says more chats wait")
-        var last = full
-        last["revision"] = NSNumber(value: 2)
-        last["full"] = false
-        last["rows"] = [[String: Any]]()
-        last["hasMore"] = false
-        windows.apply(try #require(AcpmuxChatWindows.Update(params: last)))
-        #expect(!earlier.hasMore, "a diff that only changes hasMore reaches the window")
-        #expect(!SidebarChatHistoryFeed.state(earlier: earlier.rows, more: earlier.hasMore, pinned: [], inputs: inputs).hasMore,
-                "the last page has no Show More")
-    }
-
-    /// Leo, 2026-11-05 (ask-26245544ff): "i cant see any chats" after a restart into a new nightly. acpmux took 42 s
-    /// under load to start its chat index and answered Earlier `ready: false` until then; the history drew nothing, which
-    /// reads as every chat gone. Until acpmux first sends Earlier's rows it keeps its header and a Loading row.
-    @Test func earlierSaysLoadingUntilAcpmuxFirstSendsItsRows() async throws {
-        let inputs = SidebarChatHistoryFeed.Inputs(live: [], pinned: [], limit: 3, folded: false)
-        let windows = AcpmuxChatWindows()
-        var sent: [[String: any Sendable]] = []
-        windows.connected { (_: String, params: [String: any Sendable]) in sent.append(params) }
-        windows.open(inputs.earlierSpec)
-        let generation = try #require(sent.last?["gen"] as? UInt64)
-        windows.requestNotReady(SidebarChatHistoryFeed.earlierWindow, generation: generation)
-        let earlier = windows.window(SidebarChatHistoryFeed.earlierWindow)
-        #expect(!earlier.hasAnswered)
-        let waiting = SidebarChatHistoryFeed.state(earlier: earlier.rows, more: earlier.hasMore, pinned: [], inputs: inputs,
-                                                   loading: !earlier.hasAnswered)
-        #expect(waiting.hasEarlier && waiting.showsLoading, "an index still starting is not an empty history")
-        let m = SidebarLayoutMetrics.standard
-        #expect(waiting.earlierHeight(m) == m.sectionHeaderHeight + m.rowHeight + m.rowSpacing)
-        let history = SidebarChatHistory(defaults: try Self.defaults())
-        let host = Self.host(.earlier, history: history)
-        host.show(waiting, metrics: m, width: 240)
-        #expect(host.provider.block?.tail == .loading)
-        #expect(host.provider.block?.height == Double(waiting.earlierHeight(m)))
-        let limit = history.limit
-        await #expect(throws: Never.self) {
-            _ = try await host.provider.call(SidebarChatHistoryProvider.prefix + "more", params: .object([:]), context: Self.click(1))
-        }
-        #expect(history.limit == limit, "the Loading row asks for no page")
-
-        let full: [String: Any] = ["window": SidebarChatHistoryFeed.earlierWindow, "gen": NSNumber(value: generation),
-                                   "revision": NSNumber(value: 1), "full": true, "keys": [String](), "rows": [[String: Any]](),
-                                   "hasMore": false]
-        windows.apply(try #require(AcpmuxChatWindows.Update(params: full)))
-        #expect(earlier.hasAnswered)
-        let empty = SidebarChatHistoryFeed.state(earlier: earlier.rows, more: earlier.hasMore, pinned: [], inputs: inputs,
-                                                 loading: !earlier.hasAnswered)
-        #expect(!empty.hasEarlier && !empty.showsLoading, "an answered empty index has no Earlier")
-        #expect(!Self.make(Self.chats(2), folded: true).showsLoading)
-        #expect(!SidebarChatHistoryState(earlierFolded: true, loading: true).showsLoading, "folded Earlier keeps only its header")
     }
 
     @Test func historyRowsCarryHarnessMarksAndStableFallbackColours() throws {

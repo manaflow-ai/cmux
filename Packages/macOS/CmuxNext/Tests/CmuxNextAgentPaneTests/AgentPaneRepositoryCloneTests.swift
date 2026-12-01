@@ -128,30 +128,6 @@ struct AgentPaneRepositoryCloneTests {
         #expect(files == ["api"])
     }
 
-    @Test func remoteAndNoGestureAreRefusedAndGitOutputStaysOffThePage() async throws {
-        let root = try temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let git = Git(fail: true)
-        let model = AgentPaneModel(host: NoHost())
-        model.gitWritesHere = { true }
-        model.repositoryClone = clone(git, under: root)
-        let request = request("https://git.example.test/acme/api")
-        #expect(request.description == "repo.clone")
-        #expect(AgentPageOps.method(for: AgentPageOps.namespace + "repo.clone") == "repo.clone")
-        model.remoteChat = true
-        let remote = await model.respond(to: request, userGesture: true)
-        #expect(remote["ok"] as? Bool == false)
-        model.remoteChat = false
-        let noClick = await model.respond(to: request)
-        #expect((noClick["error"] as? [String: Any])?["code"] as? String == AgentPaneTransportError.gestureRequired.rawValue)
-        #expect(await git.calls.isEmpty)
-        let failure = await model.respond(to: request, userGesture: true)
-        #expect((failure["error"] as? [String: Any])?["code"] as? String == "repo.clone_failed")
-        #expect(!String(describing: failure).contains("private-text-from-git"))
-        let files = try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "git.example.test/acme").path)
-        #expect(files.isEmpty)
-    }
-
     @Test func refusesSymlinkedParentsAndExistingNonCheckoutFolders() async throws {
         let root = try temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

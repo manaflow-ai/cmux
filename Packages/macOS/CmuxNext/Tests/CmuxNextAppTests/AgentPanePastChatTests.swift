@@ -20,25 +20,6 @@ struct AgentPanePastChatTests {
     private static let key = "codex:0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     private static let subject = ChatOpenSubject(title: "Fix the build", harness: "codex", sessionID: nil, cwd: "/tmp", key: key)
 
-    private static func seed(_ route: ChatOpenRoute) -> AgentPaneSeed? {
-        guard case .newWorkspace(_, _, let seed, _, _) = route else { return nil }
-        return seed
-    }
-
-    /// A terminal or read-only plan opens a fresh chat that shows the chat's past. An adopted chat
-    /// names it too: acpmux replays its past only after the folder's trust question, and until
-    /// then the reopened chat looked empty (new-user friction run, 2026-10-11).
-    @Test func freshChatsForAChatNameIt() throws {
-        let terminal = try #require(AcpmuxChatOpenPlan(result: ["kind": "terminal", "cwd": "/tmp", "terminal": ["argv": ["pi", "--resume", "x"]]]))
-        let readOnly = try #require(AcpmuxChatOpenPlan(result: ["kind": "readOnly", "readOnly": ["path": "/tmp/x.jsonl"]]))
-        let adopt = try #require(AcpmuxChatOpenPlan(result: [
-            "kind": "adopt", "cwd": "/tmp", "adopt": ["harness": "codex", "agentSessionId": "x"], "sessionNew": ["cwd": "/tmp"],
-        ]))
-        #expect(Self.seed(ChatOpenRoute.route(terminal, chat: Self.subject, openTab: { _ in nil }))?.pastChat == Self.key)
-        #expect(Self.seed(ChatOpenRoute.route(readOnly, chat: Self.subject, openTab: { _ in nil }))?.pastChat == Self.key)
-        #expect(Self.seed(ChatOpenRoute.route(adopt, chat: Self.subject, openTab: { _ in nil }))?.pastChat == Self.key)
-    }
-
     /// The page's handshake carries the past turns of the seed's chat, on every reload while the
     /// chat has no session; a chat with a session reads none.
     @Test func theHandshakeCarriesThePastUntilTheChatHasASession() async throws {

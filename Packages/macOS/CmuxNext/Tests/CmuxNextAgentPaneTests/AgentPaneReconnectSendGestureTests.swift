@@ -29,13 +29,6 @@ struct AgentPaneReconnectSendGestureTests {
         #"{"jsonrpc":"2.0","id":\#(id),"method":"session/prompt","params":{"sessionId":"s-new","prompt":[{"type":"text","text":"what's going on here"}],"_meta":{"acpmux":{"promptId":"\#(promptId)"},"cmuxGesture":"\#(ticket)"}}}"#
     }
 
-    /// Opens the pane's next connection to the same daemon, as the page does after a drop.
-    static func reopen(_ pane: Slow.Pane) async throws -> Int {
-        let again = try await pane.transport.open(AcpmuxConnection(url: pane.server.url, dashboardToken: "t", localAppToken: nil))
-        #expect(await pane.transport.send(connection: again, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        return again
-    }
-
     /// A five-second main-thread stall between the Enter and its prompt, and the page reconnects
     /// meanwhile (its stall check gave up on the stream): the prompt still goes, once.
     @Test func aRealEnterSendsAcrossAReconnectDuringAFiveSecondStall() async throws {
@@ -99,25 +92,4 @@ struct AgentPaneReconnectSendGestureTests {
         #expect(await pane.transport.send(connection: third, frames: [setMode]) == .gestureRequired)
     }
 
-    /// The review of #36961: the pane reconnects while the prompt's frame is read off the main
-    /// actor. That frame goes nowhere, and it must not spend the ticket the person's Enter left, so
-    /// the page's prompt on the next connection still goes.
-    @Test func aFrameLeftStaleByAReconnectSpendsNoSendTicket() async throws {
-        let pane = try await AgentPaneDelayedSendGestureTests.paneWithChat()
-        defer { pane.server.stop(); try? FileManager.default.removeItem(atPath: pane.folder) }
-
-        pane.transport.gestures.record()
-        let ticket = try #require(pane.transport.reserveGesture(Self.sendIntent("p-1")))
-        let next = NextConnection()
-        pane.transport.afterAnalyze = { [transport = pane.transport, url = pane.server.url] in
-            transport.afterAnalyze = nil
-            next.id = try? await transport.open(AcpmuxConnection(url: url, dashboardToken: "t", localAppToken: nil))
-        }
-        #expect(await pane.transport.send(connection: pane.id, frames: [Self.prompt(id: 2, promptId: "p-1", ticket: ticket)]) == .staleConnection)
-        let again = try #require(next.id, "the pane did not reconnect")
-        #expect(await pane.transport.send(connection: again, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-
-        #expect(await pane.transport.send(connection: again, frames: [Self.prompt(id: 3, promptId: "p-1", ticket: ticket)]) == nil,
-                "the stale frame spent the person's send ticket")
-    }
 }

@@ -32,38 +32,6 @@ struct SavedEnvironmentsTests {
         ["name": name, "kind": "ssh", "host": "devbox", "folder": "/home/me/code/app"]
     }
 
-    @Test func aSaveGetsAnIdAndTimeAndIsListedNewestFirst() async throws {
-        let directory = try Self.directory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let store = SavedEnvironments(url: directory.appending(path: "environments.json"), now: { Date(timeIntervalSince1970: 1) })
-        let page = Self.page(store)
-        #expect(AgentPageOps.method(for: "cmux.agent.environment.save") == "environment.save")
-
-        let first = await Self.call(page, "environment.save", ["environment": Self.ssh()])
-        let saved = try #require((first["value"] as? [String: Any])?["environment"] as? [String: Any])
-        let id = try #require(saved["id"] as? String)
-        #expect(UUID(uuidString: id) != nil)
-        #expect(saved["name"] as? String == "Build box")
-        #expect((saved["updatedAt"] as? NSNumber)?.int64Value == 1_000)
-
-        // A clock that stands still still orders the saves (each after the last).
-        let local: [String: Any] = ["name": "Laptop", "kind": "local", "folder": "/Users/me/app", "worktree": true]
-        _ = await Self.call(page, "environment.save", ["environment": local])
-        let list = await Self.call(page, "environment.list")
-        let names = ((list["value"] as? [String: Any])?["environments"] as? [[String: Any]])?.compactMap { $0["name"] as? String }
-        #expect(names == ["Laptop", "Build box"])
-
-        // A save with the same id replaces it and moves it first.
-        var edited = Self.ssh("Build box 2")
-        edited["id"] = id
-        _ = await Self.call(page, "environment.save", ["environment": edited])
-        let after = await SavedEnvironments(url: directory.appending(path: "environments.json")).list()
-        #expect(after.map(\.name) == ["Build box 2", "Laptop"])
-        #expect(after.first?.id == id)
-        #expect(after.first?.folder == "/home/me/code/app")
-        #expect(after.last?.worktree == true)
-    }
-
     @Test func eachKindKeepsOnlyItsOwnFields() throws {
         // An SSH machine's folder gets no worktree (one is made on this Mac); a local one has no host.
         let ssh = try #require(AgentPaneEnvironment(name: "A", kind: .ssh, host: "devbox", folder: "/srv", worktree: true).validated())

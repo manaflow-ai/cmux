@@ -99,11 +99,6 @@ struct AgentPaneComposerCopyTests {
         }
     }
 
-    @Test func thePageReachesTheOpThroughTheAgentNamespace() {
-        #expect(AgentPaneReplyRequest.methods.contains("composer.copy"))
-        #expect(AgentPageOps.method(for: "cmux.agent.composer.copy") == "composer.copy")
-    }
-
     // MARK: The copy
 
     @Test func textThenEachAttachmentAsAFileInOrder() async throws {

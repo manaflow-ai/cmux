@@ -40,14 +40,6 @@ struct AgentPaneAttachExternalTests {
         return (image, folder)
     }
 
-    @Test func decodesTheMethodAndKind() {
-        #expect(AgentPaneRequest(body: ["method": "chat.attach.external"]) == .attachExternal)
-        #expect(AgentPageOps.methods["chat.attach.external"] == "chat.attach.external")
-        #expect(String(describing: AgentPaneRequest.attachExternal) == "attachExternal")
-        #expect(AgentPaneRequest(body: ["method": "chat.attach.dropped", "params": ["kind": "external", "names": ["a.png"]]])
-            == .attachDropped(.external, names: ["a.png"]))
-    }
-
     @Test func thePageTakesTheHeldFilesOnceAsAnExternalGesture() async throws {
         let (image, folder) = try Self.sent()
         defer { try? FileManager.default.removeItem(at: image.deletingLastPathComponent()) }

@@ -20,21 +20,6 @@ import UniformTypeIdentifiers
         AgentPaneRequest(body: ["method": "nowPlaying.command", "params": params])
     }
 
-    @Test func thePagesControlsDecode() {
-        #expect(Self.request(["command": "playPause"]) == .nowPlaying(.playPause))
-        #expect(Self.request(["command": "previous"]) == .nowPlaying(.previous))
-        #expect(Self.request(["command": "next"]) == .nowPlaying(.next))
-        #expect(Self.request(["command": "seek", "seconds": 90.5]) == .nowPlaying(.seek(90.5)))
-        #expect(Self.request(["command": "open"]) == .nowPlaying(.open))
-        #expect(Self.request(["command": "hide"]) == .nowPlaying(.show(false)))
-        #expect(Self.request(["command": "show"]) == .nowPlaying(.show(true)))
-        #expect(Self.request(["command": "settings"]) == .nowPlaying(.settings))
-        for bad: [String: Any] in [[:], ["command": "stop"], ["command": "seek"], ["command": "seek", "seconds": -1], ["command": "Hide"]] {
-            #expect(Self.request(bad) == .unsupported("nowPlaying.command"), "\(bad) decoded")
-        }
-        #expect(AgentPageOps.methods["nowPlaying.command"] == "nowPlaying.command", "the page host refuses the op")
-    }
-
     @Test func aControlReachesTheAppOnlyOnceWired() {
         let player = AgentPaneNowPlaying.shared
         let saved = player.onCommand

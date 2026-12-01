@@ -25,15 +25,6 @@ struct AgentPaneTranscriptStepTests {
         let subscription: PageSubscription
         let events: AsyncStream<JSONValue>
 
-        init(_ view: AgentPaneView) async throws {
-            let provider = try #require(view.pageEvents, "the shared page host has no event stream")
-            let (events, sink) = AsyncStream.makeStream(of: JSONValue.self)
-            self.events = events
-            subscription = try await provider.subscribe(
-                AgentPageProvider.hostEvents, filter: .null, context: PageCallContext(page: PageDescriptor.agent.id)
-            ) { sink.yield($0) }
-        }
-
         func take(_ count: Int, kind: String) async -> [JSONValue] {
             var taken: [JSONValue] = []
             for await event in events where event["kind"] == .string(kind) {

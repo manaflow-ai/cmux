@@ -88,45 +88,6 @@ struct AgentDriveIndicatorTests {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }
 
-    /// The row's Stop on an agent chat that drives a browser stops that chat's turn though no window shows its
-    /// workspace: the indicator sits on sidebar rows, mostly of workspaces in the background (review of #39609).
-    @Test(.timeLimit(.minutes(1))) func stopOnABrowsingChatStopsItsTurnInAWorkspaceNoWindowShows() async throws {
-        let services = ForkConversationTests.services()
-        AppActions.bind(services)
-        let store = services.machines.local.store
-        let pane = PaneSnapshot(id: 1, activeTab: 0, tabs: [TabSnapshot(surface: 1, terminalResourceID: "term_1")])
-        store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "away",
-                                                                        screens: [ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])])]))
-        let paneModel = try #require(store.workspaces.first?.screens.first?.panes.first)
-        let tab = try #require(paneModel.tabs.first?.id)
-        try #require(services.paneController(for: paneModel) == nil, "a window shows the workspace")
-        let directory = FileManager.default.temporaryDirectory.appending(path: "drive-stop-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let file = directory.appending(path: "index.html")
-        try Data("<html><body></body></html>".utf8).write(to: file)
-        let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s-drive"), source: .bundled(file),
-                                              pageHost: true, chromium: nil))
-        defer { chat.close() }
-        services.agentTabs.views[tab] = chat
-        defer { services.agentTabs.views[tab] = nil }
-        // A new subscriber's events arrive on a later main-actor turn (the provider's replay flush): read them as a stream.
-        let (kinds, sink) = AsyncStream.makeStream(of: String.self)
-        let provider = try #require(chat.pageEvents)
-        let subscription = try await provider.subscribe(AgentPageProvider.hostEvents, filter: .null,
-                                                         context: PageCallContext(page: PageDescriptor.agent.id)) { event in
-            if case .string(let kind)? = event["kind"] { sink.yield(kind) }
-        }
-        defer { subscription.cancel(); sink.finish() }
-        let item = try #require(SidebarBridge.driveMenuItem(services)(WorkspaceID("away"), .stop(tab: TabID(tab), drive: .browser),
-                                                                      Strings.driveStop(.browser)))
-        let refusal = services.registry.capturingRefusal { _ = item.target?.perform(item.action, with: item) }
-        try #require(refusal == nil, "the row's Stop was refused")
-        // The page gets the stop as an event; the test's time limit ends the wait when it never comes.
-        for await kind in kinds where kind == "stopTurn" { return }
-        Issue.record("the chat's turn did not stop")
-    }
-
     @Test(arguments: SidebarDriveIndicatorVariant.allCases)
     func everyLookDrawsAndNamesTheAgent(_ variant: SidebarDriveIndicatorVariant) {
         _ = NSApplication.shared

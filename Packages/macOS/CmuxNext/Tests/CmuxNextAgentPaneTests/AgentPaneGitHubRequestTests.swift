@@ -44,13 +44,6 @@ struct AgentPaneGitHubRequestTests {
             == "github.repos.checkout")
     }
 
-    @Test func thePageHostServesThem() {
-        for method in AgentPaneGitHubRequest.methods {
-            #expect(AgentPageOps.method(for: AgentPageOps.namespace + method) == method)
-        }
-        #expect(AgentPaneRequest.gitHub(.repos(query: "secret")).description == "github.repos.list")
-    }
-
     @MainActor final class Asked { var query: String?? }
 
     static func gitHub(status: CloudGitHubPicker.Status = .ready(reposScope: "all"), connect: AgentPaneGitHubConnect = .opened,

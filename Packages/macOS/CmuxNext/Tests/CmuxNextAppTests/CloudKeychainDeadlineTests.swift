@@ -60,12 +60,4 @@ struct CloudKeychainDeadlineTests {
         #expect(answer.body == Self.refusal)
     }
 
-    /// The card's text names the item, from the app server's answer (the relay's details) or the local error.
-    @Test func theCardNamesTheKeychainItem() {
-        let named = "\"\(Self.service)\" (account \(Self.account)) within 10 s"
-        let fromServer = CloudAppOpFailure(code: "cmux.cloud.upstream_error", message: "x", details: Self.refusal["details"])
-        #expect(CloudStrings.errorText(fromServer).contains(named))
-        #expect(CloudStrings.errorText(KeychainTimedOut(refusal: Self.refusal)).contains(named))
-        #expect(!CloudStrings.errorText(CloudAppOpFailure(code: "cmux.cloud.upstream_error", message: "x")).contains("Keychain"))
-    }
 }

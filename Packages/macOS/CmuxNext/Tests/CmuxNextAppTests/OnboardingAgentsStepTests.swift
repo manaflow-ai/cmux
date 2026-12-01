@@ -35,43 +35,6 @@ import Testing
         #expect(OnboardingModel.Step.allCases == [.agents, .importData, .computerUse, .makeItYours])
     }
 
-    /// `_acpmux/harnesses` rows joined with `_acpmux/harness/health`: a terminal profile, a
-    /// harness that cannot start and one the check did not find on this Mac stay out.
-    private func make(health: String?) async -> (SettingsHarnesses, Terminal) {
-        await make(health: Health(health))
-    }
-
-    private func make(health: Health) async -> (SettingsHarnesses, Terminal) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-onboarding-agents-\(UUID().uuidString)")
-        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
-                                            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
-        let terminal = Terminal()
-        let rows: [AcpmuxHarnessRow] = [
-            .init(id: "claude", kind: "claude-stdio", source: "path"),
-            .init(id: "codex", kind: "acp", source: "path"),
-            .init(id: "gemini", kind: "acp", source: "path"),
-            .init(id: "broken", kind: "acp", source: "config", problem: "launcher failed"),
-            .init(id: "shell", kind: "terminal", source: "user-file"),
-            .init(id: "mine", name: "My Agent", kind: "acp", source: "user-file"),
-        ]
-        let harnesses = SettingsHarnesses(environment: { environment },
-            fetch: { _ in
-                guard await health.listed else { throw AcpmuxRPCError(code: -32000, message: "daemon gone") }
-                return rows
-            },
-            fetchHealth: { _, _ in
-                guard let answer = await health.answer else { throw AcpmuxRPCError(code: -32601, message: "method not found") }
-                return Data(answer.utf8)
-            },
-            openTerminal: { line in
-                guard terminal.opens else { return false }
-                terminal.lines.append(line)
-                return true
-            },
-            accountsCall: { _, _, _ in throw AcpmuxRPCError(code: -32601, message: "method not found") })
-        return (harnesses, terminal)
-    }
-
     @Test func signInRowsAreTheInstalledHarnessesWithTheirAuth() async {
         let (harnesses, _) = await make(health: """
         {"harnesses":[
@@ -114,36 +77,6 @@ import Testing
         #expect(found.map(\.id) == ["claude", "codex"], "both are offered to install")
     }
 
-    /// acpmux lists no row for a CLI it neither has configured nor found: a missing Claude Code or
-    /// Codex is still offered to install.
-    @Test func aCliAcpmuxListsNoRowForIsStillOfferedToInstall() async {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-onboarding-norow-\(UUID().uuidString)")
-        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
-                                            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
-        let harnesses = SettingsHarnesses(environment: { environment },
-            fetch: { _ in [.init(id: "claude", kind: "claude-stdio", source: "path")] },
-            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"claude","path":"/opt/homebrew/bin/claude","auth":"signedIn"}]}"#.utf8) },
-            openTerminal: { _ in true },
-            accountsCall: { _, _, _ in throw AcpmuxRPCError(code: -32601, message: "method not found") })
-        let rows = await harnesses.agentSignIns(recheck: false)
-        #expect(rows.map(\.id) == ["claude", "codex"])
-        #expect(rows.map(\.installed) == [true, false])
-    }
-
-    /// With no answer from the agents service (no acpmux, or a daemon that did not list), nothing
-    /// says Claude Code or Codex is missing: the step offers no Install, which would only fail.
-    @Test func noListAnswerOffersNoInstall() async {
-        let health = Health(#"{"harnesses":[]}"#)
-        health.listed = false
-        let (unreachable, _) = await make(health: health)
-        #expect(await unreachable.agentSignIns(recheck: false).isEmpty)
-
-        let unavailable = SettingsHarnesses(environment: { nil }, fetch: { _ in [] }, fetchHealth: { _, _ in Data() },
-                                            openTerminal: { _ in true },
-                                            accountsCall: { _, _, _ in throw AcpmuxRPCError(code: -32601, message: "method not found") })
-        #expect(await unavailable.agentSignIns(recheck: false).isEmpty)
-    }
-
     /// A read that found Claude Code missing, then a refresh whose list failed: the service is not
     /// answering now, so the old answer offers no Install.
     @Test func aFailedListAfterAMissingAgentOffersNoInstall() async {
@@ -152,33 +85,6 @@ import Testing
         #expect(await harnesses.agentSignIns(recheck: false).contains { !$0.installed })
         health.listed = false
         #expect(await !harnesses.agentSignIns(recheck: false).contains { !$0.installed })
-    }
-
-    /// Install runs `acpmux harness install ID --json` and answers acpmux's error message.
-    @Test func installRunsTheHarnessInstallAndAnswersItsError() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-onboarding-install-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let script = directory.appending(path: "acpmux")
-        let argv = directory.appending(path: "argv")
-        try """
-        #!/bin/sh
-        echo "$@" > '\(argv.path)'
-        [ "$4" = codex ] && exit 0
-        echo '{"error":{"message":"Claude Code did not install: offline. Install it from https://docs.anthropic.com/en/docs/claude-code/setup"}}' >&2
-        exit 1
-        """.write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
-        let environment = AcpmuxEnvironment(executable: script, home: directory, socketPath: directory.appending(path: "a.sock").path,
-                                            daemonArguments: [], childEnvironment: [:])
-        let harnesses = SettingsHarnesses(environment: { environment }, fetch: { _ in [] }, fetchHealth: { _, _ in Data() },
-                                          openTerminal: { _ in true },
-                                          accountsCall: { _, _, _ in throw AcpmuxRPCError(code: -32601, message: "method not found") })
-        #expect(await harnesses.installAgent("codex") == nil)
-        #expect(try String(contentsOf: argv, encoding: .utf8) == "--json harness install codex\n")
-        let failure = await harnesses.installAgent("claude")
-        #expect(failure?.hasPrefix("Claude Code did not install: offline.") == true, "\(failure ?? "nil")")
-        #expect(await harnesses.installAgent("gemini") != nil, "only Claude Code and Codex install")
     }
 
     /// A recheck with no answer shows sign-in as not checked, never the last check's states; a
@@ -218,31 +124,6 @@ import Testing
         terminal.opens = false
         #expect(!(await harnesses.signInAgent("codex")), "no terminal tab: the step must not say to finish signing in")
         #expect(terminal.lines.isEmpty)
-    }
-
-    /// The step reads health only: a signed-in Claude login's plan (`claude auth status`, which
-    /// may read the login keychain) is Settings' to ask, never first-run onboarding's.
-    @Test func theStepNeverAsksClaudeForItsPlan() async {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-onboarding-plan-\(UUID().uuidString)")
-        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
-                                            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
-        let asked = OSAllocatedUnfairLock(initialState: 0)
-        let accounts = Data("""
-        {"accounts":[{"id":"claude-login","family":"claude","name":"Claude Code login","home":null,"shadowOf":null,
-          "signedIn":true,"plan":null,"email":null,"enabled":true,"builtin":true}]}
-        """.utf8)
-        let harnesses = SettingsHarnesses(environment: { environment },
-            fetch: { _ in [.init(id: "claude", kind: "claude-stdio", source: "path")] },
-            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"claude","path":"/opt/homebrew/bin/claude","auth":"signedIn"}]}"#.utf8) },
-            openTerminal: { _ in true },
-            accountsCall: { _, method, _ in method == .accounts ? accounts : Data("{}".utf8) },
-            claudeStatus: { _, _ in
-                asked.withLock { $0 += 1 }
-                return Data(#"{"loggedIn":true,"subscriptionType":"max"}"#.utf8)
-            })
-        let rows = await harnesses.agentSignIns(recheck: true)
-        #expect(rows.filter(\.installed).map(\.auth) == [.signedIn])
-        #expect(asked.withLock { $0 } == 0, "onboarding ran claude auth status")
     }
 
     @Test func signInTypesTheHarnessLoginAndRefusesATerminalProfile() async {

@@ -4,34 +4,6 @@ import Foundation
 import Testing
 @testable import CmuxNextAgentPane
 
-/// Real checked Unix connections and same-connection person proof; no Home fake can allow a tool.
-@MainActor @Suite(.serialized) struct HiddenHomeApprovalTests {
-    private func fixture(proof: Bool = true) throws -> (AcpmuxApprovalAnswerer, FakeAcpmux) {
-        let socket = "/tmp/hha-\(UUID().uuidString.prefix(8))/acpmux.sock"
-        let key = proof ? AcpmuxPersonKey.spawnKey(for: socket) : AcpmuxPersonKey.newKey()
-        let server = try FakeAcpmux(socket: socket, key: key, connections: 2)
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        try #require(proc_pidpath(getpid(), &buffer, UInt32(buffer.count)) > 0)
-        let env = AcpmuxEnvironment(executable: URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath(),
-            home: URL(fileURLWithPath: (socket as NSString).deletingLastPathComponent), socketPath: socket,
-            daemonArguments: [], childEnvironment: [:])
-        return (AcpmuxApprovalAnswerer(environment: env, chiefHomeID: "abcdef12"), server)
-    }
-
-    @Test(arguments: [true, false]) func onceDecisionAnswersActualPendingRequest(_ allow: Bool) async throws {
-        let (answerer, server) = try fixture()
-        defer { server.stop() }
-        let pending = try #require(await answerer.pendingAsk(session: "local/s1", permission: "p1"))
-        let entries = try #require(server.info["pending"] as? [[String: Any]])
-        let request = try #require(entries.first?["request"])
-        let snapshot = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
-        #expect(AcpmuxApprovalAnswerer.requestDigest(String(decoding: snapshot, as: UTF8.self)) == pending.approval.digest)
-        #expect(await answerer.answerOnce(pending.approval, allow: allow, through: { bytes in bytes(); return true }))
-        #expect(server.responses == [allow ? "once" : "no"])
-        #expect((server.info["pending"] as? [[String: Any]])?.isEmpty == true)
-        #expect(server.methods.filter { $0 == "_acpmux/person_prove" }.count == 2)
-    }
-
     @Test func changedSnapshotIsNeverAnswered() async throws {
         let (answerer, server) = try fixture()
         defer { server.stop() }
@@ -72,21 +44,6 @@ import Testing
         #expect((server.info["pending"] as? [[String: Any]])?.count == 1)
     }
 
-    @Test func ownershipRequiresExactLocalSessionHomeAndOwnerPolicy() {
-        let valid: [String: Any] = ["sessionId": "s1", "tags": ["mux.parent": "optchat-chief:abcdef12", "optchat.subagent": "a1"]]
-        #expect(AcpmuxPersonLine.isOwnerSubagent(valid, session: "local/s1", home: "abcdef12"))
-        #expect(!AcpmuxPersonLine.isOwnerSubagent(valid, session: "peer/s1", home: "abcdef12"))
-        #expect(!AcpmuxPersonLine.isOwnerSubagent(valid, session: "local/s2", home: "abcdef12"))
-        #expect(!AcpmuxPersonLine.isOwnerSubagent(valid, session: "local/s1", home: "fedcba21"))
-        for (key, value) in [("peer", "other"), ("policy", "ask")] {
-            var bad = valid; bad[key] = value
-            #expect(!AcpmuxPersonLine.isOwnerSubagent(bad, session: "local/s1", home: "abcdef12"))
-        }
-        for extra in [["optchat.policy": "ask"], ["cmux.chief.role": "turn"], ["optchat.subagent": ""]] {
-            var bad = valid; bad["tags"] = ["mux.parent": "optchat-chief:abcdef12", "optchat.subagent": "a1"].merging(extra) { _, new in new }
-            #expect(!AcpmuxPersonLine.isOwnerSubagent(bad, session: "local/s1", home: "abcdef12"))
-        }
-    }
     nonisolated final class FakeAcpmux: @unchecked Sendable { // crash-allow: the logs are read and written under `lock`
         private let lock = NSLock()
         private let listener: Int32

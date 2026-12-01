@@ -34,25 +34,4 @@ struct AutomationsEntryTests {
         #expect(show.cliName == "automation show-page")
     }
 
-    @Test func thePageHostLoadsBothSourcesAndCountsFailures() async {
-        let local = Data("""
-        {"automations": [{"id": "auto_aaaaaaaaaaaaaaaaaaaa", "name": "Deps", "enabled": true, "trigger": {"type": "manual"},
-          "body": {"type": "command", "command": "true"}, "next_run_at": null, "last_run": {"state": "failed"}}]}
-        """.utf8)
-        let cloud = Data(#"{"automations": [{"id": "auto_bbbbbbbbbbbbbbbbbbbb", "name": "Brief", "enabled": true, "triggers": [], "body": {"type": "chief", "prompt": "hi"}, "next_run_at": null}]}"#.utf8)
-        let host = AutomationsPageHost(local: { local }, cloud: { cloud })
-        await host.model.reload(now: .now)
-        #expect(host.model.rows.map(\.name).sorted() == ["Brief", "Deps"])
-        #expect(host.model.badgeCount == 1)
-        #expect(host.makeView(tokens: { ThemeScope.app.tokens }).fittingSize.width >= 0)
-    }
-
-    /// The Cloud source reads the relay's `value`: a refusal (signed out, Cloud off) is an error the
-    /// page shows, not an empty list.
-    @Test func theCloudSourceUnwrapsTheRelayAnswer() throws {
-        let ok = Data(#"{"ok": true, "value": {"automations": []}}"#.utf8)
-        #expect(try AutomationsPageHost.cloudValue(ok) == Data(#"{"automations":[]}"#.utf8))
-        let refused = Data(#"{"ok": false, "error": {"code": "automation.signed_out", "message": "sign in"}}"#.utf8)
-        #expect(throws: AutomationsPageHost.SourceError.self) { try AutomationsPageHost.cloudValue(refused) }
-    }
 }

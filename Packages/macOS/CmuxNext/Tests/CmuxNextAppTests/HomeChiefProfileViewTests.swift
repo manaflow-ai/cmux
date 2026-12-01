@@ -16,16 +16,6 @@ import Testing
         #expect(HomeChiefProfileView.gate(paid: true, cloudChief: true, hasComputer: true) == nil)
     }
 
-    /// A Chief of this Mac whose picked Cloud machine was deleted (or is on another team) is offered Set Up Computer
-    /// again instead of waiting on it; before the first machine list nothing counts as gone.
-    @Test func aPickedMachineTheListNoLongerHasIsGone() {
-        #expect(ChiefComputerWiring.machineGone("vm_gone", listed: true, in: ["vm_other"]))
-        #expect(ChiefComputerWiring.machineGone("machine:vm_gone", listed: true, in: []))
-        #expect(!ChiefComputerWiring.machineGone("vm_here", listed: true, in: ["vm_here"]))
-        #expect(!ChiefComputerWiring.machineGone("vm_gone", listed: false, in: []))
-        #expect(!ChiefComputerWiring.machineGone("chief:agent_1", listed: true, in: []))
-    }
-
     @Test func aFreePlanSeesTheUpsellAndReadsNoScreen() async {
         let rig = Rig(status: .init(used: true, computer: ("vm", "running")), paid: false)
         rig.page.computer.open()

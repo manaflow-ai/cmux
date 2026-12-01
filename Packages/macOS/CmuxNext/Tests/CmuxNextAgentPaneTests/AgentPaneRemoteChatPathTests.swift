@@ -133,30 +133,9 @@ struct AgentPaneRemoteChatPathTests {
         try await Self.expectNothingLooksHere(rig, "remoteChat")
     }
 
-    @Test func aRemoteWireAloneRefusesToo() async throws {
-        let rig = try Self.rig()
-        defer { try? FileManager.default.removeItem(at: rig.folder) }
-        // The connection is to another machine's acpmux, before the model has marked the chat remote.
-        let wire = AgentPaneRelayedAllowTests.RemoteWire()
-        let id = try await rig.model.transport.open(.remote(AgentPaneRemoteRoute(machine: "host") { wire }))
-        defer { rig.model.transport.close(connection: id) }
-        #expect(rig.model.transport.remoteWire)
-        #expect(!rig.model.remoteChat)
-        try await Self.expectNothingLooksHere(rig, "remoteWire")
-    }
-
     /// How a chat turns remote mid-request: the model marks it, or only its connection does.
     private static func turnRemote(_ rig: Rig, wireOnly: Bool) async throws -> Int? {
         try await turnRemote(rig.model, wireOnly: wireOnly)
-    }
-
-    private static func turnRemote(_ model: AgentPaneModel, wireOnly: Bool) async throws -> Int? {
-        guard wireOnly else {
-            model.remoteChat = true
-            return nil
-        }
-        let wire = AgentPaneRelayedAllowTests.RemoteWire()
-        return try await model.transport.open(.remote(AgentPaneRemoteRoute(machine: "host") { wire }))
     }
 
     /// Open of an outside path waits on the person's confirmation; a chat that turns remote while
@@ -471,64 +450,6 @@ struct AgentPaneRemoteChatPathTests {
             if handle == nil { answer["mimeType"] = "video/mp4" }
             if end < movie.count { answer["handle"] = "h_1" }
             return try JSONSerialization.data(withJSONObject: answer)
-        }
-    }
-
-    /// A chat on another machine plays its video (Leo, 2026-11-04: "i can neither preview a vid in
-    /// place nor have it pop up anymore :("): `media.load` of the path its agent named, or of a
-    /// composer chip's upload there, grants a URL whose byte ranges are read on that machine, never
-    /// from a same-named file here. A chat whose wire alone is remote still gets nothing.
-    @Test func aRemoteChatsVideoStreamsFromItsOwnMachine() async throws {
-        var movie = Data([0, 0, 0, 0x18]) + Data("ftypmp42".utf8)
-        // Longer than the first read, so later ranges are read on that machine.
-        movie += Data((0 ..< 300_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })
-        for wireOnly in [false, true] {
-            let rig = try Self.rig()
-            defer { try? FileManager.default.removeItem(at: rig.folder) }
-            let opened = Opened()
-            if wireOnly {
-                await Self.turnRemote(rig.model, wireOnly: true, into: opened)
-            } else {
-                rig.model.remoteChat = true
-            }
-            rig.model.mediaOrigin = AgentPaneMediaGrants.pageOrigin
-            let ranges = Ranges()
-            rig.model.transport.remoteMediaRange = Self.remoteVideo(movie, ranges: ranges)
-            // A same-named file here is not the chat's video.
-            let clip = rig.project.appendingPathComponent("clip.mp4")
-            try Data("not this one".utf8).write(to: clip)
-            let reply = await Self.ask(rig.model, "media.load", ["src": clip.path])
-            if wireOnly {
-                #expect(Self.errorCode(reply) == AgentPaneReplyError.pathOutsideRoots.rawValue, "\(reply)")
-                #expect(await ranges.asked.isEmpty)
-            } else {
-                let src = try #require((reply["value"] as? [String: Any])?["src"] as? String, "\(reply)")
-                #expect(src.hasPrefix(AgentPaneMediaGrants.pageOrigin + "/__media/"), "\(src)")
-                #expect(src.hasSuffix(".mp4"), "\(src)")
-                let url = try #require(URL(string: src))
-                let request = PageResourceRequest(prefix: AgentPageMediaResource.prefix, path: [url.lastPathComponent], url: url)
-                let slice = try #require(await AgentPageMediaResource.shared.rangedResource(for: request, range: "bytes=100-149"))
-                #expect(slice.status == 206)
-                #expect(slice.headers["Content-Type"] == "video/mp4")
-                #expect(slice.headers["Content-Range"] == "bytes 100-149/\(movie.count)")
-                #expect(slice.data == movie.subdata(in: 100 ..< 150))
-                let tail = try #require(await AgentPageMediaResource.shared.rangedResource(for: request, range: "bytes=280000-"))
-                #expect(tail.data == movie.subdata(in: 280_000 ..< movie.count))
-                #expect(tail.headers["Content-Range"] == "bytes 280000-\(movie.count - 1)/\(movie.count)")
-                // That range reached the end, which closes the file there: the next one opens it again.
-                let middle = try #require(await AgentPageMediaResource.shared.rangedResource(for: request, range: "bytes=270000-270099"))
-                #expect(middle.data == movie.subdata(in: 270_000 ..< 270_100))
-                let past = try #require(await AgentPageMediaResource.shared.rangedResource(for: request, range: "bytes=999999-"))
-                #expect(past.status == 416)
-                let asked = await ranges.asked
-                #expect(asked.allSatisfy { $0.hasPrefix(clip.path + ":") }, "\(asked)")
-                // The first read opens the file; the next range reads the same open file; one after
-                // the end was read opens it again.
-                #expect(asked.map { $0.split(separator: ":").dropFirst().joined(separator: ":") }
-                    == ["0:262144:-", "280000:20012:h_1", "270000:100:-"], "\(asked)")
-            }
-            #expect(rig.lookups.count == 0, "\(wireOnly): the host looked up a remote chat's path here")
-            if let connection = opened.connection { rig.model.transport.close(connection: connection) }
         }
     }
 

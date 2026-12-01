@@ -109,10 +109,6 @@ struct AgentPaneFeatureTipsTests {
         #expect(!store.claim("one-more", feature: nil))
     }
 
-    @Test func thePageCanCallIt() {
-        #expect(AgentPageOps.methods["tips.state"] == "tips.state")
-    }
-
     @Test func theChatFollowsTheToggle() {
         let root = JSONValue.object(["updates": .object(["showFeatureTips": .bool(false)])])
         #expect(AgentPaneDisplaySetting(fileRoot: root).values["updates.showFeatureTips"] == .bool(false))

@@ -26,53 +26,8 @@ struct AgentPaneUploadStageTicketTests {
         var cancels: Int { requests.filter { if case .cancel = $0 { true } else { false } }.count }
     }
 
-    private func pane() async throws -> (AcpmuxStandInServer, AgentPaneModel, Int, Staged) {
-        let server = AcpmuxStandInServer()
-        try await server.start()
-        let inbox = AgentPaneRelayedAllowTests.PageInbox()
-        let staged = Staged()
-        let transport = AgentPaneTransport(gestures: AgentPaneUserGestures(now: { staged.clock.now }))
-        transport.deliver = { event, done in inbox.deliver(event.frames); done() }
-        let model = AgentPaneModel(host: NoHost(), transport: transport)
-        model.onUploadStage = {
-            { request, _ in
-                staged.requests.append(request)
-                switch request {
-                case .begin(_, let size, _, _): return AgentPaneReply.success(["token": "t-1", "size": size, "chunkSize": 512 * 1024])
-                case .chunk(_, let offset, let data): return AgentPaneReply.success(["offset": offset + data.count])
-                case .finish:
-                    staged.clock.now += staged.finishTakes
-                    return AgentPaneReply.success(["path": "/tmp/uploads/big.pdf"])
-                case .cancel: return AgentPaneReply.success()
-                }
-            }
-        }
-        let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
-        let folder = AgentPanePathPolicy.canonical(temporary) ?? temporary
-        transport.roots = { [folder] }
-        let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
-        #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        transport.gestures.record()
-        let start = #"{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"\#(folder)","mcpServers":[]}}"#
-        #expect(await transport.send(connection: id, frames: [start]) == nil)
-        _ = await inbox.frame(containing: #""id":1"#)
-        return (server, model, id, staged)
-    }
-
-    private func sendTicket(_ transport: AgentPaneTransport, promptId: String = "p-1") throws -> String {
-        let intent = try #require(AgentPaneGestureIntent(gestureParams: [
-            "intent": ["method": "session/prompt", "params": ["promptId": promptId, "sessionId": "s-new"]],
-        ]))
-        return try #require(transport.reserveGesture(intent))
-    }
-
     private func call(_ model: AgentPaneModel, _ method: String, _ params: [String: Any]) async -> [String: Any] {
         await model.respond(to: AgentPaneRequest(body: ["method": method, "params": params]))
-    }
-
-    private func prompt(_ transport: AgentPaneTransport, _ id: Int, ticket: String, frame: Int) async -> AgentPaneTransportError? {
-        let text = #"{"jsonrpc":"2.0","id":\#(frame),"method":"session/prompt","params":{"sessionId":"s-new","prompt":[{"type":"resource_link","uri":"file:///tmp/uploads/big.pdf","name":"big.pdf"}],"_meta":{"acpmux":{"promptId":"p-1"},"cmuxGesture":"\#(ticket)"}}}"#
-        return await transport.send(connection: id, frames: [text])
     }
 
     private func ok(_ reply: [String: Any]) -> Bool { reply["ok"] as? Bool == true }

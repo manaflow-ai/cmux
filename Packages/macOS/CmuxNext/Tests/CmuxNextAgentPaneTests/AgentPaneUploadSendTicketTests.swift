@@ -202,31 +202,6 @@ struct AgentPaneUploadSendTicketTests {
 
     // MARK: Through the transport, on a stand-in acpmux
 
-    private func pane() async throws -> (AcpmuxStandInServer, AgentPaneModel, Clock, Int) {
-        let server = AcpmuxStandInServer()
-        try await server.start()
-        let clock = Clock()
-        let inbox = AgentPaneRelayedAllowTests.PageInbox()
-        let transport = AgentPaneTransport(gestures: AgentPaneUserGestures(now: { clock.now }))
-        transport.deliver = { event, done in inbox.deliver(event.frames); done() }
-        let model = AgentPaneModel(host: NoHost(), transport: transport)
-        let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
-        let folder = AgentPanePathPolicy.canonical(temporary) ?? temporary
-        transport.roots = { [folder] }
-        let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
-        #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        transport.gestures.record()
-        let start = #"{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"\#(folder)","mcpServers":[]}}"#
-        #expect(await transport.send(connection: id, frames: [start]) == nil)
-        _ = await inbox.frame(containing: #""id":1"#)
-        return (server, model, clock, id)
-    }
-
-    private func send(_ transport: AgentPaneTransport, _ id: Int, ticket: String, frame: Int) async -> AgentPaneTransportError? {
-        let text = #"{"jsonrpc":"2.0","id":\#(frame),"method":"session/prompt","params":{"sessionId":"s-new","prompt":[{"type":"text","text":"see the files"}],"_meta":{"acpmux":{"promptId":"p-1"},"cmuxGesture":"\#(ticket)"}}}"#
-        return await transport.send(connection: id, frames: [text])
-    }
-
     @Test func aPromptWhoseUploadTookAnHourGoesOutAndOnlyOnce() async throws {
         let (server, model, clock, id) = try await pane()
         defer { server.stop() }

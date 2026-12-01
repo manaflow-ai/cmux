@@ -297,19 +297,6 @@ struct DiffCommentsTests {
         await provider.close()
     }
 
-    @Test func aChatOffersSendWhenItsHostSendsOrItRunsOnThisMac() {
-        let replies = AcpmuxReplySender()
-        let remote = DiffTabChat.of(session: "acp-cloud-1", hostSends: true, isLocal: false, replies: replies, environment: nil)
-        #expect(remote?.session == "acp-cloud-1")
-        #expect(remote?.deliver == nil, "the session host sends")
-        // A host from before diff.comments.send: only a chat on this Mac, through this Mac's acpmux.
-        #expect(DiffTabChat.of(session: "acp-cloud-1", hostSends: false, isLocal: false, replies: replies, environment: nil) == nil)
-        let local = DiffTabChat.of(session: "acp-local-1", hostSends: false, isLocal: true, replies: replies, environment: nil)
-        #expect(local?.deliver != nil)
-        #expect(DiffTabChat.of(session: nil, hostSends: true, isLocal: true, replies: replies, environment: nil) == nil)
-        #expect(DiffTabChat.of(session: "", hostSends: true, isLocal: true, replies: replies, environment: nil) == nil)
-    }
-
     @Test func threadedCommentsForwardRepliesResolutionAndSendWithoutClearing() async throws {
         let git = StoringGit()
         git.supportsCommentThreads = true

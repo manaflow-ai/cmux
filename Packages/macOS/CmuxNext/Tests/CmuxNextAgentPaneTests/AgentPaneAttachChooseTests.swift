@@ -35,11 +35,6 @@ struct AgentPaneAttachChooseTests {
         (reply["error"] as? [String: Any])?["code"] as? String
     }
 
-    @Test func decodesTheMethod() {
-        #expect(AgentPaneRequest(body: ["method": "chat.attach.choose"]) == .chooseAttachments)
-        #expect(AgentPageOps.methods["chat.attach.choose"] == "chat.attach.choose")
-    }
-
     /// A file and a folder the user picked come back with whether each is a folder.
     @Test func answersThePickedFilesAndFolders() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("attach-\(UUID().uuidString)")

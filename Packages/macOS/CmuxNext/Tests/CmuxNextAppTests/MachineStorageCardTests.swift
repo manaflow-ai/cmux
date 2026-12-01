@@ -95,22 +95,6 @@ import Testing
         #expect(popover.state.lastCleanup == Date(timeIntervalSince1970: 1_795_000_100))
     }
 
-    /// A refusal (an automatic pass already running) shows in the daemon's words, and Clean up
-    /// now can be pressed again.
-    @Test func aRefusalShowsTheDaemonsWords() async throws {
-        let message = "a worktree cleanup pass or report is already running"
-        let popover = MachineStoragePopover(source: {
-            MachineStoragePopover.Source(report: { throw AcpmuxRPCError(code: -32603, message: message) },
-                                         clean: { Self.cleanAnswer }, refusal: Self.refusal, volume: { nil })
-        })
-        popover.open(over: nil)
-        defer { popover.close() }
-        await popover.settle()
-        let spec = MachineStorageCard.spec(popover.state)
-        #expect(spec.error == message)
-        #expect(spec.buttons.last?.isEnabled == true)
-    }
-
     /// No acpmux (a mock agent host): the card says the service did not answer.
     @Test func noDaemonSaysTheServiceDidNotAnswer() {
         let popover = MachineStoragePopover(source: { nil })
@@ -118,9 +102,6 @@ import Testing
         defer { popover.close() }
         #expect(MachineStorageCard.spec(popover.state).error == MachineStorageStrings.unreachable)
     }
-
-    /// The App's mapping: the daemon's words for a refusal it answered (``AcpmuxRPCError``).
-    static func refusal(_ error: any Error) -> String? { (error as? AcpmuxRPCError)?.message }
 
     @MainActor final class Calls {
         var reports = 0

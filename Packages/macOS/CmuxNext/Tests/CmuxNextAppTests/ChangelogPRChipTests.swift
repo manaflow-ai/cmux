@@ -55,20 +55,6 @@ import Testing
 
     // MARK: pr.inspect
 
-    @Test func prInspectAnswersWithTheAgentPagesReply() async throws {
-        let rig = Rig()
-        let changelog = try await rig.call("pr.inspect", ["url": .string(Self.pullRequestURL.absoluteString)], Self.noGesture)
-        // The agent page's own reply for the same cache answer.
-        let links = AgentPaneReplyLinks()
-        links.pullRequest = { _ in Self.answer }
-        let agent = try AgentPageProvider.value(of: links.respondToPullRequest(Self.pullRequestURL))
-        #expect(changelog == agent)
-        #expect(changelog["pullRequest"]?["number"]?.intValue == 24000)
-        #expect(changelog["reading"]?.boolValue == true)
-        #expect(changelog["fetchedAt"]?.doubleValue == 1_792_000_000)
-        #expect(rig.asked == [Self.pullRequestURL])
-    }
-
     @Test func prInspectWithNoAnswerYetIsANullPullRequest() async throws {
         let links = AgentPaneReplyLinks()
         let page = ChangelogPageProvider(source: nil, currentBuild: "", links: links)

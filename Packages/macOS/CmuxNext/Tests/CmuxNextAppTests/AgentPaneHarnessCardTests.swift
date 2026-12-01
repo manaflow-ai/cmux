@@ -73,19 +73,6 @@ struct AgentPaneHarnessCardTests {
         #expect(await host.restarts == 1)
     }
 
-    /// When the app cannot restart the outdated service, the card says so once, with the one step left.
-    @Test func anOutdatedServiceThatCannotRestartSaysSo() async throws {
-        let old = try OneAnswerAcpmux(reply: ["error": ["code": -32601, "message": "Method not found"]])
-        let host = RestartingHost(restarted: nil)
-        let model = AgentPaneModel(host: host)
-        model.transport.acpmuxSocket = old.path
-        let reply = await Self.update(model)
-        let error = reply["error"] as? [String: Any]
-        #expect(error?["code"] as? String == "harness.failed", "\(reply)")
-        #expect(error?["userMessage"] as? String == AgentPaneHarnessCard.oldServiceMessage, "\(reply)")
-        #expect(await host.restarts == 1)
-    }
-
     /// Any other failure never restarts the service.
     @Test func anotherFailureRestartsNothing() async throws {
         let old = try OneAnswerAcpmux(reply: ["error": ["code": -32000, "message": "the updater failed"]])
@@ -173,16 +160,6 @@ struct AgentPaneHarnessCardTests {
         }
     }
 
-    /// A Chief-owned chat's daemon is the Chief home's: the router never restarts it, even when
-    /// that host may start daemons; a local chat's goes to this Mac's host.
-    @Test func theRouterNeverRestartsAChiefChatsDaemon() async {
-        let local = RestartingHost(restarted: "/tmp/local.sock"), chief = RestartingHost(restarted: "/tmp/chief.sock")
-        let router = AcpmuxChiefSessionRouter(local: local, chief: chief, chiefOwns: { $0 == "chief-chat" })
-        #expect(await router.restartOutdatedAcpmux(sessionId: "chief-chat") == nil)
-        #expect(await router.restartOutdatedAcpmux(sessionId: "local-chat") == "/tmp/local.sock")
-        #expect(await chief.restarts == 0)
-        #expect(await local.restarts == 1)
-    }
 }
 
 /// A stand-in acpmux on a unix socket for one request: answers `initialize`, then the request

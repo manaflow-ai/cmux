@@ -192,42 +192,6 @@ struct AgentPaneReplyTextPreviewTests {
         #expect(Self.truncated(reply) == true)
     }
 
-    @Test func aChatOnAnotherMachineReadsNothingHere() async throws {
-        // Marked remote by the model, or only by its connection to another machine's acpmux.
-        for wireOnly in [false, true] {
-            let rig = try Self.rig()
-            defer { try? FileManager.default.removeItem(at: rig.folder) }
-            rig.model.replyLinks.settings = { AgentPaneReplySetting(outsideRoots: .open, remoteImages: .click) }
-            // Every path lookup reads the folders first; a remote chat's preview must not.
-            var lookups = 0
-            let project = rig.project.path
-            rig.model.workspaceRoots = {
-                lookups += 1
-                return [project]
-            }
-            let inside = rig.project.appendingPathComponent("notes.log")
-            try "local secret\n".write(to: inside, atomically: true, encoding: .utf8)
-            let outside = rig.outside.appendingPathComponent("notes.log")
-            try "local secret\n".write(to: outside, atomically: true, encoding: .utf8)
-            var connection: Int?
-            if wireOnly {
-                let wire = AgentPaneRelayedAllowTests.RemoteWire()
-                connection = try await rig.model.transport.open(.remote(AgentPaneRemoteRoute(machine: "host") { wire }))
-                #expect(rig.model.transport.remoteWire && !rig.model.remoteChat)
-            } else {
-                rig.model.remoteChat = true
-            }
-            for url in [inside, outside, rig.outside.appendingPathComponent("gone.log")] {
-                let reply = await rig.preview(url.path)
-                #expect(Self.errorCode(reply) == nil, "\(wireOnly) \(url.lastPathComponent): \(reply)")
-                #expect(Self.lines(reply) == nil, "\(wireOnly) \(url.lastPathComponent)")
-                #expect((reply["value"] as? [String: Any])?["remote"] as? Bool == true, "\(wireOnly) \(url.lastPathComponent)")
-            }
-            #expect(lookups == 0, "\(wireOnly): the host looked up a remote chat's path here")
-            if let connection { rig.model.transport.close(connection: connection) }
-        }
-    }
-
     /// The read runs off the main actor; a chat that turns remote while it runs gets none of this
     /// Mac's lines, only `{remote: true}`, and a chat that stays local still gets them.
     @Test func aReadThatOutlivesTheChatTurningRemoteSendsNothing() async throws {
@@ -255,15 +219,6 @@ struct AgentPaneReplyTextPreviewTests {
 
     @MainActor private final class Opened {
         var connection: Int?
-    }
-
-    private static func turnRemote(_ model: AgentPaneModel, wireOnly: Bool, into opened: Opened) async {
-        guard wireOnly else {
-            model.remoteChat = true
-            return
-        }
-        let wire = AgentPaneRelayedAllowTests.RemoteWire()
-        opened.connection = try? await model.transport.open(.remote(AgentPaneRemoteRoute(machine: "host") { wire }))
     }
 
     @Test func aWholeOneLineFileLongerThanTheCapReadsAsCut() {

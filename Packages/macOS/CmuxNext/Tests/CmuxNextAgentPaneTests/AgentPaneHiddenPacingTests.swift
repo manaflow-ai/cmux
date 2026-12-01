@@ -9,29 +9,6 @@ import Testing
 /// deliveries went from about 300 to 2,100 a minute). A visible pane keeps display-frame pacing.
 @MainActor
 struct AgentPaneHiddenPacingTests {
-    final class Ticks: AgentPaneFrameTicks {
-        var onTick: (@MainActor () -> Void)?
-        func activate() {}
-        func deactivate() {}
-    }
-
-    final class Deadline: AgentPaneFallbackDeadline {
-        var delay: Duration?
-        var action: (@MainActor @Sendable () -> Void)?
-        func schedule(after delay: Duration, _ action: @escaping @MainActor @Sendable () -> Void) {
-            self.delay = delay
-            self.action = action
-        }
-        func cancel() {
-            delay = nil
-            action = nil
-        }
-        func fire() {
-            let action = action
-            cancel()
-            action?()
-        }
-    }
 
     final class Rig {
         var clock: TimeInterval = 100
@@ -49,16 +26,6 @@ struct AgentPaneHiddenPacingTests {
         /// Flushes still to report `more` (a backlog).
         var capped = 0
 
-        /// Frames arrive (`urgent`: the page waits on them); the flush delivers them in one call,
-        /// and says `more` the next `capped` times.
-        func arrive(urgent: Bool = false, answers: Bool = false, capped: Int = 0) {
-            self.capped = capped
-            pacer.schedule(urgent: urgent || answers, answers: answers) { [unowned self] in
-                self.calls += 1
-                self.capped -= 1
-                return AgentPaneFlush(delivered: true, more: self.capped >= 0)
-            }
-        }
     }
 
     @Test func aHiddenPaneGetsFramesItsPageWaitsOnAtMostEveryQuarterSecond() {

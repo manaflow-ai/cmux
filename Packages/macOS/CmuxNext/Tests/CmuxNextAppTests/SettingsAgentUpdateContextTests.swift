@@ -14,32 +14,6 @@ import Testing
         var lines: [String] = []
     }
 
-    private func make(channel: String = "npm") async throws -> (page: SettingsPageProvider, harnesses: SettingsHarnesses, recorder: Recorder, directory: URL) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-agent-context-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appending(path: "cmux.json")
-        try Data("{}".utf8).write(to: url)
-        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
-            managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
-        await settings.reload()
-        let recorder = Recorder()
-        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
-            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
-        let health = Data(#"{"harnesses":[{"id":"codex","channel":"\#(channel)","outdated":true,"path":"/opt/bin/codex","package":"@openai/codex","update":{"argv":["npm","install","-g","@openai/codex@latest"],"elevated":false}}]}"#.utf8)
-        let harnesses = SettingsHarnesses(environment: { environment },
-            fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
-            fetchHealth: { _, _ in health }, openTerminal: { recorder.lines.append($0); return true },
-            runUpdate: { params, context in
-                let action = params["action"]?.stringValue
-                recorder.lines.append(action == "resumeUpdate" ? "resume:" + (params["intent"]?.stringValue ?? "") + ":" + (context.opid ?? "")
-                    : "update:" + (action == "update" ? params["id"]?.stringValue ?? "" : "all")); return .array([])
-            })
-        await harnesses.refresh()
-        let page = SettingsPageProvider(settings: settings)
-        page.harnessesRun = { params, context in try await harnesses.run(params, context: context) }
-        return (page, harnesses, recorder, directory)
-    }
-
     private func params(_ action: String) -> JSONValue {
         ["action": .string(action), "id": "codex", "intent": "retained-key", "origin": "user", "confirmed": true, "userGesture": true]
     }

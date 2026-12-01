@@ -77,31 +77,6 @@ struct ChiefSubagentLinkOpensChatTests {
         return session
     }
 
-    /// The app on the real daemon with `homes`' Chief (the app's own home, and the Chief root that
-    /// holds the named Chief), and every refusal the app reports.
-    private static func withChief(_ homes: Homes, _ body: (AppServices, () -> [String]) async throws -> Void) async throws {
-        try await PinnedPageTests.withApp { services, _ in
-            let tabs = services.agentTabs
-            tabs.localHost = AgentSessionRef.host(installID: "chief-link-test")
-            tabs.holdsTabs = { _ in true }
-            tabs.chiefHost = ChiefHome.tabHost(muxHome: homes.app)
-            // The host the app wires (AgentTabs+Wiring): an acpmux host on the app's own daemons.
-            tabs.chiefHomes = ChiefHomeDirectory(parents: [homes.base], work: BackgroundWork(), environment: { _ in nil }) {
-                [daemons = services.acpmuxDaemons, peerApprover = tabs.peerApprover] in
-                AcpmuxHost(daemons: daemons, environment: $0, startsDaemons: $1, peerApprover: peerApprover)
-            }
-            try #require(tabs.canHostChat, "this build has no agent page")
-            let refusals = Refusals()
-            let shown = services.registry.refusalObserver
-            services.registry.refusalObserver = { reason, quiet in
-                refusals.all.append(reason)
-                shown?(reason, quiet)
-            }
-            defer { services.registry.refusalObserver = shown }
-            try await body(services, { refusals.all })
-        }
-    }
-
     @MainActor private final class Refusals { var all: [String] = [] }
 
     /// Binds the app-wide `ChiefSidebar.shared` to this test's app again just before a click: another

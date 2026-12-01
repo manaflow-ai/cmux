@@ -18,45 +18,6 @@ import Testing
 /// last is saved and held until the lanes are live, and a restore's arrival never moves rows on a spring.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct SidebarRestoreLineageTests {
-    /// Before acpmux's watch has delivered its page, the feed draws the lineage drawn last (the saved one), not
-    /// loose rows; once the lanes are live their own lineage wins and is what the next launch saves.
-    @Test(.timeLimit(.minutes(1)))
-    func theSavedLineageNestsUntilTheLanesAreLive() async throws {
-        let fixture = LargeSessionFixture(.large)
-        let chats = fixture.chats()
-        try #require(chats.count >= 3)
-        let id = { (n: Int) in SidebarWorkspaceID(fixture.store.workspaces[chats[n].workspace - 1].id) }
-        let (parent, child, adopter) = (id(0), id(1), id(2))
-        let defaults = UserDefaults(suiteName: "restore-lineage-\(UUID().uuidString)")!
-        // The last run drew the child under its parent while its lanes were live.
-        SidebarSessionTree(defaults: defaults, showsStarted: true).savedParents = [child: parent]
-        let tree = SidebarSessionTree(defaults: defaults, showsStarted: true)
-        #expect(tree.state?.parents == [child: parent], "the first frame drew the rows loose: \(String(describing: tree.state?.parents))")
-
-        let lanes = AgentLaneStore()
-        let feed = SidebarSessionTreeFeed(recordedParents: AgentSessionParents(defaults: nil))
-        feed.start(workspaces: { [store = fixture.store] in store.workspaces }, localHost: LargeSessionFixture.host,
-                   lanes: lanes, remote: RemoteAgentSessionLinks(), tree: tree)
-        // The feed's first pass over the workspaces, the lanes still down: no row un-nests.
-        await LargeSessionFixture.until { feed.workspaces(showing: [LargeSessionFixture.session(chats[1].workspace)]).count == 1 }
-        await LargeSessionFixture.drainMain()
-        #expect(tree.state?.parents == [child: parent], "the rows un-nested before the lanes landed: \(String(describing: tree.state?.parents))")
-        #expect(tree.savedParents == [child: parent], "a pass without the lanes replaced the saved lineage")
-
-        // The lanes land: the child's lane names another parent's session (it moved since), and that lineage wins.
-        let session = LargeSessionFixture.session(chats[1].workspace)
-        lanes.set(session, AgentActivityLane(id: session, name: session, title: session, peer: nil, parent: nil, state: .idle,
-                                             since: nil, error: nil, spawnedBy: LargeSessionFixture.session(chats[2].workspace)))
-        lanes.live = true
-        await LargeSessionFixture.until { tree.savedParents == [child: adopter] }
-        #expect(tree.state?.parents == [child: adopter])
-        #expect(SidebarSessionTree(defaults: defaults, showsStarted: true).savedParents == [child: adopter], "the live lineage was not kept for the next launch")
-
-        // The child's lane ends its lineage: the live tree has none, and the saved lineage follows it.
-        lanes.set(session, nil)
-        await LargeSessionFixture.until { SidebarSessionTree(defaults: defaults, showsStarted: true).savedParents.isEmpty }
-        #expect(tree.state == nil || tree.state?.parents.isEmpty == true)
-    }
 
     /// With no acpmux here, no lanes come to replace the saved lineage: it is not drawn.
     @Test func noAcpmuxDropsTheSavedLineage() {

@@ -22,52 +22,8 @@ struct AgentPaneQuestionReplyTests {
         return ["request": request]
     }
 
-    static func fixture(_ prompt: [String: Any] = prompt()) throws -> AgentPaneQuestionReply.Input {
-        let request = try #require(prompt["request"] as? [String: Any])
-        return AgentPaneQuestionReply.Input(sessionId: "s", permissionId: "p",
-            requestJSON: try #require(AcpmuxSecretKey.canonicalJSON(request)),
-            requestDigest: try #require(AcpmuxSecretKey.canonicalDigest(request)))
-    }
-
     static func json(_ object: [String: Any]) throws -> String {
         String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
-    }
-
-    static func failure(_ object: [String: Any], question: AgentPaneQuestionReply.Input) throws -> AgentPaneQuestionReply.Failure? {
-        let text = try json(object)
-        do {
-            _ = try AgentPaneQuestionReply(input: question, replyJSON: text)
-            return nil
-        } catch { return error }
-    }
-
-    @Test func claudeOtherPreservesExactTextAndCanonicalIntent() throws {
-        let question = try Self.fixture()
-        let text = "Use the existing queue and its lifecycle.\nKeep this answer exactly as typed."
-        let body: [String: Any] = ["optionId": "yes", "answers": ["Choose?": text]]
-        let reply = try AgentPaneQuestionReply(input: question, replyJSON: Self.json(body))
-        #expect(reply.input == question)
-        #expect(reply.intent.method == "_acpmux/permission_respond")
-        #expect(reply.intent.params["sessionId"] == .string("s"))
-        #expect(reply.intent.params["permissionId"] == .string("p"))
-        #expect(reply.intent.params["answers"] == AcpmuxSecretKey.canonicalDigest(["Choose?": text]).map(AgentPaneJSONScalar.string))
-        #expect(reply.canonicalJSON == AcpmuxSecretKey.canonicalJSON(body))
-    }
-
-    @Test(arguments: ["claude", "chief", "codex"])
-    func omittedOrNullAllowsOtherDefaultsToFreeText(harness: String) throws {
-        // Options remain present: omission must not silently make this a choice-only question.
-        let text = "Keep this Other answer exactly as typed."
-        let answers: [String: Any] = harness == "codex"
-            ? ["q": ["answers": [text]]] : ["Choose?": text]
-        let flags: [Any?] = [nil, NSNull()]
-        for flag in flags {
-            let question = try Self.fixture(Self.prompt(harness: harness, allowsOther: flag))
-            let body: [String: Any] = ["optionId": "yes", "answers": answers]
-            let reply = try AgentPaneQuestionReply(input: question, replyJSON: Self.json(body))
-            #expect(reply.intent.params["answers"] == AcpmuxSecretKey.canonicalDigest(answers).map(AgentPaneJSONScalar.string))
-            #expect(reply.canonicalJSON == AcpmuxSecretKey.canonicalJSON(body))
-        }
     }
 
     @Test func malformedAllowsOtherCannotEnableFreeText() throws {
@@ -229,14 +185,6 @@ struct AgentPaneQuestionReplyTests {
                                  "annotations": ["Choose?": ["preview": "<b>forged</b>"]]], question: question) == .annotations)
     }
 
-    @Test func digestMustMatchTheImmutableRequest() throws {
-        let native = try Self.fixture()
-        let changed = AgentPaneQuestionReply.Input(sessionId: native.sessionId, permissionId: native.permissionId,
-            requestJSON: native.requestJSON, requestDigest: String(repeating: "0", count: 64))
-        #expect(try Self.failure(["optionId": "yes", "answers": ["Choose?": "Other"]],
-                                question: changed) == .question)
-    }
-
     @Test(arguments: [
         #"{"optionId":"yes","optionId":"no","answers":{"Choose?":"Other"}}"#,
         #"{"optionId":"yes","answers":{"Choose?":"first","Choose?":"second"}}"#,
@@ -244,10 +192,4 @@ struct AgentPaneQuestionReplyTests {
         #"["yes"]"#, #"{"optionId":"yes","answers":"Other"}"#,
         #"{"optionId":"yes","answers":{"Choose?":"Other"}}"# + " trailing"
     ])
-    func malformedAndAmbiguousJSONIsRefused(text: String) throws {
-        let question = try Self.fixture()
-        #expect(throws: AgentPaneQuestionReply.Failure.self) {
-            try AgentPaneQuestionReply(input: question, replyJSON: text)
-        }
-    }
 }

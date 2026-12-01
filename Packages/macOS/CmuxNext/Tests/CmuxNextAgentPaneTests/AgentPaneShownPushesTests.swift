@@ -23,11 +23,6 @@ struct AgentPaneShownPushesTests {
         return try #require(AgentPaneView(model: model, source: .bundled(URL(filePath: "/dev/null"))))
     }
 
-    private static func chats(_ index: Int) -> [AgentPaneDeviceChat] {
-        [AgentPaneDeviceChat(key: "claude-code:s-\(index)", harness: "claude-code", title: "Chat \(index)",
-                             updatedAt: Date(timeIntervalSince1970: 1_790_000_000 + Double(index)))]
-    }
-
     private static func deviceChatScripts(_ scripts: [String]) -> [String] {
         scripts.filter { $0.contains("applyDeviceChats") }
     }

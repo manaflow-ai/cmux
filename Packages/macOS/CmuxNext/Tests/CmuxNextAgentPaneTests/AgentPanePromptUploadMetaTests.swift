@@ -14,17 +14,6 @@ struct AgentPanePromptUploadMetaTests {
         return value
     }
 
-    private func relayed(_ blocks: [[String: Any]]) throws -> [String: Any] {
-        let frame: [String: Any] = [
-            "jsonrpc": "2.0", "id": 17, "method": "session/prompt",
-            "params": ["sessionId": "chat", "prompt": blocks,
-                       "_meta": ["acpmux": ["promptId": "prompt"], "cmuxGesture": "ticket"]],
-        ]
-        let output = AcpmuxPaneMethods.strippingPromptMeta(frame) ?? frame
-        let bytes = try JSONSerialization.data(withJSONObject: output)
-        return try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
-    }
-
     @Test(arguments: ["image", "resource_link"])
     func uploadReferenceSurvivesRelay(type: String) throws {
         let output = try relayed([block(type)])

@@ -9,9 +9,6 @@ import WebKit
 private actor BenchHost: AgentPaneHostProviding {
     let url: URL
     init(url: URL) { self.url = url }
-    func handshake(sessionId: String?) async throws -> AgentPaneHandshake {
-        .acpmux(AcpmuxConnection(url: url, dashboardToken: "bench", localAppToken: String(repeating: "0b", count: 32)), sessionId: sessionId)
-    }
 }
 
 /// Frame latency through the real host transport against today's page-world WebSocket
@@ -122,45 +119,6 @@ struct AgentPaneTransportBench {
             window.orderFrontRegardless()
         }
         return window
-    }
-
-    func rig(_ mode: Mode, index: Int, server: AcpmuxStandInServer) async throws -> Rig {
-        let window = window(index)
-        let before = server.peers.count
-        switch mode {
-        case .direct:
-            let webView = WKWebView(frame: window.contentView!.bounds)
-            print("PANE-STAGE awake \(Self.keepAwake(webView))")
-            window.contentView!.addSubview(webView)
-            let loaded = Loaded()
-            webView.navigationDelegate = loaded
-            await withCheckedContinuation { continuation in
-                loaded.done = continuation
-                webView.loadHTMLString(Self.directPage, baseURL: URL(string: "http://localhost/"))
-            }
-            _ = try await webView.callAsyncJavaScript("return await startBench(url)", arguments: ["url": server.url.absoluteString],
-                                                      in: nil, contentWorld: .page)
-            return Rig(mode: mode, window: window, webView: webView, pane: nil, connectionIndex: before)
-        case .hostFrames, .hostTurns:
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pane-bench-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let page = directory.appendingPathComponent("index.html")
-            try Self.nativePage.write(to: page, atomically: true, encoding: .utf8)
-            let model = AgentPaneModel(host: BenchHost(url: server.url))
-            let pane = try #require(AgentPaneView(model: model, source: .bundled(page)))
-            pane.frame = window.contentView!.bounds
-            print("PANE-STAGE awake \(Self.keepAwake(pane.webView))")
-            window.contentView!.addSubview(pane)
-            if mode == .hostTurns { model.transport.pacer = AgentPaneNextTurnPacer() }
-            // The page loads on its own; wait for it, then start.
-            let deadline = ContinuousClock.now + .seconds(20)
-            while ContinuousClock.now < deadline {
-                if (try? await pane.webView.evaluateJavaScript("typeof startBench") as? String) == "function" { break }
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            _ = try await pane.webView.callAsyncJavaScript("return await startBench()", arguments: [:], in: nil, contentWorld: .page)
-            return Rig(mode: mode, window: window, webView: pane.webView, pane: pane, connectionIndex: before)
-        }
     }
 
     @Test func framesThroughTheHostAgainstThePageSocket() async throws {

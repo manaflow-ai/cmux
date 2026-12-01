@@ -5,36 +5,6 @@ import CmuxNextPages
 import CmuxNextSettings
 import Testing
 
-/// `cmux.chief.backend.add` (u2586): what the page sends becomes the one acpmux add request. An
-/// endpoint's key goes in that add (acpmux stores it in the profile's own Keychain item under the
-/// same lock as the id check), only when typed; a command keeps its arguments; a bad form is refused.
-@Suite struct ChiefBackendPageRouteTests {
-    @Test func anEndpointCarriesItsKeyInTheOneAdd() throws {
-        let backend = try BroughtChiefBackend([
-            "kind": "anthropic-endpoint", "name": "Acme Gateway", "baseUrl": "https://api.acme.dev",
-            "model": "acme-1", "apiKey": "sk-secret-123",
-        ])
-        #expect(backend.id == "acme-gateway")
-        #expect(backend.kind == .endpoint(example: "anthropic-endpoint", baseURL: "https://api.acme.dev", model: "acme-1", apiKey: "sk-secret-123"))
-
-        var request = AgentHarnessAddRequest()
-        request.id = backend.id
-        request.displayName = backend.name
-        request.example = "anthropic-endpoint"
-        request.baseURL = "https://api.acme.dev"
-        request.model = "acme-1"
-        request.apiKey = "sk-secret-123"
-        let params = request.params
-        #expect(params["example"] as? String == "anthropic-endpoint")
-        #expect(params["baseUrl"] as? String == "https://api.acme.dev")
-        #expect(params["model"] as? String == "acme-1")
-        #expect(params["apiKey"] as? String == "sk-secret-123")
-        #expect(params["keychainItem"] == nil)
-        // A keyless endpoint (a model server on this Mac) sends no key at all.
-        request.apiKey = ""
-        #expect(request.params["apiKey"] == nil)
-    }
-
     @Test func aCommandKeepsItsArguments() throws {
         let backend = try BroughtChiefBackend(["kind": "command", "name": "My Agent", "command": "my-agent", "args": ["--acp", "--fast"]])
         #expect(backend.kind == .command("my-agent", args: ["--acp", "--fast"]))

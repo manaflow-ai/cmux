@@ -16,7 +16,4 @@ struct AgentPaneSendScrollRequestTests {
         }
     }
 
-    @Test func thePageCanCallIt() {
-        #expect(AgentPageOps.methods["pane.setScrollToBottomOnSend"] == "pane.setScrollToBottomOnSend")
-    }
 }

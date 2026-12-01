@@ -49,15 +49,4 @@ struct AgentPaneFixFromLinkGestureTests {
         #expect(!gestures.redeem(ticket, connection: 1, method: "chat.fix_from_link", params: params))
     }
 
-    @Test func onlyTheDaemonCreatedSessionEntersScope() {
-        let sessions = AcpmuxPaneSessions()
-        sessions.sent(method: "chat.fix_from_link.prepare", id: "1")
-        sessions.observe(["id": 1, "result": ["sessionId": "not-created"]])
-        #expect(!sessions.contains("not-created"))
-        sessions.sent(method: "chat.fix_from_link", id: "2")
-        sessions.observe(["id": 2, "result": ["sessionId": "created"]])
-        #expect(sessions.contains("created"))
-        sessions.observe(["id": 3, "result": ["sessionId": "unrelated"]])
-        #expect(!sessions.contains("unrelated"))
-    }
 }

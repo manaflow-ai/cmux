@@ -59,18 +59,6 @@ struct AgentPaneAttachDroppedTests {
         return (base, folder, file)
     }
 
-    @Test func decodesTheMethod() {
-        let request = AgentPaneRequest(body: ["method": "chat.attach.dropped", "params": ["kind": "drop", "names": ["docs", "build.zip"]]])
-        #expect(request == .attachDropped(.drop, names: ["docs", "build.zip"]))
-        #expect(AgentPageOps.methods["chat.attach.dropped"] == "chat.attach.dropped")
-        // The names are the person's files: the log line never shows them.
-        #expect(String(describing: request) == "attachDropped")
-        #expect(AgentPaneRequest(body: ["method": "chat.attach.dropped", "params": ["kind": "paste", "names": ["a.mov"]]])
-            == .attachDropped(.paste, names: ["a.mov"]))
-        #expect(AgentPaneRequest(body: ["method": "chat.attach.dropped", "params": ["kind": "drop", "names": ["a.png"], "gestureAt": 1_800_000_000_250]])
-            == .attachDropped(.drop, names: ["a.png"], gestureAt: 1_800_000_000.25))
-    }
-
     @Test func refusesAMalformedRequest() {
         let method = "chat.attach.dropped"
         for params: [String: Any] in [

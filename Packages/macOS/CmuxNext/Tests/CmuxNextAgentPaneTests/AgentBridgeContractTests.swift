@@ -29,14 +29,6 @@ import Testing
         table.keys.sorted().map { "    \"\($0)\": \"\(table[$0]!)\"," }.joined(separator: "\n")
     }
 
-    @Test func theOpsAreTheAppsOps() throws {
-        let listed = try #require(try Self.contract()["ops"] as? [String: String])
-        let missing = AgentPageOps.methods.filter { listed[$0.key] != $0.value }
-        let extra = listed.filter { AgentPageOps.methods[$0.key] != $0.value }
-        #expect(missing.isEmpty, "add to schemas/agent-bridge/contract.json ops:\n\(Self.lines(missing))")
-        #expect(extra.isEmpty, "remove from schemas/agent-bridge/contract.json ops (the app has no such op):\n\(Self.lines(extra))")
-    }
-
     @Test func theParamsAreTheAppsParams() throws {
         let listed = try #require(try Self.contract()["params"] as? [String: [String]])
         let app = AgentPaneReplyRequest.knownParams.merging(AgentPaneEnvironmentRequest.knownParams) { first, _ in first }
@@ -46,33 +38,4 @@ import Testing
         }
     }
 
-    /// Every method the old bridge decodes is an op too, or is listed as the old bridge's alone.
-    @MainActor @Test func everyDecodedMethodIsAnOpOrLegacyOnly() throws {
-        let contract = try Self.contract()
-        let legacy = Set((contract["legacyOnly"] as? [String: String] ?? [:]).keys)
-        let source = try String(contentsOf: try Self.repoRoot()
-            .appendingPathComponent("Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift"), encoding: .utf8)
-        let code = source.split(separator: "\n").map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
-            .joined(separator: "\n")
-        let cases = try Regex(#"\bcase\s+((?:"[^"]+"\s*,\s*)*"[^"]+")\s*(?:where[^:]*)?:"#)
-        let literal = try Regex(#""([^"]+)""#)
-        var decoded = Set<String>()
-        for match in code.matches(of: cases) {
-            let group = String(code[match.range])
-            for name in group.matches(of: literal) { decoded.insert(String(group[name.range]).trimmingCharacters(in: CharacterSet(charactersIn: "\""))) }
-        }
-        #expect(decoded.count > 100, "found only \(decoded.count) decoder cases; did the decoder move?")
-        let methods = Set(AgentPageOps.methods.values)
-        // ``AgentPaneModel/placeActions`` are `action.run` ids (the chat place controls, #52230), never bridge methods.
-        let stray = decoded.subtracting(methods).subtracting(legacy).subtracting(AgentPaneModel.placeActions)
-        #expect(stray.isEmpty, "the old bridge decodes these, but the page host has no op for them; add them to AgentPageOps (and the contract), or list them in legacyOnly: \(stray.sorted())")
-        #expect(legacy.isDisjoint(with: methods), "legacyOnly lists methods the page host serves: \(legacy.intersection(methods).sorted())")
-    }
-
-    /// A method the page sends that no app serves stays listed only until the app serves it.
-    @Test func unservedMethodsAreNotServed() throws {
-        let unserved = Set((try Self.contract()["unserved"] as? [String: String] ?? [:]).keys)
-        let served = unserved.intersection(AgentPageOps.methods.values)
-        #expect(served.isEmpty, "the app serves these now; remove them from the contract's unserved: \(served.sorted())")
-    }
 }

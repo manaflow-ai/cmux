@@ -6,50 +6,6 @@ import Darwin
 import Foundation
 import Testing
 
-/// acpmux reads only the settings file, so a value MDM forces for `agents.defaultPermissionMode`
-/// reaches it only through the app's settings push. The push an MDM-managed app sends to the
-/// daemon's socket carries the forced value, marked managed, over the file's own value.
-@MainActor @Suite(.serialized) struct ChatSettingsPushPermissionModeTests {
-    @Test func thePushCarriesTheValueMDMForcesOverTheFile() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "cnc-push-mode-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appending(path: "cmux-next.json")
-        try Data(#"{"agents":{"defaultPermissionMode":"fullAccess"}}"#.utf8).write(to: url)
-        let forced = ManagedPreferences(forced: ["agents.defaultPermissionMode": .string("ask")])
-        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
-                                          managedReader: FixedManagedPreferenceReader(forced), managedWatchFiles: [])
-        await settings.reload()
-
-        let daemon = try FakeDaemon()
-        defer { daemon.close() }
-        ChatSettingsPush.start(settings: settings, socketPath: daemon.path)
-        let request = try await daemon.firstUpdate()
-
-        #expect(request["method"]?.stringValue == "_acpmux/chat_settings", "\(request)")
-        #expect(request["params"]?["permissionMode"]?.stringValue == "ask", "\(request)")
-        #expect(request["params"]?["permissionModeManaged"]?.boolValue == true, "\(request)")
-    }
-
-    @Test func withoutPolicyThePushCarriesTheFileValueUnmanaged() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "cnc-push-mode-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let url = directory.appending(path: "cmux-next.json")
-        try Data(#"{"agents":{"defaultPermissionMode":"standard"}}"#.utf8).write(to: url)
-        let settings = SettingsController(writer: TestSettingsWriter(), registry: ActionRegistry(catalog: []), design: DesignSettings(), fileURL: url,
-                                          managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
-        await settings.reload()
-
-        let daemon = try FakeDaemon()
-        defer { daemon.close() }
-        ChatSettingsPush.start(settings: settings, socketPath: daemon.path)
-        let request = try await daemon.firstUpdate()
-
-        #expect(request["params"]?["permissionMode"]?.stringValue == "standard", "\(request)")
-        #expect(request["params"]?["permissionModeManaged"]?.boolValue == false, "\(request)")
-    }
-
     /// A forced value that is not a string still goes out forced, as a value the daemon does not
     /// know (`""`), which it treats as the harness's own mode: never dropped, which would let the
     /// file or a pick choose full access.

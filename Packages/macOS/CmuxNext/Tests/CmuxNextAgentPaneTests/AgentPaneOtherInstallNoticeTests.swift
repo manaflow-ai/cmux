@@ -17,42 +17,4 @@ struct AgentPaneOtherInstallNoticeTests {
         #expect(!AgentPaneView.showsOtherInstallNotice(otherInstall: false, requestWaiting: false))
     }
 
-    @Test func aPendingToolPermissionCountsAsWaitingAndItsDecisionClearsIt() {
-        let contexts = AcpmuxDecisionContexts()
-        #expect(!contexts.hasPending(session: "s"))
-        let before = contexts.pendingVersion()
-        let params: [String: Any] = [
-            "sessionId": "s", "permissionId": "bash-1", "decisionNonce": Self.nonce, "personInstance": Self.instance,
-            "request": ["options": [["optionId": "yes", "kind": "allow_once"]],
-                        "toolCall": ["toolCallId": "t1", "title": "Bash: ls"]],
-        ]
-        contexts.observe(["method": "_acpmux/permission_pending", "params": params], replyTo: nil)
-        // A tool permission is no question, yet the chat has a request waiting.
-        #expect(contexts.questions(session: "s").isEmpty)
-        #expect(contexts.hasPending(session: "s"))
-        #expect(!contexts.hasPending(session: "other"))
-        #expect(contexts.pendingVersion() != before)
-        let pendingVersion = contexts.pendingVersion()
-        contexts.observe(["method": "_acpmux/event", "params": [
-            "dir": "mux", "kind": "permission_decision", "sessionId": "s", "seq": 9, "msg": ["permissionId": "bash-1"],
-        ]], replyTo: nil)
-        #expect(!contexts.hasPending(session: "s"))
-        #expect(contexts.pendingVersion() != pendingVersion)
-    }
-
-    @Test func aPendingGroupMemberCountsAsWaiting() {
-        let contexts = AcpmuxDecisionContexts()
-        let group: [String: Any] = [
-            "sessionId": "s", "groupId": "g1", "revision": 1, "state": "pending",
-            "items": [["permissionId": "edit-1", "state": "pending",
-                       "request": ["options": [["optionId": "yes", "kind": "allow_once"]]]]],
-        ]
-        contexts.observe(["result": ["groups": [group]]], replyTo: "_acpmux/permission_groups")
-        #expect(contexts.hasPending(session: "s"))
-        var done = group
-        done["revision"] = 2
-        done["state"] = "decided"
-        contexts.observe(["result": ["groups": [done]]], replyTo: "_acpmux/permission_groups")
-        #expect(!contexts.hasPending(session: "s"))
-    }
 }

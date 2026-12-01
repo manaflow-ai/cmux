@@ -22,20 +22,6 @@ struct AgentChatUploadsStageTests {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
     }
 
-    /// The page's call `op` (`cmux.agent.<op>`) through the page host, in the old reply shape.
-    private static func ask(_ model: AgentPaneModel, _ op: String, _ params: [String: Any]) async -> [String: Any] {
-        let host = AgentPageProvider { _ in model }
-        do {
-            let value = try await host.call(AgentPageOps.namespace + op, params: JSONValue(foundation: params) ?? .null,
-                                            context: PageCallContext(page: PageDescriptor.agent.id))
-            return ["ok": true, "value": value.foundationObject]
-        } catch let error as PageError {
-            return ["ok": false, "error": ["code": error.code]]
-        } catch {
-            return ["ok": false, "error": ["code": "\(error)"]]
-        }
-    }
-
     private static func value(_ reply: [String: Any]) -> [String: Any] {
         reply["value"] as? [String: Any] ?? [:]
     }

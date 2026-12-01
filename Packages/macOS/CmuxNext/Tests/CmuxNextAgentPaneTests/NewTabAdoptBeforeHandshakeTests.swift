@@ -123,33 +123,4 @@ struct NewTabAdoptBeforeHandshakeTests {
     /// The token in the `newTab` object of an answer that the page host gives to its page.
     static func token(of answer: JSONValue) -> String? { answer["newTab"]?["inputToken"]?.stringValue }
 
-    /// With a page host: 0, 1 or 2 takes of a page view before its page asked for anything, then the page's ask for
-    /// its context and its handshake, each as the page host gives it to the model. 0 takes is the control: the
-    /// answers then have the context that the page view was made with.
-    @Test(arguments: [0, 1, 2])
-    func onAPageHostTheAnswersToAPageThatATabTookBeforeItAskedHaveThatTabsContext(takes: Int) async throws {
-        _ = NSApplication.shared
-        let model = AgentPaneModel(host: Host(), newTab: Self.context(tab: 0))
-        model.startFolders.resolve = { _ in nil }
-        let file = try #require(AgentPageTestRoot.page, "setup: no page file")
-        let made = AgentPaneView(model: model, source: .bundled(file), pageHost: true, testRoot: true, chromium: nil)
-        let view = try #require(made, "setup: no page view")
-        let provider = try #require(view.pageEvents, "setup: the page view has no page host")
-
-        for tab in 0..<takes { view.adoptNewTab(Self.context(tab: tab + 1)) }
-        try #require(!model.hasHandshake, "setup: the page view has its handshake before a page asked for one")
-        let page = PageCallContext(page: PageDescriptor.agent.id)
-        let context = try await provider.call(AgentPageOps.namespace + "newTab.context", params: .object([:]), context: page)
-        let handshake = try await provider.call(AgentPageOps.namespace + "handshake", params: .object([:]), context: page)
-        try #require(model.hasHandshake, "setup: the host's answer to the handshake set no handshake mark")
-
-        let want = Self.token(takes)
-        print("""
-            NewTabAdoptBeforeHandshakeTests: page host, \(takes) take(s) of a page view before its page asked: the token \
-            in the answer to `newTab.context`: \(Self.token(of: context) ?? "none"), in the answer to the handshake: \
-            \(Self.token(of: handshake) ?? "none"), of the tab that has the page view: \(want)
-            """)
-        #expect(Self.token(of: context) == want, "the answer to `newTab.context` has another tab's context")
-        #expect(Self.token(of: handshake) == want, "the answer to the handshake has another tab's context")
-    }
 }

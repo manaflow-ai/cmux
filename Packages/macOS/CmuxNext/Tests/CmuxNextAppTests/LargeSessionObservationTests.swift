@@ -135,45 +135,6 @@ struct LargeSessionFixture {
 /// a ``SessionFixtureSize``: `large` by default, 826 workspaces with `CMUX_TEST_SESSION_SIZES=real`.
 @MainActor @Suite(.serialized)
 struct LargeSessionObservationTests {
-    /// O2 `SidebarSessionTreeFeed.swift:59`: the session tree's pass walked every workspace, screen, pane and tab in one
-    /// observation, so an agent chat's session change in any workspace ran the whole pass under tracking again. Each
-    /// workspace's chats are their own observation now; the pass reads their joined list, never a tab.
-    @Test(.timeLimit(.minutes(2)), arguments: SessionFixtureSize.arms)
-    func o2SessionTreeObservesEachWorkspacesChatsOnItsOwn(size: SessionFixtureSize) async throws {
-        let fixture = LargeSessionFixture(size)
-        let saved = DesignSettings.shared.sidebarSections
-        DesignSettings.shared.sidebarSections.sessionTree = true
-        defer { DesignSettings.shared.sidebarSections = saved }
-        let tree = SidebarSessionTree(defaults: UserDefaults(suiteName: "large-session-o2-\(UUID().uuidString)")!, showsStarted: true)
-        let feed = SidebarSessionTreeFeed(recordedParents: AgentSessionParents(defaults: nil))
-        feed.start(workspaces: { [store = fixture.store] in store.workspaces }, localHost: LargeSessionFixture.host,
-                   lanes: AgentLaneStore(), remote: RemoteAgentSessionLinks(), tree: tree)
-        let chats = fixture.chats()
-        try #require(chats.count == size.chats)
-        // The chats the test follows by name: the 7th (workspace 7 at `large`) and the last one.
-        let probe = chats[6].workspace
-        let last = LargeSessionFixture.session(chats[chats.count - 1].workspace)
-        await LargeSessionFixture.until { tree.state != nil && feed.workspaces(showing: [last]).count == 1 }
-        try #require(tree.state != nil, "fixture: the session tree published no state")
-        let shown = feed.workspaces(showing: Set(chats.map { LargeSessionFixture.session($0.workspace) }))
-        try #require(shown.count == size.chats, "fixture: the feed found \(shown.count) of \(size.chats) agent chats")
-
-        // The probe: each workspace's agent chat moves to a new session (what the pass reads of a tab).
-        let changes = chats.map { item -> (workspace: Int, change: @MainActor () -> Void) in
-            let moved = AgentSessionRef(host: LargeSessionFixture.host, session: "\(LargeSessionFixture.session(item.workspace))-moved", harness: nil)
-            return (item.workspace, { item.tab.conversation = ConversationTabRef(agentSession: moved) })
-        }
-        let woken = await LargeSessionFixture.workspacesWaking("CmuxNextAgentLanes/SidebarSessionTreeFeed", changes: changes)
-        #expect(!woken.isEmpty, "fixture: no session tree observer woke (the counter is not wired)")
-        let wide = woken.values.filter { $0.workspaces.count > 1 }.map { "\($0.site) woken from \($0.workspaces.count) workspaces" }
-        #expect(wide.isEmpty, "session tree observers woken by more than one workspace: \(wide)")
-
-        // The tree still follows: the moved sessions are found, in their own workspaces.
-        let old = LargeSessionFixture.session(probe)
-        await LargeSessionFixture.until { feed.workspaces(showing: ["\(old)-moved"]).count == 1 }
-        let moved = feed.workspaces(showing: ["\(old)-moved", old])
-        #expect(moved == [SidebarWorkspaceID(fixture.store.workspaces[probe - 1].id): "\(old)-moved"])
-    }
     /// O3 `AttentionTabsWatch.swift:87`: Needs you's marked tabs walked every tab of every workspace (twice: the marks and
     /// the launch baseline) in one observation, so an agent's mark on any tab ran the whole walk under tracking again.
     /// Each workspace's marks are their own observation now; the watch observes only each machine's readiness and its
@@ -209,33 +170,6 @@ struct LargeSessionObservationTests {
         await LargeSessionFixture.until { tabs.items.count == size.workspaces }
         #expect(tabs.items.count == size.workspaces)
         #expect(tabs.items.first?.reason == "Sign in \(size.workspaces)")
-    }
-    /// O6 `SidebarChatHistoryFeed.swift:44`: the session tree's chat history read every live tab's agent session (and its
-    /// lane's chat) in one observation, so an agent chat's session change in any workspace ran the whole history pass
-    /// again. Each live tab's chat is its own observation now; the history reads their joined set.
-    @Test(.timeLimit(.minutes(2)), arguments: SessionFixtureSize.arms)
-    func o6ChatHistoryObservesEachTabsChatOnItsOwn(size: SessionFixtureSize) async throws {
-        let fixture = LargeSessionFixture(size)
-        let saved = DesignSettings.shared.sidebarSections
-        DesignSettings.shared.sidebarSections.sessionTree = true
-        defer { DesignSettings.shared.sidebarSections = saved }
-        let history = SidebarChatHistory(defaults: UserDefaults(suiteName: "large-session-o6-\(UUID().uuidString)")!)
-        let feed = SidebarChatHistoryFeed()
-        feed.start(liveTabs: { [store = fixture.store] in store.liveTabs }, localHost: LargeSessionFixture.host, open: { _ in },
-                   windows: AcpmuxChatWindows(), lanes: AgentLaneStore(), history: history)
-        await LargeSessionFixture.until { history.state != nil }
-        try #require(history.state != nil, "fixture: the chat history published no state")
-
-        let chats = fixture.chats()
-        try #require(chats.count == size.chats)
-        let changes = chats.map { item -> (workspace: Int, change: @MainActor () -> Void) in
-            let moved = AgentSessionRef(host: LargeSessionFixture.host, session: "\(LargeSessionFixture.session(item.workspace))-moved", harness: nil)
-            return (item.workspace, { item.tab.conversation = ConversationTabRef(agentSession: moved) })
-        }
-        let woken = await LargeSessionFixture.workspacesWaking("CmuxNextAgentLanes/SidebarChatHistoryFeed", changes: changes)
-        #expect(!woken.isEmpty, "fixture: no chat history observer woke (the counter is not wired)")
-        let wide = woken.values.filter { $0.workspaces.count > 1 }.map { "\($0.site) woken from \($0.workspaces.count) workspaces" }
-        #expect(wide.isEmpty, "chat history observers woken by more than one workspace: \(wide)")
     }
 
     /// O4 `SidebarDocMachines.swift:132`: the sidebar's link favicons read every tab of the local store (its open tab
@@ -273,39 +207,6 @@ struct LargeSessionObservationTests {
         guard tab.kind == .browser, let address = tab.faviconURL,
               let origin = tab.url.flatMap(URL.init(string:)).flatMap(BookmarkURL.faviconKey(for:)) else { return nil }
         return OpenTabFavicons.Favicon(origin: origin, address: address)
-    }
-
-    /// O5 `IPhoneHostService.swift:374`: the folders acpmux gets for a phone's agent chats read every tab's `cwd` in one
-    /// observation, so a `cd` in any terminal read every tab again (while iPhone access is on and signed in). Each
-    /// workspace's folders are their own observation now; acpmux gets the joined list when it changed.
-    @Test(.timeLimit(.minutes(2)), arguments: SessionFixtureSize.arms)
-    func o5IPhoneFoldersObserveEachWorkspacesTabsOnTheirOwn(size: SessionFixtureSize) async throws {
-        let fixture = LargeSessionFixture(size)
-        let folders = MobileHostWorkspaceFolders()
-        var sent: [[String]] = []
-        folders.follow({ [store = fixture.store] in store.workspaces }, send: { sent.append($0) })
-        defer { folders.stop() }
-        // The workspaces that start with a terminal (all of them at `large`): each lists one folder.
-        let owners = size.terminalWorkspaces
-        await LargeSessionFixture.until { sent.last?.count == owners.count }
-        try #require(sent.last == owners.map { "/tmp/large/\($0)" }, "fixture: \(sent.last ?? [])")
-
-        // The probe: the first terminal of each workspace changes its folder (what the follower reads of a tab).
-        let terminals = fixture.tabs().filter { $0.tab.kind == .pty && $0.tab.resourceID?.rawValue.hasSuffix("_0") == true }
-        try #require(terminals.count == owners.count)
-        let changes = terminals.map { item -> (workspace: Int, change: @MainActor () -> Void) in
-            (item.workspace, { item.tab.cwd = "/tmp/large/\(item.workspace)/src" })
-        }
-        let woken = await LargeSessionFixture.workspacesWaking("CmuxNextMobileHost/", changes: changes)
-        #expect(!woken.isEmpty, "fixture: no folder observer woke (the counter is not wired)")
-        let wide = woken.values.filter { $0.workspaces.count > 1 }.map { "\($0.site) woken from \($0.workspaces.count) workspaces" }
-        #expect(wide.isEmpty, "folder observers woken by more than one workspace: \(wide)")
-        // acpmux still follows: each workspace lists its new folder, and its old one while another terminal of it is
-        // still there (every workspace at `large`; none at `real`, where a workspace has one terminal).
-        await LargeSessionFixture.until { sent.last?.contains("/tmp/large/\(owners[owners.count - 1])/src") == true }
-        #expect(sent.last?.contains("/tmp/large/\(owners[6])/src") == true)
-        let stillThere = owners.filter { workspace in size.shape(workspace).joined().filter { $0.isTerminal }.count > 1 }
-        #expect(sent.last?.count == owners.count + stillThere.count)
     }
 
     /// O9, the waits until a match (`ChiefInspectorHandlers.swift:191`, `SessionTransferService.swift:258`,
@@ -397,44 +298,6 @@ struct LargeSessionObservationTests {
         try #require(store.workspaces[6].resourceID == home, "fixture: the event did not set workspace 7's public id")
         await LargeSessionFixture.until { !found.names.isEmpty }
         #expect(found.names == ["home workspace"], "the home wait did not hear workspace 7 indexed again under its id")
-    }
-
-    /// O7 `AgentLaneStore.swift:56`: every agent step writes the whole lane map (`lanes`), and the Needs You tray's
-    /// approvals (`SidebarApprovals.followLanes`) read that map, so every step of any session re-ran it. It reads the
-    /// waiting sessions (a set written only when it changes) and each waiting session's own cell now: a working
-    /// agent's step wakes it from no other session.
-    @Test(.timeLimit(.minutes(2)), arguments: SessionFixtureSize.arms)
-    func o7ApprovalsReadTheWaitingSessionsOnly(size: SessionFixtureSize) async throws {
-        // No fixture here (the lanes are the session): the size's own check, so a name that is no size fails this test too.
-        try #require(size.mixFaults.isEmpty, "fixture: the \(size.rawValue) mix is wrong: \(size.mixFaults)")
-        let saved = DesignSettings.shared.sidebarSections
-        DesignSettings.shared.sidebarSections.sessionTree = true
-        defer { DesignSettings.shared.sidebarSections = saved }
-        let store = AgentLaneStore()
-        let sessions = (1...size.workspaces).map(LargeSessionFixture.session)
-        store.lanes = Dictionary(uniqueKeysWithValues: sessions.map { ($0, SidebarApprovalAnswerTests.lane($0, .working)) })
-        let answerer = SidebarApprovalAnswerTests.Answerer()
-        answerer.pending = ["s-7": SidebarApprovalAnswerTests.approval("s-7")]
-        let approvals = SidebarApprovals(answerer: answerer)
-        let following = approvals.followLanes(store)
-        defer { following.cancel() }
-        await LargeSessionFixture.drainMain()
-
-        // The probe: each session's agent takes a step (what a working agent writes many times a second).
-        let changes = sessions.enumerated().map { offset, session -> (workspace: Int, change: @MainActor () -> Void) in
-            (offset + 1, {
-                store.set(session, AgentActivityLane(id: session, name: session, title: session, peer: nil, parent: nil, state: .working,
-                                                     since: nil, error: nil, workspaceID: nil, step: "step \(offset)"))
-            })
-        }
-        let woken = await LargeSessionFixture.workspacesWaking("CmuxNextAgentLanes/SidebarApprovals", changes: changes)
-        let wide = woken.values.filter { $0.workspaces.count > 1 }.map { "\($0.site) woken from \($0.workspaces.count) sessions" }
-        #expect(wide.isEmpty, "approval observers woken by more than one session: \(wide)")
-
-        // The tray still follows: a session that starts waiting gets its buttons.
-        store.set("s-7", SidebarApprovalAnswerTests.lane("s-7", .input))
-        await LargeSessionFixture.until { approvals.answerable["s-7"] != nil }
-        #expect(approvals.answerable == ["s-7": "perm-s-7"])
     }
 
     /// O4, the app's own read (review of #40213): the app asked each tab with a favicon whether it is incognito

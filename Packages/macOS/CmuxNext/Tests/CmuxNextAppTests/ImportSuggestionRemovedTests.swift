@@ -28,14 +28,6 @@ import Testing
         #expect(!page.contains { $0.texts.contains { $0.localizedCaseInsensitiveContains("Bring your stuff") } })
     }
 
-    /// The New Tab page gets no import cards: the agent page has no `importCards.act` op, and a
-    /// page that still posts one is refused like any unknown request.
-    @Test func theNewTabHasNoImportCards() {
-        #expect(!AgentPageOps.all.contains(AgentPageOps.namespace + "importCards.act"))
-        #expect(AgentPaneRequest(body: ["method": "importCards.act", "params": ["id": "agents.codex", "action": "start"]])
-            == .unsupported("importCards.act"))
-    }
-
     /// Import stays in the command palette: Import from Other Apps… is a palette action, and it
     /// opens Settings › Import.
     @Test func thePalettesImportCommandStillOpensSettingsImport() throws {

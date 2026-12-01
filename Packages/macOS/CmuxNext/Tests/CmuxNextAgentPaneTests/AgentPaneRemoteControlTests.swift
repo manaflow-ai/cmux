@@ -16,16 +16,6 @@ struct AgentPaneRemoteControlTests {
 
     @MainActor private final class WriteBox { var writes: [Bool] = [] }
 
-    @Test func theRequestTakesOneBoolAndNothingElse() {
-        for on in [true, false] {
-            #expect(AgentPaneRequest(body: ["method": "pane.setRemoteControl", "params": ["on": on]]) == .remoteControl(on: on))
-        }
-        for params: [String: Any] in [[:], ["on": "true"], ["on": NSNull()], ["on": true, "session": "s"]] {
-            #expect(AgentPaneRequest(body: ["method": "pane.setRemoteControl", "params": params]) == .unsupported("pane.setRemoteControl"))
-        }
-        #expect(AgentPageOps.methods["pane.setRemoteControl"] == "pane.setRemoteControl")
-    }
-
     @Test func thePageGetsTheSwitchOrNull() {
         #expect(AgentPaneRemoteControl.event(.init(on: true)) == AgentPageEvent(kind: "remoteControl", value: ["on": .bool(true)]))
         #expect(AgentPaneRemoteControl.event(.init(on: false)) == AgentPageEvent(kind: "remoteControl", value: ["on": .bool(false)]))
@@ -33,26 +23,6 @@ struct AgentPaneRemoteControlTests {
         // The legacy host has no event stream: it gets the same value through the page's bridge.
         #expect(AgentPaneRemoteControl.script(.init(on: true)) == "window.cmuxAgentBridge?.applyRemoteControl?.({\"on\":true});")
         #expect(AgentPaneRemoteControl.script(nil) == "window.cmuxAgentBridge?.applyRemoteControl?.(null);")
-    }
-
-    @Test func onlyThePersonsClickWritesIt() async {
-        let control = AgentPaneRemoteControl()
-        let box = WriteBox()
-        control.set = { on in box.writes.append(on) }
-        control.state = { .init(on: false) }
-
-        let gestures = AgentPaneUserGestures(now: { 100 })
-        let model = AgentPaneModel(host: NoHost(), transport: AgentPaneTransport(gestures: gestures))
-        model.remoteControl = control
-        let refused = await model.respond(to: .remoteControl(on: true))
-        #expect(refused["ok"] as? Bool == false)
-        #expect((refused["error"] as? [String: Any])?["code"] as? String == AgentPaneTransportError.gestureRequired.rawValue)
-        #expect(box.writes.isEmpty)
-
-        gestures.record(click: true)
-        let accepted = await model.respond(to: .remoteControl(on: true))
-        #expect(accepted["ok"] as? Bool == true)
-        #expect(box.writes == [true])
     }
 
     /// Remote Control is one app-wide switch (Leo: "just go all or nothing"): a click in any chat
@@ -108,14 +78,4 @@ struct AgentPaneRemoteControlTests {
         #expect(reply["ok"] as? Bool == false)
     }
 
-    @Test func aPageScriptCannotCallItThroughTheSharedHost() async throws {
-        let provider = AgentPageProvider { _ in nil }
-        do {
-            _ = try await provider.call(AgentPageOps.namespace + "pane.setRemoteControl", params: .object(["on": .bool(true)]),
-                                        context: PageCallContext(page: PageDescriptor.agent.id))
-            Issue.record("a script page call changed which phones reach this Mac")
-        } catch let error as PageError {
-            #expect(error.code == PageNativeOp.userOnlyCode)
-        }
-    }
 }

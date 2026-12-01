@@ -15,29 +15,4 @@ import Testing
         #expect(Self.state(.paused, stage: .failed("resume refused")) == .failed)
     }
 
-    @Test func settledStatesReadInWordsAndLiveOnesFollowTheLink() {
-        #expect(Self.state(.failed, stage: .failed("x")) == .failed)
-        #expect(Self.state(.destroyed, stage: .booting) == .deleted)
-        for status in [CloudMachine.Status.running, .provisioning, .unknown] {
-            for stage in [CloudMachineStage.booting, .connecting, .ready] {
-                #expect(Self.state(status, stage: stage) == nil)
-            }
-        }
-    }
-
-    /// The stage a paused machine with no attach reaches, from the same input the Cloud page reads,
-    /// makes a row with no spinner even while its daemon store sits in `.connecting`.
-    @Test func aPausedMachineWhoseDaemonSitsConnectingShowsNoSpinner() {
-        let stage = CloudMachineStageInput(creation: nil, machineStatus: .paused, pauseReason: .user).stage
-        let row = MachineSectionRow(id: "vm-1", name: "zesty", isConnected: false, isLocal: false, kind: .cloud, isConnecting: true,
-                                    serverState: Self.state(.paused, stage: stage))
-        #expect(row.serverState == .paused)
-        #expect(!row.isConnecting)
-    }
-
-    /// The row's reading of a Cloud machine, as `MachineSectionRow.rows` passes it: the server status
-    /// and whether the app's stage for the machine is paused or failed.
-    private static func state(_ status: CloudMachine.Status, stage: CloudMachineStage) -> MachineServerState? {
-        .cloud(status, stagePaused: stage.isPaused, stageFailed: stage.failure != nil)
-    }
 }

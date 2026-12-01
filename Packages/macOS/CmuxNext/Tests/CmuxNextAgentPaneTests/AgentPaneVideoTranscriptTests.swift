@@ -219,11 +219,4 @@ struct AgentPaneVideoTranscriptTests {
         #expect(Self.errorCode(await Self.ask(model, "video.transcript", ["src": clip.path])) == AgentPaneReplyError.mediaRefused.rawValue)
     }
 
-    @Test func theRequestTakesOnlyItsSourceAndIsPassive() {
-        #expect(AgentPaneReplyRequest(method: "video.transcript", params: ["src": "/a.mov"]) == .videoTranscript("/a.mov"))
-        #expect(AgentPaneReplyRequest(method: "video.transcript", params: ["src": "/a.mov", "seconds": 9]) == nil)
-        #expect(AgentPaneReplyRequest(method: "video.transcript", params: [:]) == nil)
-        #expect(AgentPaneReplyRequest.videoTranscript("/a.mov").isPassive)
-        #expect(AgentPageOps.method(for: "cmux.agent.video.transcript") == "video.transcript")
-    }
 }

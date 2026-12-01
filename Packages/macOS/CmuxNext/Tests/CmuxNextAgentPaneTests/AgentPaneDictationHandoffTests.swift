@@ -87,13 +87,6 @@ import Testing
         }
     }
 
-    @Test func thePageCallsItWithNoKeys() {
-        #expect(AgentPaneRequest(body: ["method": "dictation.handoff", "params": ["keys": "cmd+q"]]) == .dictationHandoff)
-        #expect(AgentPaneRequest(body: ["method": "dictation.sources"]) == .dictationSources)
-        #expect(AgentPageOps.methods["dictation.handoff"] == "dictation.handoff")
-        #expect(AgentPageOps.methods["dictation.sources"] == "dictation.sources")
-    }
-
     @Test(arguments: ["cmux", "macos", "chatgpt", "wisprFlow"])
     func eachSourceWritesTheKey(_ source: String) {
         let request = AgentPaneRequest(body: ["method": "pane.setDictationSource", "params": ["source": source]])

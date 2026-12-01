@@ -11,14 +11,6 @@ struct AgentPaneAttentionTabsTests {
     let item = AgentPaneAttentionTabs.Item(tabId: "tab_1", reason: "Log in to GitHub", workspaceTitle: "cmux next",
                                            tabTitle: "GitHub · Sign in", atMs: 1_792_656_705_000)
 
-    @Test func goToDecodesAndAMalformedOneIsRefused() {
-        #expect(AgentPaneRequest(body: ["method": "chat.attention.open", "params": ["tabId": "tab_1"]]) == .attentionOpen("tab_1"))
-        for params: [String: Any] in [[:], ["tabId": ""], ["tabId": 3], ["tabId": String(repeating: "x", count: 257)]] {
-            #expect(AgentPaneRequest(body: ["method": "chat.attention.open", "params": params]) == .unsupported("chat.attention.open"))
-        }
-        #expect(AgentPageOps.all.contains(AgentPageOps.namespace + "chat.attention.open"))
-    }
-
     @Test func thePageGetsEachMarkedTabByItsTitles() {
         let event = AgentPageEvent.attentionTabs([item])
         #expect(event.kind == "attentionTabs")

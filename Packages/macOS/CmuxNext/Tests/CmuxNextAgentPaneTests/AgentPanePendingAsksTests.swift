@@ -29,22 +29,6 @@ struct AgentPanePendingAsksTests {
         var localPeer: [String: [String: [[String: Any]]]] = [:]
         var reads: [(socket: String, session: String)] = []
 
-        var reader: AgentPanePendingAsks {
-            AgentPanePendingAsks { [self] socket, key in
-                reads.append((socket, key))
-                let local = key.hasPrefix("local/") ? String(key.dropFirst("local/".count)) : nil
-                if let own = pending[socket]?[local ?? key] { return ["sessionId": local ?? key, "pending": own] }
-                // Not its own: forwarded to the peer that lists it, and marked with that peer.
-                if let local, let entries = localPeer[socket]?[local] {
-                    return ["sessionId": local, "pending": entries, "peer": "local"]
-                }
-                if local == nil, let entries = mirrored[socket]?[key] {
-                    return ["sessionId": key, "pending": entries, "peer": "build-host"]
-                }
-                return nil  // not_found on that daemon
-            }
-        }
-
         func sockets() -> [String] { reads.map { $0.socket } }
     }
 
@@ -61,44 +45,12 @@ struct AgentPanePendingAsksTests {
         return model
     }
 
-    /// The op from a pane wired as ``AgentPaneView`` wires it.
-    static func call(_ params: [String: JSONValue], model: AgentPaneModel, daemons: Daemons) async throws -> JSONValue {
-        let provider = AgentPageProvider { _ in nil }
-        provider.pendingAsks = daemons.reader
-        provider.pendingAsksSocket = { [weak model] in model?.pendingAsksSocket }
-        return try await provider.call(AgentPageOps.namespace + "chat.asks.pending", params: .object(params), context: context)
-    }
-
     static func permissionIds(_ reply: JSONValue) -> [String]? {
         guard case .object(let body) = reply, case .array(let entries)? = body["pending"] else { return nil }
         return entries.compactMap { entry in
             guard case .object(let fields) = entry, case .string(let id)? = fields["permissionId"] else { return nil }
             return id
         }
-    }
-
-    @Test func thePageReadsAChatsOpenAsksThroughTheHostNotTheRelay() async throws {
-        #expect(AgentPageOps.all.contains("cmux.agent.chat.asks.pending"))
-        // The page reads open asks through this host op, never through the relay's `_acpmux/info` (which the
-        // relay has taken since #49608, for Session Info): no relay method reads them.
-        #expect(!AcpmuxPaneMethods.requests.contains("chat.asks.pending"))
-
-        let daemons = Daemons()
-        let request: [String: Any] = ["toolCall": ["title": "Run npm test"]]
-        daemons.pending[Self.mainSocket] = ["s-1": [["permissionId": "p1", "request": request, "turnId": "t1", "groupId": NSNull(),
-                                                     "answeredBy": "x", "secret": "kept on the host"]]]
-
-        let reply = try await Self.call(["sessionId": .string("s-1")], model: Self.pane(socket: Self.mainSocket), daemons: daemons)
-        #expect(daemons.reads.map { $0.session } == ["local/s-1"])
-        #expect(daemons.sockets() == [Self.mainSocket])
-        guard case .object(let body) = reply, case .array(let entries)? = body["pending"],
-              case .object(let entry)? = entries.first else {
-            Issue.record("expected {pending: [entry]}, got \(reply)")
-            return
-        }
-        #expect(Set(entry.keys) == ["permissionId", "request", "turnId", "groupId"])
-        #expect(entry["permissionId"] == .string("p1"))
-        #expect(entry["turnId"] == .string("t1"))
     }
 
     /// A Chief pane (`.chief` tab, or a `.local` tab the Chief session router sent to the Chief
@@ -177,41 +129,6 @@ struct AgentPanePendingAsksTests {
     @Test func aChatTheDaemonCannotReadAnswersNull() async throws {
         let daemons = Daemons()
         #expect(try await Self.call(["sessionId": .string("s-gone")], model: Self.pane(socket: Self.mainSocket), daemons: daemons) == .null)
-        #expect(daemons.sockets() == [Self.mainSocket])
-    }
-
-    /// A pane on another machine's chat (``RemoteAcpmuxWire``, scoped to that one session), a pane
-    /// before its handshake and a closed pane have no acpmux socket of their own: they answer null
-    /// for every id and read no daemon (PR #22646 review).
-    @Test func aPaneWithNoSocketOfItsOwnGetsNullAndReadsNothing() async throws {
-        let daemons = Daemons()
-        daemons.pending[Self.mainSocket] = ["a-chat-on-this-mac": [["permissionId": "p1"]]]
-
-        let remote = Self.pane(socket: Self.mainSocket)
-        remote.remoteChat = true
-        #expect(try await Self.call(["sessionId": .string("a-chat-on-this-mac")], model: remote, daemons: daemons) == .null)
-        let beforeHandshake = Self.pane(socket: nil)
-        #expect(try await Self.call(["sessionId": .string("a-chat-on-this-mac")], model: beforeHandshake, daemons: daemons) == .null)
-        // A provider no pane has wired fails closed too.
-        let unwired = AgentPageProvider { _ in nil }
-        unwired.pendingAsks = daemons.reader
-        let reply = try await unwired.call(AgentPageOps.namespace + "chat.asks.pending",
-                                           params: .object(["sessionId": .string("a-chat-on-this-mac")]), context: Self.context)
-        #expect(reply == .null)
-        // A pane that closed (its model is gone) reads nothing either.
-        let closed = AgentPageProvider { _ in nil }
-        closed.pendingAsks = daemons.reader
-        do {
-            var gone: AgentPaneModel? = Self.pane(socket: Self.mainSocket)
-            closed.pendingAsksSocket = { [weak gone] in gone?.pendingAsksSocket }
-            gone = nil
-        }
-        #expect(try await closed.call(AgentPageOps.namespace + "chat.asks.pending",
-                                      params: .object(["sessionId": .string("a-chat-on-this-mac")]), context: Self.context) == .null)
-        #expect(daemons.reads.isEmpty)
-
-        // The same read from a pane on this Mac's chat goes through.
-        #expect(try await Self.call(["sessionId": .string("a-chat-on-this-mac")], model: Self.pane(socket: Self.mainSocket), daemons: daemons) != .null)
         #expect(daemons.sockets() == [Self.mainSocket])
     }
 

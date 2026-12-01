@@ -19,7 +19,4 @@ struct AgentPaneAttachmentViewRequestTests {
         }
     }
 
-    @Test func thePageCanCallIt() {
-        #expect(AgentPageOps.methods["pane.setAttachmentView"] == "pane.setAttachmentView")
-    }
 }

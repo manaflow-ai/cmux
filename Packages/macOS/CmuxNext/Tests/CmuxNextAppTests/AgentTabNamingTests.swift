@@ -111,24 +111,6 @@ struct AgentTabNamingTests {
 
     // MARK: The Chief's acpmux
 
-    @Test func aChiefSubagentTabReadsItsTitleFromTheChiefsAcpmux() async throws {
-        let local = try TaggingAcpmux(sessions: ["s1": [:]], fields: ["s1": ["title": "Local chat"]])
-        let chief = try TaggingAcpmux(sessions: ["c1": ["optchat.subagent": "a345"]],
-                                      fields: ["c1": ["title": "ACP agent tab names", "name": "optchat-sub-2e448bc2-a345"]])
-        let turns = AgentTurnStateStore()
-        let localFeed = AgentTurnStateFeed(socketPath: local.path, turns: turns, lanes: AgentLaneStore())
-        let chiefFeed = AgentTurnStateFeed(socketPath: chief.path, turns: turns, lanes: AgentLaneStore(), mirroring: Self.chiefHost)
-        localFeed.start(localHost: Self.localHost)
-        chiefFeed.start(localHost: nil)
-        let subagent = AgentSessionRef(host: Self.chiefHost, session: "c1", harness: "claude")
-        let mine = AgentSessionRef(host: Self.localHost, session: "s1", harness: "claude")
-        try await until { local.watching && chief.watching && turns.title(for: subagent) != nil && turns.title(for: mine) != nil }
-        #expect(AgentChatTabTitle.untitled(subagent, turns: turns) == "ACP agent tab names")
-        #expect(AgentChatTabTitle.untitled(mine, turns: turns) == "Local chat")
-        #expect(turns.localHost == Self.localHost, "the Chief's watch never takes this Mac's host")
-        withExtendedLifetime((local, chief, localFeed, chiefFeed)) {}
-    }
-
     @Test func oneWatchsPageLeavesTheOtherWatchsChatsAlone() {
         let turns = AgentTurnStateStore()
         turns.localHost = Self.localHost

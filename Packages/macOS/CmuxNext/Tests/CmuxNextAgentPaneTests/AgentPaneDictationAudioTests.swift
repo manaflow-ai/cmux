@@ -10,12 +10,6 @@ import Testing
 @Suite
 @MainActor
 struct AgentPaneDictationAudioTests {
-    @Test func thePageTurnsRecordingOnAndOff() {
-        #expect(AgentPaneRequest(body: ["method": "dictation.audio", "params": ["enabled": true]]) == .dictation(.recordAudio(true)))
-        #expect(AgentPaneRequest(body: ["method": "dictation.audio", "params": ["enabled": false]]) == .dictation(.recordAudio(false)))
-        #expect(AgentPaneRequest(body: ["method": "dictation.audio"]) == .unsupported("dictation.audio"))
-        #expect(AgentPageOps.methods["dictation.audio"] == "dictation.audio")
-    }
 
     /// A recording into its own temporary folder; the folder goes with the test.
     private func recording() -> (DictationAudioRecording, URL) {

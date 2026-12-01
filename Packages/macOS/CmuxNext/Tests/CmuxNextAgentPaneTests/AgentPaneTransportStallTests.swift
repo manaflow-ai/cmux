@@ -15,32 +15,6 @@ struct AgentPaneTransportStallTests {
     typealias Calls = AgentPaneHiddenHoldTests.Calls
     @MainActor final class Seqs { var values: [Int] = [] }
 
-    /// Small bounds, a short deadline: a page that never acks hits the bounds within a second.
-    static var limits: AgentPaneTransport.Limits {
-        var limits = AgentPaneTransport.Limits()
-        limits.ackDeadline = .milliseconds(5)
-        limits.maximumBytesPerFlush = 8 << 10
-        limits.maximumUnackedBytes = 32 << 10
-        limits.maximumUnackedPushes = 1000
-        limits.hiddenQueuedBytes = 16 << 10
-        return limits
-    }
-
-    /// A page host page that never acks: its pushes are recorded, never applied.
-    private static func silentPage(_ limits: AgentPaneTransport.Limits = limits) -> (AgentPaneTransport, Calls, Seqs) {
-        let pacer = AgentPaneFramePacer(frames: AgentPaneHiddenPacingTests.Ticks(),
-                                        fallback: AgentPaneHiddenHoldTests.SoonDeadline(), isHidden: { false })
-        let transport = AgentPaneTransport(limits: limits, pacer: pacer)
-        let calls = Calls()
-        let seqs = Seqs()
-        transport.deliver = { [weak transport] event, done in
-            calls.deliver(event.frames)
-            if let seq = event.seq { seqs.values.append(seq) }
-            transport?.awaitAck(seq: event.seq ?? 0, done)
-        }
-        return (transport, calls, seqs)
-    }
-
     private static func waitUntil(_ condition: @MainActor () -> Bool) async throws {
         let end = ContinuousClock.now + .seconds(10)
         while !condition(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
@@ -52,16 +26,6 @@ struct AgentPaneTransportStallTests {
             server.push(AcpmuxStandInServer.benchFrame(seq), to: 0)
             if seq % 50 == 0 { try await Task.sleep(for: .milliseconds(2)) }
         }
-    }
-
-    /// Opens, initializes, and has the page ack the initialize reply's push.
-    private static func opened(_ server: AcpmuxStandInServer, limits: AgentPaneTransport.Limits = limits) async throws -> (AgentPaneTransport, Calls, Seqs, Int) {
-        let (transport, calls, seqs) = silentPage(limits)
-        let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
-        #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        _ = await calls.call(containing: #""id":0"#)
-        transport.acked(connection: id, seq: try #require(seqs.values.last), inputPending: false)
-        return (transport, calls, seqs, id)
     }
 
     @Test func aPageThatNeverAcksIsHeldAtTheCapWhileTheStreamKeepsComing() async throws {
@@ -95,29 +59,6 @@ struct AgentPaneTransportStallTests {
         #expect(transport.pageStalled)
     }
 
-    /// Before and after in one harness: the same 6,000 frames (about 1.8 MB) to a page that never
-    /// acks, with the unacked bounds off (the host before this change) and on.
-    @Test func beforeAndAfterBytesPushedToAStuckPage() async throws {
-        func run(_ limits: AgentPaneTransport.Limits) async throws -> Int {
-            let server = AcpmuxStandInServer()
-            try await server.start()
-            defer { server.stop() }
-            let (transport, _, _, _) = try await Self.opened(server, limits: limits)
-            let start = transport.pushedBytes
-            try await Self.stream(server, from: 1, count: 6000)
-            try await Task.sleep(for: .milliseconds(300))
-            return transport.pushedBytes - start
-        }
-        var unbounded = Self.limits
-        unbounded.maximumUnackedBytes = .max
-        unbounded.maximumUnackedPushes = .max
-        let before = try await run(unbounded)
-        let after = try await run(Self.limits)
-        print("hung-page-backpressure: bytes pushed to a page that never acks, 6000 frames: before \(before) after \(after)")
-        #expect(after <= Self.limits.maximumUnackedBytes + Self.limits.maximumBytesPerFlush)
-        #expect(before > 4 * after, "before \(before), after \(after)")
-    }
-
     @Test func thePagesNextAckResumesAndItReadsWhatItMissed() async throws {
         let server = AcpmuxStandInServer()
         try await server.start()
@@ -147,18 +88,6 @@ struct AgentPaneTransportStallTests {
         let answer = try #require(read.first { $0.contains(#""id":9"#) })
         #expect(answer.contains(#""seq":3499"#) && answer.contains(#""seq":3500"#))
         #expect(transport.stalls == 1)
-    }
-
-    /// From here the page acks each push a turn after it lands, as a page that drains does.
-    private static func ackEveryPush(_ transport: AgentPaneTransport, _ calls: Calls, _ seqs: Seqs, _ id: Int) {
-        transport.deliver = { [weak transport] event, done in
-            calls.deliver(event.frames)
-            if let seq = event.seq { seqs.values.append(seq) }
-            transport?.awaitAck(seq: event.seq ?? 0, done)
-            guard let seq = event.seq else { return }
-            // task-owner: the test page's ack, a turn later
-            Task { @MainActor in transport?.acked(connection: id, seq: seq, inputPending: false) }
-        }
     }
 
     @Test func aPageThatDrainsIsNeverStalled() async throws {

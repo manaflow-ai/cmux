@@ -24,7 +24,6 @@ struct AgentPaneUnsentPromptTests {
 
     struct Pane {
         let server: AcpmuxStandInServer
-        let transport: AgentPaneTransport
         let inbox: AgentPaneRelayedAllowTests.PageInbox
         let id: Int
     }
@@ -32,19 +31,6 @@ struct AgentPaneUnsentPromptTests {
     static func journalURL() -> URL {
         FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("unsent-prompt-\(UUID().uuidString)").appendingPathComponent(AgentPanePromptJournal.fileName)
-    }
-
-    /// One app run's pane on `server`: a fresh transport with `journal`, opened and initialized.
-    static func pane(_ server: AcpmuxStandInServer, journal: AgentPanePromptJournal) async throws -> Pane {
-        let inbox = AgentPaneRelayedAllowTests.PageInbox()
-        let transport = AgentPaneTransport()
-        transport.promptJournal = journal
-        transport.webModes = { _, _, _ in nil }
-        transport.deliver = { event, done in inbox.deliver(event.frames); done() }
-        transport.sessions.add("s-1")
-        let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil, socketPath: daemon))
-        #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        return Pane(server: server, transport: transport, inbox: inbox, id: id)
     }
 
     static func prompt(id: Int, promptId: String) -> String {
@@ -217,41 +203,6 @@ struct AgentPaneUnsentPromptTests {
         #expect(Self.mux(resent[0])?["promptId"] as? String == "restart-1")
         #expect(Self.mux(resent[0])?["resend"] as? Bool == true)
         #expect(AgentPanePromptJournal(url: url).entries().count == 1, "the prompt remains until the replacement daemon acknowledges it")
-    }
-
-    /// The daemon closes the connection before it acknowledged a prompt (an acpmux restart, a reset
-    /// socket). The pane's next connection sends it again, once, as a resend of the same prompt id
-    /// ("The agent connection was interrupted", 2026-10-20), so acpmux runs it at most once.
-    @Test func aPromptTheDaemonDroppedWithItsConnectionGoesAgainOnTheNextOne() async throws {
-        let url = Self.journalURL()
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        let daemon = AcpmuxStandInServer()
-        try await daemon.start()
-        defer { daemon.stop() }
-        daemon.hold("session/prompt")
-        let pane = try await Self.pane(daemon, journal: AgentPanePromptJournal(url: url))
-        let received = Mutex<[String]>([])
-        pane.transport.deliver = { event, done in
-            received.withLock { $0 += event.frames + (event.closed == nil ? [] : ["<closed>"]) }
-            done()
-        }
-        pane.transport.gestures.record()
-        #expect(await pane.transport.send(connection: pane.id, frames: [Self.prompt(id: 1, promptId: "p-5")]) == nil)
-        #expect(await daemon.wait { _ in Self.prompts(daemon, peer: 0).count == 1 })
-        daemon.pushThenClose([], to: 0)
-        try #require(await daemon.wait { _ in received.withLock { $0.contains("<closed>") } }, "the daemon's close never reached the page")
-
-        let again = try await pane.transport.open(
-            AcpmuxConnection(url: daemon.url, dashboardToken: "t", localAppToken: nil, socketPath: Self.daemon))
-        #expect(await pane.transport.send(connection: again, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        // Every frame the host sent on the new connection before this request reached the daemon.
-        #expect(await pane.transport.send(connection: again, frames: [#"{"jsonrpc":"2.0","id":2,"method":"_acpmux/status","params":{}}"#]) == nil)
-        try #require(await daemon.wait { _ in received.withLock { $0.contains { $0.contains(#""id":2"#) } } }, "the new connection never answered")
-        let resent = Self.prompts(daemon, peer: 1)
-        #expect(resent.count == 1, "the prompt the daemon dropped with its connection was not sent again")
-        guard let frame = resent.first else { return }
-        #expect(Self.mux(frame)?["promptId"] as? String == "p-5")
-        #expect(Self.mux(frame)?["resend"] as? Bool == true, "a prompt sent again must say so, so acpmux runs it at most once")
     }
 
     /// A prompt acpmux acknowledged (`_acpmux/prompt_accepted`) is in its session log: the

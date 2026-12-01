@@ -11,20 +11,6 @@ import Testing
 struct NewTabWarmSnapshotTests {
     private static let warm = #"{"sessions":[{"sessionId":"s1","displayTitle":"Fix the build","updatedAt":1}]}"#
 
-    @Test func thePageRequestDecodesAndAnOversizedOneIsRefused() throws {
-        // The page's own JSON text is kept byte for byte: nothing parses it or writes it again (sorted) on the main thread.
-        let text = #"{"sessions":[{"updatedAt":1,"sessionId":"s1"}],"device":[]}"#
-        #expect(AgentPaneRequest(body: ["method": "newTab.warm", "params": ["warm": text]]) == .newTabWarm(text))
-        let big = String(repeating: "x", count: AgentPaneNewTab.maximumWarmBytes + 1)
-        #expect(AgentPaneRequest(body: ["method": "newTab.warm", "params": ["warm": big]]) == .unsupported("newTab.warm"))
-        #expect(AgentPaneRequest(body: ["method": "newTab.warm", "params": ["warm": ""]]) == .unsupported("newTab.warm"))
-        // An object (a page from before the page posted its text) is refused, not encoded here.
-        #expect(AgentPaneRequest(body: ["method": "newTab.warm", "params": ["warm": ["sessions": []]]])
-            == .unsupported("newTab.warm"))
-        #expect(AgentPaneRequest(body: ["method": "newTab.warm"]) == .unsupported("newTab.warm"))
-        #expect(AgentPageOps.all.contains(AgentPageOps.namespace + "newTab.warm"))
-    }
-
     @Test func aLocalPageWarmsTheNextContextAndStaysUntouched() async throws {
         AgentPaneNewTab.warmed = nil
         defer { AgentPaneNewTab.warmed = nil }

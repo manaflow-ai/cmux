@@ -34,34 +34,6 @@ import Testing
      "needsCode":false,"expiresAtMs":4102444800000,"added":false}
     """.utf8)
 
-    /// `readiness`: false answers method-not-found for `_acpmux/account/readiness` (an older daemon).
-    private func make(readiness: Bool = true) -> (harnesses: SettingsHarnesses, recorder: Recorder, signIn: OnboardingSignIn) {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-onboarding-sign-in-\(UUID().uuidString)")
-        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
-            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
-        let recorder = Recorder()
-        let harnesses = SettingsHarnesses(environment: { environment },
-            fetch: { _ in [] },
-            fetchHealth: { _, _ in Data(#"{"harnesses":[]}"#.utf8) },
-            openTerminal: { _ in true },
-            accountsCall: { _, method, _ in
-                switch method {
-                case .accounts, .accountUsage: return Self.accountsReply
-                case .accountReadiness:
-                    await MainActor.run { recorder.readinessReads += 1 }
-                    guard readiness else { throw AcpmuxRPCError(code: -32601, message: "method not found") }
-                    return Self.readinessReply
-                case .accountSignIn: return Self.start
-                case .accountSignInFinish: return Data(#"{"signedIn":true,"account":"codex-login"}"#.utf8)
-                default: return Data("{}".utf8)
-                }
-            },
-            claudeStatus: { _, _ in nil },
-            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true),
-            openSignInPage: { url, _ in recorder.opened.append(url); return nil })
-        return (harnesses, recorder, OnboardingSignIn.forwarding { harnesses })
-    }
-
     private func page(_ signIn: OnboardingSignIn?) -> (OnboardingModel, OnboardingPageProvider) {
         let model = OnboardingModel(services: MockOnboardingServices(), step: .agents)
         return (model, OnboardingPageProvider(model: model, signIn: signIn))

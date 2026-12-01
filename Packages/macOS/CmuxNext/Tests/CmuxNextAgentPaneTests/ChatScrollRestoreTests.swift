@@ -13,12 +13,6 @@ import Testing
 struct ChatScrollRestoreTests {
     static let context = PageCallContext(page: PageDescriptor.agent.id)
 
-    static func call(_ method: String, _ params: [String: JSONValue], tab: String? = nil) async throws -> JSONValue {
-        let provider = AgentPageProvider { _ in nil }
-        provider.tabKey = { tab }
-        return try await provider.call(AgentPageOps.namespace + method, params: .object(params), context: context)
-    }
-
     @Test func aChatReopensWhereItRestedAfterARelaunch() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "scroll-anchors-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

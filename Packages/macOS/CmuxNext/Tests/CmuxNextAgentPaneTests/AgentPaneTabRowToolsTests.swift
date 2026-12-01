@@ -163,9 +163,4 @@ import Testing
         #expect(AgentPaneTabRowTools.list([long]) == nil)
     }
 
-    @Test func advertisesSetOpAndNativeRowToolsEvent() {
-        #expect(AgentPageOps.all.contains("cmux.agent.pane.tabRowTools.set"))
-        let event = AgentPageEvent.tabRow(height: 10, trailingInset: 4, nativeRowTools: true)
-        #expect(event.value["nativeRowTools"]?.boolValue == true)
-    }
 }

@@ -84,37 +84,6 @@ struct ChatScrollRestoreDefaultPathTests {
         #expect(try detail("s-2", tab: "tab-a") == .object(["sessionId": .string("s-2"), "scrollAnchor": .null]))
     }
 
-    /// Both hosts read and write the one store, so a chat opened on either reopens where the other
-    /// left it — a pane with `agent.pageHost` on beside one without, or the setting changed between
-    /// two runs.
-    @Test func thePageHostAndThePanesOwnHostShareTheOneStore() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "anchors-shared-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let files = AgentPaneStateFiles()
-        defer {
-            AgentPaneScrollAnchors.shared = nil
-            try? FileManager.default.removeItem(at: directory)
-        }
-        AgentPaneScrollAnchors.shared = AgentPaneScrollAnchors(directory: directory, files: files)
-
-        // Written on the pane's own host, read on the page host.
-        _ = Self.value(Self.call("chat.scrollAnchor", ["sessionId": "s-3", "rowId": "user-7", "offset": 8]))
-        let provider = AgentPageProvider { _ in nil }
-        let read = try await provider.call(
-            AgentPageOps.namespace + "chat.scrollAnchor.get",
-            params: .object(["sessionId": .string("s-3")]),
-            context: PageCallContext(page: PageDescriptor.agent.id))
-        #expect(read == .object(["rowId": .string("user-7"), "offset": .number(8)]))
-
-        // And the other way: written on the page host, read on the pane's own.
-        _ = try await provider.call(
-            AgentPageOps.namespace + "chat.scrollAnchor",
-            params: .object(["sessionId": .string("s-4"), "rowId": .string("user-9"), "offset": .number(3)]),
-            context: PageCallContext(page: PageDescriptor.agent.id))
-        let back = Self.value(Self.call("chat.scrollAnchor.get", ["sessionId": "s-4"])) as? [String: Any]
-        #expect(back?["rowId"] as? String == "user-9")
-    }
-
     @Test func aRequestWithoutAChatIsRefusedAndNothingIsKept() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "anchors-refuse-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

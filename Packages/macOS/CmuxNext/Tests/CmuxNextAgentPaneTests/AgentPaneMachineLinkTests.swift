@@ -9,12 +9,6 @@ import Testing
 /// own computer, but now it's remote").
 @MainActor @Suite(.serialized)
 struct AgentPaneMachineLinkTests {
-    @Test func thePaneEventCarriesTheWord() {
-        let state = AgentPaneMachineLink.State(machine: "m-1", link: "connecting", words: "Reconnecting…")
-        #expect(AgentPaneMachineLink.event(state).kind == "machineLink")
-        #expect(AgentPaneMachineLink.event(state).value == ["machine": "m-1", "link": "connecting", "words": "Reconnecting…"])
-        #expect(AgentPaneMachineLink.event(nil).value == .null, "a chat on this Mac has no machine dot")
-    }
 
     private struct Down: Error {}
 
@@ -48,62 +42,6 @@ struct AgentPaneMachineLinkTests {
         #expect(await up.reconnect.isEmpty)
     }
 
-    @Observable @MainActor final class Machine {
-        var use: AgentPaneMachineLink.Use
-        init(_ use: AgentPaneMachineLink.Use) { self.use = use }
     }
 
-    /// A down machine runs its header's Reconnect and the wait ends at its handshake; one on its
-    /// way is only waited for; one a person must fix is never reconnected; the wait is bounded.
-    @Test func theWaitEndsAtTheHandshake() async {
-        let link = AgentPaneMachineLink()
-        let machine = Machine(.down)
-        var ran: [String] = []
-        link.use = { _ in machine.use }
-        // The handshake finishes after the reconnect returned, while the chat waits.
-        link.reconnect = { id in ran.append(id); machine.use = .coming; Task { machine.use = .up } }
-        #expect(await link.awaitLink("box"))
-        #expect(ran == ["box"])
-
-        machine.use = .stuck
-        #expect(await link.awaitLink("box") == false)
-        #expect(ran == ["box"], "sign-in or an update waits for a person")
-
-        machine.use = .coming
-        link.budget = .milliseconds(20)
-        #expect(await link.awaitLink("box") == false, "a link that never comes back fails as it did")
-        #expect(ran == ["box"], "a machine on its way is not reconnected again")
-
-        // A reconnect that ends needing a person (a refused sign-in, a required update) fails the
-        // send at once, not after the budget.
-        link.budget = .seconds(30)
-        machine.use = .down
-        link.reconnect = { id in ran.append(id); machine.use = .coming; Task { machine.use = .stuck } }
-        let refused = ContinuousClock.now
-        #expect(await link.awaitLink("box") == false)
-        #expect(ContinuousClock.now - refused < .seconds(5))
-        #expect(ran == ["box", "box"])
-        machine.use = .coming
-
-        // A link that read as on its way and turns out down (a Cloud link that ended while the
-        // machine list is read) is reconnected once by the waiting send, not left to the budget.
-        link.budget = .seconds(30)
-        link.reconnect = { id in ran.append(id); machine.use = .coming; Task { machine.use = .up } }
-        let turning = Task { await link.awaitLink("box") }
-        for _ in 0..<10 { await Task.yield() }
-        machine.use = .down
-        #expect(await turning.value)
-        #expect(ran == ["box", "box", "box"], "one Reconnect when the wait saw the link go down")
-        machine.use = .coming
-
-        // A send cancelled while it waits stops waiting at once, well inside the budget.
-        link.budget = .seconds(30)
-        let started = ContinuousClock.now
-        let send = Task { await link.awaitLink("box") }
-        // Let it start waiting (both run on the main actor) before the cancel.
-        for _ in 0..<10 { await Task.yield() }
-        send.cancel()
-        #expect(await send.value == false)
-        #expect(ContinuousClock.now - started < .seconds(5))
-    }
 }

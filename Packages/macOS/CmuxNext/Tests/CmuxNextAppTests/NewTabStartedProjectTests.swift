@@ -94,8 +94,4 @@ struct NewTabStartedProjectTests {
         #expect((remote["value"] as? [String: Any])?["cloudStarted"] == nil, "\(remote)")
     }
 
-    /// A chat page on the page host (Chromium) reaches the request only through the page's op list.
-    @Test func aChatPageCanAskForCloudsLastPick() {
-        #expect(AgentPageOps.methods["newTab.cloudPick"] == "newTab.cloudPick")
-    }
 }

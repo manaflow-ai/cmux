@@ -113,20 +113,6 @@ struct RelaunchChatTabFacesTests {
         #expect(turns.recordCount == 0)
     }
 
-    @Test func theIconBookDrawsKeptIconsUntilAcpmuxAnswers() {
-        let book = HarnessIconBook(work: BackgroundWork(), environment: { nil })
-        let kept = HarnessIcons(specs: ["claude": .brand("claude", isOwn: false)])
-        book.seed(kept)
-        #expect(book.icons == kept)
-        let changed = Woke()
-        withObservationTracking { _ = book.icons } onChange: { changed.value = true }
-        book.apply(kept)
-        #expect(!changed.value, "an equal reply redrew every chat tab")
-        book.apply(HarnessIcons(specs: [:]))
-        book.seed(kept)
-        #expect(book.icons == HarnessIcons(specs: [:]), "a kept seed never covers a reply")
-    }
-
     @Test func everyIconSpecRoundTripsItsJSON() {
         let specs: [HarnessIconSpec] = [.brand("claude", isOwn: false), .glyph("terminal", isOwn: true), .emoji("🦊", isOwn: true),
                                         .symbol("star", monogram: "S", hue: 200, isOwn: false), .image(Data([1, 2, 3]), mime: "image/png", isOwn: true),

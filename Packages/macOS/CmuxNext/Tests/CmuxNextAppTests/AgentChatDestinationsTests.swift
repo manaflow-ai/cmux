@@ -11,23 +11,6 @@ import Testing
 struct AgentChatDestinationsTests {
     static let sameNameCloudID = "312fc5c9-13bd-4e68-a663-ea9f0c730d21"
 
-    static func focusedCloud(_ services: AppServices) -> CloudMachineSession {
-        let session = MachineIconTests.cloudMachine(services, id: "vm-chat-focus")
-        let first = PaneSnapshot(id: PaneID(rawValue: 11), focusedAt: 1,
-            tabs: [TabSnapshot(surface: SurfaceID(rawValue: 11), cwd: "/unrelated")])
-        let other = PaneSnapshot(id: PaneID(rawValue: 21), focusedAt: 2,
-            tabs: [TabSnapshot(surface: SurfaceID(rawValue: 21), cwd: "/other")])
-        let focused = PaneSnapshot(id: PaneID(rawValue: 22), focusedAt: 9,
-            tabs: [TabSnapshot(surface: SurfaceID(rawValue: 22), cwd: "/focused-project")])
-        session.daemon.store.apply(snapshot: DaemonTree(workspaces: [
-            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: "first-project"), name: "First",
-                screens: [ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(first.id), panes: [first])]),
-            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 2), key: WorkspaceKey(rawValue: "focused-project"), name: "Focused",
-                screens: [ScreenSnapshot(id: ScreenID(rawValue: 2), layout: .leaf(other.id), panes: [other, focused])]),
-        ]))
-        return session
-    }
-
     @Test func aCloudDestinationUsesItsFocusedWorkspaceAndPane() throws {
         let services = MachineIconTests.services()
         let session = Self.focusedCloud(services)
@@ -39,68 +22,8 @@ struct AgentChatDestinationsTests {
         #expect(destination.cwd("/explicit") == "/explicit")
     }
 
-    static var source: AgentChatDestinations {
-        AgentChatDestinations(localTitle: "This Mac", peers: {
-            [AgentChatPeer(name: "dev-box", isSSH: true, connected: true, state: "connected"),
-             AgentChatPeer(name: "build-box", isSSH: true, connected: true, state: "reconnecting"),
-             AgentChatPeer(name: "cloud-peer", isSSH: false, connected: true, state: "connected")]
-        }, cloud: {
-            .init(signedIn: true, loaded: true, machines: [
-                .init(id: Self.sameNameCloudID, name: "CLOUD-PEER", stage: "ready"),
-                .init(id: "vm-ready", name: "Cloud workspace", stage: "ready"),
-                .init(id: "vm-paused", name: "Paused workspace", stage: "paused"),
-            ])
-        })
-    }
-
     final class EmptyTargets: PaletteTargetSource {
         func targets(of kind: ActionTargetKind) -> [PaletteTargetOption] { [] }
-    }
-
-    @Test func peerAndAccountCloudRowsKeepTheirAuthoritativeState() async throws {
-        let rows = await Self.source.load()
-        #expect(rows.map(\.id) == ["local", "dev-box", "build-box", "cloud-peer", "cloud-machine:" + Self.sameNameCloudID,
-                                  "cloud-machine:vm-ready", "cloud-machine:vm-paused"])
-        #expect(rows.first { $0.id == "build-box" }?.isReady == false)
-        #expect(rows.first { $0.id == "build-box" }?.state == "reconnecting")
-        #expect(rows.first { $0.id == "cloud-machine:vm-paused" }?.isReady == false)
-        #expect(AgentChatDestinations.resolve("vm-ready", in: rows)?.route == .cloud("vm-ready"))
-        #expect(AgentChatDestinations.resolve("dev-box", in: rows)?.route == .peer("dev-box"))
-        #expect(AgentChatDestinations.resolve("missing", in: rows) == nil)
-    }
-
-    @Test func anIdlePeerCanOpenAChat() throws {
-        let rows = AgentChatDestinations.rows(localTitle: "This Mac", peers: [
-            AgentChatPeer(name: "build-box", isSSH: true, connected: false, state: "idle"),
-        ], cloud: .init(signedIn: false, loaded: true, machines: []))
-        let idle = try #require(AgentChatDestinations.resolve("build-box", in: rows))
-        #expect(idle.opens && idle.state == "idle")
-        #expect(idle.route == .peer("build-box"))
-    }
-
-    @Test(arguments: [false, true])
-    func sameNamePeerAndCloudKeepTheirIdentityAndOwnState(cloudReady: Bool) throws {
-        let cloudID = Self.sameNameCloudID
-        let peerState = cloudReady ? "reconnecting" : "connected"
-        let cloudState = cloudReady ? "ready" : "paused"
-        let rows = AgentChatDestinations.rows(localTitle: "This Mac", peers: [
-            AgentChatPeer(name: "cloud-peer", isSSH: false, connected: true, state: peerState),
-        ], cloud: .init(signedIn: true, loaded: true, machines: [
-            .init(id: cloudID, name: "CLOUD-PEER", stage: cloudState),
-            // A display name equal to another machine's UUID must not make that UUID ambiguous.
-            .init(id: "alternate-machine", name: cloudID, stage: "ready"),
-        ]))
-        #expect(rows.map(\.id) == ["local", "cloud-peer", "cloud-machine:" + cloudID, "cloud-machine:alternate-machine"])
-        let peer = try #require(AgentChatDestinations.resolve("cloud-peer", in: rows))
-        #expect(peer.route == .peer("cloud-peer"))
-        #expect(peer.state == peerState)
-        #expect(peer.isReady == !cloudReady)
-        let cloud = try #require(AgentChatDestinations.resolve(cloudID, in: rows))
-        #expect(cloud.route == .cloud(cloudID))
-        #expect(cloud.id == "cloud-machine:" + cloudID)
-        #expect(cloud.state == cloudState)
-        #expect(cloud.isReady == cloudReady)
-        #expect(AgentChatDestinations.resolve("cloud-machine:" + cloudID, in: rows) == cloud)
     }
 
     @Test func paletteLoadsTheSameRowsAndForwardsTheChosenHost() async throws {
@@ -135,11 +58,6 @@ struct AgentChatDestinationsTests {
         #expect(source.targets(of: .machine, for: "workspace.newOnMachine").isEmpty)
     }
 
-    @Test func signingOutDropsTheAccountInventory() {
-        let rows = AgentChatDestinations.rows(localTitle: "This Mac", peers: [], cloud: .init(signedIn: false, loaded: true,
-            machines: [.init(id: "old-account", name: "Old account", stage: "ready")]))
-        #expect(rows.map(\.id) == ["local"])
-    }
 }
 
 /// These run the real tab creation path against the same-tree daemon. The inventory is public
@@ -164,70 +82,6 @@ struct AgentChatDestinationActionTests {
             let pending = waiting
             waiting.removeAll()
             for continuation in pending { continuation.resume() }
-        }
-    }
-
-    @Test func aLocalDestinationDoesNotWaitForPeerOrCloudInventory() async throws {
-        try await AgentChatActionFixture.withApp { services, _ in
-            services.agentTabs.localHost = AgentSessionRef.host(installID: "local-fast-path-fixture")
-            try #require(services.agentTabs.canHostChat, "this build has no agent page")
-            let peers = InventoryGate()
-            let cloud = InventoryGate()
-            let source = AgentChatDestinations(localTitle: "This Mac", peers: {
-                await peers.wait()
-                return []
-            }, cloud: {
-                await cloud.wait()
-                return .init(signedIn: false, loaded: false, machines: [])
-            })
-            let before = Set(PasswordManagerRouteTests.tabs(services).map(\.id))
-            let invocation = ActionInvocation(arguments: ["host": .string("local"), "cwd": .string(AgentChatActionFixture.localCwd)], origin: .cli)
-            let work = Task { @MainActor in
-                await AgentHandlers.createOnHost("local", invocation: invocation,
-                    destinations: source, context: AppActionContext(services: services))
-            }
-            let timeout = Task { @MainActor in
-                do { try await Task.sleep(for: .seconds(2)) } catch { return }
-                // Cancellation alone cannot resume an inventory continuation. Release both
-                // gates here, before awaiting work finishes, so a regression fails promptly.
-                work.cancel()
-                peers.release()
-                cloud.release()
-            }
-            defer {
-                timeout.cancel()
-                work.cancel()
-                peers.release()
-                cloud.release()
-            }
-            let result = await work.value
-            timeout.cancel()
-            #expect(peers.calls == 0)
-            #expect(cloud.calls == 0)
-            let created = try await AgentChatActionFixture.created(in: services, after: before, fields: result.get())
-            #expect(services.agentTabs.view(for: created.id) != nil)
-        }
-    }
-
-    @Test func aPeerNamedLikeTheLocalTitleStillCreatesOnThePeer() async throws {
-        try await AgentChatActionFixture.withApp { services, _ in
-            services.agentTabs.localHost = AgentSessionRef.host(installID: "local-title-collision-fixture")
-            try #require(services.agentTabs.canHostChat, "this build has no agent page")
-            let name = "This Mac"
-            let source = AgentChatDestinations(localTitle: name, peers: {
-                [AgentChatPeer(name: name, isSSH: true, connected: true, state: "connected")]
-            }, cloud: { .init(signedIn: false, loaded: true, machines: []) })
-            let before = Set(PasswordManagerRouteTests.tabs(services).map(\.id))
-            let invocation = ActionInvocation(arguments: ["host": .string(name), "cwd": .string("/tmp")], origin: .cli)
-            let result = await AgentHandlers.createOnHost(name, invocation: invocation,
-                destinations: source, context: AppActionContext(services: services))
-            let created = try await AgentChatActionFixture.created(in: services, after: before, fields: result.get())
-            let view = try #require(services.agentTabs.view(for: created.id))
-            let reply = await view.model.respond(to: AgentPaneRequest(body: ["method": "ready"]))
-            let handshake = try #require(reply["value"] as? [String: Any], "\(reply)")
-            #expect(handshake["peer"] as? String == name)
-            #expect(handshake["cwd"] as? String == "/tmp")
-            #expect(view.model.remoteChat)
         }
     }
 

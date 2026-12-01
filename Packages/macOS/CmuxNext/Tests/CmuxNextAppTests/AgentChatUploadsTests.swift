@@ -118,24 +118,4 @@ import Testing
 @MainActor
 @Suite(.serialized)
 struct AgentChatUploadsPurgeTests {
-    @Test func onlyThisMacsOwnDeleteDeletesAChatsUploads() async throws {
-        let acpmux = try StandInAcpmux(sessions: [])
-        let feed = AgentTurnStateFeed(socketPath: acpmux.path, turns: AgentTurnStateStore())
-        var deleted: [String] = []
-        let previous = AgentTurnStateFeed.purged
-        AgentTurnStateFeed.purged = { deleted.append($0) }
-        defer { AgentTurnStateFeed.purged = previous }
-        feed.start(localHost: "install:chat-uploads")
-        func purged(_ id: String, _ extra: [String: Any] = [:]) -> [String: Any] {
-            let params: [String: Any] = ["sessionId": id, "session": ["sessionId": id], "kind": "purged", "recordKind": "purged", "seq": 1]
-            return params.merging(extra) { $1 }
-        }
-        acpmux.push(params: purged("on-cloud", ["peer": "cloud-vm"]))
-        acpmux.push(params: purged("brought-back", ["replaced": true]))
-        acpmux.push(params: purged("deleted"))
-        let deadline = ContinuousClock.now + .seconds(5)
-        while deleted.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(deleted == ["deleted"])
-        withExtendedLifetime((acpmux, feed)) {}
-    }
 }

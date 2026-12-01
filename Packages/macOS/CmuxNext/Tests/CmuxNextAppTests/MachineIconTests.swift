@@ -38,13 +38,6 @@ struct MachineIconTests {
         services.machines.local.store.apply(snapshot: tree)
     }
 
-    /// A Cloud machine `id` this run has not loaded (stopped, or its link has not answered).
-    static func cloudMachine(_ services: AppServices, id: String) -> CloudMachineSession {
-        let session = CloudTestLink.session(id: id, name: "Icon VM", mainWork: services.mainWork)
-        services.machines.add(session)
-        return session
-    }
-
     /// This Mac's sidebar header.
     static func header(_ services: AppServices) -> SidebarMachine? {
         SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile).lazy.compactMap(\.machine).first { $0.kind == .local }

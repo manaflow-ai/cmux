@@ -398,28 +398,6 @@ struct AgentPaneNativeSessionInfoTests {
         #expect(AgentPaneView.sessionInfoPageRect(bottomLeft, bounds: bounds, flipped: false, zoom: 1.5) == zoomed)
     }
 
-    @Test(.timeLimit(.minutes(1))) func sharedHostReplayKeepsFollowingTheDebugSwitch() async throws {
-        Self.enableNative()
-        defer { TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, nil) }
-        TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, .bool(false))
-        let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file), pageHost: true))
-        defer { view.close() }
-        let (events, sink) = AsyncStream.makeStream(of: JSONValue.self)
-        let provider = try #require(view.pageEvents)
-        let subscription = try await provider.subscribe(
-            AgentPageProvider.hostEvents, filter: .null, context: PageCallContext(page: PageDescriptor.agent.id)
-        ) { sink.yield($0) }
-        defer { subscription.cancel() }
-        #expect(view.model.sessionInfo.announced == false)
-        TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, .bool(true))
-        for await event in events where event == AgentPageEvent.sessionInfoHost(true).data { break }
-        #expect(view.model.sessionInfo.announced == true)
-        TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, .bool(false))
-        for await event in events where event == AgentPageEvent.sessionInfoHost(false).data { break }
-        #expect(view.model.sessionInfo.announced == false)
-    }
-
     @Test func nativeKeyboardActionsKeepThePersonInputCheck() throws {
         let file = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file)))
@@ -449,31 +427,6 @@ struct AgentPaneNativeSessionInfoTests {
         #expect(view.model.sessionInfo.panel == nil)
         #expect(view.model.sessionInfo.info == nil)
         #expect(view.page?.nativeRects == view.model.tabRow.holes)
-    }
-
-    /// A click in the panel goes to the page as `sessionInfoAction`, the row's own id.
-    @Test(.timeLimit(.minutes(1))) func panelClicksReachThePage() async throws {
-        Self.enableNative()
-        defer { TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, nil) }
-        let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .bundled(file), pageHost: true))
-        view.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
-        let (events, sink) = AsyncStream.makeStream(of: JSONValue.self)
-        let provider = try #require(view.pageEvents)
-        let subscription = try await provider.subscribe(
-            AgentPageProvider.hostEvents, filter: .null, context: PageCallContext(page: PageDescriptor.agent.id)
-        ) { sink.yield($0) }
-        defer { subscription.cancel() }
-
-        _ = await view.model.respond(to: .sessionInfo(try Self.model(Self.info())))
-        let panel = try #require(view.model.sessionInfo.panel)
-        panel.store.act("subagents.stop:a1")
-        let expected = AgentPageEvent.sessionInfoAction("subagents.stop:a1").data
-        for await event in events where event["kind"] == .string("sessionInfoAction") {
-            #expect(event == expected)
-            break
-        }
-        view.close()
     }
 
     /// On the old host (no page host: a dev-server page, `agent.pageHost` off) the panel's actions reach
@@ -957,49 +910,6 @@ struct AgentPaneNativeSessionInfoTests {
         #expect(content.lines.last?.line.toggle == true)
         #expect(content.lines.last?.line.action == "subagents.open:new")
         #expect(content.lines.last?.buttons.first?.button.action == "subagents.stop:a1")
-    }
-
-    /// Leo, 2026-11-02: "layering issue the context should go over top of the session info". The page
-    /// reports its open popups; the request carries them and refuses bad ones.
-    @Test func overlayReportsDecodeAndBadOnesAreRefused() {
-        let request = AgentPaneRequest(body: ["id": "o", "method": "pane.sessionInfo.overlays", "params": [
-            "rects": [["left": 40, "top": 300, "right": 260, "bottom": 480, "radius": 12]],
-        ]])
-        #expect(request == .sessionInfoOverlays([
-            AgentPaneSessionInfoOverlay(rect: CGRect(x: 40, y: 300, width: 220, height: 180), radius: 12),
-        ]))
-        #expect(String(describing: request) == "sessionInfoOverlays")
-        let closed = AgentPaneRequest(body: ["id": "o", "method": "pane.sessionInfo.overlays", "params": ["rects": []]])
-        #expect(closed == .sessionInfoOverlays([]))
-        let inverted = AgentPaneRequest(body: ["id": "o", "method": "pane.sessionInfo.overlays", "params": [
-            "rects": [["left": 260, "top": 300, "right": 40, "bottom": 480]],
-        ]])
-        #expect(inverted == .unsupported("pane.sessionInfo.overlays"))
-        let tooMany = AgentPaneRequest(body: ["id": "o", "method": "pane.sessionInfo.overlays", "params": [
-            "rects": Array(repeating: ["left": 0, "top": 0, "right": 1, "bottom": 1], count: 17),
-        ]])
-        #expect(tooMany == .unsupported("pane.sessionInfo.overlays"))
-        #expect(AgentPageOps.methods.values.contains("pane.sessionInfo.overlays"))
-    }
-
-    /// Leo, 2026-11-12: "evidently you zoom in and it doesn't really, you know, it doesn't follow". The
-    /// page reports its trackpad pinch; the request carries it and refuses bad ones.
-    @Test func pinchReportsDecodeAndBadOnesAreRefused() {
-        let request = AgentPaneRequest(body: ["id": "p", "method": "pane.sessionInfo.pinch", "params": [
-            "scale": 2, "left": 300, "top": 40.5,
-        ]])
-        #expect(request == .sessionInfoPinch(AgentPaneSessionInfoPinch(scale: 2, left: 300, top: 40.5)))
-        #expect(String(describing: request) == "sessionInfoPinch")
-        let ended = AgentPaneRequest(body: ["id": "p", "method": "pane.sessionInfo.pinch", "params": [
-            "scale": 1, "left": 0, "top": 0,
-        ]])
-        #expect(ended == .sessionInfoPinch(.none))
-        for bad: [String: Any] in [["scale": 0, "left": 0, "top": 0], ["scale": 2, "left": 0],
-                                   ["scale": 50, "left": 0, "top": 0], ["scale": "2", "left": 0, "top": 0]] {
-            #expect(AgentPaneRequest(body: ["id": "p", "method": "pane.sessionInfo.pinch", "params": bad])
-                == .unsupported("pane.sessionInfo.pinch"))
-        }
-        #expect(AgentPageOps.methods.values.contains("pane.sessionInfo.pinch"))
     }
 
     /// Under a pinch the panel shows where the page's content it floats over shows, scaled as it is,

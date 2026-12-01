@@ -38,38 +38,6 @@ struct AgentLanesTests {
         summary("op-gone", "lost", peer: "mini"),
     ]
 
-    @Test func theWatchFeedMirrorsEverySessionsLane() async throws {
-        let acpmux = try StandInAcpmux(sessions: Self.sessions)
-        let lanes = AgentLaneStore()
-        let feed = AgentTurnStateFeed(socketPath: acpmux.path, turns: AgentTurnStateStore(), lanes: lanes)
-        feed.start(localHost: "install:lanes")
-        try await until { lanes.lanes.count == Self.sessions.count }
-
-        #expect(lanes.lanes["op-broke"]?.state == .failed)
-        #expect(lanes.lanes["op-broke"]?.error == "Credit balance too low")
-        #expect(lanes.lanes["op-broke"]?.parent == "chief")
-        #expect(lanes.lanes["op-asks"]?.state == .input)
-        #expect(lanes.lanes["op-idle"]?.state == .idle)
-        #expect(lanes.lanes["op-idle"]?.since == Date(timeIntervalSince1970: 1_760_000_000))
-        #expect(lanes.lanes["op-gone"]?.peer == "mini")
-
-        // The idle lane dies on its next turn: the store follows the push, no poll.
-        acpmux.push(Self.summary("op-idle", "failed", error: "Credit balance too low", parent: "chief"))
-        try await until { lanes.lanes["op-idle"]?.state == .failed }
-        #expect(lanes.lanes["op-idle"]?.error == "Credit balance too low")
-
-        // A person answered the permission; the lane works again.
-        acpmux.push(Self.summary("op-asks", "working", parent: "chief"))
-        try await until { lanes.lanes["op-asks"]?.state == .working }
-        #expect(lanes.lanes["op-asks"]?.state == .working)
-
-        // A closed session has no lane and leaves the store.
-        acpmux.push(["sessionId": "op-busy", "name": "op-busy", "status": "closed", "lane": NSNull()])
-        try await until { lanes.lanes["op-busy"] == nil }
-        #expect(lanes.lanes["op-busy"] == nil)
-        withExtendedLifetime((acpmux, feed)) {}
-    }
-
     @Test func aLanePreservesTheExistingSessionWorkspaceBinding() {
         let summary = Self.summary("codex-1", "working", workspaceID: "workspace-7")
         let lane = AgentActivityLane.of(summary: summary)

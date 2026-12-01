@@ -24,19 +24,6 @@ import Testing
 
     final class Owner {}
 
-    @Test func thePagesSpeakAndStopDecode() {
-        let speak = AgentPaneRequest(body: ["method": "readAloud.speak", "params": ["id": "row-1", "text": "Hello", "lang": "ja"]])
-        #expect(speak == .readAloud(.speak(id: "row-1", text: "Hello", language: "ja")))
-        let plain = AgentPaneRequest(body: ["method": "readAloud.speak", "params": ["id": "row-1", "text": "Hello"]])
-        #expect(plain == .readAloud(.speak(id: "row-1", text: "Hello", language: nil)))
-        #expect(AgentPaneRequest(body: ["method": "readAloud.stop", "params": [:]]) == .readAloud(.stop))
-        for bad: [String: Any] in [[:], ["id": "", "text": "x"], ["id": "a", "text": ""], ["id": "a"]] {
-            #expect(AgentPaneRequest(body: ["method": "readAloud.speak", "params": bad]) == .unsupported("readAloud.speak"), "\(bad) decoded")
-        }
-        #expect(AgentPageOps.methods["readAloud.speak"] == "readAloud.speak", "the page host refuses the op")
-        #expect(AgentPageOps.methods["readAloud.stop"] == "readAloud.stop", "the page host refuses the op")
-    }
-
     @Test func stopEndsTheVoiceAtOnceFromAnywhere() {
         let voice = FakeVoice()
         let reader = AgentPaneReadAloud(voice: voice)

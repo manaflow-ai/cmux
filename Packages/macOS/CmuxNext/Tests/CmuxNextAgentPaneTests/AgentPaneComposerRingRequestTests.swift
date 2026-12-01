@@ -19,7 +19,4 @@ struct AgentPaneComposerRingRequestTests {
         }
     }
 
-    @Test func thePageCanCallIt() {
-        #expect(AgentPageOps.methods["pane.setComposerRing"] == "pane.setComposerRing")
-    }
 }

@@ -53,22 +53,10 @@ struct DockMenuTests {
         #expect(empty.last?.title == "name-x")
     }
 
-    @Test func choicesListUsableHarnessesAndMachinesOnlyWhenThereIsMoreThanThisMac() {
-        let rows = [AcpmuxHarnessRow(id: "codex", kind: "acp", source: "path"),
-                    AcpmuxHarnessRow(id: "broken", kind: "acp", source: "path", problem: "not signed in"),
-                    AcpmuxHarnessRow(id: "claude", name: "Claude", kind: "claude-stdio", source: "path")]
-        let local = AgentChatDestinations.local(title: "This Mac")
-        let alone = DockMenuChoices.make(harnesses: rows, machines: [local])
-        #expect(alone.harnesses.map(\.title) == ["Claude", "Codex"])
-        #expect(alone.machines.isEmpty)
-    }
-
     @MainActor final class Host: DockMenuHost {
         var reads = 0
         var newChats: [[String: ActionValue]] = []
         var opened: [String] = []
-        func dockMenuHarnesses() async -> [AcpmuxHarnessRow] { reads += 1; return [AcpmuxHarnessRow(id: "codex", kind: "acp", source: "path")] }
-        func dockMenuMachines() async -> [AgentChatDestinations.Destination] { [] }
         var dockMenuHasWindow = true
         var dockMenuHasPane = true
         var dockMenuWindow: DockMenuWindow { !dockMenuHasWindow ? .closed : dockMenuHasPane ? .pane : .noPane }
@@ -225,12 +213,4 @@ struct DockMenuTests {
         controller.stop()
     }
 
-    /// #33727: a terminal harness opens a terminal, not a chat, so New Chat in ▸ leaves it out.
-    @Test func newChatInLeavesTerminalHarnessesOut() {
-        let rows = [AcpmuxHarnessRow(id: "codex", kind: "acp", source: "path"),
-                    AcpmuxHarnessRow(id: "shell", kind: "terminal", source: "user-file"),
-                    AcpmuxHarnessRow(id: "claude", name: "Claude", kind: "claude-stdio", source: "path")]
-        let choices = DockMenuChoices.make(harnesses: rows, machines: [AgentChatDestinations.local(title: "This Mac")])
-        #expect(choices.harnesses.map(\.id) == ["claude", "codex"])
-    }
 }

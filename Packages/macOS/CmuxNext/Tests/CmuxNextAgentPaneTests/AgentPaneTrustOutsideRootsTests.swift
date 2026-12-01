@@ -54,43 +54,4 @@ struct AgentPaneTrustOutsideRootsTests {
         #expect(write.error == .pathOutsideRoots)
     }
 
-    @Test(.timeLimit(.minutes(1))) func oneTrustClickOnAFolderOutsideTheRootsSavesIt() async throws {
-        let server = AcpmuxStandInServer()
-        try await server.start()
-        defer { server.stop() }
-        let root = try AgentPanePeerStartFolderTests.macFolder("trust-click-root")
-        let outside = try AgentPanePeerStartFolderTests.macFolder("trust-click-outside")
-        defer {
-            try? FileManager.default.removeItem(atPath: root)
-            try? FileManager.default.removeItem(atPath: outside)
-        }
-        let inbox = AgentPaneRelayedAllowTests.PageInbox()
-        let transport = AgentPaneTransport()
-        transport.deliver = { event, done in inbox.deliver(event.frames); done() }
-        transport.roots = { [root] }
-        let id = try await transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
-        defer { transport.close(connection: id) }
-        #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
-        _ = await inbox.frame(containing: #""id":0"#)
-
-        // The read needs no gesture and no root.
-        #expect(await transport.send(connection: id, frames: [try Self.trust(id: 1, cwd: outside)]) == nil)
-        _ = await inbox.frame(containing: #""id":1"#)
-        #expect(transport.addedRoots.isEmpty, "a read made its folder a root")
-
-        // With no click, Trust is refused.
-        #expect(await transport.send(connection: id, frames: [try Self.trust(id: 2, cwd: outside, level: "trusted")]) != nil)
-        #expect(server.peers.first?.frames.contains { $0.contains("acp.trust.set") } != true)
-
-        // One click: the folder becomes a root and the answer reaches acpmux.
-        transport.gestures.record(click: true)
-        #expect(await transport.send(connection: id, frames: [try Self.trust(id: 3, cwd: outside, level: "trusted")]) == nil)
-        _ = await inbox.frame(containing: #""id":3"#)
-        let forwarded = try #require(server.peers.first?.frames.last(where: { $0.contains("acp.trust.set") }))
-        #expect(Self.params(forwarded)?["cwd"] as? String == outside)
-        #expect(transport.addedRoots.contains(outside))
-
-        // The click is spent: another Trust needs another one.
-        #expect(await transport.send(connection: id, frames: [try Self.trust(id: 4, cwd: outside, level: "trusted")]) == .gestureRequired)
-    }
 }

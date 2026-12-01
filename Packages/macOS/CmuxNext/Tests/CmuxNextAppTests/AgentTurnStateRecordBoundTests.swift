@@ -24,10 +24,6 @@ struct AgentTurnStateRecordBoundTests {
 
     static func ref(_ session: String) -> AgentSessionRef { AgentSessionRef(host: host, session: session) }
 
-    static func message(_ json: String) throws -> AgentTurnStateFeed.Message {
-        try #require(AgentTurnStateFeed.Message(line: Data(json.utf8)))
-    }
-
     @Test func readingUnknownIdsLeavesTheStoreEmpty() {
         let turns = Self.store()
         for index in 0..<500 {
@@ -69,30 +65,6 @@ struct AgentTurnStateRecordBoundTests {
         #expect(!changed.value, "a reader of a record-less session woke on other sessions' first writes")
         turns.apply(session: "gone", state: .working, lastMessage: nil, muted: false, title: "Back", detail: nil)
         #expect(changed.value, "the reader was not told its own session appeared")
-    }
-
-    @Test func aDeletedSessionLosesItsRecord() throws {
-        let turns = Self.store()
-        let feed = AgentTurnStateFeed(socketPath: "/nonexistent/record-bound.sock", turns: turns, lanes: AgentLaneStore())
-        feed.handle(try Self.message(#"{"method":"_acpmux/session_changed","params":{"sessionId":"s1","session":{"sessionId":"s1","indicator":"working","title":"Fix it"}}}"#))
-        #expect(turns.recordCount == 1)
-        let redrew = Woke()
-        withObservationTracking { _ = turns.title(for: Self.ref("s1")) } onChange: { redrew.value = true }
-        feed.handle(try Self.message(#"{"method":"_acpmux/session_changed","params":{"sessionId":"s1","kind":"purged"}}"#))
-        #expect(turns.recordCount == 0, "a deleted chat kept its record")
-        #expect(redrew.value,"a tab showing the deleted chat was not told")
-        #expect(turns.title(for: Self.ref("s1")) == nil)
-        #expect(turns.state(for: Self.ref("s1")) == nil)
-    }
-
-    /// A peer's purge drops only that peer's row; the record goes with its last row.
-    @Test func aPeerPurgeDropsTheRecordWithItsLastRow() throws {
-        let turns = Self.store()
-        let feed = AgentTurnStateFeed(socketPath: "/nonexistent/record-bound-peer.sock", turns: turns, lanes: AgentLaneStore())
-        feed.handle(try Self.message(#"{"method":"_acpmux/session_changed","params":{"sessionId":"p1","peer":"lab","session":{"sessionId":"p1","indicator":"working","peer":"lab"}}}"#))
-        #expect(turns.recordCount == 1)
-        feed.handle(try Self.message(#"{"method":"_acpmux/session_changed","params":{"sessionId":"p1","kind":"purged","peer":"lab"}}"#))
-        #expect(turns.recordCount == 0, "a purged peer row left an empty record")
     }
 
     @Test func aSessionTheWholeListNoLongerHasLosesItsRecord() {

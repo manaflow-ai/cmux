@@ -56,10 +56,6 @@ struct AgentPageDiagramLibraryTests {
         return root
     }
 
-    private static func resources() -> AgentPageResources {
-        AgentPageResources(session: { nil }, allowed: { true }, libraries: libraries)
-    }
-
     @Test(.timeLimit(.minutes(1))) func theUsersMermaidChartDrawsInTheChatPage() async throws {
         let root = try Self.root()
         defer { try? FileManager.default.removeItem(at: root) }

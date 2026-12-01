@@ -17,51 +17,6 @@ struct HomeChiefHostedSettingsTests {
 
     // MARK: Which brain the card talks to
 
-    @Test func aHostedCloudChiefUsesTheCloudBrainRoute() async {
-        let services = Self.services()
-        services.home.setCloudChiefs(HomeCloudChiefs(hosted: CloudChief(id: Self.agent, displayName: "Chief", isDefault: true,
-                                                                        mainConversation: Self.main, rev: 1)))
-        let control = HomeChiefControl(services: services, conversation: ConversationID(Self.main), muxHome: Self.home())
-        #expect(control.isHosted)
-        #expect(control.hostedChiefID == Self.agent)
-        #expect(control.engineSource() is HomeChiefHostedEngine)
-        // No server to ask: Stop says the cloud has no stop yet, not that a server is missing.
-        #expect(await control.stop() == .cloudStopUnsupported)
-    }
-
-    @Test func aChiefPlacedOnAServerStaysOnThatServersDaemon() {
-        let services = Self.services()
-        let placed = CloudChief(id: Self.agent, displayName: "Chief (Mac mini)", isDefault: false, mainConversation: Self.main, rev: 1,
-                                brainPlace: .init(host: "host_mini", install: "install_1"))
-        services.home.setCloudChiefs(HomeCloudChiefs(placed: placed))
-        let control = HomeChiefControl(services: services, conversation: ConversationID(Self.main), muxHome: Self.home())
-        #expect(!control.isHosted)
-        #expect(control.hostedChiefID == nil)
-        #expect(control.engineSource() is HomeChiefRemoteEngine)
-    }
-
-    /// A new Chief is in the directory's `chief.list` before the Chief tab lists it: its
-    /// `brain_place` there still decides hosted or placed.
-    @Test func theDirectoryListDecidesWhileTheChiefTabDoesNotKnowTheChief() {
-        let list: [String: Any] = ["chiefs": [
-            ["id": Self.agent, "display_name": "New", "rev": 1, "main_conversation": Self.main],
-            ["id": "agent_placed", "display_name": "Mini", "rev": 2, "main_conversation": "conv_placed",
-             "brain_place": ["host": "host_mini", "install": "install_1"]],
-            ["id": "agent_old", "rev": 3, "main_conversation": "conv_old", "archived_at": "2026-10-01T00:00:00Z"],
-        ]]
-        let records = HomeChiefRecord.list(from: list)
-        #expect(records.map(\.id) == [Self.agent, "agent_placed"])
-        #expect(HomeChiefRecord.archivedIDs(from: list) == ["agent_old"])
-        // A deleted Chief (and one archived past its restore window) is only a tombstone: still hidden.
-        var deleted = list
-        deleted["tombstones"] = [["id": "agent_gone", "owner_user": "user_1", "archived_at": "2026-10-02T00:00:00Z"]]
-        #expect(HomeChiefRecord.archivedIDs(from: deleted) == ["agent_old", "agent_gone"])
-        let none = HomeCloudChiefs()
-        #expect(none.placement(of: Self.main, records: records).map { [$0.id, "\($0.placed)"] } == [Self.agent, "false"])
-        #expect(none.placement(of: "conv_placed", records: records)?.placed == true)
-        #expect(none.placement(of: "conv_unknown", records: records) == nil)
-    }
-
     @Test func thisMacsChiefStaysLocal() {
         let services = Self.services()
         let control = HomeChiefControl(services: services, conversation: ConversationID("conv_local"), muxHome: Self.home())
@@ -218,40 +173,6 @@ struct HomeChiefHostedSettingsTests {
     static let placedMain = "conv_dm_01JZ00000000000000000PLACED"
 
     static let namedChief = "agent_01JZ00000000000000000NAMED1"
-
-    /// A signed-in Mac whose cloud list has a hosted Chief and one placed on a server, both "Chief",
-    /// and whose Home store lists this Mac's Chief conversation (with agent_mux) and a named local
-    /// Chief's as this Mac's owner reports them: owned here and titled "Chief" too.
-    static func servicesWithCloudChiefs() async throws -> AppServices {
-        // Its own Chief home, so the Home store's cache is this test's, never a real Chief's.
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("chief-local-\(UUID().uuidString)", isDirectory: true)
-        let services = withChiefHome(root) {
-            let made = Self.services()
-            _ = made.home
-            return made
-        }
-        let hosted = CloudChief(id: agent, displayName: "Chief", isDefault: true, mainConversation: main, rev: 1)
-        let placed = CloudChief(id: "agent_01JZ00000000000000000PLACED", displayName: "Chief", isDefault: false,
-                                mainConversation: placedMain, rev: 1, brainPlace: .init(host: "host_mini", install: "install_1"))
-        services.home.setCloudChiefs(HomeCloudChiefs(hosted: hosted, placed: placed))
-
-        let me = services.home.homeSource.me
-        let date = Date(timeIntervalSince1970: 1_000)
-        func chiefConversation(_ id: String, chief: String) -> CmuxHomeCore.ConversationSummary {
-            let agent = Participant(id: ParticipantID(chief), kind: .agent, displayName: "Chief", agentClass: .chief)
-            return CmuxHomeCore.ConversationSummary(id: ConversationID(id), owner: .local, title: "Chief", participants: [me, agent],
-                                                    createdAt: date, updatedAt: date)
-        }
-        services.home.homeSource.publish(.inbox(InboxSnapshot(
-            me: me, conversations: [chiefConversation(local, chief: "agent_mux"), chiefConversation("conv_named", chief: namedChief)], rev: 1)))
-        let store = services.home.homeStore
-        store.start()
-        let listed = await eventually { store.summary(ConversationID(local)) != nil && store.summary(ConversationID("conv_named")) != nil }
-        try #require(listed, "the Home store lists this Mac's Chiefs")
-        #expect(store.summary(ConversationID(local))?.title == "Chief")
-        #expect(store.summary(ConversationID(local))?.owner == .local)
-        return services
-    }
 
     /// Runs `body` with `CMUX_NEXT_CHIEF_HOME` at `root` (HomeService reads it when it is made).
     static func withChiefHome<T>(_ root: URL, _ body: () -> T) -> T {

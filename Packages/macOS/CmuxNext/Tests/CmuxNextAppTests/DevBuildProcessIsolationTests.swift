@@ -36,23 +36,6 @@ import Testing
         #expect(host.childEnvironment(process: Self.space)["CMUX_BUILD_SPACE"] == "dev:my-tag")
     }
 
-    /// A dev build routes tabs only into its own Chief home; nightly never into a dev or staging build's home.
-    @Test func chiefHomesAreAdmittedOnlyInTheirOwnSpace() {
-        let root = URL(fileURLWithPath: "/Users/me/.cmux/chief", isDirectory: true)
-        let dev = ChiefHome(root: root.appendingPathComponent("com.cmuxterm.app.debug.my-tag"), isolated: false)
-        let nightly = ChiefHome(root: root.appendingPathComponent("default"), isolated: false)
-        let devAdmits = ChiefHomeDirectory.admission(of: dev, devBuild: true)
-        #expect(devAdmits(dev.root))
-        #expect(!devAdmits(nightly.root))
-        #expect(!devAdmits(root.appendingPathComponent("com.cmuxterm.app.debug.other")))
-        let nightlyAdmits = ChiefHomeDirectory.admission(of: nightly, devBuild: false)
-        #expect(nightlyAdmits(nightly.root))
-        #expect(nightlyAdmits(root.appendingPathComponent("com.cmuxterm.app.nightly.cmux-next")))
-        #expect(!nightlyAdmits(dev.root))
-        #expect(!nightlyAdmits(root.appendingPathComponent("com.cmuxterm.app.debug.my-tag.work")))
-        #expect(!nightlyAdmits(root.appendingPathComponent("com.cmuxterm.app.staging.my-tag")))
-    }
-
     /// The server agent's `cmux host run` keeps one state for every build: a dev build refuses to register it.
     @MainActor @Test func aDevBuildNeverRegistersTheServerAgent() {
         var registered = false

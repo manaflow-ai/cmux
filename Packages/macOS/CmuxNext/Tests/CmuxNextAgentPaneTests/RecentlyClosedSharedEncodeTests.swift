@@ -32,28 +32,6 @@ struct RecentlyClosedSharedEncodeTests {
         return file
     }
 
-    @Test(arguments: [1, 8, 24])
-    func oneChangeEncodesTheListOnceForAnyNumberOfPages(pages: Int) throws {
-        let file = try Self.page()
-        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        let views = try (0..<pages).map { _ in try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(file))) }
-
-        let counter = Counter()
-        let list = AgentPaneClosedList(Self.items) { item in
-            counter.encodes += 1
-            return item.json
-        }
-        for view in views { view.recentlyClosed = list }
-
-        #expect(counter.encodes == Self.items.count,
-                "\(pages) open New Tab pages encoded the closed list \(counter.encodes / Self.items.count) times, not once")
-        for view in views {
-            #expect(view.recentlyClosed.items == Self.items)
-            #expect(AgentPanePageHost.currentEvents(view).contains(list.event))
-        }
-        #expect(counter.encodes == Self.items.count, "a page's handshake replay encoded the closed list again")
-    }
-
     @Test func thePayloadMatchesThePerItemEncoding() {
         let list = AgentPaneClosedList(Self.items)
         #expect(list.event == AgentPageEvent(kind: "recentlyClosed", value: .array(Self.items.map(\.json))))

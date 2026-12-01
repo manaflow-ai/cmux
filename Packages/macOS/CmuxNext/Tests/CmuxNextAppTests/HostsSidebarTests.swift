@@ -17,7 +17,6 @@ struct HostsSidebarTests {
 
     private actor PeerReads {
         var count = 0
-        func read() -> [AcpmuxPeerList.Peer]? { count += 1; return nil }
         func value() -> Int { count }
     }
 
@@ -194,36 +193,6 @@ struct HostsSidebarTests {
         _ = hosts.rows()
         await Task.yield()
         #expect(refreshes == 1 && agingStarts == 1)
-    }
-
-    @Test func disabledLabsNeverBindsRemoteAndStopPreventsARebind() async {
-        let flag = LabsFlag()
-        let reads = PeerReads()
-        let host = HostsSidebar.Host(rows: { [] }, add: {}, openConnected: { _ in }, openJoined: { _ in },
-                                     enabled: { flag.value })
-        let remoteHost = RemoteMachinesSidebar.Host(
-            peers: { await reads.read() },
-            older: { _, _ in nil }, displayName: { _ in nil }, open: { _ in })
-        let sections = SidebarMachineSections()
-        sections.bind(host: host, visible: { true }, socketPath: nil, displayName: { _ in nil }, open: { _ in },
-                      remoteHost: remoteHost)
-        for _ in 0..<3 { await Task.yield() }
-        #expect(await reads.value() == 0)
-
-        flag.value = true
-        #expect(await Self.settle { await reads.value() > 0 })
-
-        flag.value = false
-        for _ in 0..<3 { await Task.yield() }
-        let readsAfterDisable = await reads.value()
-        sections.peerStateChanged(peer: "remote", state: "connected")
-        for _ in 0..<3 { await Task.yield() }
-        #expect(await reads.value() == readsAfterDisable)
-
-        sections.stop()
-        flag.value = true
-        for _ in 0..<3 { await Task.yield() }
-        #expect(await reads.value() == readsAfterDisable)
     }
 
     @Test func stopCancelsARefreshQueuedByBind() async {

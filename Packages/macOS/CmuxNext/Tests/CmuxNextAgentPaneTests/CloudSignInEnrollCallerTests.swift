@@ -24,27 +24,6 @@ struct CloudSignInEnrollCallerTests {
         var token: String? { completingSignIn || userID == nil ? nil : "access" }
     }
 
-    private func caller(_ acpmux: FakeAcpmux, auth: FakeAuth? = nil, retryDelays: [Duration] = [],
-                        token: (@MainActor () -> String?)? = nil) -> CloudSignInEnroll {
-        CloudSignInEnroll(person: { [weak auth] in
-            guard let auth else { return .none }
-            return CloudSignInEnroll.signedInPerson(restoring: false, completingSignIn: auth.completingSignIn,
-                                                    signedIn: auth.userID != nil, userID: auth.userID)
-        }, accessToken: { token?() ?? auth.map { $0.token } ?? "access" }, hub: "https://hub.example", buildTag: nil,
-        recordLeave: { userId, at in
-            acpmux.recorded.append(userId)
-            acpmux.signedOutAt.append(at)
-            return true
-        }, retryDelays: retryDelays) { params in
-            acpmux.sent.append(params.compactMapValues { $0 as? String })
-            if acpmux.refuseFirst > 0 {
-                acpmux.refuseFirst -= 1
-                return false
-            }
-            return acpmux.up
-        }
-    }
-
     @Test func eachChangeGoesToAcpmuxWithTheOneBefore() async {
         let acpmux = FakeAcpmux()
         let enroll = caller(acpmux)

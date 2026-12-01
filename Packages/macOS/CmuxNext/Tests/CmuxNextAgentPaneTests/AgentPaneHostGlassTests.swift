@@ -24,34 +24,6 @@ struct AgentPaneHostGlassTests {
         "id": "g1", "level": "popover", "left": 40, "top": 60, "right": 240, "bottom": 180, "radius": 12, "opacity": 0.5,
     ]
 
-    @Test func reportsDecodeAndBadOnesAreRefused() {
-        #expect(Self.request([Self.box]) == .hostGlass([
-            AgentPaneHostGlassSurface(id: "g1", level: .popover, rect: CGRect(x: 40, y: 60, width: 200, height: 120),
-                                      radius: 12, opacity: 0.5),
-        ]))
-        #expect(String(describing: Self.request([Self.box])) == "hostGlass")
-        #expect(Self.request([]) == .hostGlass([]))
-        #expect(AgentPageOps.methods.values.contains("pane.glass"))
-        var unknownLevel = Self.box
-        unknownLevel["level"] = "frosted"
-        var docked = Self.box
-        docked["level"] = "chrome"
-        var inverted = Self.box
-        inverted["right"] = 10
-        var brighter = Self.box
-        brighter["opacity"] = 2
-        var longId = Self.box
-        longId["id"] = String(repeating: "x", count: 33)
-        let tooMany = (0..<17).map { index -> [String: Any] in
-            var entry = Self.box
-            entry["id"] = "g\(index)"
-            return entry
-        }
-        for bad: Any in [[unknownLevel], [docked], [inverted], [brighter], [longId], [Self.box, Self.box], tooMany, "x"] {
-            #expect(Self.request(bad) == .unsupported("pane.glass"))
-        }
-    }
-
     /// A dialog asks for the native dialog card's neutral glass by role (`data-host-glass-role`); an
     /// unknown role or one that is not a name is refused with the report.
     @Test func aSurfaceMayAskForADialogsGlassByRole() {

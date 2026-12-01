@@ -333,26 +333,6 @@ struct AttachmentSourceTests {
         #expect(AgentPaneModel.sources(for: ["a.png"], urls: [], claimed: nil) { _ in shot } == [nil])
     }
 
-    @Test func decodesTheMethods() {
-        let request = AgentPaneRequest(body: ["method": "chat.attach.source", "params": ["kind": "paste", "names": ["image.png"]]])
-        #expect(request == .attachSource(.paste, names: ["image.png"]))
-        #expect(String(describing: request) == "attachSource")
-        #expect(AgentPageOps.methods["chat.attach.source"] == "chat.attach.source")
-        #expect(AgentPageOps.methods["attachment.sourceIcon"] == "attachment.sourceIcon")
-        #expect(AgentPaneRequest(body: ["method": "attachment.sourceIcon", "params": ["bundleId": "com.apple.finder"]])
-            == .attachmentSourceIcon("com.apple.finder"))
-        // The file input's pick asks for its source, and where its files are (a chat on this Mac
-        // links them in place instead of streaming a copy).
-        #expect(AgentPaneRequest(body: ["method": "chat.attach.source", "params": ["kind": "choose", "names": ["a.png"]]])
-            == .attachSource(.choose, names: ["a.png"]))
-        #expect(AgentPaneRequest(body: ["method": "chat.attach.dropped", "params": ["kind": "choose", "names": ["a.png"]]])
-            == .attachDropped(.choose, names: ["a.png"]))
-        for params: [String: Any] in [["kind": "pick", "names": ["a"]], ["kind": "drop", "names": [String]()], ["kind": "drop"]] {
-            #expect(AgentPaneRequest(body: ["method": "chat.attach.source", "params": params]) == .unsupported("chat.attach.source"))
-        }
-        #expect(AgentPaneRequest(body: ["method": "attachment.sourceIcon", "params": ["bundleId": "../x"]]) == .unsupported("attachment.sourceIcon"))
-    }
-
     @Test func cmuxsCaptureSaysItIsCmuxs() {
         let png = Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
         let answer = AgentPaneCapture.answer(png, taken: Date(timeIntervalSince1970: 0))

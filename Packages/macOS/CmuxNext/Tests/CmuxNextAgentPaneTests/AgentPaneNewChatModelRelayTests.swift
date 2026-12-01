@@ -19,10 +19,6 @@ struct AgentPaneNewChatModelRelayTests {
         (try? JSONSerialization.jsonObject(with: Data(frame.utf8))) as? [String: Any]
     }
 
-    static func breaks(_ acpmux: String) -> Bool {
-        AcpmuxPaneMethods.breaksParamsRule(object(start(id: 1, acpmux: acpmux)), modeFields: [])
-    }
-
     @Test func theStartOnAnotherMachineMayNameItsModel() {
         for model in ["claude-opus-5-5", "gpt-6-astra", "openrouter/meta-llama/llama-4:free", "claude-opus-5-5[1m]",
                       "claude-3-7@20250219", "anthropic.claude-v2:1", "g" + String(repeating: "x", count: 255)] {

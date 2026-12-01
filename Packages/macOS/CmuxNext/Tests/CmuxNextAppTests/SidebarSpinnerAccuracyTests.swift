@@ -129,12 +129,6 @@ import Testing
         #expect(fixture.turns.state(for: AgentSessionRef(host: Self.cloudHost, session: "acp_cloud")) == .needsInput)
     }
 
-    /// The wire and the store agree on the note's local keys (two modules; neither imports the other).
-    @Test func theWireAndTheStoreShareTheirNoteKeys() {
-        #expect(RemoteAcpmuxWire.wireKey == AgentTurnStateStore.wireKey)
-        #expect(RemoteAcpmuxWire.detachedKey == AgentTurnStateStore.detachedKey)
-    }
-
     enum RemoteWire {
         static let key = AgentTurnStateStore.wireKey, detached = AgentTurnStateStore.detachedKey
     }

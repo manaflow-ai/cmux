@@ -11,13 +11,6 @@ struct AgentPaneStatusReplyShapeTests {
         try filtered("_acpmux/status", ["result": result], pageID: "7")
     }
 
-    /// The relay's reply for `method` (through Rust's filter) as an object.
-    static func filtered(_ method: String, _ reply: [String: Any], pageID: String) throws -> [String: Any] {
-        let raw = String(decoding: try JSONSerialization.data(withJSONObject: reply), as: UTF8.self)
-        let text = try #require(AcpmuxPaneMethods.filteredReply(method: method, reply: raw, pageID: pageID))
-        return try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
-    }
-
     static func peers(_ reply: [String: Any]) throws -> [[String: Any]] {
         try #require((reply["result"] as? [String: Any])?["peers"] as? [[String: Any]])
     }
@@ -101,7 +94,6 @@ struct AgentPaneStatusReplyShapeTests {
         #expect(pressure["over"] as? [String] == ["available RAM 7% < 10%"])
         #expect(pressure["host"] == nil && pressure["warning"] == nil)
     }
-
 
     @Test func reconnectKeepsDoctorStateButDropsPeerEndpointsAndMetadata() throws {
         let reply = try Self.filtered("_acpmux/peer_reconnect", ["result": ["peers": [

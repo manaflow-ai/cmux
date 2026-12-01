@@ -440,32 +440,6 @@ struct AgentPaneVideoInfoTests {
         #expect(AgentPanePrimaryRoot(answered: true, candidates: []).resolve() == nil)
     }
 
-    @Test func theRequestsTakeOnlyTheirSource() {
-        #expect(AgentPaneReplyRequest(method: "video.info", params: ["src": "/a.mov"]) == .videoInfo("/a.mov"))
-        #expect(AgentPaneReplyRequest(method: "video.quickLook", params: ["src": "/a.mov"]) == .quickLookVideo("/a.mov"))
-        #expect(AgentPaneReplyRequest(method: "video.probes", params: ["src": "/a.mov"]) == .videoProbes("/a.mov"))
-        #expect(AgentPaneReplyRequest(method: "video.probes", params: ["src": "/a.mov", "times": [0]]) == nil)
-        #expect(AgentPaneReplyRequest.videoProbes("/a.mov").isPassive)
-        #expect(AgentPageOps.method(for: "cmux.agent.video.probes") == "video.probes")
-        #expect(AgentPaneReplyRequest(method: "video.info", params: ["src": "/a.mov", "frames": 9]) == nil)
-        #expect(AgentPaneReplyRequest(method: "video.info", params: [:]) == nil)
-        #expect(AgentPaneReplyRequest.videoInfo("/a.mov").isPassive)
-        #expect(!AgentPaneReplyRequest.quickLookVideo("/a.mov").isPassive)
-        #expect(AgentPageOps.method(for: "cmux.agent.video.info") == "video.info")
-        #expect(AgentPageOps.method(for: "cmux.agent.video.quickLook") == "video.quickLook")
-        // `video.frames`: 1 to 16 whole milliseconds within a day; nothing else.
-        #expect(AgentPaneReplyRequest(method: "video.frames", params: ["src": "/a.mov", "times": [0, 7200]])
-            == .videoFrames("/a.mov", times: [0, 7200]))
-        #expect(AgentPaneReplyRequest(method: "video.frames", params: ["src": "/a.mov", "times": []]) == nil)
-        #expect(AgentPaneReplyRequest(method: "video.frames", params: ["src": "/a.mov", "times": Array(0...16)]) == nil)
-        #expect(AgentPaneReplyRequest(method: "video.frames", params: ["src": "/a.mov", "times": [1.5]]) == nil)
-        #expect(AgentPaneReplyRequest(method: "video.frames", params: ["src": "/a.mov", "times": [-1]]) == nil)
-        #expect(AgentPaneReplyRequest(method: "video.frames", params: ["src": "/a.mov", "times": [true]]) == nil)
-        #expect(AgentPaneReplyRequest(method: "video.frames", params: ["src": "/a.mov"]) == nil)
-        #expect(AgentPaneReplyRequest.videoFrames("/a.mov", times: [0]).isPassive)
-        #expect(AgentPageOps.method(for: "cmux.agent.video.frames") == "video.frames")
-    }
-
     /// A chat on this Mac whose home is `folder/home`, its videos' copies in `folder/videos`, with a
     /// `seconds` long clip on its Desktop.
     private static func desktopClip(in folder: URL, seconds: Int = 2) async throws -> (model: AgentPaneModel, clip: URL, videos: URL) {

@@ -15,17 +15,6 @@ struct NativeNewTabAgentRowsTests {
                         lastAgent: "claude", home: home)
     }
 
-    private static func chat(_ key: String, _ title: String, _ at: TimeInterval) -> AgentPaneDeviceChat {
-        AgentPaneDeviceChat(key: key, harness: "codex", title: title, updatedAt: Date(timeIntervalSince1970: at))
-    }
-
-    private static func ids(_ text: String, page: AgentPaneNewTab = page(), chats: [AgentPaneDeviceChat] = []) -> [String] {
-        let model = NativeNewTabModel(page: page, actions: NativeNewTabActions())
-        model.chats = chats
-        model.text = text
-        return model.rows.map(\.id)
-    }
-
     @Test func anAgentsNameAndAFolderWordLeadAboveAsk() {
         #expect(Self.ids("codex cmux") == ["start:codex:/Users/me/fun/cmux", "start:codex:/Users/me/fun/cmux-tui", "ask"])
         #expect(Self.ids("codex in ~/fun/cmux").first == "start:codex:/Users/me/fun/cmux")

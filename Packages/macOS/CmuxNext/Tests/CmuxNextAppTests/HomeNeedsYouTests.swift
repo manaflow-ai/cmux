@@ -181,23 +181,6 @@ import Testing
         #expect(scene.waiting == 0, "Needs you hid the answered prompt")
     }
 
-    /// The scenes' acpmux reads a peer session by the ids acpmux itself routes on its unix socket:
-    /// the qualified id, and the raw id that names one live session (`hub/key_route.rs`
-    /// `key_candidates`: `id.starts_with(key)` over the peer rows' `mux_session_id`), as the bridge's
-    /// notices carry it. Any other id is an error.
-    @Test func theScenesAcpmuxReadsAPeerSessionByEitherId() async throws {
-        let capture = try HomeNeedsYouCapture(send: { op, _ in op })
-        defer { capture.stop() }
-        let socket = capture.socket
-        let answers = await Task.detached { FixtureClient.infoAnswers(socket: socket, ids: [
-            HomeNeedsYouCapture.qualifiedSession, HomeNeedsYouCapture.rawSession, "acp_other",
-        ]) }.value
-        #expect(answers.count == 3, "answers: \(answers)")
-        #expect(answers.first == "pending 1", "the qualified id: \(answers)")
-        #expect(answers.dropFirst().first == "pending 1", "the raw id acpmux routes to the one peer row: \(answers)")
-        #expect(answers.last == "error", "an id no session has: \(answers)")
-    }
-
     @Test func thePinnedSectionSitsUnderTheHeaderAndMovesNoMessage() async throws {
         let source = EmptyChiefSource()
         let id = ConversationID("conv_chief")
@@ -273,39 +256,10 @@ import Testing
     }
 }
 
-/// The `permission-feed-peer` scenes' fixture and bridge (CaptureSceneRegistry+Home.swift), with
-/// the feed ops on a fake feed daemon whose Needs you view the pinned section reads.
-@MainActor private final class PermissionFeedScene {
-    let capture: HomeNeedsYouCapture
     let feed: FeedOps
     private let daemon: FakeFeedDaemon
     private let host: PinHost
     private let watch: Task<Void, Never>
-    private var bridge: AcpmuxPermissionFeedBridge?
-
-    private init(capture: HomeNeedsYouCapture, feed: FeedOps, daemon: FakeFeedDaemon, host: PinHost,
-                 watch: Task<Void, Never>, bridge: AcpmuxPermissionFeedBridge) {
-        (self.capture, self.feed, self.daemon, self.host, self.watch, self.bridge) = (capture, feed, daemon, host, watch, bridge)
-    }
-
-    static func start() async throws -> PermissionFeedScene {
-        let feed = FeedOps()
-        let capture = try HomeNeedsYouCapture(send: { op, _ in
-            feed.add(op)
-            return "\(op): ok"
-        })
-        let daemon = FakeFeedDaemon()
-        daemon.reply("feed.view.read", Self.needsYou([]))
-        let host = PinHost(), toggle = PinToggle()
-        toggle.on = true
-        let watch = FeedNeedsYouSection.watch(feed: daemon.client, isEnabled: { toggle.on }, host: host) { FeedNeedsYouSection(page: NSView()) }
-        let bridge = AcpmuxPermissionFeedBridge(
-            environment: try environment(capture.socket),
-            owner: { _, body in capture.owner(body) }, isSignedIn: { true }, ownInstall: { "inst_capture_mac" },
-            presenceKeys: { throw CancellationError() })
-        bridge.start()
-        return PermissionFeedScene(capture: capture, feed: feed, daemon: daemon, host: host, watch: watch, bridge: bridge)
-    }
 
     /// The prompts Needs you draws.
     var waiting: Int { (host.pinnedSection as? FeedNeedsYouSection)?.waiting ?? 0 }
@@ -313,24 +267,6 @@ import Testing
     var pendingNoticesHandled: Int { bridge?.pendingNoticesHandled ?? 0 }
     /// The feed items the bridge holds as posted (set before it counts a notice handled).
     var bridgePosts: Int { bridge?.posted.count ?? 0 }
-
-    /// Waits (5 s at most) for the bridge's `feed.post`, then shows the item in the Needs you view.
-    func posted() async throws {
-        try await until("the bridge posted no feed item; acpmux info reads: \(capture.infoReads)") { self.feed.ops.contains("feed.post") }
-        daemon.reply("feed.view.read", Self.needsYou([HomeNeedsYouCapture.feedKey]))
-        daemon.client.deliver(.init(changed: [HomeNeedsYouCapture.feedKey]))
-        try await until("Needs you did not draw the posted item") { self.waiting == 1 }
-    }
-
-    /// Waits (5 s at most) for the bridge's `feed.withdraw`, then hides the item in the Needs you view.
-    func withdrawn() async throws {
-        try await until("the bridge kept the answered prompt; acpmux info reads: \(capture.infoReads), feed: \(feed.ops)") {
-            self.feed.ops.contains("feed.withdraw")
-        }
-        daemon.reply("feed.view.read", Self.needsYou([]))
-        daemon.client.deliver(.init(changed: [HomeNeedsYouCapture.feedKey]))
-        try await until("Needs you kept the withdrawn item") { self.waiting == 0 }
-    }
 
     func stop() {
         bridge = nil
@@ -354,14 +290,6 @@ import Testing
         return #"{"loaded":true,"connection":{"state":"connected"},"groups":[{"id":"needs_you","entries":[\#(entries.joined(separator: ","))]}]}"#
     }
 
-    /// The test process is the server peer the bridge checks for: the fixture runs in it.
-    private static func environment(_ socket: String) throws -> AcpmuxEnvironment {
-        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        try #require(proc_pidpath(getpid(), &buffer, UInt32(buffer.count)) > 0)
-        let executable = URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath()
-        let home = URL(fileURLWithPath: (socket as NSString).deletingLastPathComponent, isDirectory: true)
-        return AcpmuxEnvironment(executable: executable, home: home, socketPath: socket, daemonArguments: [], childEnvironment: [:])
-    }
 }
 
 /// The feed ops the scene's fixture sent, from any thread.

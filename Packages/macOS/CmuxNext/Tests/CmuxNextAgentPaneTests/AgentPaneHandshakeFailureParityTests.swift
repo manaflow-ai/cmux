@@ -23,31 +23,6 @@ struct AgentPaneHandshakeFailureParityTests {
 
     struct Unclassified: Error {}
 
-    static func cause(_ name: String) throws -> AcpmuxFailureCause {
-        let all: [AcpmuxFailureCause] = [.replacedBundle, .foreignHome, .peerRefused, .noWebSocket, .exited,
-                                         .personRestart, .refused("its executable is in a temporary folder"), .other]
-        return try #require(all.first { $0.policyName == name }, "\(name)")
-    }
-
-    /// The Swift error the corpus's facts describe.
-    static func error(_ facts: [String: Any]) throws -> AgentPaneHostError {
-        switch try #require(facts["case"] as? String) {
-        case "acpmuxNotFound": return .acpmuxNotFound
-        case "daemonFailed": return .daemonFailed(logPath: "/l", cause: try cause(try #require(facts["cause"] as? String)))
-        case "daemonRestarting": return .daemonRestarting
-        case "daemonStopped": return .daemonStopped
-        case "chiefStopped": return .chiefStopped
-        case "chiefStarting": return .chiefStarting
-        case "daemonRefused":
-            let owner = AcpmuxSocketOwner(path: "/Applications/cmux NIGHTLY.app/acpmux", socketPath: "/s")
-            return .daemonRefused(holder: facts["holder"] as? Bool == true ? "cmux NIGHTLY" : nil, socketPath: "/s",
-                                  reason: try #require(facts["reason"] as? String),
-                                  owner: facts["owner"] as? Bool == true ? owner : nil)
-        case "timedOut": return .timedOut
-        case let name: throw CocoaError(.coderInvalidValue, userInfo: [NSDebugDescriptionErrorKey: name])
-        }
-    }
-
     @Test func hostErrorsClassifyAsBefore() throws {
         let rows = try #require(Self.cases["host_error"] as? [[String: Any]])
         #expect(rows.count >= 18)

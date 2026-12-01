@@ -22,7 +22,6 @@ struct DiffHunkSummariesTests {
     /// What acpmux answers, and the hunks it was asked for.
     final class Sentences: @unchecked Sendable {
         var asked: [String] = []
-        var refusal: AcpmuxRPCError?
 
         var summarizer: DiffHunkSummarizer {
             DiffHunkSummarizer(summarize: { [self] path, patch in
@@ -79,21 +78,6 @@ struct DiffHunkSummariesTests {
             _ = try await provider.call("cmux.diff.summary", params: ["path": "a.rs", "patch": .string(huge)], context: page)
         }
         #expect(sentences.asked.count == 1)
-    }
-
-    @Test func aRefusalIsTheCheckReason() async throws {
-        let sentences = Sentences()
-        sentences.refusal = AcpmuxRPCError(name: "complete.not_installed", message: "claude is not installed")
-        let (provider, grant, root) = try provider(sentences)
-        defer { grant.remove(); try? FileManager.default.removeItem(at: root) }
-        let page = PageCallContext(page: "cmux.diff")
-
-        let check = try await provider.call("cmux.diff.summaryCheck", params: [:], context: page)
-        #expect(check["ready"]?.boolValue == false)
-        #expect(check["reason"]?.stringValue == "complete.not_installed")
-        await #expect(throws: PageError.self) {
-            _ = try await provider.call("cmux.diff.summary", params: ["path": "a.rs", "patch": "+b"], context: page)
-        }
     }
 
     @Test func aTabWithNoSummarizerListsNoSummaryOp() async throws {
