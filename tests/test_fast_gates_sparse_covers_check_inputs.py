@@ -142,6 +142,19 @@ class SparseCoversCheckInputs(unittest.TestCase):
         self.assertGreater(scanned, 0, "no INPUTS read: the detector is not looking at anything")
         self.assertEqual(missing, [], "add these to &gates-sparse in %s" % WORKFLOW.relative_to(ROOT))
 
+    def test_every_gate_script_is_checked_out(self):
+        # A gate in scripts/ci/cmux_next_fast_gates.py runs a script by its repo path; outside the sparse list it
+        # fails "can't open file" on every pull request: #70786 added the static capabilities gate with its test
+        # under /tests/, which the list names file by file (runs 46602423669, 46604677639).
+        patterns = sparse_patterns()
+        tree = ast.parse((ROOT / "scripts/ci/cmux_next_fast_gates.py").read_text())
+        paths = sorted({node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
+                        and isinstance(node.value, str)
+                        and re.fullmatch(r"(?:tests|scripts)/[\w./-]+\.(?:py|sh|mjs|ts)", node.value)})
+        self.assertIn("tests/test_cmux_next_static_capability_runtime_only.py", paths)
+        missing = [path for path in paths if not covered(path, patterns)]
+        self.assertEqual(missing, [], "add these to &gates-sparse in %s" % WORKFLOW.relative_to(ROOT))
+
     def test_the_matcher_follows_the_lists_rules(self):
         patterns = ["/*", "!/*/", "/webviews/", "/agent-chat/bun.lock", "*.xcstrings"]
         self.assertTrue(covered("package.json", patterns))

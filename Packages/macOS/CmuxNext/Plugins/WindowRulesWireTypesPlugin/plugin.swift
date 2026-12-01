@@ -1,6 +1,7 @@
 // The FFI wire types of a target are not in git (RFD 0048): CmuxNextWindowRules' from
 // cmux-tui/bindings/codegen/swift_ffi/window_rules.json (the Rust crate cmux-window-rules), CmuxNextSidebar's from
-// sidebar.json beside it (cmux-layout-reducer). Every build writes them with
+// sidebar.json beside it (cmux-layout-reducer), CmuxNextApp's from workspace_creation.json
+// (cmux-app-workspace-creation). Every build writes them with
 // cmux-tui/bindings/codegen/swift_ffi/generate.py, which rewrites only a changed file, so an incremental build
 // recompiles nothing it did not change. Rust is the single source of the FFI's request and reply shapes. They go to
 // the plugin's work directory, never the target's own folder (SwiftPM would compile a second copy there).
@@ -38,6 +39,7 @@ struct WindowRulesWireTypesPlugin: BuildToolPlugin {
     static let bindings = [
         "CmuxNextWindowRules": "window_rules.json",
         "CmuxNextSidebar": "sidebar.json",
+        "CmuxNextApp": "workspace_creation.json",
     ]
 
     enum PluginError: Error, CustomStringConvertible {

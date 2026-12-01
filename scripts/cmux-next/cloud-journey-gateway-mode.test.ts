@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { gatewayModeAction, gatewayModeRestore, strandedGatewayMode } from "./cloud-journey";
+import { gatewayModeAction, gatewayModeRestore, strandedGatewayMode, stubGatewayRecheck } from "./cloud-journey";
 
 describe("strandedGatewayMode", () => {
   test("gateway mode with no gateway online is stranded", () => {
@@ -47,12 +47,22 @@ describe("gatewayModeRestore", () => {
     expect(gatewayModeRestore({ gateway: { mode: "gateway", online: false } }, "off", true)).toBeNull();
     expect(gatewayModeRestore({ gateway: { mode: "gateway" } }, "off", true)).toBeNull();
   });
-  test("a stub run puts gateway back only while a gateway is online", () => {
-    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true } }, "off", true)).toBe("gateway");
+  test("a stub run never puts gateway back, gateway online or not (run 46526655218: an overlapping leg's restore sent the next leg's Claude to a real model upstream)", () => {
+    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true } }, "off", true)).toBeNull();
   });
   test("keep, offline and a login run's stranded heal restore nothing", () => {
     expect(gatewayModeRestore({ gateway: { mode: "off" } }, "keep", true)).toBeNull();
     expect(gatewayModeRestore({ gateway: { mode: "gateway", online: false } }, "offline")).toBeNull();
     expect(gatewayModeRestore({ gateway: { mode: "gateway", online: false } }, "off")).toBeNull();
+  });
+});
+
+describe("stubGatewayRecheck", () => {
+  test("a stub leg sets the team off again when it went back to gateway mode before its create", () => {
+    expect(stubGatewayRecheck({ gateway: { mode: "gateway", online: true } })).toBe("off");
+    expect(stubGatewayRecheck({ gateway: { mode: "gateway", online: false } })).toBe("off");
+    expect(stubGatewayRecheck({ gateway: { mode: "off" } })).toBe("keep");
+    expect(stubGatewayRecheck({ gateway: { mode: "joined" } })).toBe("keep");
+    expect(stubGatewayRecheck(null)).toBe("keep");
   });
 });
