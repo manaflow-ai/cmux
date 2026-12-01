@@ -1,0 +1,19 @@
+95:/// and peaked past a 16 GiB runner before codegen. `ACPMUX_TEST_SHARD=hub,cli` compiles only
+99:    const SHARDS: [&str; 4] = ["hub", "server", "cli", "rest"];
+100:    println!("cargo:rerun-if-env-changed=ACPMUX_TEST_SHARD");
+101:    let chosen = std::env::var("ACPMUX_TEST_SHARD").ok().filter(|value| !value.trim().is_empty());
+102:    for shard in SHARDS {
+107:        for shard in SHARDS {
+108:            println!("cargo:rustc-cfg=acpmux_tests_{shard}");
+112:    println!("cargo:rustc-cfg=acpmux_test_shard");
+115:            name == "none" || SHARDS.contains(&name),
+116:            "ACPMUX_TEST_SHARD names {name:?}; the shards are {SHARDS:?} (or none)"
+119:            println!("cargo:rustc-cfg=acpmux_tests_{name}");
+918-
+919-#[cfg(test)]
+920:#[path = "mesh_read_reach_tests.rs"]
+08ef5a2b98ce acpmux: never list a hub row to a connection that cannot open it (#70189)
+918-
+919-#[cfg(test)]
+920:#[path = "mesh_read_reach_tests.rs"]
+921:mod reach_tests;

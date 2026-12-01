@@ -1,0 +1,13 @@
+cmux github gh: cmux could not get a GitHub token for manaflow-ai/cmux (machine.join_delegated: this machine was joined with a join token an agent, trigger or enrollment token minted (or before cmux recorded who minted it); a person must join it themselves with acpmux machine join to get GitHub tokens). gh runs without one. [machine.join_delegated]
+{
+  "state": "OPEN",
+  "mergedAt": null
+}
+cmux github gh: cmux could not get a GitHub token for manaflow-ai/cmux (machine.join_delegated: this machine was joined with a join token an agent, trigger or enrollment token minted (or before cmux recorded who minted it); a person must join it themselves with acpmux machine join to get GitHub tokens). gh runs without one. [machine.join_delegated]
+gh pr edit: could not read who opened manaflow-ai/cmux PR 70890; the retarget to lane/collate-fetch-search goes on unchecked
+gh: lane-gh call pr_edit manaflow-ai/cmux: refused: base must be one of feat-cmux-next, main, feat-imsg-parity-gui, feat-cmux-next-tabs-kit, or a branch scw-1 pushed through the broker (a stacked PR), other than the head; nor is it the head of a PR scw-1 adopted (PR 70695 is claimed by session 6e0bad7d on cosmic-gray, not by a session on ...
+cmux github gh: cmux could not get a GitHub token for manaflow-ai/cmux (machine.join_delegated: this machine was joined with a join token an agent, trigger or enrollment token minted (or before cmux recorded who minted it); a person must join it themselves with acpmux machine join to get GitHub tokens). gh runs without one. [machine.join_delegated]
+{
+  "baseRefName": "feat-cmux-next",
+  "isDraft": true
+}
