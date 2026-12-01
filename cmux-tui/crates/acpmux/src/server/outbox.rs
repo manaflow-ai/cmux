@@ -199,6 +199,7 @@ pub(super) async fn queue(
                     });
                 }
                 super::mesh_send::Posted::Queue { post, why, unreached } => {
+                    super::send_check::unanswered(hub, &mesh, &target).await?;
                     hub_post = Some((post, why));
                     hub_unreached = unreached;
                 }
@@ -241,6 +242,7 @@ pub(super) async fn queue(
         relay_post: hub_post.as_ref().map(|(post, _)| post.clone()),
         relay_unreached: hub_post.is_some() && hub_unreached,
         direct_maybe: false,
+        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,
@@ -377,6 +379,7 @@ pub(super) async fn remember_forward(
         relay_post: None,
         relay_unreached: false,
         direct_maybe: false,
+        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,
@@ -887,7 +890,10 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                 // that session holds it (`hub/open_delivery.rs`): open until then. One the ssh
                 // carrier took is the far daemon's own delivery now: no link sends it again.
                 // One its machine took directly is that daemon's own delivery too.
-                let direct = accepted.get("via").and_then(Value::as_str) == Some("direct");
+                let direct = matches!(
+                    accepted.get("via").and_then(Value::as_str),
+                    Some("direct" | "sendRelay")
+                );
                 let pin = if by_ssh || direct { None } else { pin };
                 let open = pin.is_some();
                 let saved = hub.outbox.update_saved(id, |d| {
@@ -1400,9 +1406,14 @@ fn retry_delay(
 async fn relay_attempt(
     hub: &Arc<Hub>,
     delivery: &Delivery,
-) -> Option<Result<Value, (String, Next)>> {
+) -> Option<(Result<Value, (String, Next)>, bool)> {
     let outcome = super::mesh_send::relay(hub, delivery).await?;
-    Some(outcome.map_err(|e| {
+    // The hub lists no session by that name, for a target only it routes: what the send relay
+    // may carry (`outbox_broker.rs`).
+    let unlisted = outcome.as_ref().err().is_some_and(|e| {
+        e.code.as_deref() == Some("mesh.unknown_recipient") && hub_only(hub, &delivery.target)
+    });
+    let outcome = outcome.map_err(|e| {
         let held =
             matches!(e.code.as_deref(), Some("mesh.idempotency_conflict" | "mesh.not_found"));
         let passes = crate::mesh_retry::transient(&e, true);
@@ -1430,7 +1441,8 @@ async fn relay_attempt(
             Next::Retry
         };
         (format!("the mesh relay did not take it: {e}"), next)
-    }))
+    });
+    Some((outcome, unlisted))
 }
 
 /// [`relay_attempt`], and while the team hub is down a copy to the target's machine directly
@@ -1445,10 +1457,20 @@ async fn relay_or_direct(
     delivery: &Delivery,
 ) -> Option<Result<Value, (String, Next)>> {
     use super::mesh_direct::{self, Direct};
-    if hub.outbox.get(&delivery.id).is_some_and(|d| d.direct_maybe) {
+    let fresh = hub.outbox.get(&delivery.id);
+    if fresh.as_ref().is_some_and(|d| d.direct_maybe) {
         return Some(direct_again(hub, delivery).await);
     }
-    let outcome = relay_attempt(hub, delivery).await;
+    if let Some(why) = fresh.as_ref().and_then(super::outbox_broker::handed_before) {
+        return Some(Err((why, Next::Fail)));
+    }
+    let outcome = match relay_attempt(hub, delivery).await {
+        // The hub does not list it: the send relay carries it when it lists it.
+        Some((outcome, true)) => {
+            Some(super::outbox_broker::after_unlisted(hub, delivery, outcome).await)
+        }
+        other => other.map(|(outcome, _)| outcome),
+    };
     let Some(Err((why, next))) = &outcome else { return outcome };
     if *next == Next::Fail {
         return outcome;
@@ -1835,41 +1857,41 @@ fn handed_away(d: &Delivery) -> bool {
     d.state == State::Delivered && d.accepted.as_ref().is_some_and(|a| a.get("handedTo").is_some())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_moved_next_tests.rs"]
 mod moved_next_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_book_follow_tests.rs"]
 mod book_follow_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_no_session_next_tests.rs"]
 mod no_session_next_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_retry_delay_tests.rs"]
 mod retry_delay_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_redeliver_tests.rs"]
 mod redeliver_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_forward_projection_tests.rs"]
 mod forward_projection_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_relay_tests.rs"]
 mod relay_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_hub_queue_tests.rs"]
 mod hub_queue_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "outbox_direct_tests.rs"]
 mod direct_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "lost_message_tests.rs"]
 mod lost_message_tests;

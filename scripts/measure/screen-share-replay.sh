@@ -182,6 +182,19 @@ sleep 2  # the new tab is on screen before frames are waited for
 # once (wake the display, bring the app and the tab forward) before the verdict.
 diag() {
   echo "SSR diag console_user=$(stat -f %Su /dev/console 2>/dev/null) displays: $(system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Resolution|Display Type|Main Display|Online|Mirror|Connection' | tr -s ' ' | tr '\n' ';' | head -c 500)"
+  # The first line's console_user is /dev/console's owner, the LAST GUI login (a hidden cmuxci-gui-NN account reads
+  # there while the step runs in cmux's on-console session; hq docs/handbook/console-user-read-as-last-login.md).
+  # Ask CoreGraphics from this step's own session instead: is it the on-console one, and which displays are active
+  # and awake, which one is main, and is it a built-in/virtual one (CGDisplayIsBuiltin, vendor 0).
+  echo "SSR diag cg: $(xcrun swift -e 'import CoreGraphics
+import Foundation
+let s = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+var n: UInt32 = 0
+var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+CGGetActiveDisplayList(16, &ids, &n)
+var d: [String] = []
+for i in 0..<Int(n) { let x = ids[i]; d.append("\(x):\(CGDisplayPixelsWide(x))x\(CGDisplayPixelsHigh(x)) asleep=\(CGDisplayIsAsleep(x)) main=\(CGDisplayIsMain(x)) builtin=\(CGDisplayIsBuiltin(x)) vendor=\(CGDisplayVendorNumber(x)) online=\(CGDisplayIsOnline(x))") }
+print("user=\(s["kCGSSessionUserNameKey"] ?? "?") onconsole=\(s["kCGSSessionOnConsoleKey"] ?? "?") locked=\(s["CGSSessionScreenIsLocked"] ?? "no") active=\(n) main=\(CGMainDisplayID()) [\(d.joined(separator: "; "))]")' 2>&1 | tr '\n' ' ' | head -c 700)"
   echo "SSR diag power: $(pmset -g powerstate IODisplayWrangler 2>/dev/null | tr '\n' ' ' | head -c 200) assertions: $(pmset -g assertions 2>/dev/null | grep -E 'UserIsActive|PreventUserIdleDisplaySleep' | tr -s ' ' | tr '\n' ';' | head -c 200)"
   # Is the display one macOS draws to: the wrangler's power state, the console session's flags, and whether
   # the display is a virtual or dummy one (no connection type, no vendor), which present no frames.
@@ -221,7 +234,7 @@ PY
 t=sys.stdin.read()
 try:
     rows=json.loads(t).get("tabs", [])
-    print("SSR diag tabs: " + json.dumps([{k: r.get(k) for k in ("tab","state","gate","has_frame","window_id","window_on_primary_display","window_frame_points","primary_screen_frame_points")} for r in rows], separators=(",", ":"))[:900])
+    print("SSR diag tabs: " + json.dumps([{k: r.get(k) for k in ("tab","state","gate","has_frame","window_id","window_on_primary_display","window_frame_points","primary_screen_frame_points","window_visible","window_occluded","window_on_active_space","window_miniaturized","window_alpha","window_level","app_active","metal_layers")} for r in rows], separators=(",", ":"))[:1500])
 except Exception:
     print("SSR diag tabs unreadable: " + t[:300].replace(chr(10), " "))'
 }
