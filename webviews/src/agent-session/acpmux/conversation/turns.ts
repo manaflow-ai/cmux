@@ -2026,7 +2026,15 @@ export function foldSegments(opener: AcpmuxRow, rows: readonly AcpmuxRow[], inOr
     // stays with the stretch the steer closed, in sight above the steer's Worked for (Leo, 2026-11-25: "the worked for collapsing the
     // compaction and then the next worked for + thinking is weird").
     const parent = pieces.at(-2);
-    if (inOrder && parent && row.kind === "compaction" && !piece.rows.length && isOwnSteer(piece.anchor)) {
+    // "New since you looked" between the steer and the note takes no part (SinceDivider.tsx): it must
+    // not move the note under the steer's Worked for (chat-sim "the since line moves no row").
+    if (
+      inOrder &&
+      parent &&
+      row.kind === "compaction" &&
+      piece.rows.every((own) => own.kind === SINCE_DIVIDER) &&
+      isOwnSteer(piece.anchor)
+    ) {
       parent.rows.push(row);
       continue;
     }
@@ -4097,7 +4105,7 @@ function compactedSteer(drawn: readonly AcpmuxRow[]): AcpmuxRow | undefined {
   for (const row of drawn) {
     if (row.kind === "compaction") compacted = true;
     else if (personCameIn(row)) steer = row;
-    else if (row.kind === STARTED_SESSIONS) continue;
+    else if (row.kind === STARTED_SESSIONS || row.kind === SINCE_DIVIDER) continue;
     else return compacted ? steer : undefined;
   }
   return compacted ? steer : undefined;
