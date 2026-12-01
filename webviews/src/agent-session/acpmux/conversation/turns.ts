@@ -4152,6 +4152,9 @@ function steeredLiveTurn(
   turnStartedAtMs: number | undefined,
 ): AcpmuxRow[] | undefined {
   if (!turnFoldStyle(agentFamily).conclusion || !foldsInOrder()) return undefined;
+  // Only the shipped `folded` arm closes the stretch at the message: under `open` and `runs` the work
+  // above a steer stays drawn as it was (S6, transcript-steer-and-fold-order.md; live-turn-open-runs).
+  if (experimentArm(liveTurnWork) !== "folded") return undefined;
   let at = -1;
   // ES2022 has no findLastIndex (tsconfig `lib`).
   if (umbrellaSteers()) at = lastSplittingSteer(turn);
