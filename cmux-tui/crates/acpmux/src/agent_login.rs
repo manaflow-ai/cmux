@@ -90,7 +90,9 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
+mod credential_files;
 mod cursor_keychain;
+pub use credential_files::credential_files;
 pub mod github;
 mod hot;
 pub mod machine_sign_out;

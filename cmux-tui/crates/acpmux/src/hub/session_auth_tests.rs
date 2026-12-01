@@ -312,3 +312,40 @@ fn a_chat_in_its_own_account_home_signs_in_there() {
         Some("codex login".into())
     );
 }
+
+/// A store-only harness's own login in a terminal (the sign-in card's other way) writes its
+/// credential file after the failed turn: that is a sign-in since the turn, as Claude's and
+/// Codex's are, so an expired or signed-out chat stops reading signed out.
+#[test]
+fn a_terminal_login_of_a_store_only_harness_counts_as_a_sign_in_since_the_failed_turn() {
+    let home = tempfile::tempdir().unwrap();
+    let env: BTreeMap<String, String> = [
+        ("HOME".to_owned(), home.path().display().to_string()),
+        ("GEMINI_CLI_HOME".to_owned(), home.path().display().to_string()),
+        ("XDG_DATA_HOME".to_owned(), home.path().join("data").display().to_string()),
+    ]
+    .into();
+    let before = now_ms().saturating_sub(60_000);
+    for (family, file) in [
+        ("gemini", ".gemini/oauth_creds.json"),
+        ("gemini", ".gemini/antigravity-acp/acp_token.json"),
+        ("opencode", "data/opencode/auth.json"),
+    ] {
+        let path = home.path().join(file);
+        assert_eq!(credential_file_changed(family, &env, None, before), None, "{family} {file}");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{}").unwrap();
+        assert!(
+            credential_file_changed(family, &env, None, before).is_some(),
+            "{family}: a login written after the failed turn counts ({file})"
+        );
+        // A route's account home is never where a store-only agent signs in.
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert!(credential_file_changed(family, &env, Some(elsewhere.path()), before).is_some());
+        std::fs::remove_file(&path).unwrap();
+    }
+    // A file older than the failed turn is no sign-in since it.
+    let path = home.path().join(".gemini/oauth_creds.json");
+    std::fs::write(&path, "{}").unwrap();
+    assert_eq!(credential_file_changed("gemini", &env, None, now_ms() + 1), None);
+}
