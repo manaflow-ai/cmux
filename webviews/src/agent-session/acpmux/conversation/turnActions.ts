@@ -166,6 +166,8 @@ export const answerThrough =
       () => undefined,
       (error: unknown) => {
         if ((error as { taken?: unknown } | null)?.taken === true) return;
+        // Its row sends it again by itself (direct.ts `resendItself`): on its way, not "Not sent".
+        if ((error as { resending?: unknown } | null)?.resending === true) return;
         throw error;
       },
     );
