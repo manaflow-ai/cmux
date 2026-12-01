@@ -43,17 +43,9 @@ UNKNOWN_BASE_COMMITS = 200
 GRAPHQL_BATCH = 25
 BUILD_WORKFLOWS = ("ios-internal-nightly.yml", "cnx-ios-testflight.yml")  # the builder, then the retired manual lane
 
-# The iPhone app's sources besides the local packages cmux-next-ios/CmuxMobileKit/Package.swift
-# names. `cnx-ios/` is the same app before the 2026-10-20 rename: a range that spans the rename
-# still lists its older commits. Builder files (workflows, scripts) change no app behavior and are
-# left out.
-APP_PREFIXES = (
-    "cmux-next-ios/",
-    "cnx-ios/",
-    "AppIcon.icon/",
-    "cmux-tui/crates/cmux-wg/",
-    "cmux-tui/crates/cmux-transport/",
-)
+# The app's sources before the 2026-10-20 cnx-ios -> cmux-next-ios rename: a range that spans the rename still lists
+# its older commits. Everything else that ships comes from ios_internal_builder.py shipped_prefixes().
+APP_PREFIXES = ("cnx-ios/",)
 CATEGORIES = ("Added", "Changed", "Fixed", "Removed")
 OTHER = "Other changes"
 ALIASES = {"added": "Added", "add": "Added", "new": "Added", "changed": "Changed", "change": "Changed",
@@ -406,11 +398,9 @@ def resolve(repo: str, ref: str | None) -> str | None:
 
 
 def app_prefixes(repo: str, sha: str) -> tuple[str, ...]:
-    try:
-        package = _git(repo, "show", f"{sha}:{builder().PACKAGE_SWIFT}")
-    except subprocess.CalledProcessError:
-        package = ""
-    return APP_PREFIXES + tuple(builder().package_paths(package))
+    """What ships in the app built from SHA, the set the trigger's plan builds on (ios_internal_builder.py
+    shipped_prefixes), plus APP_PREFIXES for a range that spans the cnx-ios rename."""
+    return tuple(dict.fromkeys((*builder().shipped_prefixes(repo, sha), *APP_PREFIXES)))
 
 
 def app_version(repo: str, sha: str) -> str | None:
@@ -421,7 +411,8 @@ def app_version(repo: str, sha: str) -> str | None:
 
 
 def app_commits(repo: str, rev_range: list[str], prefixes: tuple[str, ...], limit: int | None = None) -> list[dict]:
-    """Non-merge commits (newest first) that change the app's paths, with the app files each changed."""
+    """Non-merge commits (newest first) that change what ships in the app (builder's ships()), with the files
+    each changed under the app's paths."""
     args = ["log", "--no-merges", "--no-renames", "--format=%x1e%H%x1f%s", "--name-only"]
     if limit:
         args.append(f"-n{limit}")
@@ -430,7 +421,9 @@ def app_commits(repo: str, rev_range: list[str], prefixes: tuple[str, ...], limi
     for chunk in out.split("\x1e")[1:]:
         head, _, files = chunk.partition("\n")
         oid, _, subject = head.partition("\x1f")
-        commits.append({"oid": oid, "subject": subject, "files": [f for f in files.splitlines() if f]})
+        changed = [f for f in files.splitlines() if f]
+        if any(builder().ships(f, prefixes) for f in changed):  # a test or builder file alone ships nothing
+            commits.append({"oid": oid, "subject": subject, "files": changed})
     return commits
 
 
