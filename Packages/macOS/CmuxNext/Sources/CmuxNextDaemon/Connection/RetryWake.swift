@@ -55,12 +55,6 @@ public final class RetryWake: Sendable {
     /// committed over a newer one (a spurious wake). Lock order: `watching`, then `state`.
     private let watching = Mutex<Void>(())
 
-    /// The one queue every watch's vnode events run on: serial, so the events of one watch never
-    /// run at once (a concurrent queue let overlapping events interleave between lock
-    /// acquisitions), and shared, so a session with hundreds of connections (one RetryWake each)
-    /// makes no queue per connection. Each event costs a `stat` or two.
-    private static let eventQueue = DispatchQueue(label: "cmux.next.retry-wake", qos: .utility)
-
     /// The folder the vnode watch is on.
     private struct WatchedFolder {
         var path: String
@@ -275,10 +269,11 @@ public final class RetryWake: Sendable {
             let descriptor = opened.descriptor
             probe.folderChosen(folder.path)
             // DispatchSource for file watching: no Foundation async equivalent (idle-wakeups.md). Its handler (a stat or
-            // two and a lock) runs on the one shared serial ``eventQueue``, no queue of its own: a session with hundreds
+            // two and a lock) runs on the ledger's one shared serial `fileWatchQueue` (a concurrent queue let overlapping
+            // events interleave between lock acquisitions), no queue of its own: a session with hundreds
             // of connections (one RetryWake each) made hundreds of serial queues, each woken by every change in $TMPDIR.
             let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor,
-                                                                   eventMask: [.write, .link, .delete, .rename], queue: Self.eventQueue)
+                                                                   eventMask: [.write, .link, .delete, .rename], queue: ledger.fileWatchQueue)
             source.setEventHandler { [weak self] in self?.directoryChanged() }
             source.setCancelHandler { close(descriptor) }
             source.resume()
