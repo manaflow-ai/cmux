@@ -422,3 +422,35 @@ fn a_snapshot_never_removes_a_row_written_after_it() {
     mac.read_stream(&cloud);
     assert_eq!(mac.keys(), json!(["a"]));
 }
+
+/// The registry's open recipe: a second opener waits 5 s, the file is in WAL,
+/// commits skip their fsync (NORMAL) and the WAL is cut back to 64 MiB.
+#[test]
+fn open_sets_the_registry_wal_recipe() {
+    let dir = std::env::temp_dir().join(format!("cmux-apps-storage-wal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = Storage::open(Some(&dir.join("apps-storage.sqlite"))).unwrap();
+    let read = |pragma: &str| -> String {
+        s.db.query_row(&format!("PRAGMA {pragma}"), [], |row| {
+            row.get::<_, rusqlite::types::Value>(0).map(|v| match v {
+                rusqlite::types::Value::Integer(n) => n.to_string(),
+                rusqlite::types::Value::Text(t) => t,
+                other => format!("{other:?}"),
+            })
+        })
+        .unwrap()
+    };
+    assert_eq!(read("journal_mode"), "wal");
+    assert_eq!(read("synchronous"), "1");
+    assert_eq!(read("journal_size_limit"), "67108864");
+    assert_eq!(read("busy_timeout"), "5000");
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn in_memory_open_still_works() {
+    let s = Storage::open(None).unwrap();
+    s.call("cmux/a", "app.storage.set", &json!({ "key": "k", "value": 1 }), false).unwrap();
+}
