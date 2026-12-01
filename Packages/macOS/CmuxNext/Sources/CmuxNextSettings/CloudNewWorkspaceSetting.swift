@@ -69,6 +69,34 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         return image
     }
 
+    /// The default size for new Cloud machines and pre-warmed spares (`cloud.defaultMachineSize`,
+    /// Settings > Cloud > Default Machine Size); a missing or unknown value is `auto`.
+    public func defaultMachineSize(in root: JSONValue) -> CloudDefaultMachineSize {
+        root.value(at: Self.defaultMachineSizePath)?.stringValue.flatMap(CloudDefaultMachineSize.init(rawValue:)) ?? Self.defaultMachineSizeDefault
+    }
+
+    /// The concrete shape for `cloud.defaultMachineSize`, or nil for `auto` (the platform's standard start shape).
+    public func defaultMachineShape(in root: JSONValue) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
+        Self.machineShape(for: defaultMachineSize(in: root))
+    }
+
+    /// The concrete shape for a machine size (`sm`..`2xl`), or nil for `auto`.
+    public static func machineShape(for size: CloudDefaultMachineSize) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
+        switch size {
+        case .auto: nil
+        case .sm: (cpu: 2, memoryMb: 4096, diskMb: 20480)
+        case .md: (cpu: 4, memoryMb: 8192, diskMb: 32768)
+        case .lg: (cpu: 8, memoryMb: 16384, diskMb: 65536)
+        case .xl: (cpu: 16, memoryMb: 32768, diskMb: 131072)
+        case .twoXL: (cpu: 32, memoryMb: 65536, diskMb: 131072)
+        }
+    }
+
+    /// The concrete shape for a raw size string (`sm`, `md`, `lg`, `xl`, `2xl`), or nil for `auto` or unknown.
+    public static func machineShape(rawSize: String) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
+        CloudDefaultMachineSize(rawValue: rawSize).flatMap(machineShape(for:))
+    }
+
     /// What a new Cloud workspace starts with; a missing or unknown value inherits.
     public func folder(in root: JSONValue) -> CloudWorkspaceFolder {
         root.value(at: Self.folderPath)?.stringValue.flatMap(CloudWorkspaceFolder.init(rawValue:)) ?? Self.folderDefault

@@ -300,6 +300,7 @@ export type HostLists = {
     collection?: string;
     collection_title?: string;
     video?: boolean;
+    live?: boolean;
     downloaded?: boolean;
     /** macOS dynamic wallpaper (frames by sun or clock): Switch Automatically's Sun. */
     dynamic?: boolean;
@@ -759,6 +760,36 @@ export interface AllotmentDecision {
   apply: boolean;
 }
 
+/** One meter of `cmux billing usage --json` (cmux-tui cli/billing_usage.rs): used of the plan's
+ * limit, with what is left and the bar's fraction already worked out there. */
+export interface BillingMeter {
+  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan";
+  unit: "hours" | "machines" | "gib" | "usd";
+  used: number;
+  /** null: no limit on this plan, or none reported. */
+  limit: number | null;
+  left: number | null;
+  /** 0 to 1; null with no limit. */
+  fraction: number | null;
+  state: "ok" | "near" | "over" | "no_limit";
+}
+
+/** Answer of `cmux.settings.billing.summary`: Settings > Accounts > Billing,
+ * the CLI's summary passed through. The page renders it and computes nothing. */
+export interface BillingSummary {
+  plan_id: string;
+  plan_name: string;
+  has_plan: boolean;
+  upgrade_plan: string | null;
+  /** Unix milliseconds. */
+  period_end_ms: number | null;
+  meters: BillingMeter[];
+  payment: { attached: boolean; brand: string | null; last4: string | null } | null;
+  test_mode: boolean;
+  /** Reads that failed: "usage", "machines". */
+  missing: string[];
+}
+
 /** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */
 export interface AllotmentView {
   allotment: TeamAllotment | null;
@@ -770,6 +801,14 @@ export interface AllotmentView {
 }
 
 export type AllotmentPosition = AllotmentDecision["position"];
+
+/** Answer of `cmux.settings.cloud.plan.get`: active team's Cloud plan limits for Default Machine Size. */
+export type CloudPlanLimits = {
+  plan_id: string | null;
+  max_cpu?: number | null;
+  memory_options_mb?: number[];
+  locked_memory_options_mb?: number[];
+};
 
 /** One Compute card gesture: up/down apply the decision's `to_commit_micros`; `hold` snoozes proposals 14 days; `auto` sets the mode. */
 /** No `action`: only the mode changes (Auto switch); commit and snooze are kept, like cloud.allotment.set. */
@@ -2767,10 +2806,15 @@ export type SettingsOps = {
   "cmux.settings.customize.run": [{ verb: "status" | "keep" | "revert" }, CustomizeAnswer];
   /** Settings > Team > Compute: team Cloud allotment, usage, and scheduler proposal
    * (`cloud.allotment.get`). Only the mock provider serves it today. */
+  /** Settings > Accounts > Billing: the plan and this period's meters,
+   * `cmux billing usage --json` passed through. Refused while the switch is off or signed out. */
+  "cmux.settings.billing.summary": [Record<string, never>, BillingSummary];
   "cmux.settings.cloud.allotment.get": [Record<string, never>, AllotmentView];
   /** Settings > Team > Compute, an admin's click: scale down, hold, scale up, or Auto
    * (`cloud.allotment.set`); answers the resulting view. */
   "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
+  /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits. */
+  "cmux.settings.cloud.plan.get": [Record<string, never>, CloudPlanLimits];
   /** Native: this Mac's chat shares (Settings > Privacy and Security > Shared Links). */
   "cmux.settings.shares.list": [Record<string, never>, SharesState];
   /** Native: the share stops and its guests leave at once; a daemon refusal rejects. */
@@ -2965,8 +3009,6 @@ export type SettingsStreams = {
   "cmux.page.command": { command: "find" | "focusSearch" | "back" | "forward" | "reset" };
 };
 
-export type SettingsStreamName = keyof SettingsStreams;
-
 /**
  * Page client (react-pages.md 1.1, `webviews/src/pages/shared/pageClient.ts`): a call rejects
  * with `code`, `message` and optional `details` (the protocol's ProtocolError). Any object of
@@ -3046,6 +3088,9 @@ export const settingsPageActions = [
   "importFromBrowser",
   // Settings > Mobile Sign In, from the iPhone card (msg 3790).
   "palette.auth.signIn",
+  // Settings > Accounts > Billing: Manage Billing (portal) and Choose Plan / Upgrade (checkout).
+  "billing.openPortal",
+  "palette.pro.upgrade",
   // A search no setting matches: opens the Customize chat with the words.
   "customize.open",
 ] as const;
