@@ -303,6 +303,14 @@ impl Refusal {
 /// hostd refuses this service with `unknown_service`) and say so.
 pub const LINK_PROTOCOL: u32 = 2;
 
+/// The oldest phone link protocol this Mac still serves, sent as `link_min` in `version` once
+/// it is above 1. A reply without the field means "serves every older phone", so at 1 it stays
+/// off the wire and phones that predate it see nothing new. A phone that knows the field reads a
+/// value above its own protocol as "update this iPhone" (cmux-mobile-link-ffi `peer_window`).
+/// Raise it only when a Mac stops serving older phones: that puts `field:version#link_min` on
+/// the wire, and the mobile-link lockstep check then asks for it to be gated.
+pub const LINK_MIN: u32 = 1;
+
 /// The largest message the daemon's acpmux WebSocket sends or takes (acpmux `server/mod.rs`
 /// `WS_MAX_MESSAGE_BYTES`).
 const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
@@ -403,7 +411,12 @@ async fn api(config: &ServiceConfig, args: &Value, sender: &ChannelSender) -> Re
 
 /// Response on a version channel, including features enabled on this host.
 pub fn version_reply(config: &ServiceConfig) -> Value {
-    serde_json::json!({
+    version_reply_for(&capabilities(config), LINK_MIN)
+}
+
+/// The `version` reply for a host with `capabilities` that serves phones from `link_min` up.
+fn version_reply_for(capabilities: &[&str], link_min: u32) -> Value {
+    let mut reply = serde_json::json!({
         "hostd": env!("CARGO_PKG_VERSION"),
         // 2: control frames ahead of data, any frame counts as life, the
         // reader never stalls on one full channel, the `version` service.
@@ -411,8 +424,12 @@ pub fn version_reply(config: &ServiceConfig) -> Value {
         // What this host does that a phone may rely on. `removal-v1`: once its owner
         // removes this Mac (4002 `removed`) it stays off until allowed again on the Mac.
         // `browser-stream-v1`: it streams browser tabs (`browser`).
-        "capabilities": capabilities(config),
-    })
+        "capabilities": capabilities,
+    });
+    if link_min > 1 {
+        reply["link_min"] = link_min.into();
+    }
+    reply
 }
 
 async fn version(config: &ServiceConfig, sender: &ChannelSender) -> Result<(), Refusal> {
@@ -793,6 +810,12 @@ async fn splice(
     let socket = UnixStream::connect(path)
         .await
         .map_err(|e| Refusal::new("unavailable", format!("cmux-tui session {label}: {e}")))?;
+    // Bytes back per request method (request_bytes.rs).
+    let account = Arc::new(crate::request_bytes::RequestBytes::new(
+        if reply_phone.is_some() { "daemon" } else { "chief" },
+        reply_phone.as_deref().unwrap_or(""),
+    ));
+    let requests = Arc::clone(&account);
     let (daemon_read, mut daemon_write) = socket.into_split();
     let (lines_tx, mut lines_rx) = mpsc::channel::<Vec<u8>>(256);
     // The daemon lane: the phone's terminal size claims, released when it
@@ -979,6 +1002,7 @@ async fn splice(
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
+                requests.request(&line);
                 let (checked, verdict) = daemon_line_verdict(&policy, line, request_exposure.as_ref());
                 line = checked;
                 if let Some(trim) = &personal_trim
@@ -1077,6 +1101,7 @@ async fn splice(
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
                     let mark = crate::paint_latency::flush_mark(&line);
+                    account.reply(&line, line.len());
                     if sender.send_marked(Bytes::from(line), mark).await.is_err() {
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
@@ -1458,9 +1483,20 @@ impl<'a> AcpmuxRelay<'a> {
         known: &mut CanonicalIds,
         text: &str,
     ) -> Upstream {
-        let Some((text, dependencies)) = canonicalize_requests(self.target, text, known).await else {
-            tracing::warn!("acpmux request refused: its session could not be resolved");
-            return Upstream::Unresolved(unresolved_reply(text));
+        let (text, dependencies) = match canonicalize_requests(self.target, text, known).await {
+            Ok(resolved) => resolved,
+            Err(why) => {
+                // Which chat and why: "could not be resolved" alone left 238 refusals in an evening's
+                // log with nothing to say which chat the phone kept asking for (2026-12-01).
+                tracing::warn!(
+                    method = why.method.as_deref().unwrap_or(""),
+                    session = why.session.as_deref().unwrap_or(""),
+                    reason = why.reason(),
+                    remembered = why.remembered,
+                    "acpmux request refused: its session could not be resolved"
+                );
+                return Upstream::Unresolved(unresolved_reply(text, &why));
+            }
         };
         let state = self.state();
         if !state.available || dependencies.iter().any(|session| state.blocked.contains(session)) {
@@ -1641,6 +1677,9 @@ async fn acpmux(
     // phone names chats by canonical id, so its later requests skip the per-request trusted
     // side socket and `_acpmux/info`; an alias (an older phone) still resolves every time.
     let mut canonical_ids = CanonicalIds::default();
+    // Bytes back per request method (request_bytes.rs).
+    let account = crate::request_bytes::RequestBytes::new("acpmux", &peer.device_id);
+    let account = &account;
     // Two independent halves (contract point 5, input never head-of-line blocked behind
     // bulk): a big frame waiting for room toward the phone (`downstream`) no longer stops
     // `upstream` reading the phone's next prompt. When either half ends, the other is
@@ -1651,6 +1690,7 @@ async fn acpmux(
             match event {
                 Some(ChannelEvent::Data(bytes)) => {
                     let Some(text) = message.push(&bytes)? else { continue };
+                    account.request(text.as_bytes());
                     match relay.upstream(&mut side, &mut canonical_ids, &text).await {
                         Upstream::Send(text) => {
                             if ws_sink.send(Message::Text(text.into())).await.is_err() {
@@ -1679,6 +1719,7 @@ async fn acpmux(
                         Downstream::Skip => continue,
                         Downstream::Close => break,
                     };
+                    let tag = account.tag(filtered.as_bytes());
                     let frame = match &zstd {
                         // A lost stream can't skip a message: the channel ends and the phone reopens it.
                         Some(zstd) => match zstd.frame(filtered).await {
@@ -1687,6 +1728,7 @@ async fn acpmux(
                         },
                         None => crate::link_deflate::frame(deflate, &filtered).await,
                     };
+                    account.count(tag, frame.len());
                     if sender.send(frame).await.is_err() {
                         break;
                     }
@@ -1782,15 +1824,110 @@ async fn current_mode(
     mode
 }
 
+/// Why one phone message's session could not be resolved ([`canonicalize_requests`]).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Unresolvable {
+    /// The method of the request that named it.
+    pub(crate) method: Option<String>,
+    /// The session the phone named.
+    pub(crate) session: Option<String>,
+    /// acpmux's own error for the chat (a chat on a machine whose link is down: "the request was
+    /// not sent", with the peer and when it was last seen). None: acpmux did not answer in time,
+    /// or the message named two different sessions.
+    pub(crate) acpmux_error: Option<Value>,
+    /// Answered from [`UnreachableSessions`] without asking acpmux again.
+    pub(crate) remembered: bool,
+}
+
+impl Unresolvable {
+    fn reason(&self) -> &'static str {
+        if self.session.is_none() {
+            "session_unresolved"
+        } else if self.acpmux_error.is_some() {
+            "session_unreachable"
+        } else {
+            "session_lookup_timed_out"
+        }
+    }
+}
+
+/// Sessions acpmux could not resolve a moment ago, kept for [`UNREACHABLE_FOR`].
+///
+/// A chat on a machine whose link is down (idle, offline, reconnecting: 1,477 of 11,178 chats on
+/// Leo's Mac, 2026-12-01) makes acpmux's `_acpmux/info` wait up to its 5 s peer dial and then
+/// refuse. The `acpmux` channel resolves each phone message in order, so every later message on
+/// the channel waited behind it; the phone's stalled-read recovery (`AcpmuxHub+Steady.swift`,
+/// 6 s) then replaced the channel, the new channel asked for the same chat first, and the loop
+/// repeated every 12 to 15 s: the phone stayed on blanks and metadata. Remembered here, the
+/// next ask for that chat, on this channel or the next one, is answered at once.
+struct UnreachableSessions(std::sync::Mutex<HashMap<String, (std::time::Instant, Option<Value>)>>);
+
+/// How long an unresolvable session is answered from memory before acpmux is asked again.
+const UNREACHABLE_FOR: std::time::Duration = std::time::Duration::from_secs(20);
+
+static UNREACHABLE: std::sync::LazyLock<UnreachableSessions> =
+    std::sync::LazyLock::new(|| UnreachableSessions(std::sync::Mutex::new(HashMap::new())));
+
+impl UnreachableSessions {
+    const CAP: usize = 1024;
+
+    /// acpmux's error for `session` when it was unresolvable less than [`UNREACHABLE_FOR`] ago.
+    fn recent(&self, session: &str) -> Option<Option<Value>> {
+        let mut map = self.0.lock().expect("unreachable sessions");
+        match map.get(session) {
+            Some((at, error)) if at.elapsed() < UNREACHABLE_FOR => Some(error.clone()),
+            Some(_) => {
+                map.remove(session);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn remember(&self, session: &str, error: Option<Value>) {
+        let mut map = self.0.lock().expect("unreachable sessions");
+        if map.len() >= Self::CAP {
+            map.retain(|_, (at, _)| at.elapsed() < UNREACHABLE_FOR);
+            if map.len() >= Self::CAP {
+                map.clear();
+            }
+        }
+        map.insert(session.to_owned(), (std::time::Instant::now(), error));
+    }
+
+    fn forget(&self, session: &str) {
+        self.0.lock().expect("unreachable sessions").remove(session);
+    }
+}
+
 /// The error a phone gets for a message whose session could not be resolved (a slow or
 /// failed `_acpmux/info`, a mismatched name): one error per request in it, each carrying that
 /// request's own id, so the phone's waiter for it ends at once. An `id: null` error matched no
 /// waiter: a photo's `_acpmux/file_put_begin` sat at "Uploading 0%" and a chat's history load
 /// spun until the phone's own 30 s timeout, then again on every retry.
-fn unresolved_reply(text: &str) -> String {
-    fn error(id: Value) -> Value {
-        serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Session exposure could not be resolved"}})
+///
+/// It says which chat and why (`data.reason`, `data.sessionId`, acpmux's own error under
+/// `data.acpmux`, and `data.retryAfterMs`), so the phone can show that one chat's reason and
+/// keep loading the rest.
+fn unresolved_reply(text: &str, why: &Unresolvable) -> String {
+    let message = why
+        .acpmux_error
+        .as_ref()
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("Session exposure could not be resolved")
+        .to_owned();
+    let mut data = serde_json::json!({"reason": why.reason()});
+    if let Some(session) = &why.session {
+        data["sessionId"] = Value::String(session.clone());
+        data["retryAfterMs"] = serde_json::json!(UNREACHABLE_FOR.as_millis() as u64);
     }
+    if let Some(error) = &why.acpmux_error {
+        data["acpmux"] = error.clone();
+    }
+    let error = |id: Value| -> Value {
+        serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":message.clone(),"data":data.clone()}})
+    };
     let ids = |value: &Value| value.get("method").is_some().then(|| value.get("id").cloned()).flatten();
     match serde_json::from_str::<Value>(text) {
         Ok(Value::Array(items)) => {
@@ -1809,6 +1946,23 @@ pub(crate) async fn trusted_session_query(
     method: &str,
     params: Value,
 ) -> Option<Value> {
+    match trusted_session_answer(target, method, params).await {
+        TrustedAnswer::Result(result) => Some(result),
+        TrustedAnswer::Error(_) | TrustedAnswer::NoAnswer => None,
+    }
+}
+
+/// What acpmux answered a trusted side query.
+enum TrustedAnswer {
+    Result(Value),
+    /// acpmux answered with this error object.
+    Error(Value),
+    /// No answer in time (or no connection).
+    NoAnswer,
+}
+
+/// [`trusted_session_query`], keeping acpmux's error apart from no answer at all.
+async fn trusted_session_answer(target: &AcpmuxTarget, method: &str, params: Value) -> TrustedAnswer {
     let query = async {
         let mut socket = connect_acpmux(target).await.ok()?;
         let id = uuid::Uuid::new_v4().to_string();
@@ -1819,11 +1973,18 @@ pub(crate) async fn trusted_session_query(
             if reply.get("id").and_then(Value::as_str) != Some(&id) {
                 continue;
             }
-            return reply.get("result").cloned();
+            if let Some(result) = reply.get("result") {
+                return Some(TrustedAnswer::Result(result.clone()));
+            }
+            return Some(reply.get("error").cloned().map_or(TrustedAnswer::NoAnswer, TrustedAnswer::Error));
         }
         None
     };
-    tokio::time::timeout(std::time::Duration::from_secs(5), query).await.ok().flatten()
+    tokio::time::timeout(std::time::Duration::from_secs(5), query)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(TrustedAnswer::NoAnswer)
 }
 
 /// Ids acpmux resolved to themselves on one phone link. A canonical session id never
@@ -1848,31 +2009,52 @@ impl CanonicalIds {
     }
 }
 
-async fn canonical_session(target: &AcpmuxTarget, session: &str, known: &mut CanonicalIds) -> Option<String> {
+/// The canonical id of `session`, or why it has none now: `Err(Some(error))` when acpmux refused
+/// it (a chat on a machine whose link is down), `Err(None)` when acpmux did not answer in time.
+/// An unresolvable session is remembered for [`UNREACHABLE_FOR`] ([`UnreachableSessions`]), so
+/// it costs one wait, not one per message and per reopened channel.
+async fn canonical_session(
+    target: &AcpmuxTarget,
+    session: &str,
+    known: &mut CanonicalIds,
+) -> Result<String, (Option<Value>, bool)> {
     if known.contains(session) {
-        return Some(session.to_owned());
+        return Ok(session.to_owned());
     }
-    let canonical = trusted_session_query(
+    if let Some(error) = UNREACHABLE.recent(session) {
+        return Err((error, true));
+    }
+    let answer = trusted_session_answer(
         target,
         "_acpmux/info",
         serde_json::json!({"sessionId":session,"waitLogs":false}),
     )
-    .await?
-    .get("sessionId")?
-    .as_str()
-    .map(str::to_owned)?;
+    .await;
+    let canonical = match answer {
+        TrustedAnswer::Result(result) => result.get("sessionId").and_then(Value::as_str).map(str::to_owned),
+        TrustedAnswer::Error(error) => {
+            UNREACHABLE.remember(session, Some(error.clone()));
+            return Err((Some(error), false));
+        }
+        TrustedAnswer::NoAnswer => None,
+    };
+    let Some(canonical) = canonical else {
+        UNREACHABLE.remember(session, None);
+        return Err((None, false));
+    };
+    UNREACHABLE.forget(session);
     if canonical == session {
         known.insert(canonical.clone());
     }
-    Some(canonical)
+    Ok(canonical)
 }
 
 async fn canonicalize_requests(
     target: &AcpmuxTarget,
     text: &str,
     known: &mut CanonicalIds,
-) -> Option<(String, HashSet<String>)> {
-    let mut value = serde_json::from_str::<Value>(text).ok()?;
+) -> Result<(String, HashSet<String>), Unresolvable> {
+    let mut value = serde_json::from_str::<Value>(text).map_err(|_| Unresolvable::default())?;
     let mut dependencies = HashSet::new();
     let requests = match &mut value {
         Value::Array(items) => items.iter_mut().collect::<Vec<_>>(),
@@ -1891,14 +2073,19 @@ async fn canonicalize_requests(
                     | "_acpmux/handoff_discard"
             )
         });
+        let method = request.get("method").and_then(Value::as_str).map(str::to_owned);
         let Some(params) = request.get_mut("params").and_then(Value::as_object_mut) else { continue };
         let named = ["sessionId", "session", "name"]
             .iter()
             .filter_map(|key| params.get(*key).and_then(Value::as_str))
             .map(str::to_owned)
             .collect::<Vec<_>>();
+        let unresolvable = |session: Option<&String>, failed: Option<(Option<Value>, bool)>| {
+            let (acpmux_error, remembered) = failed.unwrap_or((None, false));
+            Unresolvable { method: method.clone(), session: session.cloned(), acpmux_error, remembered }
+        };
         if named.windows(2).any(|pair| pair[0] != pair[1]) {
-            return None;
+            return Err(unresolvable(None, None));
         }
         // A handoff id is an indirect capability: resolve both sides using the
         // trusted record, never a phone-supplied target. Its source capsule is
@@ -1910,9 +2097,17 @@ async fn canonicalize_requests(
                     "_acpmux/handoff_get",
                     serde_json::json!({"handoffId":handoff_id}),
                 )
-                .await?;
-                let source = handoff.pointer("/source/sessionId")?.as_str()?.to_owned();
-                let destination = handoff.pointer("/target/sessionId")?.as_str()?.to_owned();
+                .await
+                .ok_or_else(|| unresolvable(None, None))?;
+                let side = |pointer: &str| {
+                    handoff
+                        .pointer(pointer)
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .ok_or_else(|| unresolvable(None, None))
+                };
+                let source = side("/source/sessionId")?;
+                let destination = side("/target/sessionId")?;
                 dependencies.insert(source);
                 dependencies.insert(destination.clone());
                 Some(destination)
@@ -1924,13 +2119,18 @@ async fn canonicalize_requests(
         };
         let canonical = match (named.first(), handoff_target) {
             (Some(named), Some(destination)) => {
-                if canonical_session(target, named, known).await? != destination {
-                    return None;
+                let canonical = canonical_session(target, named, known)
+                    .await
+                    .map_err(|failed| unresolvable(Some(named), Some(failed)))?;
+                if canonical != destination {
+                    return Err(unresolvable(None, None));
                 }
                 destination
             }
             (None, Some(destination)) => destination,
-            (Some(named), None) => canonical_session(target, named, known).await?,
+            (Some(named), None) => canonical_session(target, named, known)
+                .await
+                .map_err(|failed| unresolvable(Some(named), Some(failed)))?,
             (None, None) => continue,
         };
         for key in ["sessionId", "session", "name"] {
@@ -1938,7 +2138,7 @@ async fn canonicalize_requests(
         }
         params.insert("sessionId".into(), Value::String(canonical));
     }
-    Some((value.to_string(), dependencies))
+    Ok((value.to_string(), dependencies))
 }
 
 /// The largest acpmux message a phone may send (a prompt with images).
@@ -2205,6 +2405,15 @@ fn folders_in(reply: &Value) -> Vec<PathBuf> {
     folders
 }
 
+/// Whether `root` (a diff's worktree root) is a git worktree that holds the
+/// folder of a tab in `list-workspaces` (`reply`): the tab's canonical cwd is
+/// the root or inside it. A missing folder, a non-worktree or one no tab is in
+/// is not the phone's to read.
+fn worktree_of_a_tab(reply: &Value, root: &str) -> bool {
+    let Ok(root) = std::fs::canonicalize(root) else { return false };
+    root.join(".git").exists() && folders_in(reply).iter().any(|folder| folder.starts_with(&root))
+}
+
 /// The address of every browser tab in a `list-workspaces` reply.
 pub fn browser_urls_in(reply: &Value) -> Vec<String> {
     let data = reply.get("data").unwrap_or(reply);
@@ -2288,6 +2497,7 @@ fn side_requirements(line: &[u8]) -> Option<(bool, bool, bool)> {
         Some(Ownership::PinnedWorkspaceTile { .. }) => Some((false, false, true)),
         Some(Ownership::OwnGroup { .. }) => Some((true, true, false)),
         Some(Ownership::PlaceWorkspace { group, .. }) => Some((true, group.is_some(), false)),
+        Some(Ownership::TabFolder { .. }) => Some((true, false, false)),
         Some(Ownership::DocumentWorkspaceItem { .. }) => Some((true, false, false)),
         None => serde_json::from_slice::<Value>(line)
             .ok()
@@ -2334,6 +2544,7 @@ fn owned_check(cache: &crate::workspace_cache::WorkspaceCache, line: &[u8], verd
                     (Some(_), None) => false,
                 }
         }),
+        Ownership::TabFolder { root } => tree.as_ref().is_some_and(|tree| worktree_of_a_tab(tree, root)),
     };
     if owned { verdict } else { Verdict::Refuse(not_owned(line, &what)) }
 }

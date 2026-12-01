@@ -3548,6 +3548,55 @@ async fn hub_carrier_a_held_circuit_is_open_before_the_first_dial_and_never_idle
     assert_eq!(fixture.plain_dials(), 0);
 }
 
+/// A warmed circuit (`warm_circuit`, a move's source warming its way back to the machine that
+/// pulled its pages, `transfer_service.rs` `warm_return`) is open before the first dial, so that
+/// dial is a stream on it and no new circuit's set-up; unlike a held one it idles out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hub_carrier_a_warmed_circuit_carries_the_first_dial_and_idles_out() {
+    let _ = HERMETIC;
+    let idle = Duration::from_millis(600);
+    let timings = Timings {
+        control: Duration::from_secs(5),
+        handshake: Duration::from_secs(5),
+        keepalive: Duration::from_millis(150),
+        kept_idle: idle,
+        ..Timings::default()
+    };
+    let fixture = kept_fixture_timed(Duration::ZERO, None, true, true, timings).await;
+    let opened = fixture.kept_circuits();
+
+    let stages = within("the warm", fixture.a.warm_circuit(&fixture.b_key, CircuitLane::Cheap))
+        .await
+        .unwrap()
+        .expect("the warm opened the cheap circuit");
+    assert!(stages.total() > Duration::ZERO);
+    assert!(!fixture.a.holds_circuit(&fixture.b_key, CircuitLane::Cheap), "warmed, not held");
+    assert_eq!(fixture.kept_circuits(), opened + 1);
+    let again = within("a second warm", fixture.a.warm_circuit(&fixture.b_key, CircuitLane::Cheap))
+        .await
+        .unwrap();
+    assert!(again.is_none(), "{again:?}");
+    assert_eq!(fixture.kept_circuits(), opened + 1);
+
+    let opens = fixture.kept_opens();
+    let dialed = std::time::Instant::now();
+    let mut link = within("the peer link", fixture.a.dial(&fixture.b_key)).await.unwrap();
+    echo(&mut link, b"warm\n").await;
+    eprintln!(
+        "warmed circuit: set-up {:?} before the dial, the dial and echo {:?}",
+        stages.total(),
+        dialed.elapsed()
+    );
+    assert_eq!(fixture.kept_circuits(), opened + 1, "the dial rode the warmed circuit");
+    assert_eq!(fixture.kept_opens(), opens + 1);
+    assert_eq!(fixture.plain_dials(), 0);
+    drop(link);
+
+    // Not held: with no stream it idles out as a dialed circuit does.
+    tokio::time::sleep(idle * 4).await;
+    assert_eq!(fixture.a.kept_circuits(&fixture.b_key), 0, "the warmed circuit idled out");
+}
+
 /// `ACPMUX_HUB_HOLD_CIRCUITS` names machines once each; unset or empty holds none.
 #[test]
 fn hub_carrier_held_machines_reads_a_list_once_each_and_nothing_by_default() {
@@ -3581,6 +3630,19 @@ fn hub_carrier_held_machines_resolve_host_names_through_the_address_book() {
     // A key the book does not list is still held: the book can lag a machine that just joined.
     let (keys, unlisted) = resolve_held(&[key_a.clone()], &[]);
     assert_eq!((keys, unlisted), (vec![key_a], Vec::<String>::new()));
+}
+
+/// `*` holds every machine the address book lists, each once, beside any named one.
+#[test]
+fn hub_carrier_held_star_is_every_machine_the_book_lists() {
+    use acpmux::hub_carrier::{held_machines, resolve_held};
+    let key_a = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned();
+    let key_b = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".to_owned();
+    let book = vec![(key_a.clone(), "lane-1".to_owned()), (key_b.clone(), "lane-2".to_owned())];
+    let entries = held_machines(Some("lane-1, *"));
+    assert!(entries.iter().any(|e| e == "*"));
+    let (keys, unlisted) = resolve_held(&entries, &book);
+    assert_eq!((keys, unlisted), (vec![key_a, key_b], Vec::<String>::new()));
 }
 
 /// RFD 0127 cut 3: health is link liveness plus a 1-RTT echo. With a kept circuit open, the link's

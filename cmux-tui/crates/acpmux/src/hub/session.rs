@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[path = "meta_cell.rs"]
+mod meta_cell;
+pub(super) use meta_cell::MetaCell;
+
 /// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
 #[derive(Default)]
 pub(super) struct SteerNow {
@@ -58,7 +62,7 @@ impl Drop for PreparationWait<'_> {
 
 pub struct Session {
     pub id: String,
-    pub(super) meta: StdMutex<SessionMeta>,
+    pub(super) meta: MetaCell,
     pub(super) child: Mutex<Option<Arc<ChildAgent>>>,
     /// Held while a child is spawned and initialized, so concurrent
     /// requests for a stopped session start one agent, not several.
@@ -89,6 +93,8 @@ pub struct Session {
     pub(super) log_deferral: StdMutex<crate::store::Deferral>,
     /// Its last agent replies, folded on append once a read seeded them (`reply_slot.rs`).
     pub(super) reply_slot: StdMutex<super::reply_slot::ReplySlot>,
+    /// Its `_acpmux/history` fold through the last record a read folded (`history_fold.rs`).
+    pub(super) history_fold: StdMutex<Option<super::history_fold::HistoryFold>>,
     pub(super) loading: AtomicBool,
     /// The generations of the agents whose `session/load` (or Claude fork prime) replays
     /// history: from the load's start until the inbound loop reaches that agent's
@@ -363,6 +369,9 @@ pub struct Session {
     /// start values or a client's set), so a repeated set is no new pick
     /// (`start_defaults.rs`).
     pub(super) applied: OnFirstUse<StdMutex<Applied>>,
+    /// The resolved first-start effort, set before publishing a newly created session. Memory
+    /// only: restored and adopted chats must never borrow a current start default.
+    pub(super) pending_start_effort: std::sync::OnceLock<String>,
     /// Set once the session is purged, so late events do not recreate its
     /// files while the directory is being removed. Shared with the audit writer, which drops an
     /// entry of this copy that reaches it after the purge, even once a new chat took the id.
@@ -863,6 +872,10 @@ impl Session {
 
     pub fn meta(&self) -> SessionMeta {
         self.meta.lock().unwrap().clone()
+    }
+    /// Its metadata as it is now, shared instead of copied (`meta_cell.rs`): what a row reads.
+    pub(crate) fn meta_shared(&self) -> Arc<SessionMeta> {
+        self.meta.shared()
     }
     /// Edits the metadata in place, as a test outside the crate sets up a saved state (an
     /// integration test sees no `pub(super)` field). No row change is told.
@@ -1455,6 +1468,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_preview_tests.rs"]
 mod preview_tests;

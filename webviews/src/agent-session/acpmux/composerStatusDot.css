@@ -27,18 +27,9 @@
 .acpmux-composer-foot:has(.acpmux-composer-status) .acpmux-access {
   margin-inline-end: 0;
 }
-/* The dot's words for screen readers, never drawn. Its own class: the pane does not load ui.css's
-   .ui-sr-only, and with it these words drew in the footer beside the effort chip (Leo, 2026-11-29:
-   "don't show this"). */
-.acpmux-composer-status-announce {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
+/* The dot's words for screen readers, never drawn: .acpmux-composer-status-announce shares the
+   .ui-sr-only rule in ui/srOnly.css (imported by ComposerStatusDot.tsx). Its own class, so the words
+   never take ui.css's .ui-sr-only (Leo, 2026-11-29: "don't show this"). */
 .acpmux-composer-status-dot,
 .acpmux-composer-status-count {
   display: inline-flex;

@@ -184,6 +184,7 @@ export function ChecksDashboard({
             {/* An empty grid row the band's columns are read from (useColumns). */}
             <ul className="gh-list gh-ci-rows gh-ci-probe" aria-hidden="true" />
             {shown.before > 0 && <div className="gh-ci-space" style={{ height: shown.before }} />}
+            {/* visible-only-ok: `shown.items` is the windowed list's drawn window, not every item. */}
             {shown.items.map(({ index, gap }) => {
               const item = items[index]!;
               return (
@@ -268,6 +269,7 @@ function ItemView({
   }
   return (
     <ul {...shared} className="gh-ci-item gh-list gh-ci-rows">
+      {/* visible-only-ok: one line's rows, at most the band's column count (checksModel DashboardItem). */}
       {item.rows.map((row, place) => (
         <li
           key={row.key}
@@ -323,6 +325,7 @@ const CiRow = memo(function CiRow({
         {row.workflow && <span className="gh-muted gh-ci-workflow">{row.workflow}</span>}
         {row.matrix && (
           <span className="gh-ci-pips">
+            {/* visible-only-ok: one matrix row's shard pips, bounded by the workflow's matrix size. */}
             {row.jobs.map((job) => (
               <button
                 key={job.id || job.name}
@@ -344,6 +347,7 @@ const CiRow = memo(function CiRow({
         {time && <span className="gh-ci-time">{time}</span>}
       </div>
       {row.state === "failed" &&
+        // visible-only-ok: one row's failed jobs, bounded by its matrix size.
         row.jobs
           .filter((job) => job.state === "failed")
           .map((job) => <Failure key={job.id || job.name} job={job} row={row} strings={strings} />)}

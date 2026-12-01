@@ -29,6 +29,9 @@ fn shared_for_test() -> (super::Shared, broadcast::Receiver<SignalingEvent>) {
         pings_unanswered: std::sync::atomic::AtomicU32::new(0),
         link_stat_sent: Mutex::new(None),
         link_stat_refused: std::sync::atomic::AtomicBool::new(false),
+        peer_relay_sent: Mutex::new(None),
+        peer_relay_refused: std::sync::atomic::AtomicBool::new(false),
+        peer_relays: Mutex::default(),
         early_relay_cue: std::sync::atomic::AtomicBool::new(false),
     };
     (shared, rx)

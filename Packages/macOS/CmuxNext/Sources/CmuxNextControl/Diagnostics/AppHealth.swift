@@ -56,9 +56,10 @@ public final class AppHealth: Sendable {
 
     /// The contract's events (`event {id, event}`). `navigationStarted`: the host started loading a page's
     /// document (a reload, crash recovery, a repair), so the page loads and is not hung until `loaded` (a
-    /// model older than ABI 3 ignores it).
+    /// model older than ABI 3 ignores it). `busy`: a visible page drew a long frame, so its thread runs (an older
+    /// model ignores it).
     public enum Event: String, Sendable {
-        case crashed, loaded, navigationStarted, unresponsive, responsive, connected, disconnected, loadFailed, listenerMissing
+        case busy, crashed, loaded, navigationStarted, unresponsive, responsive, connected, disconnected, loadFailed, listenerMissing
         case started, ready, exited, restoreProgress, restoreStarted, restoreFinished
     }
 

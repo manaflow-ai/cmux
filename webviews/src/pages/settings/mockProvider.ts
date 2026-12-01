@@ -955,6 +955,9 @@ export class MockSettingsProvider {
           if (run.machineName) await this.holdNamedClaudeStatus;
           return {};
         }
+        if (run.action === "checkGoogleLogin") {
+          return {};
+        }
         this.modelRuns.push(run);
         if (!this.models) throw new ProtocolError("cmux.settings.unavailable", "this host has no Models part");
         if (run.action === "signOutClaude" && this.claudeSignOutRefused)
@@ -983,7 +986,9 @@ export class MockSettingsProvider {
         }
         if (
           (run.action === "signIn" || run.action === "check" || run.action === "autoUpdate") &&
-          !this.harnesses.harnesses.some((h) => h.id === run.id)
+          !this.harnesses.harnesses.some((h) => h.id === run.id) &&
+          // Like the host: Antigravity's sign-in installs agy first when it isn't here.
+          !(run.action === "signIn" && run.id === "antigravity")
         ) {
           throw new ProtocolError("cmux.settings.invalid", "id must be a listed harness");
         }

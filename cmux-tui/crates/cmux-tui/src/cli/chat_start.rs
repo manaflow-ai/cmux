@@ -107,6 +107,71 @@ pub(super) const OTHER_VERBS: &[&str] = &[
     "send", "cd", "move", "pause", "resume", "read", "wait", "list", "create", "replies", "colors",
 ];
 
+/// A lone word after `chat` that is a CLI verb, not a prompt (ask-cbd4994acf): `cmux chat ls`
+/// and `acpmux chat stop` started a chat whose prompt was "ls" or "stop". Each one is refused
+/// with the command it meant; a one-word prompt still runs as `chat new WORD`.
+pub(super) const VERB_NOT_PROMPT: &[(&str, &str)] = &[
+    ("ls", "cmux chats ls"),
+    ("show", "cmux info CHAT"),
+    ("info", "cmux info CHAT"),
+    ("status", "cmux info CHAT"),
+    ("state", "cmux agents chat state CHAT"),
+    ("last", "cmux last CHAT"),
+    ("tail", "cmux last CHAT"),
+    ("log", "cmux last CHAT"),
+    ("logs", "cmux last CHAT"),
+    ("history", "cmux history CHAT"),
+    ("search", "cmux search QUERY"),
+    ("stop", "cmux stop CHAT"),
+    ("close", "cmux stop CHAT"),
+    ("kill", "cmux stop CHAT"),
+    ("rm", "cmux stop CHAT"),
+    ("delete", "cmux stop CHAT"),
+    ("open", "cmux chats open CHAT"),
+    ("attach", "cmux chats open CHAT"),
+    ("roots", "cmux chats roots"),
+];
+
+/// The list spellings acpmux answers, typed to cmux (ask-cbd4994acf), rewritten in place before
+/// dispatch; true when one was. `chat ls …` is `chats ls …` (it started a chat whose prompt was
+/// "ls"); `agents ls|list …`, `sessions ls|list …` and a bare `sessions` are `agent ls …`, the
+/// engine's session list (`acpmux ls`). `session ls` stays the mux daemon's.
+pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
+    let at = raw_args.iter().take_while(|word| word.starts_with("--") && *word != "--").count();
+    let word = |i: usize| raw_args.get(i).map(String::as_str);
+    let (head, next) = (word(at), word(at + 1));
+    let listed = matches!(next, Some("ls" | "list"));
+    match head {
+        Some("chat") if next == Some("ls") => put(raw_args, at, "chats"),
+        Some("agents" | "sessions") if listed => {
+            put(raw_args, at, "agent");
+            put(raw_args, at + 1, "ls");
+        }
+        Some("sessions") if next.is_none_or(|w| w.starts_with('-')) => {
+            put(raw_args, at, "agent");
+            raw_args.insert(at + 1, "ls".to_owned());
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Writes `word` over `args[at]`, a word [`list_spellings`] just read there.
+fn put(args: &mut [String], at: usize, word: &str) {
+    if let Some(slot) = args.get_mut(at) {
+        word.clone_into(slot);
+    }
+}
+
+/// The refusal for `chat VERB` when VERB is a CLI verb on its own ([`VERB_NOT_PROMPT`]).
+pub(super) fn verb_not_prompt(words: &[String]) -> Option<UsageError> {
+    let [word] = words else { return None };
+    let (_, meant) = VERB_NOT_PROMPT.iter().find(|(verb, _)| verb == word)?;
+    Some(UsageError::new(format!(
+        "`chat {word}` is no chat verb, and no chat was started: run `{meant}`; a one-word prompt is `cmux chat new {word}`"
+    )))
+}
+
 /// The environment variable that names the target when `--on` is absent.
 pub(super) const TARGET_ENV: &str = "CMUX_ON";
 
@@ -220,6 +285,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (scope, rest) = command.split_first()?;
     if scope != "chat" {
         return None;
+    }
+    if let Some(error) = verb_not_prompt(rest) {
+        return Some(usage_failure(&error, global.output));
     }
     let rest = start_words(rest)?;
     // `--cloud-token-file` / `--cloud-token-stdin`: read first in `run_main` (cloud_token.rs).
@@ -778,10 +846,11 @@ where
 
 /// A retryable refusal when the app has not loaded its VM list yet (`loaded: false`).
 fn not_loaded(listed: &Value) -> Option<Value> {
-    (listed.get("loaded") == Some(&Value::Bool(false))).then(|| {
+    // A list with the app's `last_error` is as unread as an unloaded one (cloud_machines::Lookup).
+    super::cloud_machines::unread_why(listed).map(|why| {
         retryable(refusal(
             "chat_target.unavailable",
-            "the cmux app has not loaded your Cloud VMs yet".to_owned(),
+            format!("can't read your Cloud VMs yet: {why}"),
             "run this command again in a moment",
             json!({}),
         ))
