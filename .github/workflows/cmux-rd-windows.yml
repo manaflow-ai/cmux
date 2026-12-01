@@ -390,6 +390,10 @@ jobs:
           audience: ${{ vars.TS_RD_WINDOWS_OIDC_AUDIENCE }}
           tags: tag:e2e-backend
           hostname: cmux-rd-mac-${{ github.run_id }}
+          # Keep the runner's own DNS: MagicDNS as a hosted Mac's system resolver
+          # resolves no public name, so the cargo build below could not fetch
+          # (ios-e2e.yml run 46603788832). The Windows peer is found by `tailscale ip`.
+          args: --accept-dns=false
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -405,15 +409,16 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 210); do
-            if nc -z -w 2 "$HOST" 4103; then break; fi
+            # The join keeps the runner's DNS (--accept-dns=false): resolve the peer through tailscaled.
+            host_ip="$(tailscale ip -4 "$HOST" 2>/dev/null || true)"
+            if [ -n "$host_ip" ] && nc -z -w 2 "$host_ip" 4103; then break; fi
             if [ "$attempt" -eq 210 ]; then
               echo "Windows host did not accept TCP on $HOST:4103" >&2
               exit 1
             fi
             sleep 2
           done
-          # The benchmark accepts SocketAddr, which requires a numeric address.
-          host_ip="$(python3 -c 'import os, socket; print(socket.gethostbyname(os.environ["HOST"]))')"
+          # The benchmark accepts SocketAddr, which requires a numeric address: host_ip, from the wait above.
           target/debug/cmux-rd bench --addr "$host_ip:4103" --carrier stream --input none --duration-s 10 --decoder videotoolbox \
             > "$RUNNER_TEMP/cmux-rd-live.json" 2> "$RUNNER_TEMP/cmux-rd-live.log"
           cat "$RUNNER_TEMP/cmux-rd-live.log"
