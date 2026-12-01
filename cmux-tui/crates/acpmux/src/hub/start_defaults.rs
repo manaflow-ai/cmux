@@ -40,13 +40,9 @@ use cmux_json::JsonSet as _;
 /// Longest model id or effort a pick saves (the pane's own limits).
 const MAX_VALUE: usize = 256;
 
-/// The option ids that carry thinking effort (`model_options::resolve_config_id`).
-const EFFORT_IDS: [&str; 5] =
-    ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level"];
-
 /// Whether `id` (a harness's own option id) carries thinking effort.
 pub(super) fn is_effort_id(id: &str) -> bool {
-    EFFORT_IDS.contains(&id)
+    super::model_options::EFFORT_OPTION_IDS.contains(&id)
 }
 
 /// The effort a `session/set_config_option` sets, if it sets one: an effort
@@ -477,13 +473,17 @@ impl Hub {
         // New Tab's own start model (Leo 2026-11-27: "it should purely just be new tab"): the one
         // above without the saved default a pick in a chat rewrites (`note_pick`), so a chat's pick
         // never becomes New Tab's model. Settings rows and the profile still decide it. Sent only
-        // when it differs; the page then asks for it by name.
+        // when it differs in model or source: the saved pick naming the catalog's own model is still
+        // no Settings choice, so New Tab's page may start on the chat the person is on instead
+        // (webviews selectedChatPick.ts). The page then asks for it by name.
         if pinned.is_none() && saved.model.is_some() {
             let own = crate::config::SessionDefaults { model: None, effort: None, ..saved.clone() };
             let (new_tab, _, _) = self.start_defaults(agent, profile, &own, None);
             let shown = v.get("model").and_then(Value::as_str);
+            let shown_source = v.get("modelSource").and_then(Value::as_str);
             match new_tab {
-                Some(m) if shown == Some(m.value.as_str()) => {}
+                Some(m)
+                    if shown == Some(m.value.as_str()) && shown_source == Some(m.source.as_str()) => {}
                 Some(m) => {
                     v.set("newTab", json!({"model": m.value, "modelSource": m.source.as_str()}));
                 }
