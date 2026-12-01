@@ -8,7 +8,10 @@
 //! (`env.key_refused`, naming the key); there is no prefix rule, because some
 //! `CMUX_` variables name sockets. It is merged over the preset env, recorded
 //! in the session meta (so a restart and a respawn keep it), and never copied
-//! to a fork or a handoff: those set it again or run without it.
+//! to a fork or a handoff: those set it again or run without it. One key is
+//! set by the daemon itself, never a client: a chat a peer daemon started here
+//! records that Mac's answer to cmux's tools (`hub/cmux_tools_answer.rs`), and
+//! its forks and sub-sessions keep it.
 
 use std::collections::BTreeMap;
 
@@ -39,6 +42,16 @@ pub const ALLOWED_KEYS: &[&str] = &[
     // `[A-Za-z0-9_-]`.
     "CMUX_CHIEF_PARTICIPANT",
 ];
+
+/// The key the daemon itself sets on an ephemeral session (`server/ephemeral.rs`,
+/// `session/new`), never a client: not in [`ALLOWED_KEYS`]. Its one-shot hooks read it, and
+/// the summary's `ephemeral` ([`ephemeral`]) comes from it, so the mark survives a restart.
+pub const EPHEMERAL: &str = "ACPMUX_SESSION_EPHEMERAL";
+
+/// Whether `env` (a session's stored env) marks an ephemeral session.
+pub fn ephemeral(env: &BTreeMap<String, String>) -> bool {
+    env.get(EPHEMERAL).is_some_and(|v| v == "1")
+}
 
 /// Most keys one request may set.
 pub const MAX_KEYS: usize = 8;
