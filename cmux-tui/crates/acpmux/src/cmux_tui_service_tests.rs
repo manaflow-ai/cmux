@@ -165,7 +165,6 @@ async fn a_plain_pipe_lives_through_its_far_daemon_swapping() {
     serving.abort();
 }
 
-
 fn consent(required: bool, control: &str) -> Value {
     json!({"consentRequired": required, "consent": {"screen": "none", "control": control}})
 }

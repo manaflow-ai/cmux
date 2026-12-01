@@ -897,6 +897,7 @@ jobs:
             scripts/ci/stable_next_slack.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
       - name: Post the run's Slack message
         id: post
@@ -931,6 +932,7 @@ jobs:
             scripts/ci/stable_next_slack.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
       - name: Answer in the run's Slack thread
         env:
@@ -1034,6 +1036,7 @@ jobs:
             scripts/ci/stable_next_slack.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
       # Shipped or blocked, in the run's Slack message (a new one when plan failed before it was
       # posted). No GitHub issue: the team follows stable in Slack.

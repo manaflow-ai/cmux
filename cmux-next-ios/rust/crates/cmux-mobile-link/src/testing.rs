@@ -1664,6 +1664,11 @@ impl TestTurn {
         self.granted.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// Total successful Allocate requests, retained after the relay is released.
+    pub fn allocation_count(&self) -> usize {
+        self.granted.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
     /// Every permission every current UDP client holds lapses now, as when
     /// a phone sleeps past the server's 300 s permission lifetime with no
     /// refresh: the server drops what a client relays (ChannelData, Send

@@ -208,6 +208,33 @@ fn the_macs_browser_tabs_are_listed() {
     assert!(browser_urls_in(&serde_json::json!({"ok": false})).is_empty());
 }
 
+/// The phone reads and answers diff comment threads only of a git worktree
+/// a tab of this Mac is in (at its root or below), never of another folder.
+#[test]
+fn diff_comments_only_of_a_worktree_a_tab_is_in() {
+    let base = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(base.path()).unwrap();
+    let repo = base.join("repo");
+    let other = base.join("other");
+    let plain = base.join("plain");
+    for dir in [repo.join(".git"), repo.join("src"), other.join(".git"), plain.clone()] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let reply = serde_json::json!({"data": {"workspaces": [{"screens": [{"panes": [
+        {"id": 3, "active_tab": 0, "tabs": [{"cwd": repo.join("src")}, {"cwd": plain}]}]}]}]}});
+    assert!(worktree_of_a_tab(&reply, repo.to_str().unwrap()));
+    assert!(!worktree_of_a_tab(&reply, other.to_str().unwrap()), "no tab is in it");
+    assert!(!worktree_of_a_tab(&reply, plain.to_str().unwrap()), "not a worktree");
+    assert!(!worktree_of_a_tab(&reply, base.join("gone").to_str().unwrap()));
+    assert!(!worktree_of_a_tab(&serde_json::json!({"ok": false}), repo.to_str().unwrap()));
+    let line = |root: &std::path::Path| {
+        serde_json::to_vec(&serde_json::json!({"protocol": "cmux.protocol/2", "type": "request", "id": "r1",
+            "operation": "diff.comments.list", "params": {"machine": "current", "session": "current", "root": root}}))
+        .unwrap()
+    };
+    assert_eq!(side_requirements(&line(&repo)), Some((true, false, false)));
+}
+
 /// The forwarding loop uses the cached tree and does no socket I/O.
 #[test]
 fn a_phones_new_tab_line_gets_the_macs_folder() {
@@ -431,6 +458,29 @@ fn version_capabilities_are_the_registry_host_names() {
         .collect();
     let host: Vec<&str> = names::ALL.iter().filter(|c| c.side == names::Side::Host).map(|c| c.name).collect();
     assert_eq!(listed, host);
+}
+
+/// `link_min` is additive: at 1 (every phone served) it stays off the wire, so today's reply
+/// is byte-for-byte what shipped phones read; once raised, a reader that knows only today's
+/// fields still decodes the reply and a newer one sees the floor.
+#[test]
+fn an_old_reader_decodes_version_with_link_min() {
+    #[derive(serde::Deserialize)]
+    struct OldReply {
+        hostd: String,
+        link: u32,
+        capabilities: Vec<String>,
+    }
+    const { assert!(LINK_MIN <= LINK_PROTOCOL) };
+    let today: Value = version_reply_for(&[names::REMOVAL], LINK_MIN);
+    assert_eq!(today.get("link_min").is_some(), LINK_MIN > 1);
+    let raised = version_reply_for(&[names::REMOVAL], 2).to_string();
+    let old: OldReply = serde_json::from_str(&raised).expect("an old reader decodes it");
+    assert_eq!(old.link, LINK_PROTOCOL);
+    assert!(!old.hostd.is_empty());
+    assert_eq!(old.capabilities, vec![names::REMOVAL.to_owned()]);
+    let reply: Value = serde_json::from_str(&raised).unwrap();
+    assert_eq!(reply["link_min"], 2);
 }
 
 #[test]

@@ -407,6 +407,160 @@ fn refused(line: &[u8]) -> Value {
     serde_json::from_str(&answer).unwrap()
 }
 
+/// The phone's diff review: list a worktree's threads, answer or resolve one
+/// as the reviewer, hand the answered threads back to the agent. Each needs
+/// the Mac to confirm a tab is in the worktree (`Ownership::TabFolder`).
+#[test]
+fn diff_comments_list_reply_and_send_back_from_a_phone() {
+    let root = "/Users/me/src/repo";
+    let list = json!({"machine": "current", "session": "current", "root": root});
+    let reply = json!({"machine": "current", "session": "current", "root": root, "id": "dc_1", "reply": "done?", "author": "reviewer"});
+    let resolve =
+        json!({"machine": "current", "session": "current", "root": root, "id": "dc_1", "resolved": true});
+    let send = json!({"machine": "current", "session": "current", "root": root, "acp_session": "c-0123abcd",
+        "ids": ["dc_1"], "versions": {"dc_1": "2026-11-28T21:00:00Z"}, "threads": true});
+    for line in [
+        resource("diff.comments.list", list.clone(), None),
+        resource("diff.comments.thread", reply, Some("ios-thread-1")),
+        resource("diff.comments.thread", resolve, Some("ios-thread-2")),
+        resource("diff.comments.send", send.clone(), Some("ios-send-1")),
+    ] {
+        let Verdict::Rewrite(sent) = policy().evaluate(&line) else {
+            panic!("not forwarded {}", String::from_utf8_lossy(&line));
+        };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&sent).unwrap(),
+            serde_json::from_slice::<Value>(&line).unwrap()
+        );
+        assert_eq!(ownership(&line), Some(Ownership::TabFolder { root: root.into() }));
+    }
+    let refusal = not_owned(
+        &resource("diff.comments.list", list.clone(), None),
+        &Ownership::TabFolder { root: root.into() },
+    );
+    let refusal: Value = serde_json::from_str(&refusal).unwrap();
+    assert_eq!(refusal["error"]["code"], "origin.forbidden");
+    assert!(refusal["error"]["message"].as_str().unwrap().contains("tab of this Mac"), "{refusal}");
+
+    let thread = |extra: Value| {
+        let mut params = json!({"machine": "current", "session": "current", "root": root, "id": "dc_1"});
+        params.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        resource("diff.comments.thread", params, Some("ios-thread-3"))
+    };
+    for (line, why) in [
+        (thread(json!({"reply": "ok", "author": "agent"})), "only as the reviewer"),
+        (thread(json!({})), "carries a reply or resolved"),
+        (thread(json!({"reply": "   "})), "bytes of text"),
+        (thread(json!({"reply": "x".repeat(16 * 1024 + 1)})), "bytes of text"),
+        (thread(json!({"resolved": "yes"})), "true or false"),
+        (thread(json!({"reply": "ok", "text": "x"})), "does not take text"),
+        (
+            resource(
+                "diff.comments.thread",
+                json!({"machine": "current", "session": "current", "root": root, "reply": "ok"}),
+                Some("k"),
+            ),
+            "names a comment id",
+        ),
+        (
+            resource(
+                "diff.comments.thread",
+                json!({"machine": "current", "session": "current", "root": root, "id": "dc_1", "reply": "ok"}),
+                None,
+            ),
+            "needs an idempotency_key",
+        ),
+        (
+            resource(
+                "diff.comments.list",
+                json!({"machine": "current", "session": "current", "root": "repo"}),
+                None,
+            ),
+            "absolute path",
+        ),
+        (
+            resource("diff.comments.list", json!({"machine": "current", "session": "current"}), None),
+            "absolute path",
+        ),
+        (
+            resource(
+                "diff.comments.list",
+                json!({"machine": "current", "session": "s_other", "root": root}),
+                None,
+            ),
+            "session must be current",
+        ),
+        (resource("diff.comments.list", list, Some("k")), "takes no idempotency_key"),
+        (
+            resource(
+                "diff.comments.send",
+                {
+                    let mut s = send.clone();
+                    s["threads"] = json!(false);
+                    s
+                },
+                Some("k"),
+            ),
+            "threads: true",
+        ),
+        (
+            resource(
+                "diff.comments.send",
+                {
+                    let mut s = send.clone();
+                    s["text"] = json!("run rm -rf");
+                    s
+                },
+                Some("k"),
+            ),
+            "does not take text",
+        ),
+        (
+            resource(
+                "diff.comments.send",
+                {
+                    let mut s = send.clone();
+                    s["ids"] = json!([]);
+                    s
+                },
+                Some("k"),
+            ),
+            "1 to 500 comment ids",
+        ),
+        (
+            resource(
+                "diff.comments.send",
+                {
+                    let mut s = send;
+                    s.as_object_mut().unwrap().remove("acp_session");
+                    s
+                },
+                Some("k"),
+            ),
+            "names an acpmux chat",
+        ),
+        (
+            resource(
+                "diff.comments.save",
+                json!({"machine": "current", "session": "current", "root": root}),
+                Some("k"),
+            ),
+            "not available to a phone",
+        ),
+        (
+            resource(
+                "diff.comments.delete",
+                json!({"machine": "current", "session": "current", "root": root}),
+                Some("k"),
+            ),
+            "not available to a phone",
+        ),
+    ] {
+        let answer = refused(&line);
+        assert!(answer["error"]["message"].as_str().unwrap().contains(why), "{why}: {answer}");
+    }
+}
+
 /// Clear All Notifications, the person's pins and Unpin Workspace: the exact
 /// lines the iOS app sends (CmuxMobileLive), on this Mac's current session.
 #[test]
