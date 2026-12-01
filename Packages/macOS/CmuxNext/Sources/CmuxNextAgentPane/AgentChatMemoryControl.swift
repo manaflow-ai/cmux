@@ -1,3 +1,4 @@
+public import AppKit
 public import CmuxNextControl
 public import CmuxNextSettings
 import Foundation
@@ -17,14 +18,14 @@ public struct AgentChatMemoryControl: Sendable {
     let chats: @MainActor @Sendable () -> [Chat]
     /// The local daemon's pid.
     let daemonPid: @MainActor @Sendable () -> Int32?
-    /// The renderer process pid of each given page that shows in Chromium, by the page's
-    /// `ObjectIdentifier` (the app reads the Chromium helpers once per call). Pages it cannot name
-    /// are left out.
-    let chromiumPids: @MainActor @Sendable ([AgentPaneView]) -> [ObjectIdentifier: Int32]
+    /// The Chromium renderer pid behind each given page view (a pane's ``AgentPaneView/focusTarget``),
+    /// by the view's `ObjectIdentifier` (the app reads the Chromium helpers once per call). Views it
+    /// cannot name are left out.
+    let chromiumPids: @MainActor @Sendable ([NSView]) -> [ObjectIdentifier: Int32]
 
     public init(chats: @escaping @MainActor @Sendable () -> [Chat],
                 daemonPid: @escaping @MainActor @Sendable () -> Int32?,
-                chromiumPids: @escaping @MainActor @Sendable ([AgentPaneView]) -> [ObjectIdentifier: Int32] = { _ in [:] }) {
+                chromiumPids: @escaping @MainActor @Sendable ([NSView]) -> [ObjectIdentifier: Int32] = { _ in [:] }) {
         self.chats = chats
         self.daemonPid = daemonPid
         self.chromiumPids = chromiumPids
@@ -36,7 +37,7 @@ public struct AgentChatMemoryControl: Sendable {
         let chromiumPids = chromiumPids
         return .mainActor(Self.method) { _ in
             let open = chats()
-            let unnamed = open.map(\.view).filter { $0.flickerPid <= 0 }
+            let unnamed = open.map(\.view).filter { $0.flickerPid <= 0 }.map(\.focusTarget)
             return .value(Self.handover(chats: open, appPid: ProcessInfo.processInfo.processIdentifier, daemonPid: daemonPid(),
                                         chromiumPids: unnamed.isEmpty ? [:] : chromiumPids(unnamed)))
         }
@@ -49,7 +50,7 @@ public struct AgentChatMemoryControl: Sendable {
     static func handover(chats: [Chat], appPid: Int32, daemonPid: Int32?,
                          chromiumPids: [ObjectIdentifier: Int32] = [:]) -> JSONValue {
         let rows: [JSONValue] = chats.sorted { ($0.machine, $0.tab) < ($1.machine, $1.tab) }.map { chat in
-            let pid = Self.pid(webKit: chat.view.flickerPid, chromium: chromiumPids[ObjectIdentifier(chat.view)])
+            let pid = Self.pid(webKit: chat.view.flickerPid, chromium: chromiumPids[ObjectIdentifier(chat.view.focusTarget)])
             return .object([
                 "tab": .string(chat.tab),
                 "machine": .string(chat.machine),

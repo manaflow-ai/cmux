@@ -80,6 +80,18 @@ extension CEFEngine {
         return Self.rendererPid(clients: clients, helpers: helpers)
     }
 
+    /// ``rendererPid(showing:helpers:)`` for each of `views`, by the view's `ObjectIdentifier`, listing
+    /// the helpers once (their argv is cached per pid). Views it cannot name are left out.
+    public func rendererPids(showing views: [NSView]) -> [ObjectIdentifier: Int32] {
+        guard !views.isEmpty else { return [:] }
+        let helpers = ChromiumHelperProcess.list()
+        var out: [ObjectIdentifier: Int32] = [:]
+        for view in views {
+            if let pid = rendererPid(showing: view, helpers: helpers) { out[ObjectIdentifier(view)] = pid }
+        }
+        return out
+    }
+
     /// The first of `clients` (a page's renderer client ids, main frame first) whose renderer helper is
     /// live in `helpers`.
     nonisolated static func rendererPid(clients: [Int32], helpers: [ChromiumHelperProcess]) -> Int32? {
