@@ -1162,6 +1162,7 @@ const UPSTREAM_RETRIES: u32 = 3;
 /// The wait before each such retry: uniform in this range (ms), so calls the provider shed do not return at once.
 const UPSTREAM_RETRY_WAIT_MS: std::ops::RangeInclusive<u64> = 500..=2500;
 /// No retry starts past this much of the call's own time: past it the 529 goes to the machine, whose agent waits it out.
+// timeout: a cap on starting more retries, not on the call; past it the 529 goes to the machine, whose agent waits it out.
 const UPSTREAM_RETRY_BUDGET: Duration = Duration::from_secs(10);
 
 /// The wait before sending a call again whose provider answered `status`, after `retries` retries and `elapsed`

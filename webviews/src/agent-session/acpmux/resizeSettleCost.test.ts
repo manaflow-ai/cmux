@@ -5,17 +5,12 @@
 // and the next layout at a new width takes those rows unvisited. Before, the settle task of a
 // 24,000-row chat ran 76-167 ms (bench/pane-resize-drag.bench.ts, 6000 turns), 45-70 ms of it this walk.
 import { expect, test } from "bun:test";
-import { layoutWork } from "./conversation/layoutCarry";
-import { latestMessageIndex } from "./conversation/messagePlacement";
-import {
-  type AcpmuxRow,
-  type ConversationLayout,
-  LayoutBuffers,
-  layoutConversation,
-  type PreparedRow,
-  type RowHeights,
-} from "./model";
-import { setCardOpen } from "./turnChanges/openStore";
+import { importWithDom } from "../../../test/support/importWithDom";
+const { layoutWork } = await importWithDom(() => import("./conversation/layoutCarry"));
+const { latestMessageIndex } = await importWithDom(() => import("./conversation/messagePlacement"));
+import type { AcpmuxRow, ConversationLayout, PreparedRow, RowHeights } from "./model";
+const { LayoutBuffers, layoutConversation } = await importWithDom(() => import("./model"));
+const { setCardOpen } = await importWithDom(() => import("./turnChanges/openStore"));
 
 const row = (i: number, version = 1): AcpmuxRow => ({
   id: `r${i}`,
