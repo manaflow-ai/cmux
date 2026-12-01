@@ -216,6 +216,41 @@ impl CloudMachines {
 }
 
 #[cfg(unix)]
+#[cfg(unix)]
+impl CloudMachines {
+    /// One `POST /v1/read {op, params: {}}` as the owner (`owner.op`): the op's value, or why not.
+    async fn read_op(&self, op: &str) -> Result<Value, String> {
+        let mut request = self.request.clone();
+        request.call = "owner.op".into();
+        request.args = serde_json::json!({"route": "read", "body": {"op": op, "params": {}}})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let answer = cmux_cloud_api::perform(&request, zeroize::Zeroizing::new(Vec::new()))
+            .await
+            .map_err(|f| format!("{op}: {}", Self::failure(&f, &request)))?;
+        let reply = answer.get("reply").unwrap_or(&Value::Null);
+        match reply.get("value") {
+            Some(value) if reply.get("ok") != Some(&Value::Bool(false)) => Ok(value.clone()),
+            _ => Err(format!(
+                "{op}: HTTP {} {}",
+                answer.get("status").and_then(Value::as_u64).unwrap_or_default(),
+                reply.pointer("/error/message").and_then(Value::as_str).unwrap_or("no value"),
+            )),
+        }
+    }
+}
+
+/// The tier gate's reads (`tier_gate.rs`): the person's plan and machines.
+#[cfg(unix)]
+impl super::tier_gate::Fleet for CloudMachines {
+    async fn read(&self) -> Result<(Value, Value), String> {
+        let plan = self.read_op("cloud.plan.get").await?;
+        let list = self.read_op("cloud.machine.list").await?;
+        Ok((plan, list))
+    }
+}
+
 impl Machines for CloudMachines {
     async fn fork(&self, machine: &str, client_key: &str) -> Result<String, String> {
         self.fork_sized(machine, client_key, None).await

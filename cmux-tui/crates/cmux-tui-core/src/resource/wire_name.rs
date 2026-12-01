@@ -343,6 +343,7 @@ impl ResourceOperation {
             Self::CloudMachineIo => "cloud.machine.io",
             Self::CloudMachineChatAccess => "cloud.machine.chat_access",
             Self::CloudMachineShareChat => "cloud.machine.share_chat",
+            Self::CloudMachineChatSecrets => "cloud.machine.chat_secrets",
             Self::CloudMachineChiefStart => "cloud.machine.chief_start",
             Self::CloudMachineChiefResize => "cloud.machine.chief_resize",
             Self::CloudMachineSetupDesktop => "cloud.machine.setup_desktop",
