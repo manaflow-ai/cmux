@@ -1,0 +1,8 @@
+bun test v1.4.4 (38afee6c8)
+
+test/thread-minimap-tiny.test.tsx:
+(pass) a 96 px pane: every lit tick draws whole in the rail, at every offset [74003.96ms]
+(pass) a 112 px pane: every lit tick draws whole in the rail, at every offset [72558.83ms]
+(pass) a 128 px pane: every lit tick draws whole in the rail, at every offset [66274.99ms]
+(pass) a 144 px pane: every lit tick draws whole in the rail, at every offset [66961.27ms]
+(pass) a 160 px pane: every lit tick draws whole in the rail, at every offset [66208.81ms]

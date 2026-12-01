@@ -1,0 +1,15 @@
+Agent chat: under the open/runs live arms a steer folds nothing mid-turn; failed-empty test follows #67003
+
+transcript-live-zone-last.test.ts (9 reds): #66575 (fe39eea42ea5, steeredLiveTurn) shaped a running
+turn with a steer as the ended in-order fold under every live arm. Under `open` that folds the
+stretch above the person's message mid-turn and keeps a call still running at the send above it,
+breaking transcript-steer-and-fold-order.md S3 and S6 ("The reader's own message is the fixed
+point"); folding at the send is that page's withdrawn runner-up 1. steeredLiveTurn now stands down
+under `open` and `runs`, so afterSends places such calls under the prompt again. The shipped
+`folded` arm is unchanged. This also fixes 2 of live-turn-open-runs.test.tsx's reds.
+
+transcript-worked-fold.test.ts (1 red): stale since #67003, which deliberately keeps a failed turn
+with nothing to fold as "Failed after Ns" (foldEmpty). The test now expects that row, with a
+comment saying why.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

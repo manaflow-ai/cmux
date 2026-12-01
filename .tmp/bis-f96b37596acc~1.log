@@ -1,0 +1,22 @@
+bun test v1.4.4 (38afee6c8)
+
+test/thread-minimap-tick-renders.test.tsx:
+ 99 |     await render(rows);
+100 |     const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
+101 |     const drawn = () =>
+102 |       new Set([...list.querySelectorAll<HTMLElement>("[data-tick]")].map((tick) => tick.dataset.tick));
+103 |     // The counter sees each drawn row mount (it counts on this tree).
+104 |     expect(drawn().size).toBeGreaterThan(20);
+                               ^
+error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 20
+Received: 0
+
+      at <anonymous> (/mnt/lane-data/checkouts/cmux/ci14-mm-bisect/webviews/test/thread-minimap-tick-renders.test.tsx:104:26)
+(fail) a scroll, an edited prompt and a hover render only the rail's rows they change [1121.82ms]
+
+ 0 pass
+ 1 fail
+ 1 expect() calls
+Ran 1 test across 1 file. [8.86s]

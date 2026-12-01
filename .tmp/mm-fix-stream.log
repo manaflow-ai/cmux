@@ -1,0 +1,14 @@
+bun test v1.4.4 (38afee6c8)
+
+test/thread-minimap-stream.test.tsx:
+(pass) a token streaming into the last reply of a 300-prompt chat builds no tick again [18785.09ms]
+(pass) a new prompt adds its tick, and the earlier ones keep theirs [6158.06ms]
+(pass) a streamed token reads the same few rows in a 300- and a 3000-prompt chat [683.86ms]
+(pass) a dropped render leaves the committed turns as they were, and the next read matches a fresh one [60.94ms]
+(pass) a change in the middle of the chat reads from there on, and matches a fresh read [19.15ms]
+(pass) through the transcript: another chat, then the same chat replaced and cut, show their own ticks [2034.65ms]
+
+ 6 pass
+ 0 fail
+ 76 expect() calls
+Ran 6 tests across 1 file. [52.22s]

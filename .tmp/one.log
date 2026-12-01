@@ -1,0 +1,14 @@
+bun test v1.4.4 (38afee6c8)
+
+src/agent-session/acpmux/conversation/EditedFilesCardFlat.test.tsx:
+(pass) a card for one file opens its diff flat on the card, not in a second box [1364.91ms]
+(pass) a card for several files stacks every file's diff flat in the one box [133.63ms]
+(pass) a flat diff draws no ring, corner, fill or inset of its own; an edit call's diff keeps its box [2.58ms]
+(pass) each file in an opened card folds to its name and opens again, from its name or its header [140.30ms]
+(pass) the file stack hands the wheel on at its ends and insets a drawn scrollbar below the sticky name [79.56ms]
+(pass) the head says View changes only on a fresh hover: never while open, never right after a click toggles it [97.06ms]
+
+ 6 pass
+ 0 fail
+ 33 expect() calls
+Ran 6 tests across 1 file. [7.77s]

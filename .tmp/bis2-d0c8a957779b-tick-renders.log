@@ -1,0 +1,9 @@
+bun test v1.4.4 (38afee6c8)
+The following filters did not match any test files:
+ test/thread-minimap-tick-renders.test.tsx
+14040 files were searched [129.00ms]
+
+note: Tests need ".test", "_test_", ".spec" or "_spec_" in the filename (ex: "MyApp.test.ts")
+note: To treat the "test/thread-minimap-tick-renders.test.tsx" filter as a path, run "bun test ./test/thread-minimap-tick-renders.test.tsx"
+
+Learn more about bun test: https://bun.com/docs/cli/test

@@ -1,0 +1,9 @@
+bun test v1.4.4 (38afee6c8)
+
+test/thread-minimap-token-renders.test.tsx:
+(pass) 30 tokens into the last reply of a 300-prompt chat render the rail no more than what it draws changes [22502.51ms]
+
+ 1 pass
+ 0 fail
+ 4 expect() calls
+Ran 1 test across 1 file. [48.01s]

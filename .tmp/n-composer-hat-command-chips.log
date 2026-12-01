@@ -1,0 +1,15 @@
+bun test v1.4.4 (38afee6c8)
+
+test/composer-hat-command-chips.test.tsx:
+(pass) the one-line hat's background commands > each running command is a chip with its name and time, after the sentence [1483.72ms]
+(pass) the one-line hat's background commands > a click opens the command's output and leaves the hat folded [2379.90ms]
+(pass) the one-line hat's background commands > its stop stops only that command, by its process, and opens nothing [375.06ms]
+(pass) the one-line hat's background commands > a refused stop says so, and a later process of the same call starts over [80.19ms]
+(pass) the one-line hat's background commands > open, the header keeps only its words: the lines carry the marks, and it counts what ended [264.90ms]
+(pass) the one-line hat's background commands > subagents keep their marks; only commands become chips [40.06ms]
+(pass) the one-line hat's background commands > the hat goes once no command runs [587.48ms]
+
+ 7 pass
+ 0 fail
+ 24 expect() calls
+Ran 7 tests across 1 file. [22.23s]

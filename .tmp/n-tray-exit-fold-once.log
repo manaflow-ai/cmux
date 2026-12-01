@@ -1,0 +1,13 @@
+bun test v1.4.4 (38afee6c8)
+
+test/tray-exit-fold-once.test.ts:
+(pass) the hat's leaving copy folds one time > a late frame in the fold never moves its clock back (the WebKit trace) [952.97ms]
+(pass) the hat's leaving copy folds one time > a late frame in the fold never moves its clock back (a second gap one frame sooner) [162.38ms]
+(pass) the hat's leaving copy folds one time > the frame after a stall early in the fold is one frame on, not most of the way down [225.20ms]
+(pass) the hat's leaving copy folds one time > a gap past the first half is not held; one before it is held one frame on [241.18ms]
+(pass) the hat's leaving copy folds one time > a fold with no late frame keeps the page's clock [19.76ms]
+
+ 5 pass
+ 0 fail
+ 17 expect() calls
+Ran 5 tests across 1 file. [12.23s]
