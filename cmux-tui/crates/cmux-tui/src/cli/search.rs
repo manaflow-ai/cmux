@@ -387,87 +387,16 @@ fn text(value: &Value, key: &str) -> String {
 
 // ---- sessions ----------------------------------------------------------------------------
 
-#[cfg(unix)]
 mod sessions {
-    //! The acpmux engine's cross-session search, linked into this binary, at the home `cmux
-    //! acp` uses. It never starts the acpmux daemon: with none running there are no sessions
-    //! to search.
+    //! Agent chat search. The chats are not searchable until the agent engine answers (engine
+    //! port pending): the kind is skipped and named.
 
-    use serde_json::{Value, json};
-
-    use super::{Kind, Row, text};
-
-    pub(super) fn search(query: &str, limit: usize) -> Result<(Vec<Row>, Vec<String>), String> {
-        crate::acp::configure_home();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| error.to_string())?;
-        let answer = runtime.block_on(async {
-            let client = acpmux::deliver::connect()
-                .await
-                .map_err(|error| format!("no agent engine running: {error:#}"))?;
-            let params = json!({"allSessions": true, "query": query, "limit": limit * 4});
-            let request = client.request(acpmux::rpc::method::MUX_SESSION_SEARCH, params);
-            match tokio::time::timeout(super::SESSION_TIMEOUT, request).await {
-                Ok(answer) => answer.map_err(|error| format!("{error:#}")),
-                Err(_) => Err(format!(
-                    "the agent engine did not answer in {}s",
-                    super::SESSION_TIMEOUT.as_secs()
-                )),
-            }
-        })?;
-        Ok(rows(&answer))
-    }
-
-    pub(super) fn rows(answer: &Value) -> (Vec<Row>, Vec<String>) {
-        let mut seen = std::collections::HashSet::new();
-        let hits = answer.get("hits").and_then(Value::as_array).cloned().unwrap_or_default();
-        let rows = hits
-            .into_iter()
-            // One row per session and turn: a prompt and its reply both matching show once.
-            .filter(|hit| seen.insert((text(hit, "session_id"), text(hit, "turn_time"))))
-            .map(|hit| {
-                let session = text(&hit, "session");
-                let host = text(&hit, "host");
-                let preview = text(&hit, "preview");
-                let mut subtitle = preview.clone();
-                if !host.is_empty() {
-                    subtitle = format!("{host} · {} · {subtitle}", text(&hit, "turn_time"));
-                }
-                Row {
-                    kind: Kind::Session,
-                    title: if session.is_empty() { text(&hit, "session_id") } else { session },
-                    subtitle,
-                    keywords: vec![preview, host],
-                    handles: Vec::new(),
-                    found: true,
-                    record: hit,
-                }
-            })
-            .collect();
-        let incomplete = answer
-            .get("incomplete")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|why| why.as_str().map(str::to_owned))
-            .collect();
-        (rows, incomplete)
-    }
-}
-
-#[cfg(not(unix))]
-mod sessions {
     use super::Row;
 
     pub(super) fn search(_query: &str, _limit: usize) -> Result<(Vec<Row>, Vec<String>), String> {
-        Err("agent sessions are not available on this platform".into())
+        Err("no agent engine running".to_owned())
     }
 }
-
-// timeout: a hung agent engine fails the session kind, never the whole search.
-const SESSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 // ---- sidebar and scrollback --------------------------------------------------------------
 

@@ -25,7 +25,6 @@
 //! One line per step goes to stderr, with the reason; no secret value is
 //! ever read or printed.
 
-pub(crate) mod acpmux;
 pub(crate) mod chief;
 mod copy;
 
@@ -37,8 +36,6 @@ use cmux_agent_pane_policy::build_identity::BuildIdentity;
 
 /// The one build that adopts.
 pub(crate) const NEXT_BUNDLE_ID: &str = "com.cmuxterm.app.nightly.cmux-next";
-/// The tag NEXT's acpmux home had before S2 (`tags/<tag>`).
-pub(crate) const LEGACY_TAG: &str = "cmux-next";
 /// The record in an adopted home.
 pub(crate) const RECORD: &str = "adopted.json";
 /// Set on the processes an adoption starts (a daemon stop), so they never
@@ -131,18 +128,6 @@ pub(crate) fn held(path: &Path) -> bool {
     matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
 }
 
-/// Waits up to `limit` until no process holds `path`; true when free.
-pub(crate) fn wait_free(path: &Path, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while held(path) {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    true
-}
-
 /// `(compact stamp for names, RFC 3339 UTC)` of now.
 pub(crate) fn now_stamps() -> (String, String) {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -209,20 +194,6 @@ fn overrides_complete() -> bool {
         || (set("CMUX_NEXT_CHIEF_ROOT") && set("CMUX_NEXT_ACPMUX_ROOT"))
 }
 
-/// The CLI's acpmux adoption (`cmux acp …` in NEXT, `acp::build_home`):
-/// only for NEXT, only when the CLI uses the build's home (no explicit
-/// `ACPMUX_HOME`), never in a process an adoption started.
-pub(crate) fn acpmux_for_cli(build: &BuildIdentity, home: &Path) {
-    if !applies(build)
-        || std::env::var_os(CHILD_ENV).is_some()
-        || std::env::var_os("ACPMUX_HOME").is_some_and(|h| !h.is_empty())
-    {
-        return;
-    }
-    // The CLI never stops a daemon the app may use now: it defers instead.
-    let _ = acpmux::adopt(home, None, "cmux acp");
-}
-
 /// The CLI's Chief adoption (`cmux chief …` in NEXT): `root` is the
 /// resolved home of a non-isolated launch.
 pub(crate) fn chief_for_cli(root: &Path) {
@@ -268,11 +239,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         println!("{}", serde_json::json!({"acpmux": "not-next", "chief": "not-next"}));
         return 0;
     }
-    let acpmux_home = match env("CMUX_NEXT_ACPMUX_ROOT").filter(|_| debug) {
-        Some(root) => PathBuf::from(root).join("builds").join(build.key()),
-        None => build.acpmux_home(&user_home),
-    };
-    let acpmux = acpmux::adopt(&acpmux_home, exe.as_deref(), "app launch");
+    // The agent daemon's home is no longer adopted: that daemon is gone (engine port pending).
+    let _ = &user_home;
+    let acpmux = Outcome::Nothing;
     let chief = match crate::cli::chief_home_for_adopt() {
         Some(root) => chief::adopt(&root, exe.as_deref(), "app launch"),
         None => Outcome::Nothing,

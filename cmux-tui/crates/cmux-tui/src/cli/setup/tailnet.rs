@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::{Outcome, Refusal};
 use crate::remote_host;
-use acpmux::tailnet;
+use crate::tailnet_cli as tailnet;
 use cmux_json::JsonSet as _;
 
 const TASK: &str = "tailnet";

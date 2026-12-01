@@ -314,7 +314,6 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
-            cmux-tui/crates/acpmux/tests
 
       - name: Sample five warm terminal relaunches of the verified DMG
         id: sample

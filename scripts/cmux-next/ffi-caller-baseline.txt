@@ -3,30 +3,6 @@
 # header<TAB>function. This list only shrinks: `--update` removes entries that gained a caller.
 # Never add a line by hand: a new export ships with its Swift caller. The one exception, which --update
 # writes: an export the pinned app library lacks yet (step A), so its re-pin is never refused.
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_close
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_connected
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_disconnected
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_error_code
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_free
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_new
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_next
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_next_event
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_open
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_page
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_received
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_take_send
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_taken
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_unwant
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_visible
-cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_want
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_abi_version
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_cancel
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_done
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_event
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_frame
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_free
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_new
-cmux-tui/crates/cmux-acpmux-remote-wire/include/cmux_acpmux_remote_wire.h	cmux_acpmux_remote_wire_string_free
 cmux-tui/crates/cmux-action-catalog/include/cmux_action_catalog.h	cmux_action_catalog_abi_version
 cmux-tui/crates/cmux-agent-pane-policy/include/cmux_agent_pane_policy.h	cmux_agent_pane_policy_abi_version
 cmux-tui/crates/cmux-agent-pane-policy/include/cmux_agent_pane_policy.h	cmux_agent_pane_policy_check

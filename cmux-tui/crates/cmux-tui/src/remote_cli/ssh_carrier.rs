@@ -1,35 +1,31 @@
-//! `cmux ssh HOST` over the hub carrier: no sshd, no keys, nothing installed on HOST.
+//! `cmux ssh HOST` over this machine's link: no sshd, no keys, nothing installed on HOST.
 //!
-//! When HOST names one of this person's machines that this machine's acpmux hub book lists
-//! (what `acpmux machine ls` prints), acpmux already serves one local unix socket per such
-//! machine (`acpmux/src/machine_routes.rs`, read with `_acpmux/machine_routes`). Each connection
-//! to that socket is one hub carrier circuit to the machine's own cmux-tui session daemon
-//! (`CircuitService::CmuxTuiSession`), the route the app opens as `ServerReach.Route.unix`.
-//! `cmux ssh HOST` attaches the TUI to it, as `cmux attach --socket` attaches to a local one.
+//! When HOST names a machine this machine's `cmux link` pairs (its install id, what `cmux link
+//! peer list` prints), the TUI attaches to that machine's cmux session over the link's owner
+//! session ([`cmux_link::dial::Service::OwnerSession`]): the paired machine's link checks that
+//! this machine's pairing is its owner (user and team), that its `server.json` `owner_session`
+//! names its session socket, and that the socket answers as a cmux-tui daemon, then splices the
+//! stream into that socket. `cmux ssh HOST` attaches the TUI to it as `cmux attach --socket`
+//! attaches to a local one.
 //!
-//! The carrier goes first, only for a bare machine name with no other option (`user@`, `:port`
-//! and every option are ssh's). A name the book does not list (any other ssh host), or no
-//! acpmux here, goes to system ssh as before, saying nothing. A listed machine that refuses
-//! (`carrier.off`, `consent_required`, ...) prints its one-line reason, then goes to ssh, unless
-//! `--carrier` asked for the carrier only. `--ssh` skips the carrier.
+//! The link goes first, only for a bare machine name with no other option (`user@`, `:port` and
+//! every option are ssh's). A name the link does not pair (any other ssh host), or no link here,
+//! goes to system ssh as before, saying nothing. A paired machine that refuses (not the owner,
+//! no owner session, unreachable) prints its one-line reason, then goes to ssh, unless
+//! `--carrier` asked for the link only. `--ssh` skips the link.
 //!
-//! Cost: one local `_acpmux/machine_routes` read before the attach (a second only after a
-//! refused attach, to read why); no extra circuit, since the attach's circuit is the probe.
+//! Cost: one read of the local pairing file before the attach; no extra stream, since the
+//! attach's stream is the probe.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::anyhow;
-use serde_json::{Value, json};
+use cmux_link::dial::{DialError, Service};
+use cmux_remote::provider::overlay::{OverlayDialError, dial_link};
 
 use crate::localization::catalog;
 use crate::session::RemoteSession;
-
-/// acpmux's read of the person's other machines and their local route sockets.
-const ROUTES_METHOD: &str = "_acpmux/machine_routes";
-/// One local acpmux call: connect, read the routes.
-const ROUTES_BUDGET: Duration = Duration::from_secs(15);
 
 /// Which way `cmux ssh` goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +77,7 @@ fn is_machine_name(host: &str) -> bool {
         && host.chars().all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
 }
 
-/// Why the carrier did not take this `cmux ssh`: acpmux's `{reason, error}`.
+/// Why the link did not take this `cmux ssh`: a `reason` code and what happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Refusal {
     pub reason: String,
@@ -93,78 +89,11 @@ impl Refusal {
         Self { reason: reason.to_owned(), error: error.into() }
     }
 
-    /// The carrier does not apply here (no acpmux, or a name the book does not list): ssh takes
-    /// it as it always did, with nothing printed.
+    /// The link does not apply here (no link, or a name it does not pair): ssh takes it as it
+    /// always did, with nothing printed.
     pub(super) fn is_quiet(&self) -> bool {
-        matches!(self.reason.as_str(), "machine.unlisted" | "acpmux.off")
+        matches!(self.reason.as_str(), "machine.unlisted" | "link.off")
     }
-
-    fn of(value: &Value) -> Option<Self> {
-        let reason = value.get("reason").and_then(Value::as_str)?;
-        let error = value.get("error").and_then(Value::as_str).unwrap_or(reason);
-        Some(Self::new(reason, error))
-    }
-}
-
-/// A listed machine's route: its hub `daemonId` and the local socket that carries a circuit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Route {
-    pub daemon_id: String,
-    pub socket: PathBuf,
-}
-
-/// The route to `host` in a `_acpmux/machine_routes` answer, or why there is none. Names match
-/// without regard to ASCII case, as host names do; of two machines with one name, the first
-/// with a socket.
-pub(super) fn pick(answer: &Value, host: &str) -> Result<Route, Refusal> {
-    let machines = answer.get("machines").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    let named: Vec<&Value> = machines
-        .iter()
-        .filter(|m| {
-            m.get("host").and_then(Value::as_str).is_some_and(|h| h.eq_ignore_ascii_case(host))
-        })
-        .collect();
-    if named.is_empty() {
-        return Err(Refusal::new(
-            "machine.unlisted",
-            format!("the hub lists no machine named {host} for this account"),
-        ));
-    }
-    if answer.get("carrier").and_then(Value::as_bool) != Some(true) {
-        let why = answer.get("carrierReason").and_then(Value::as_str);
-        return Err(Refusal::new(
-            "carrier.off",
-            match why {
-                Some(why) => format!("this machine's hub carrier is off ({why})"),
-                None => {
-                    "this machine's hub carrier is off (not joined, or no WireGuard key)".into()
-                }
-            },
-        ));
-    }
-    let routed = named.iter().find_map(|m| {
-        let socket = m.get("socket").and_then(Value::as_str).filter(|s| !s.is_empty())?;
-        let daemon_id = m.get("daemonId").and_then(Value::as_str)?;
-        (m.get("route").and_then(Value::as_str) == Some("unix"))
-            .then(|| Route { daemon_id: daemon_id.to_owned(), socket: socket.into() })
-    });
-    routed.ok_or_else(|| {
-        named.iter().find_map(|m| m.get("refusal").and_then(Refusal::of)).unwrap_or_else(|| {
-            Refusal::new("route.unavailable", format!("acpmux has no route to {host}"))
-        })
-    })
-}
-
-/// What the route to `daemon_id` recorded about its last circuit (the far end's refusal), if
-/// anything.
-pub(super) fn recorded_refusal(answer: &Value, daemon_id: &str) -> Option<Refusal> {
-    answer
-        .get("machines")?
-        .as_array()?
-        .iter()
-        .find(|m| m.get("daemonId").and_then(Value::as_str) == Some(daemon_id))?
-        .get("refusal")
-        .and_then(Refusal::of)
 }
 
 /// `cmux ssh`'s carrier step: the attached session and its label, or None for ssh to take it.
@@ -196,53 +125,72 @@ pub(super) fn reach(
     }
 }
 
-/// Attach to `host`'s cmux-tui session over its route socket.
+/// Attach to `host`'s cmux-tui session over this machine's link (its owner session).
 fn open(host: &str) -> Result<Arc<RemoteSession>, Refusal> {
-    let acpmux = crate::acp::daemon_socket_path()
-        .filter(|socket| socket.exists())
-        .ok_or_else(|| Refusal::new("acpmux.off", "no acpmux runs on this machine"))?;
+    let record = crate::link::machines::find(host).ok_or_else(|| {
+        Refusal::new("machine.unlisted", format!("this machine's cmux link pairs no machine named {host}"))
+    })?;
+    let socket = crate::link::machines::link_socket();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|e| Refusal::new("acpmux.off", format!("could not start Tokio: {e}")))?;
-    let routes = |runtime: &tokio::runtime::Runtime| runtime.block_on(read_routes(&acpmux));
-    let route = pick(&routes(&runtime)?, host)?;
-    RemoteSession::connect(&route.socket).map_err(|error| {
-        // The route records the far end's refusal before it lets the connection go.
-        routes(&runtime)
-            .ok()
-            .and_then(|answer| recorded_refusal(&answer, &route.daemon_id))
-            .unwrap_or_else(|| Refusal::new("machine.unreachable", format!("{error:#}")))
+        .map_err(|e| Refusal::new("link.off", format!("could not start Tokio: {e}")))?;
+    let dialed = runtime.block_on(async {
+        tokio::time::timeout(
+            DIAL_BUDGET,
+            dial_link(&socket, &record.install, Service::OwnerSession),
+        )
+        .await
+    });
+    let stream = match dialed {
+        Ok(Ok(stream)) => stream.stream,
+        Ok(Err(error)) => return Err(refusal_of(host, &error)),
+        Err(_) => {
+            return Err(Refusal::new(
+                "machine.unreachable",
+                format!("the link did not reach {host} in {}s", DIAL_BUDGET.as_secs()),
+            ));
+        }
+    };
+    let stream = stream
+        .into_std()
+        .and_then(|stream| stream.set_nonblocking(false).map(|()| stream))
+        .map_err(|e| Refusal::new("machine.unreachable", format!("{e}")))?;
+    drop(runtime);
+    RemoteSession::connect_stream(Box::new(stream)).map_err(|error| {
+        // The far link closes a refused owner session without a word (it logs why there).
+        Refusal::new(
+            "owner_session.refused",
+            format!(
+                "{host} closed the session ({error:#}); on {host}, `owner_session` in its server.json \
+                 must name its cmux session socket, and this machine's pairing must be its owner \
+                 (the same user and team)"
+            ),
+        )
     })
 }
 
-async fn read_routes(socket: &std::path::Path) -> Result<Value, Refusal> {
-    let read = async {
-        let client = acpmux::client::Client::connect_without_caller(socket)
-            .await
-            .map_err(|e| Refusal::new("acpmux.off", format!("{e:#}")))?;
-        client.request(ROUTES_METHOD, json!({})).await.map_err(|e| {
-            match e.downcast_ref::<acpmux::client::DaemonError>() {
-                // An acpmux from before the routes: the carrier does not apply.
-                Some(owner) if owner.0.code == -32601 => {
-                    Refusal::new("acpmux.off", owner.0.message.clone())
-                }
-                Some(owner) => owner
-                    .0
-                    .data
-                    .as_ref()
-                    .and_then(Refusal::of)
-                    .unwrap_or_else(|| Refusal::new("acpmux.refused", owner.0.message.clone())),
-                None => Refusal::new("acpmux.off", format!("{e:#}")),
-            }
-        })
-    };
-    tokio::time::timeout(ROUTES_BUDGET, read).await.unwrap_or_else(|_| {
-        Err(Refusal::new(
-            "acpmux.slow",
-            format!("acpmux gave no routes in {}s", ROUTES_BUDGET.as_secs()),
-        ))
-    })
+/// How long the link may take to open the stream.
+const DIAL_BUDGET: Duration = Duration::from_secs(15);
+
+/// A failed link dial as the carrier's refusal.
+fn refusal_of(host: &str, error: &OverlayDialError) -> Refusal {
+    match error {
+        OverlayDialError::LinkUnavailable(_) | OverlayDialError::Protocol => Refusal::new(
+            "link.unavailable",
+            format!("this machine's cmux link is not running ({error}); `cmux link ensure` starts it"),
+        ),
+        OverlayDialError::Refused { error: Some(DialError::UnknownHost), .. } => Refusal::new(
+            "link.stale",
+            format!("the running cmux link does not pair {host} yet (`cmux link peer add` reloads it)"),
+        ),
+        OverlayDialError::Refused { error: Some(DialError::NotAuthorized), .. } => {
+            Refusal::new("owner_session.refused", format!("{error}"))
+        }
+        OverlayDialError::Refused { .. } => {
+            Refusal::new("machine.unreachable", format!("{error}"))
+        }
+    }
 }
 
 #[cfg(test)]

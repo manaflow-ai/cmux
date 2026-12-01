@@ -2,19 +2,12 @@
 # nightly.yml build-nightly-app: "Fetch the resolved cmux-tui tree companions". Moved out of the workflow to keep nightly.yml under
 # its size budget (tests/test_workflow_file_size.py); the step's env: still sets every input.
 #
-# The step's notes, moved from nightly.yml:
-# The resolved tree's attested acpmux companion: an input of Bundle acpmux.
 set -euo pipefail
 # nightly-next compiles arm64 only (NIGHTLY_COMPILE_ARCHS); thin-app-bundle.sh drops any x86_64 slice
 # before signing, so fetch only the slices the variants ship. Run 42675465011 failed on an x86_64 slice
 # files.cmux.com trickled at 6 KB/s, a slice that build would have thrown away.
 client_arch=universal
 [[ "${NIGHTLY_COMPILE_ARCHS:-}" == arm64 ]] && client_arch=arm64
-scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux
-acpmux_bin="$(scripts/cmux-next/pin-cmux-tui.sh acpmux-path)"
-[[ -x "$acpmux_bin" ]] || { echo "error: fetched tree has no executable acpmux companion" >&2; exit 1; }
-echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
-echo "Using attested same-tree acpmux companion: $acpmux_bin"
 
 # The resolved client "Bundle the cmux-tui client" installs after the compile: fetch and verify it into
 # CMUX_TUI_CLIENT_CACHE now, in the background beside the compile, on a scratch bundle. Its downloads took

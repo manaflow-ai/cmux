@@ -7,7 +7,7 @@ use super::*;
 
 fn vectors() -> Vec<Value> {
     let vectors: Vec<Value> =
-        serde_json::from_str(include_str!("../../acpmux/src/share_approval_vectors.json")).unwrap();
+        serde_json::from_str(include_str!("share_approval_vectors.json")).unwrap();
     assert!(!vectors.is_empty());
     vectors
 }

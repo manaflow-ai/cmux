@@ -111,11 +111,6 @@ pub(crate) struct ServerHooks {
     /// (`server::agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES`).
     #[cfg(all(test, unix))]
     pub(crate) endpoint_harness_capabilities: &'static [(&'static str, &'static str)],
-    /// Binds `session`'s socket at `path` and serves `mux` on it, restoring; the returned guard
-    /// stops it when dropped (`server::bind_session_socket`, `serve_restoring`, `attach`).
-    #[cfg(test)]
-    pub(crate) serve_session_socket_for_test:
-        fn(&str, PathBuf, Arc<Mux>) -> anyhow::Result<Box<dyn std::any::Any>>,
 }
 
 static HOOKS: OnceLock<ServerHooks> = OnceLock::new();

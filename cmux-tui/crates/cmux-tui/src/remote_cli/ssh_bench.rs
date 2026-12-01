@@ -199,10 +199,9 @@ fn round_ms(elapsed: Duration) -> f64 {
     (elapsed.as_secs_f64() * 10_000.0).round() / 10.0
 }
 
+/// The old agent daemon's socket the carrier dial went through; this build has none.
 fn acpmux_socket() -> anyhow::Result<PathBuf> {
-    crate::acp::daemon_socket_path()
-        .filter(|socket| socket.exists())
-        .ok_or_else(|| anyhow!("no acpmux runs on this machine"))
+    Err(anyhow!("the machine hub carrier is not available in this build"))
 }
 
 /// One carrier dial: the stream (with any bytes that came behind the reply line) or the reason.

@@ -12,8 +12,6 @@ name: cmux-tui artifacts
 #   cmux-tui/<commit-sha>/cmux-tui-<rust-target>   immutable, commit-addressed
 #   cmux-tui/<commit-sha>/cmux-tui-app-host-<rust-target>  app host; install as
 #                                                  cmux-app-host next to cmux-tui
-#   cmux-tui/<commit-sha>/cmux-tui-cloud-server-<rust-target>  Cloud app server;
-#                                                  install as cmux-cloud beside it
 #   cmux-tui/<commit-sha>/cmux-tui-browser-host-<rust-target>  browser host (macOS);
 #                                                  install as cmux-browser-host beside cmux-tui
 #   cmux-tui/<commit-sha>/cmux-tui-host-<rust-target>  slim terminal host (macOS, Linux);
@@ -28,9 +26,6 @@ name: cmux-tui artifacts
 #   cmux-tui/tree/<tree-key>/cmux-tui-aarch64-apple-darwin  immutable, source-addressed
 #   cmux-tui/tree/<tree-key>/cmux-tui-aarch64-apple-darwin.sha256
 #   cmux-tui/tree/<tree-key>/source.json           the commit and run that built it
-#   cmux-tui/tree/<tree-key>/cmux-tui-acpmux-<musl or darwin target>(.sha256)
-#                                                  acpmux for GPUI, listed in completion.json
-#                                                  (trees published after hq-1f only)
 #   cmux-tui/tree/<tree-key>/cmux-tui-x86_64-pc-windows-gnu.exe(.sha256)  the
 #                                                  Windows daemon (unsigned) for GPUI;
 #                                                  completion-windows.json names its commit
@@ -881,7 +876,7 @@ jobs:
             local key="$1" base="https://files.cmux.com/cmux-tui/tree/$1" complete=true
             # A daemon marker alone can belong to a legacy or interrupted
             # publication. All arm64 runtime binaries and checksums must exist.
-            for asset in cmux-tui-aarch64-apple-darwin cmux-tui-app-host-aarch64-apple-darwin cmux-tui-cloud-server-aarch64-apple-darwin; do
+            for asset in cmux-tui-aarch64-apple-darwin cmux-tui-app-host-aarch64-apple-darwin; do
               if ! digest="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
                   "$base/$asset.sha256?preflight=$RUN_ID" 2>/dev/null)" \
                 || [[ ! "$digest" =~ ^[0-9a-f]{64}[[:space:]] ]] \
@@ -901,7 +896,6 @@ jobs:
           names = (
               "cmux-tui-aarch64-apple-darwin",
               "cmux-tui-app-host-aarch64-apple-darwin",
-              "cmux-tui-cloud-server-aarch64-apple-darwin",
           )
           if data.get("key") != key or not isinstance(data.get("binaries"), dict):
               raise SystemExit("completion manifest key or binaries object is invalid")
@@ -1455,7 +1449,7 @@ jobs:
           }
           tree_ready() {
             local base="https://files.cmux.com/cmux-tui/tree/$KEY"
-            for asset in cmux-tui-aarch64-apple-darwin cmux-tui-app-host-aarch64-apple-darwin cmux-tui-cloud-server-aarch64-apple-darwin; do
+            for asset in cmux-tui-aarch64-apple-darwin cmux-tui-app-host-aarch64-apple-darwin; do
               curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
                 "$base/$asset.sha256?owner-wait=$GITHUB_RUN_ID-$poll" >/dev/null || return 1
               curl --head --fail --silent --show-error --connect-timeout 5 --max-time 15 \
@@ -1473,7 +1467,6 @@ jobs:
           for name in (
               "cmux-tui-aarch64-apple-darwin",
               "cmux-tui-app-host-aarch64-apple-darwin",
-              "cmux-tui-cloud-server-aarch64-apple-darwin",
           ):
               if not re.fullmatch(r"[0-9a-f]{64}", data["binaries"].get(name, "")):
                   raise SystemExit(f"completion manifest is missing {name}")
@@ -2108,7 +2101,7 @@ jobs:
       package_npm: false
       package_pypi: false
       # No Unix target: build builds those. scripts/cmux-next/cmux-tui-build-profiles.json
-      # windows (a tree-key input) holds target_set, include_windows and windows_acpmux.
+      # windows (a tree-key input) holds target_set and include_windows.
       target_set: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).windows.target_set }}
       # The Windows daemon (cmux-tui-x86_64-pc-windows-gnu.exe) for GPUI's
       # Windows daemon mode: published UNSIGNED (coordinator decision
@@ -2127,12 +2120,6 @@ jobs:
       # a later republication (cmux-tui-pin-* push or dispatch), and
       # pin-cmux-tui.sh fetch on Windows fails fast until then.
       windows_optional: true
-      # acpmux for GPUI on Windows (cx-ephhf): cmux-tui-acpmux-x86_64-pc-windows-gnu.exe
-      # in cmux-tui-windows/<sha>/ and in the tree beside the Windows daemon
-      # (an optional Windows companion, attested in completion-windows.json),
-      # never in cmux-tui/<sha>/. Its own optional job: a failed acpmux build
-      # publishes the Windows daemon without it.
-      windows_acpmux: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).windows.windows_acpmux }}
       darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
 
   # The Linux cross-link of the macOS targets (darwin_builder=linux) links
@@ -3096,11 +3083,6 @@ jobs:
             exit 1
           fi
           mv assets/cmux-tui/cmux-tui-host-x86_64-pc-windows-gnu.exe assets/cmux-tui-windows/
-          if [[ -f assets/cmux-tui/cmux-tui-acpmux-x86_64-pc-windows-gnu.exe ]]; then
-            mv assets/cmux-tui/cmux-tui-acpmux-x86_64-pc-windows-gnu.exe assets/cmux-tui-windows/
-          else
-            echo "::warning title=no Windows acpmux::the optional Windows acpmux build made no cmux-tui-acpmux-x86_64-pc-windows-gnu.exe; cmux-tui-windows/$GITHUB_SHA has no acpmux"
-          fi
           # The rest of the Windows build: the hook and both relays.
           rm -f assets/cmux-tui/*-x86_64-pc-windows-gnu.exe
           ls assets/cmux-tui assets/cmux-tui-windows
@@ -3405,14 +3387,10 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-x86_64-apple-darwin} \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-aarch64-unknown-linux-musl \
-            --require-artifact cmux-tui-acpmux-aarch64-apple-darwin \
-            ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-acpmux-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
-            --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
-            ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-browser-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
@@ -3923,8 +3901,6 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
-            --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
-            ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-browser-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
@@ -4126,8 +4102,6 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
-            --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
-            ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-browser-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
@@ -4140,8 +4114,6 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-agent-screen-detection-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl \
-            --require-artifact cmux-tui-acpmux-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-acpmux-aarch64-unknown-linux-musl \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-host-x86_64-pc-windows-gnu.exe \
@@ -4206,8 +4178,6 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
-            --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
-            ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-browser-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
@@ -4220,8 +4190,6 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-agent-screen-detection-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl \
-            --require-artifact cmux-tui-acpmux-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-acpmux-aarch64-unknown-linux-musl \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-host-x86_64-pc-windows-gnu.exe \
@@ -4268,8 +4236,6 @@ jobs:
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
               --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
               --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
-              --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
-              ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
               --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-browser-host-x86_64-apple-darwin} \
               --require-artifact cmux-tui-host-aarch64-apple-darwin \
@@ -4282,8 +4248,6 @@ jobs:
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-agent-screen-detection-x86_64-apple-darwin} \
               --require-artifact cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl \
               --require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl \
-              --require-artifact cmux-tui-acpmux-x86_64-unknown-linux-musl \
-              --require-artifact cmux-tui-acpmux-aarch64-unknown-linux-musl \
               --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
               --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
               --forbid-artifact cmux-tui-host-x86_64-pc-windows-gnu.exe \
@@ -4554,14 +4518,10 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-x86_64-apple-darwin} \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-aarch64-unknown-linux-musl \
-            --require-artifact cmux-tui-acpmux-aarch64-apple-darwin \
-            ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-acpmux-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
             --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
-            --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
-            ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-browser-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
@@ -5073,7 +5033,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$REF_DIR"
           base="https://files.cmux.com"
-          for n in cmux-tui cmux-tui-hook cmux-tui-acpmux cmux-tui-app-host cmux-tui-browser-host cmux-tui-cloud-server; do
+          for n in cmux-tui cmux-tui-hook cmux-tui-app-host cmux-tui-browser-host; do
             curl -fsS --retry 3 -o "$REF_DIR/$n-x86_64-apple-darwin" "$base/cmux-tui/$GITHUB_SHA/$n-x86_64-apple-darwin"
           done
           curl -fsS --retry 3 -o "$REF_DIR/manifest.json" "$base/cmux-tui/$GITHUB_SHA/manifest.json"
@@ -5651,36 +5611,6 @@ jobs:
           if [[ -n "$LEGACY_KEY" && "$LEGACY_KEY" != "$KEY" ]]; then
             verify_tree "$LEGACY_KEY"
           fi
-
-      # RFD 0166 step 2: the smaller acpmux update files beside the tree's
-      # binaries, which `acpmux machine self-update` reads before the raw
-      # binary: <name>.zst and <name>.from-<old sha256>.zst, a zstd
-      # --patch-from against the build feat-cmux-next names now (what the
-      # machines run; A1 measured about 11% of the binary). Content-named and
-      # write-once, made only from the bytes tree/<key>/<name> is, and never a
-      # publish failure: the client checks each against the channel's sha256
-      # and falls back to the raw binary, so a missing one costs a request.
-      - name: Publish the acpmux update files (zstd and patch-from)
-        if: env.CMUX_TUI_PUBLISH_PASS == 'unix'
-        continue-on-error: true
-        timeout-minutes: 12
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          KEY: ${{ needs.tree-preflight.outputs.key }}
-          LEGACY_KEY: ${{ needs.tree-preflight.outputs.legacy_key }}
-        run: |
-          set -euo pipefail
-          keys=(--key "$KEY")
-          if [[ -n "$LEGACY_KEY" && "$LEGACY_KEY" != "$KEY" ]]; then keys+=(--key "$LEGACY_KEY"); fi
-          python3 scripts/cas/acpmux_update_files.py \
-            --assets-dir assets/tree "${keys[@]}" \
-            --channel feat-cmux-next \
-            --uploader scripts/ci/upload-r2-object.py \
-            --endpoint-url "$R2_ENDPOINT" \
-            --bucket cmux-binaries
 
       # cmux-next runs that probed this tree before it was published left a
       # cmux-next-tree-wait-<key> marker and skipped their tree jobs (no runner

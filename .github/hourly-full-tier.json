@@ -52,8 +52,6 @@
         "cmux-tui/frontends/web/README*.md",
         "docs/remote-agents-and-cloud.md",
         "docs/cmux-next/customize-recipes.md",
-        "cmux-tui/crates/acpmux/README.md",
-        "cmux-tui/crates/acpmux/docs/**",
         "cmux-tui/crates/cmux-browser-host/js/guide.md",
         "cmux-tui/crates/cmux-extension-sdk/README.md",
         "cmux-tui/vendor/terminput-crossterm/README.md",
@@ -92,7 +90,6 @@
     },
     "cmux-cloud-cli.yml": {
       "paths": [
-        "cmux-tui/crates/cmux-cloud-cli/**",
         "cmux-tui/crates/cmux-cloud-wire/**",
         "backend/catalog/cloud-operations.json",
         "backend/catalog/cloud-vectors.json",

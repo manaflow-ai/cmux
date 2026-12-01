@@ -321,7 +321,7 @@ fn chief_kin(
     use super::agent_session_attach::agent_session_link::list_source::{
         self, INFO_ROWS, Opened, bounded_away, extras, rows_by_id,
     };
-    use acpmux_client::wire::{ListFilter, ListView};
+    use super::agent_session_attach::agent_session_link::list_source::{ListFilter, ListView};
     use std::ops::ControlFlow;
     if !link.capabilities(None, TIMEOUT).iter().any(|c| c == INFO_ROWS) {
         return Ok(None);
@@ -334,7 +334,7 @@ fn chief_kin(
     let tag = format!("optchat-chief:{home}");
     let mut roots: Vec<(String, bool)> = Vec::new();
     let mut unread = Vec::new();
-    let local = ListFilter { origin: Some("local".into()), ..ListFilter::default() };
+    let local = ListFilter { origin: Some("local".into()) };
     source
         .walk(ListView::Live, Some(local), |rows| {
             for row in rows {

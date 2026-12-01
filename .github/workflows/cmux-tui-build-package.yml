@@ -39,11 +39,6 @@ on:
         required: false
         default: false
         type: boolean
-      windows_acpmux:
-        description: "With include_windows: also build acpmux for Windows (artifact cmux-tui-acpmux-x86_64-pc-windows-gnu, its own optional job)"
-        required: false
-        default: false
-        type: boolean
       target_set:
         description: "Binary targets to build: all, linux (both Linux musl targets), macos (both macOS targets), macos-arm64, macos-x86_64, linux-macos-arm64 (both Linux musl targets and aarch64-apple-darwin), or windows (no Unix target: only the include_windows jobs)"
         required: false
@@ -742,7 +737,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' 'first-party-apps/cloud/server/Cargo.lock' \
+          inputs="$( { git ls-files -z -- 'cmux-tui/Cargo.lock' 'cmux-tui/**/Cargo.lock' 'cmux-tui/rust-toolchain.toml' \
             | xargs -0 sha256sum; rustc -Vv; cargo -V; printf '%s\n' "$TOOLCHAIN"; } | sha256sum | cut -c1-16)"
           workspace="$(printf '%s' "$GITHUB_WORKSPACE" | sha256sum | cut -c1-8)"
           prefix="cmux-tui-cargo-v1-$LEG-$workspace-"
@@ -965,7 +960,7 @@ jobs:
           profile=""
           if [[ "$LTO" == thin ]]; then
             export CARGO_PROFILE_RELEASE_LTO=off
-            # acpmux gets 8 codegen units and no debuginfo, and incremental is on only where the leg has
+            # No debuginfo, and incremental is on only where the leg has
             # 24 GiB (scripts/ci/thin-incremental.sh): under a 14 GiB pool slot's memory.max the acpmux
             # lib's rustc was SIGKILLed even alone (cmux#65149, run 46164056465 job 141037923342);
             # incremental's dep-graph and 16 live LLVM modules are its peak. Off everywhere (#65225), a
@@ -976,7 +971,6 @@ jobs:
             for pkg in cmux-tui cmux-tui-core; do
               profile+=" --config profile.release.package.$pkg.codegen-units=16"
             done
-            profile+=" --config profile.release.package.acpmux.codegen-units=8"
           fi
           profile+=" --timings"
           # One cargo per package, all at once, each in its own target directory
@@ -1008,29 +1002,15 @@ jobs:
           if [[ "$BUILD_CMUX_RD" == true ]]; then
             rd=("?cmux-rd ?cmux-rd-notices.md" "CARGO_ZIGBUILD_CACHE_DIR=$RUNNER_TEMP/cargo-zigbuild-7 crates/cmux-rd-host/scripts/build-channel.sh $t || echo '::warning title=no cmux-rd::the cmux-rd build failed (its cargo group log above); this leg stages no cmux-rd'")
           fi
-          # acpmux-standalone builds in group 1, with cmux-tui, so the acpmux crate compiles once, thin and fat.
-          # Thin: in its own group it compiled twice at once on the same cores, 491.5 s in group 1 and 515.8 s in
-          # group 5 (job 139694138575, run 45755061586, x86_64, 2026-11-26). Fat (the shipped musl legs): its own
-          # group 5 compiled acpmux a second time, and as a second fat-LTO giant it ran after group 1 on a
-          # few tokens: x86_64 job 141207511991 group 1 1003 s then group 5 931 s (acpmux 606 s + its bin 251 s),
-          # aarch64 job 141193164034 group 1 1805 s then group 5 2338 s at CARGO_BUILD_JOBS=1, 82 min in all, and at
-          # 04:00Z both legs died at the 40-min cap mid group 5 (2026-11-29), so no tree published. One cargo unifies
-          # features: cmux-tui's resolution is unchanged (cargo tree -e normal,build, x86_64 musl, alone vs both:
-          # 0 of 748 packages differ) and the acpmux lib keeps exactly hub-carrier; acpmux-standalone takes
-          # cmux-tui's additive dependency features (32 of 638 packages, e.g. clap env), the same acpmux build that
-          # cmux-tui's own `acpmux` multicall name runs. Fat legs lock the two bins' fat-LTO rustc
-          # (GIANT_LOCK_ON_REQUEST in scripts/ci/cargo-groups.sh), so they never link at once.
-          lead_bins="cmux-tui cmux-tui-hook cmux-tui-host acpmux-standalone"
+          lead_bins="cmux-tui cmux-tui-hook cmux-tui-host"
           lead="$(zb 1) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host"
-          # In the combined command the features are package-qualified (cargo picks them per package).
-          lead+=" -p acpmux-standalone --bin acpmux-standalone $(../scripts/ci/acpmux-build-features.sh crates/acpmux-standalone/Cargo.toml "$t" acpmux-standalone)"
-          # Fat legs: group 1 is the one fat-LTO giant group (cmux-tui, acpmux, cmux-tui-core, both bins).
+          # Fat legs: group 1 is the one fat-LTO giant group (cmux-tui, cmux-tui-core).
           if [[ "$LTO" != thin ]]; then
-            export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone"
+            export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui"
           fi
           # lto=thin builds group 1's cmux-tui bins only: the machine channel ships cmux-tui and cmux-tui-hook
           # alone (scripts/ci/cmux-machine-channel.py NAMES; cmux-machine-linux-bytes.sh reads no other file), and
-          # acpmux-standalone, the app host, both relays and the screen detector, which it never ships, ended
+          # the app host, both relays and the screen detector, which it never ships, ended
           # every warm leg 49-93 s after the cmux-tui bins (runs 43984596960 to 44024715027). "Stage binary"
           # stages the two for thin legs; the relay uploads are skipped.
           if [[ "$LTO" == thin ]]; then
@@ -1048,10 +1028,6 @@ jobs:
             ${rd[@]+"${rd[@]}"} 2>&1 | tee "$RUNNER_TEMP/cmux-tui-linux-cross.log"
           # (The tee keeps the groups' output for the fixit-handoff step below; `shell: bash` runs with pipefail,
           # so a red group still fails this step.)
-          # acpmux-standalone is the acpmux program with its build id stamped in the binary
-          # only: `-p acpmux` stamps the acpmux lib, and every new commit recompiled it, 209 s
-          # of a warm leg (run 43497362002). "Stage binary" reads it as acpmux.
-          cp "target/$t/release/acpmux-standalone" "target/$t/release/acpmux"
 
       # A Linux cross build red with a rustc compile error (`error[E`) on a feat-cmux-next push: the check
       # fixit-handoff bisects with (fixit_handoff.py CHECKS["cargo"]) runs under fixit-compile, which writes a
@@ -1106,34 +1082,11 @@ jobs:
           # (a 16 GB mini ran out of memory building them at once).
           ../scripts/ci/cmux-tui-mac-cargo-builds.sh ${{ matrix.build_target }}
 
-      - name: Build cmux-cloud app server
-        # The first-party Cloud app server (cmux/cloud) is its own Cargo
-        # workspace with the same toolchain. The app supervisor runs it from
-        # beside cmux-app-host. macOS only for now (the Mac app bundles it);
-        # Linux targets are a follow-up with the CI lead.
-        if: runner.os == 'macOS'
-        env:
-          CLOUD_SERVER_CROSS: ${{ matrix.cross }}
-          CLOUD_SERVER_TARGET: ${{ matrix.build_target }}
-          RUNNER_OS: ${{ runner.os }}
-        working-directory: first-party-apps/cloud/server
-        shell: bash
-        run: |
-          set -euo pipefail
-          # The common target directory gives staging one predictable path.
-          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/cmux-tui/target"
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          if [[ "$CLOUD_SERVER_CROSS" == "true" && "$RUNNER_OS" == "Linux" ]]; then
-            cargo zigbuild --bin cmux-cloud --release --locked --target "$CLOUD_SERVER_TARGET"
-          else
-            cargo build --bin cmux-cloud --release --locked --target "$CLOUD_SERVER_TARGET"
-          fi
-
       - name: Build cmux-browser-host
         # The browser host (cmux-tui crate cmux-browser-host) runs beside the
         # daemon, which finds it as the sibling of its own executable. The Mac
         # app bundles it as Contents/Resources/bin/cmux-browser-host, so macOS
-        # only for now, like cmux-cloud.
+        # only for now.
         if: runner.os == 'macOS'
         env:
           BROWSER_HOST_TARGET: ${{ matrix.build_target }}
@@ -1188,12 +1141,12 @@ jobs:
           cache-bin: false
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-darwin-on-linux-${{ matrix.target }}
-          key: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**', 'first-party-apps/cloud/server/Cargo.lock', 'cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock', 'cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          key: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**', 'cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock', 'cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
 
       - name: Build the macOS binaries on Linux (no Apple SDK)
         # Every binary the macOS legs below build (cmux-tui, cmux-tui-hook, cmux-tui-host,
-        # cmux-holder, cmux-app-host, cmux-relay, chatmux-relay, acpmux, cmux-cloud,
+        # cmux-holder, cmux-app-host, cmux-relay, chatmux-relay,
         # cmux-browser-host, cmux-agent-screen-detection), with the same stamps, into the same target
         # directory, so "Stage binary" is unchanged. scripts/ci/macos-cross.sh
         # says how; the cmux-tui-artifacts shadow job proves parity.
@@ -1303,13 +1256,6 @@ jobs:
           cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui${{ matrix.ext }}" "$binary"
           cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui-hook${{ matrix.ext }}" "$hook_binary"
           cp "cmux-tui/target/${{ matrix.target }}/release/cmux-app-host${{ matrix.ext }}" "$app_host_binary"
-          # The Cloud app server rides the same way as cmux-tui-cloud-server-<target>
-          # and installs as cmux-cloud beside cmux-app-host. macOS only for now.
-          cloud_server_binary=""
-          if [[ "$STAGE_TARGET" == *-apple-darwin ]]; then
-            cloud_server_binary="dist/cmux-tui-cloud-server-${{ matrix.target }}"
-            cp "cmux-tui/target/${{ matrix.target }}/release/cmux-cloud" "$cloud_server_binary"
-          fi
           # The browser host rides the same way as cmux-tui-browser-host-<target>
           # and installs as cmux-browser-host beside cmux-tui. macOS only for now.
           browser_host_binary=""
@@ -1354,10 +1300,6 @@ jobs:
           fi
           cp "cmux-tui/target/${{ matrix.target }}/release/cmux-relay${{ matrix.ext }}" "$relay_binary"
           cp "cmux-tui/target/${{ matrix.target }}/release/chatmux-relay${{ matrix.ext }}" "dist/chatmux-relay-${{ matrix.target }}${{ matrix.ext }}"
-          # acpmux rides in the cmux-tui artifact group (like cmux-tui-hook) so
-          # the attested cmux-tui manifest pins it for the macOS app bundle.
-          acpmux_binary="dist/cmux-tui-acpmux-${{ matrix.target }}${{ matrix.ext }}"
-          cp "cmux-tui/target/${{ matrix.target }}/release/acpmux${{ matrix.ext }}" "$acpmux_binary"
           # cmux-rd (build_cmux_rd, Linux musl legs) is glibc, so it rides the cmux-tui artifact
           # under the gnu name only, with its notices: cmux-tui-rd-<gnu target> and
           # cmux-tui-rd-notices-<gnu target>.md. Its group is optional: none when it failed.
@@ -1372,11 +1314,7 @@ jobs:
           if [[ -n "${{ matrix.compatibility_target }}" ]]; then
             cp "$binary" "dist/cmux-tui-${{ matrix.compatibility_target }}${{ matrix.ext }}"
             cp "$hook_binary" "dist/cmux-tui-hook-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            cp "$acpmux_binary" "dist/cmux-tui-acpmux-${{ matrix.compatibility_target }}${{ matrix.ext }}"
             cp "$app_host_binary" "dist/cmux-tui-app-host-${{ matrix.compatibility_target }}${{ matrix.ext }}"
-            if [[ -n "$cloud_server_binary" ]]; then
-              cp "$cloud_server_binary" "dist/cmux-tui-cloud-server-${{ matrix.compatibility_target }}"
-            fi
             if [[ -n "$browser_host_binary" ]]; then
               cp "$browser_host_binary" "dist/cmux-tui-browser-host-${{ matrix.compatibility_target }}"
             fi
@@ -2003,109 +1941,6 @@ jobs:
         id: built
         shell: bash
         run: echo "built=true" >> "$GITHUB_OUTPUT"
-
-  # acpmux for GPUI on Windows (cx-ephhf), published by cmux-tui-artifacts.yml
-  # in cmux-tui-windows/<sha>/ and as an optional Windows tree companion. Its
-  # own job, in parallel with build-windows, not a step in it: acpmux shares
-  # few crates with cmux-tui (codex, no libghostty-vt), and its fat-LTO build
-  # added to build-windows would lengthen the Windows leg, which ends every
-  # tree publication. Optional (continue-on-error): a failure leaves only this
-  # artifact out, never the Windows daemon; the package job does not need it.
-  # Built on Linux like cross-build-windows (scripts/ci/windows-gnu-cross-build.sh: the
-  # same reviewed MinGW runtime, clang and lld), and its --version check runs under Wine
-  # (scripts/ci/wine-smoke.sh acpmux), so it takes no Windows runner.
-  build-windows-acpmux:
-    name: build acpmux x86_64-pc-windows-gnu (Linux)
-    if: inputs.include_windows && inputs.windows_acpmux
-    continue-on-error: true
-    # Only trusted NEXT pushes receive this bucket's write credentials.
-    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && 'next-cache-writer' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 60
-    env:
-      CI_CACHE_R2_BUCKET: cmux-ci-cache-next
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout caller or requested ref
-        id: checkout
-        continue-on-error: true
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ inputs.checkout_ref }}
-          persist-credentials: false
-
-      # Pool runners' fetches from github.com stall ("Operation too slow. Less than 1 bytes/sec", "RPC
-      # failed; curl 28", a blob:none checkout's "could not fetch ... from promisor remote"), which
-      # actions/checkout's own fetch retries do not cover: owner run 45704131744 failed this way and its
-      # tree never published, so every deferred commit stayed refused. Retry once from a fresh .git;
-      # a healthy job checks out once, a second failure fails the job.
-      - name: Fresh .git after a stalled checkout
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 20
-
-      - name: Retry checkout caller or requested ref after a stalled fetch
-        if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ inputs.checkout_ref }}
-          persist-credentials: false
-
-      - name: Install clang, lld, llvm and 7-Zip
-        run: bash scripts/ci/apt-ensure.sh clang libclang-dev lld llvm pkg-config p7zip-full
-
-      - name: Set up pinned Rust
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      - name: Install Rust target
-        run: rustup target add x86_64-pc-windows-gnu
-
-      # Published binaries must not read GitHub's PR-writable cache scope.
-      # Only trusted branch pushes save this toolchain in the R2 store below.
-      - name: Restore the reviewed MinGW-Builds sysroot
-        uses: ./.github/actions/cache-restore
-        env:
-          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-        with:
-          backend: r2
-          path: ${{ runner.temp }}/cmux-windows-gnu-sysroot
-          key: cmux-windows-gnu-sysroot-${{ hashFiles('cmux-tui/dist/notices/package-notices.json', 'scripts/ci/windows-gnu-cross-build.sh') }}
-
-      # The script checks the sysroot (check-windows-sysroot) and the binary (check-windows-binary).
-      - name: Build acpmux (Windows GNU, on Linux)
-        run: bash scripts/ci/windows-gnu-cross-build.sh build-acpmux dist
-
-      - name: Save the reviewed MinGW-Builds sysroot from trusted pushes
-        if: ${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' }}
-        timeout-minutes: 6
-        continue-on-error: true
-        uses: ./.github/actions/cache-save
-        env:
-          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
-          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
-        with:
-          backend: r2
-          path: ${{ runner.temp }}/cmux-windows-gnu-sysroot
-          key: cmux-windows-gnu-sysroot-${{ hashFiles('cmux-tui/dist/notices/package-notices.json', 'scripts/ci/windows-gnu-cross-build.sh') }}
-
-      - name: Verify acpmux starts (Wine)
-        run: bash scripts/ci/wine-smoke.sh acpmux dist dist
-
-      - name: Stage binary
-        run: |
-          mv dist/acpmux-x86_64-pc-windows-gnu.exe dist/cmux-tui-acpmux-x86_64-pc-windows-gnu.exe
-          ls -la dist
-
-      - name: Upload binary artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          retention-days: ${{ inputs.retention_days }}
-          name: cmux-tui-acpmux-x86_64-pc-windows-gnu
-          path: dist/cmux-tui-acpmux-x86_64-pc-windows-gnu.exe
-          if-no-files-found: error
 
   package:
     name: package distributions

@@ -3,16 +3,15 @@
 
 use std::cell::RefCell;
 use std::path::Path;
-use std::process::Child;
 
-use acpmux::cli::hosts::{Remote, RemoteOut};
+use super::super::ssh_remote::{Remote, RemoteOut};
 use serde_json::{Value, json};
 
 use super::super::model::{Device, Kind, Role, Sources, State, Via};
 use super::super::network::{NetworkKind, NetworkStatus};
 use super::*;
 
-const NIGHTLY_ACPMUX: &str = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux";
+const NIGHTLY_CMUX: &str = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux";
 
 /// One Mac's state as the scripts see it.
 #[derive(Clone)]
@@ -28,12 +27,14 @@ struct Mac {
     redeem: &'static str,
     grants: (bool, bool),
     shared: bool,
-    /// What the acpmux LaunchAgent runs, when there is one.
+    /// What the share host LaunchAgent runs, when there is one.
     daemon: Option<String>,
-    /// Whether the installed app's acpmux points the LaunchAgent at its bundle.
+    /// Whether the installed app's cmux has the share host (`cmux share-host serve`).
     daemon_app: bool,
-    /// Whether the Mac joined (`~/.local/bin/acpmux` is there).
+    /// Whether the Mac joined (`~/.local/bin/cmux` is there).
     joined: bool,
+    /// Whether the old agent daemon's `com.acpmux.daemon` job is still there.
+    old_daemon: bool,
 }
 
 impl Default for Mac {
@@ -53,6 +54,7 @@ impl Default for Mac {
             daemon: None,
             daemon_app: true,
             joined: false,
+            old_daemon: false,
         }
     }
 }
@@ -155,45 +157,45 @@ impl Remote for FakeMac {
         } else if script == DAEMON {
             let bundled = !mac.version.is_empty() && mac.daemon_app;
             let program = if bundled {
-                NIGHTLY_ACPMUX
+                NIGHTLY_CMUX
             } else if mac.joined {
-                "/Users/me/.local/bin/acpmux"
+                "/Users/me/.local/bin/cmux"
             } else {
                 return Ok(failed(
-                    "error=no acpmux here installs its LaunchAgent: cmux NIGHTLY is too old and the Mac has not joined\n",
+                    "error=no cmux here runs the share host: cmux NIGHTLY is too old and the Mac has not joined\n",
                     "",
                 ));
             };
-            let changed = mac.daemon.as_deref() != Some(program);
+            let written = mac.daemon.as_deref() != Some(program);
+            let migrated = std::mem::take(&mut mac.old_daemon);
             mac.daemon = Some(program.to_owned());
             let gui = mac.console == mac.user;
-            let state = if gui { "running" } else { "atNextLogin" };
+            let load = match (gui, written) {
+                (false, _) => "next-login",
+                (true, true) => "bootstrapped",
+                (true, false) => "loaded",
+            };
             ok(format!(
-                "by={}\nservice={}\nprogram={program}\nloaded={}\n",
+                "by={}\nmigrated={}\nfile={}\nload={load}\nprogram={program}\nloaded={}\nrunning={}\n",
                 if bundled { "app" } else { "join" },
-                json!({"manager": "launchd", "changed": changed, "state": state}),
+                u8::from(migrated),
+                if written { "written" } else { "same" },
+                u8::from(gui),
                 u8::from(gui)
             ))
         } else if script == DAEMON_CHECK {
             let loaded = mac.daemon.is_some() && mac.console == mac.user;
             ok(format!(
-                "program={}\nloaded={}\n",
+                "program={}\nloaded={}\nold={}\n",
                 mac.daemon.clone().unwrap_or_default(),
-                u8::from(loaded)
+                u8::from(loaded),
+                u8::from(mac.old_daemon)
             ))
         } else if script == OPEN_SETTINGS {
             ok("")
         } else {
             failed("", "unexpected script")
         })
-    }
-
-    fn push(&self, _: &Path, _: &str) -> anyhow::Result<()> {
-        anyhow::bail!("setup never pushes files")
-    }
-
-    fn spawn(&self, _: &str) -> anyhow::Result<Child> {
-        anyhow::bail!("setup never spawns")
     }
 }
 
@@ -267,12 +269,6 @@ impl Remote for Borrowed<'_> {
     }
     fn exec(&self, script: &str, stdin: Option<&[u8]>) -> anyhow::Result<RemoteOut> {
         self.0.exec(script, stdin)
-    }
-    fn push(&self, local: &Path, remote: &str) -> anyhow::Result<()> {
-        self.0.push(local, remote)
-    }
-    fn spawn(&self, script: &str) -> anyhow::Result<Child> {
-        self.0.spawn(script)
     }
 }
 
@@ -571,17 +567,20 @@ fn start_runs_reach_login_item_and_start_only() {
 }
 
 // Leo, 2026-11-16: "if you've connected to a headlessly running mini why would it need
-// anything?": the kept-alive thing on the Mac is the daemon (acpmux's LaunchAgent, run from
-// the app's bundle), not the app; the app keepalive stays beside it.
+// anything?": the kept-alive thing on the Mac is the share host (its LaunchAgent, run from the
+// app's bundle), not the app; the app keepalive stays beside it.
 #[test]
 fn setup_keeps_the_daemon_alive_under_launchd_from_the_apps_bundle_once() {
-    let mac = FakeMac::new(Mac::default());
+    // A Mac the old agent daemon served: its job is moved to the share host.
+    let mac = FakeMac::new(Mac { old_daemon: true, ..Mac::default() });
     let first = setup(&mac, &Asker::default());
     assert_eq!(state(&first, "daemon"), StepState::Changed);
-    assert!(detail(&first, "daemon").contains(NIGHTLY_ACPMUX), "{}", detail(&first, "daemon"));
+    assert!(detail(&first, "daemon").contains("the old agent daemon's job is removed"));
+    assert!(!mac.mac.borrow().old_daemon);
+    assert!(detail(&first, "daemon").contains(NIGHTLY_CMUX), "{}", detail(&first, "daemon"));
     assert!(detail(&first, "daemon").contains("with or without the app"));
     assert!(first.changed.contains(&"daemon".to_owned()));
-    assert_eq!(mac.mac.borrow().daemon.as_deref(), Some(NIGHTLY_ACPMUX));
+    assert_eq!(mac.mac.borrow().daemon.as_deref(), Some(NIGHTLY_CMUX));
     // The app keepalive is still written: nothing was removed.
     assert_eq!(state(&first, "login-item"), StepState::Changed);
     let second = setup(&mac, &Asker::default());
@@ -590,14 +589,31 @@ fn setup_keeps_the_daemon_alive_under_launchd_from_the_apps_bundle_once() {
 }
 
 #[test]
-fn the_daemon_script_installs_acpmuxs_own_launch_agent_and_reads_it_back() {
-    assert!(DAEMON.contains(acpmux::capabilities::DAEMON_SERVICE_APP));
-    assert!(DAEMON.contains("--json daemon service install"));
-    assert!(DAEMON.contains("launchctl print \"gui/$(id -u)/com.acpmux.daemon\""));
-    assert!(DAEMON.contains("'/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux'"));
-    for word in ["kill", "bootout", "quit", "sudo"] {
+fn the_daemon_script_installs_the_share_hosts_launch_agent_and_reads_it_back() {
+    assert!(DAEMON.contains("label=com.cmuxterm.share-host"));
+    assert!(DAEMON.contains("<string>share-host</string>"));
+    assert!(DAEMON.contains("<string>serve</string>"));
+    assert!(DAEMON.contains("<key>RunAtLoad</key>"));
+    assert!(DAEMON.contains("<key>KeepAlive</key>"));
+    assert!(DAEMON.contains("launchctl bootstrap \"gui/$uid\" \"$f\""));
+    assert!(DAEMON.contains("launchctl print \"gui/$uid/$label\""));
+    assert!(DAEMON.contains("'/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux'"));
+    // The old agent daemon's job is migrated: booted out and its plist removed.
+    assert!(DAEMON.contains("old=com.acpmux.daemon"));
+    assert!(DAEMON.contains("launchctl bootout \"gui/$uid/$old\""));
+    assert!(DAEMON.contains("rm -f -- \"$oldf\""));
+    // Nothing else is booted out than these two jobs, and nothing is killed or run as root.
+    let bootouts: Vec<&str> =
+        DAEMON.lines().filter(|line| line.contains("bootout")).collect();
+    assert!(
+        bootouts.iter().all(|line| line.contains("/$old\"") || line.contains("/$label\"")),
+        "{bootouts:?}"
+    );
+    for word in ["kill", "quit", "sudo"] {
         assert!(!DAEMON.contains(word), "{word}");
     }
+    assert!(DAEMON_CHECK.contains("com.cmuxterm.share-host"));
+    assert!(DAEMON_CHECK.contains("com.acpmux.daemon"));
 }
 
 #[test]
@@ -618,7 +634,7 @@ fn an_older_nightly_keeps_the_joins_launch_agent_and_a_mac_with_neither_is_told_
     });
     let run = setup(&joined, &Asker::default());
     assert_eq!(state(&run, "daemon"), StepState::Changed);
-    assert!(detail(&run, "daemon").contains("/Users/me/.local/bin/acpmux"));
+    assert!(detail(&run, "daemon").contains("/Users/me/.local/bin/cmux"));
     assert!(detail(&run, "daemon").contains("a newer cmux NIGHTLY runs it from the app"));
     let neither = FakeMac::new(Mac { version: "2100".into(), daemon_app: false, ..Mac::default() });
     let run = setup(&neither, &Asker::default());
@@ -630,13 +646,22 @@ fn an_older_nightly_keeps_the_joins_launch_agent_and_a_mac_with_neither_is_told_
 
 #[test]
 fn a_dry_run_reports_a_loaded_daemon_and_installs_nothing() {
-    let mac = FakeMac::new(Mac { daemon: Some(NIGHTLY_ACPMUX.into()), ..Mac::default() });
+    let mac = FakeMac::new(Mac { daemon: Some(NIGHTLY_CMUX.into()), ..Mac::default() });
     let run = run_device("studio-mac", &mac, &Asker::default(), Mode::Setup, true, &mut |_| {});
     assert_eq!(state(&run, "daemon"), StepState::Ok);
     assert!(mac.sent_script(DAEMON).is_empty());
     let none = FakeMac::new(Mac::default());
     let run = run_device("studio-mac", &none, &Asker::default(), Mode::Setup, true, &mut |_| {});
     assert_eq!(state(&run, "daemon"), StepState::Skip);
+    let old = FakeMac::new(Mac {
+        daemon: Some(NIGHTLY_CMUX.into()),
+        old_daemon: true,
+        ..Mac::default()
+    });
+    let run = run_device("studio-mac", &old, &Asker::default(), Mode::Setup, true, &mut |_| {});
+    assert_eq!(state(&run, "daemon"), StepState::Skip);
+    assert!(detail(&run, "daemon").contains("old agent daemon"));
+    assert!(old.mac.borrow().old_daemon, "a dry run migrates nothing");
 }
 
 #[test]
@@ -954,7 +979,7 @@ fn every_answer_to_allow_agents_is_a_line_and_none_is_a_fail() {
 fn seeded_feed_read_sends_no_credential() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
-    assert_eq!(super::verbs::http_get(FEED).unwrap(), b"{}");
+    assert_eq!(http_get(FEED).unwrap(), b"{}");
     let sent: Vec<_> = cmux_egress::capture::requests_to("files-next.cmux.com")
         .into_iter()
         .filter(|r| r.target == "/nightly-next/appcast-arm64.xml")

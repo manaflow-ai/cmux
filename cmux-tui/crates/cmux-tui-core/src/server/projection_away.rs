@@ -9,10 +9,9 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use acpmux_client::wire::{ListFilter, ListView};
 use serde_json::json;
 
-use super::agent_session_attach::agent_session_link::list_source::{self, Opened};
+use super::agent_session_attach::agent_session_link::list_source::{self, ListFilter, ListView, Opened};
 use crate::mux::Mux;
 use crate::mux::agent_message_pump::Handover;
 
@@ -54,7 +53,7 @@ fn tell(mux: &Mux, at: &Path, also: Option<&str>, prompt_id: &str, title: &str, 
 }
 
 fn find_chats(source: &mut list_source::Source, at: &Path, chats: &mut Vec<String>) {
-    let local = ListFilter { origin: Some("local".into()), ..ListFilter::default() };
+    let local = ListFilter { origin: Some("local".into()) };
     let walked = source.walk(ListView::Live, Some(local), |rows| {
         for row in rows {
             if !row.archived && row.folder.as_deref().is_some_and(|folder| works_in(folder, at)) {

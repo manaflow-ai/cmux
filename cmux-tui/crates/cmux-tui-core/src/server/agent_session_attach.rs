@@ -24,9 +24,6 @@ pub(super) mod agent_session_home_pull;
 #[path = "agent_session_host_call.rs"]
 pub(super) mod host_call;
 pub use host_call::AGENT_SESSION_HOST_CALL_CAPABILITY;
-#[cfg(all(test, unix))]
-#[path = "agent_session_kin_parity_tests.rs"]
-mod agent_session_kin_parity_tests;
 #[path = "agent_session_link.rs"]
 pub(super) mod agent_session_link;
 #[path = "agent_session_observe.rs"]

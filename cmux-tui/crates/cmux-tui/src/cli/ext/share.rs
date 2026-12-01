@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cmux_cloud_start_core::machine_repo;
+use super::repo_spec as machine_repo;
 use serde_json::{Value, json};
 
 use super::dev::{self, Outcome};

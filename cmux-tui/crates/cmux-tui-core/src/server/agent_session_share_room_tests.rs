@@ -2467,7 +2467,7 @@ fn a_talk_guests_fork_uploads_its_masked_bundle_and_a_view_guests_is_refused() {
     ];
     let fixture = Fixture { page, ..Fixture::default() };
     let (_fake, mux, surface, mut owner) = bridged_with("fork-bundle", &room, fixture);
-    mux.set_share_fork_masker(acpmux::secret_scan::mask);
+    mux.set_share_fork_masker(cmux_secret_scan::mask);
     let (share, [ann, _], conn) = two_guests(&room, &mut owner, surface);
     let id = share["share_id"].as_str().unwrap().to_owned();
     room.send(redeem("r1", "attempt-view", &share["secret"]));

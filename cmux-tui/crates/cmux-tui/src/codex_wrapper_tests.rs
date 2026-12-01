@@ -7,7 +7,7 @@ fn os(args: &[&str]) -> Vec<OsString> {
 
 /// The settings one launch in `/work` gets.
 fn launch(choice: AgentsCmuxMcp, args: &[&str]) -> Vec<String> {
-    launch_with(choice, args, &acpmux::codex_cmux_entry::CmuxEntry::None)
+    launch_with(choice, args, &crate::agent_tools::codex_cmux_entry::CmuxEntry::None)
 }
 
 /// The settings one launch in `/work` gets when Codex answers `entry` for the person's own
@@ -16,7 +16,7 @@ fn launch(choice: AgentsCmuxMcp, args: &[&str]) -> Vec<String> {
 fn launch_with(
     choice: AgentsCmuxMcp,
     args: &[&str],
-    entry: &acpmux::codex_cmux_entry::CmuxEntry,
+    entry: &crate::agent_tools::codex_cmux_entry::CmuxEntry,
 ) -> Vec<String> {
     let entry = &launch_entry(&os(args), || entry.clone());
     let pane = |name: &str| (name == "CMUX_TUI_TERMINAL_ID").then(|| OsString::from("term_1"));
@@ -58,7 +58,7 @@ fn the_server_goes_in_as_cmux_unless_turned_off() {
 /// none, and no answer get nothing. With it on, an HTTP entry keeps cmux's server out.
 #[test]
 fn off_a_persons_stdio_entry_gets_the_answer_and_stays_whole() {
-    use acpmux::codex_cmux_entry::CmuxEntry;
+    use crate::agent_tools::codex_cmux_entry::CmuxEntry;
     let stdio = CmuxEntry::Stdio { command: "/c".into(), args: vec!["a b".into()] };
     {
         let choice = AgentsCmuxMcp::Off;
@@ -86,7 +86,7 @@ fn off_a_persons_stdio_entry_gets_the_answer_and_stays_whole() {
 /// all (neither the server nor env keys), on or off, whatever the answer.
 #[test]
 fn a_launch_in_doubt_gets_no_setting_at_all() {
-    use acpmux::codex_cmux_entry::CmuxEntry;
+    use crate::agent_tools::codex_cmux_entry::CmuxEntry;
     let stdio = CmuxEntry::Stdio { command: "/c".into(), args: vec![] };
     for choice in [AgentsCmuxMcp::On, AgentsCmuxMcp::Off] {
         for entry in [CmuxEntry::Unknown, CmuxEntry::Doubt("a project file".into())] {
@@ -114,8 +114,8 @@ fn a_launch_in_doubt_gets_no_setting_at_all() {
             }
         }
     }
-    assert!(acpmux::codex_cmux_entry::launch_doubt(&os(&["-p", "resume", "hi"])).is_none());
-    assert!(acpmux::codex_cmux_entry::launch_doubt(&os(&["exec", "--", "resume"])).is_none());
+    assert!(crate::agent_tools::codex_cmux_entry::launch_doubt(&os(&["-p", "resume", "hi"])).is_none());
+    assert!(crate::agent_tools::codex_cmux_entry::launch_doubt(&os(&["exec", "--", "resume"])).is_none());
 }
 
 /// Codex 0.160.1 keeps only the deepest list of a clap global (`-c`,

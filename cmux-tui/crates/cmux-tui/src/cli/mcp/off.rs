@@ -79,7 +79,7 @@ impl Off {
         let params = object.get("params").cloned().unwrap_or_else(|| json!({}));
         let result = match method {
             "initialize" => json!({
-                "protocolVersion": acpmux::secret_mcp::protocol_version(&params),
+                "protocolVersion": crate::agent_tools::protocol_version(&params),
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "cmux", "title": "cmux", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": self.message,

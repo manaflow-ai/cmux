@@ -57,6 +57,8 @@ mod exec;
 mod group;
 #[cfg(windows)]
 pub mod job;
+/// Ends a child server when its parent exits (moved from acpmux).
+pub mod parent_watch;
 #[cfg(target_vendor = "apple")]
 mod spawn_apple;
 mod stdio;

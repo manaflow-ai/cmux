@@ -5,7 +5,7 @@
 //! `list_displays` (geometry, no grant), so it needs no app window and asks
 //! nobody anything. Exit 0 only when every check passes.
 
-use acpmux::computer_use::client::{DaemonError, ENDPOINT_CMD, Outcome};
+use crate::computer_use_bridge::client::{DaemonError, ENDPOINT_CMD, Outcome};
 use serde_json::{Value, json};
 
 use super::{GlobalArgs, call_once, legacy, with_machine};

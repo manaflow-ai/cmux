@@ -17,14 +17,6 @@
 //! it); the two without that attribute get it here.
 
 #[cfg(unix)]
-#[path = "../journey_support/mod.rs"]
-mod journey_support;
-
-#[cfg(target_os = "linux")]
-#[path = "../carrier_support/mod.rs"]
-mod carrier_support;
-
-#[cfg(unix)]
 #[path = "../fault_support/mod.rs"]
 mod fault_support;
 
@@ -33,12 +25,13 @@ mod fault_support;
 mod private_state;
 
 #[cfg(unix)]
-#[path = "../agent_message_policy/harness.rs"]
-mod harness;
-
-#[cfg(unix)]
 #[allow(dead_code)]
 #[path = "../../../../bindings/examples/rust-agent-screen-detection/src/wake_kinds.rs"]
 mod detector_wake_kinds;
+
+// The harness limits the terminal shims start `claude` and `codex` with (the cmux-tui source).
+#[allow(dead_code)]
+#[path = "../../src/agent_tools/harness_limits.rs"]
+mod harness_limits;
 
 cmux_tui_test_modules::modules!();

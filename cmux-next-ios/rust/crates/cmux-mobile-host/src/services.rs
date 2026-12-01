@@ -24,7 +24,6 @@ use crate::chief_policy::ChiefPolicy;
 use crate::config::{AcpmuxTarget, ServiceConfig};
 use crate::control;
 use crate::policy::{DaemonPolicy, MAXIMUM_LINE_BYTES, Verdict};
-use cmux_cloud_phone_acp::{Adapter as CloudAcpAdapter, Effects as CloudAcpEffects};
 
 /// Who opened the channel.
 #[derive(Debug, Clone)]
@@ -180,10 +179,11 @@ pub async fn serve_with_upload_timeout(
         Some(HostService::Echo) => echo(&sender, receiver).await,
         Some(HostService::Daemon) => daemon(&config, &peer, &args, &sender, receiver).await,
         Some(HostService::Chief) => chief(&config, &peer, &sender, receiver).await,
-        Some(HostService::Acpmux) => acpmux(&config, &peer, &args, &sender, receiver).await,
+        // The acpmux daemon is gone; the agent chat moves to the cmux engine (lane C/E port).
+        Some(HostService::Acpmux) => Err(Refusal::new("unavailable", ENGINE_PORT_PENDING)),
         Some(HostService::CloudDirectory) => cloud_directory(&sender, &args).await,
         Some(HostService::CatchUp) => crate::catch_up::serve(&config, &peer, &args, &sender).await,
-        Some(HostService::CloudAcpmux) => cloud_acpmux(&sender, receiver, &args).await,
+        Some(HostService::CloudAcpmux) => Err(Refusal::new("unavailable", "Cloud machines are not available in this build")),
         Some(HostService::File) => file(&config, &args, &sender, false).await,
         Some(HostService::FilePreview) => file(&config, &args, &sender, true).await,
         Some(HostService::Upload) => upload(&config, &peer, &args, &sender, receiver, upload_timeout).await,
@@ -301,6 +301,9 @@ impl Refusal {
 
 /// What the Mac side runs, so a phone can tell an outdated Mac (whose
 /// hostd refuses this service with `unknown_service`) and say so.
+/// What the phone hears for an agent chat until the cmux engine port lands.
+const ENGINE_PORT_PENDING: &str = "the agent chat is moving to the cmux engine (engine port pending)";
+
 pub const LINK_PROTOCOL: u32 = 2;
 
 /// The oldest phone link protocol this Mac still serves, sent as `link_min` in `version` once
@@ -445,17 +448,6 @@ pub(crate) fn valid_cloud_id(value: &str) -> bool {
         && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
 }
 
-fn cloud_id(value: Option<&Value>, name: &str) -> Result<String, Refusal> {
-    let Some(value) = value.and_then(Value::as_str) else {
-        return Err(Refusal::new("bad_request", format!("{name} is required")));
-    };
-    let value = value.trim();
-    if !valid_cloud_id(value) {
-        return Err(Refusal::new("bad_request", format!("invalid {name}")));
-    }
-    Ok(value.to_owned())
-}
-
 /// The one link the app lists for `machine_id` in `team_id`, when this account
 /// owns it; `forbidden` for none, several, or a machine it does not own.
 pub(crate) fn owned_cloud_link(
@@ -522,121 +514,6 @@ async fn cloud_directory(sender: &ChannelSender, args: &Value) -> Result<(), Ref
         .send(Bytes::from(cloud_directory_reply(snapshot).to_string()))
         .await
         .map_err(|_| Refusal::new("closed", "phone channel closed"))
-}
-
-/// Open an authenticated Cloud carrier. The phone supplies ids only; the app
-/// resolves the current owner link and socket, then the carrier's scoped ACP
-/// adapter applies Web/phone mode and approval policy.
-async fn cloud_acpmux(
-    sender: &ChannelSender,
-    mut receiver: ChannelReceiver,
-    args: &Value,
-) -> Result<(), Refusal> {
-    let object = args
-        .as_object()
-        .ok_or_else(|| Refusal::new("bad_request", "cloud-acpmux arguments must be an object"))?;
-    if object.keys().any(|key| key != "machine_id" && key != "team_id") {
-        return Err(Refusal::new("bad_request", "cloud-acpmux accepts only machine_id and team_id"));
-    }
-    let machine_id = cloud_id(object.get("machine_id"), "machine_id")?;
-    let team_id = cloud_id(object.get("team_id"), "team_id")?;
-    let snapshot =
-        control::request_cloud_links().await.map_err(|message| Refusal::new("unavailable", message))?;
-    let link = owned_cloud_link(snapshot.links, &machine_id, &team_id)?;
-    let path =
-        link.socket.ok_or_else(|| Refusal::new("unavailable", "Cloud machine link has no carrier socket"))?;
-    if !path.is_absolute() {
-        return Err(Refusal::new("unavailable", "Cloud machine link has an invalid carrier socket"));
-    }
-    let socket = UnixStream::connect(&path)
-        .await
-        .map_err(|error| Refusal::new("unavailable", format!("Cloud carrier unavailable: {error}")))?;
-    let (read, mut write) = socket.into_split();
-    let mut read = BufReader::new(read);
-    timeout(Duration::from_secs(5), cloud_mobile_handshake(&mut read, &mut write))
-        .await
-        .map_err(|_| Refusal::new("timeout", "Cloud carrier handshake timed out"))??;
-    let mut native_line = Vec::new();
-    let mut phone_message = MessageAssembler::default();
-    let mut adapter = CloudAcpAdapter::new(machine_id.clone(), team_id.clone());
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
-    let served = async {
-        loop {
-            tokio::select! {
-                event = receiver.recv() => match event {
-                    Some(ChannelEvent::Data(bytes)) => {
-                        let Some(message) = phone_message.push(&bytes)? else { continue; };
-                        let request: Value = serde_json::from_str(message.as_str())
-                            .map_err(|_| Refusal::new("bad_request", "Cloud ACP frame is not JSON"))?;
-                        let effects = adapter.phone(request).map_err(|_| Refusal::new("bad_request", "Cloud ACP request refused"))?;
-                        if apply_cloud_effects(&mut write, sender, effects).await.is_err() { break; }
-                    }
-                    Some(ChannelEvent::Closed(_)) | None => break,
-                },
-                native = read_cloud_line(&mut read, &mut native_line) => {
-                    let line = native?;
-                    let response: Value = serde_json::from_slice(&line)
-                        .map_err(|_| Refusal::new("unavailable", "Cloud carrier returned invalid JSON"))?;
-                    let effects = adapter.native(response).map_err(|_| Refusal::new("unavailable", "Cloud native reply refused"))?;
-                    if apply_cloud_effects(&mut write, sender, effects).await.is_err() { break; }
-                }
-                _ = tick.tick() => {
-                    let effects = adapter.expire();
-                    if apply_cloud_effects(&mut write, sender, effects).await.is_err() { break; }
-                }
-            }
-        }
-        Ok::<(), Refusal>(())
-    }
-    .await;
-    // However the channel ended, a start still in flight closes its empty tab on the machine
-    // (best effort: the carrier may be gone too).
-    let _ = apply_cloud_effects(&mut write, sender, adapter.abandon()).await;
-    served
-}
-
-#[cfg(test)]
-const MAX_CLOUD_NATIVE_LINE: usize = cmux_cloud_phone_acp::MAX_NATIVE_LINE;
-
-fn cloud_refusal(fault: cmux_cloud_phone_acp::Fault) -> Refusal {
-    Refusal::new(fault.code, fault.message)
-}
-
-// The app already dialed the authenticated native carrier. Identify the VM's
-// supported policy before marking this connection mobile
-// (`cmux_cloud_phone_acp::handshake`, which the Cloud machine's own link runs
-// for a phone that dials it directly).
-async fn cloud_mobile_handshake<R, W>(read: &mut R, write: &mut W) -> Result<(), Refusal>
-where
-    R: tokio::io::AsyncBufRead + Unpin,
-    W: tokio::io::AsyncWrite + Unpin,
-{
-    cmux_cloud_phone_acp::handshake(read, write).await.map_err(cloud_refusal)
-}
-
-// Cancel-safe: the partial line stays in `line` (`cmux_cloud_phone_acp::read_line`).
-async fn read_cloud_line<R: tokio::io::AsyncBufRead + Unpin>(
-    reader: &mut R,
-    line: &mut Vec<u8>,
-) -> Result<Vec<u8>, Refusal> {
-    cmux_cloud_phone_acp::read_line(reader, line).await.map_err(cloud_refusal)
-}
-
-async fn apply_cloud_effects(
-    write: &mut tokio::net::unix::OwnedWriteHalf,
-    sender: &ChannelSender,
-    effects: CloudAcpEffects,
-) -> Result<(), ()> {
-    for value in effects.to_native {
-        let bytes = serde_json::to_vec(&value).map_err(|_| ())?;
-        write.write_all(&bytes).await.map_err(|_| ())?;
-        write.write_all(b"\n").await.map_err(|_| ())?;
-    }
-    for value in effects.to_phone {
-        let bytes = serde_json::to_vec(&value).map_err(|_| ())?;
-        sender.send(Bytes::from(bytes)).await.map_err(|_| ())?;
-    }
-    Ok(())
 }
 
 async fn echo(sender: &ChannelSender, mut receiver: ChannelReceiver) -> Result<(), Refusal> {
@@ -1639,135 +1516,6 @@ pub(crate) async fn connect_for_phone(
         Some(socket) => Ok((socket, true)),
         None => Ok((connect_dashboard(target).await?, false)),
     }
-}
-
-/// `acpmux`: splice to the acpmux loopback WebSocket. One link data frame
-/// carries one WebSocket text message in each direction.
-///
-/// A phone the app gave its own acpmux credential (`control::phone_credential`) connects
-/// with it, so acpmux knows which phone it is (still a Web connection, with every Web
-/// rule). What `acpmux_policy` refuses then goes on marked, and acpmux runs it only when
-/// that phone's Full-access setting (Settings > Devices on the Mac, off by default)
-/// covers it. Without a credential, or when acpmux refuses it, the dashboard token and
-/// the refusal here stay as they were. Every message passes [`AcpmuxRelay`].
-async fn acpmux(
-    config: &ServiceConfig,
-    peer: &Peer,
-    args: &Value,
-    sender: &ChannelSender,
-    mut receiver: ChannelReceiver,
-) -> Result<(), Refusal> {
-    if let Some(exposure) = &peer.session_exposure
-        && !exposure.borrow().available
-    {
-        return Err(Refusal::new("forbidden", "session exposure state is unavailable"));
-    }
-    let (socket, as_phone) = connect_for_phone(&config.acpmux, &peer.device_id).await?;
-    let (mut ws_sink, mut ws_source) = socket.split();
-    // The phone reads compressed envelopes (`link_deflate.rs`, CMUX-563).
-    let deflate = crate::link_deflate::asked(args);
-    // A phone that lists `zstd-stream-v1` gets every message through one stream (`link_zstd.rs`).
-    let zstd = crate::link_zstd::asked(args).then(crate::link_zstd::LinkZstd::new);
-    let mut message = MessageAssembler::default();
-    let relay = AcpmuxRelay::new(&config.acpmux, peer.session_exposure.clone(), as_phone);
-    let relay = &relay;
-    // A second connection of hostd's own, for `_acpmux/info` (the mode check).
-    let mut side: Option<AcpmuxSocket> = None;
-    // Session ids acpmux already answered as their own canonical id on this link. A current
-    // phone names chats by canonical id, so its later requests skip the per-request trusted
-    // side socket and `_acpmux/info`; an alias (an older phone) still resolves every time.
-    let mut canonical_ids = CanonicalIds::default();
-    // Bytes back per request method (request_bytes.rs).
-    let account = crate::request_bytes::RequestBytes::new("acpmux", &peer.device_id);
-    let account = &account;
-    // Two independent halves (contract point 5, input never head-of-line blocked behind
-    // bulk): a big frame waiting for room toward the phone (`downstream`) no longer stops
-    // `upstream` reading the phone's next prompt. When either half ends, the other is
-    // dropped and the socket closed.
-    let upstream = async {
-        loop {
-            let event = receiver.recv().await;
-            match event {
-                Some(ChannelEvent::Data(bytes)) => {
-                    let Some(text) = message.push(&bytes)? else { continue };
-                    account.request(text.as_bytes());
-                    match relay.upstream(&mut side, &mut canonical_ids, &text).await {
-                        Upstream::Send(text) => {
-                            if ws_sink.send(Message::Text(text.into())).await.is_err() {
-                                break;
-                            }
-                        }
-                        Upstream::Answer(answer) | Upstream::Unresolved(answer) => {
-                            if sender.send(Bytes::from(answer.into_bytes())).await.is_err() {
-                                break;
-                            }
-                        }
-                        Upstream::Close => break,
-                    }
-                }
-                _ => break,
-            }
-        }
-        Ok::<(), Refusal>(())
-    };
-    let downstream = async {
-        loop {
-            match ws_source.next().await {
-                Some(Ok(Message::Text(text))) => {
-                    let filtered = match relay.downstream(&text) {
-                        Downstream::Send(text) => text,
-                        Downstream::Skip => continue,
-                        Downstream::Close => break,
-                    };
-                    let tag = account.tag(filtered.as_bytes());
-                    let frame = match &zstd {
-                        // A lost stream can't skip a message: the channel ends and the phone reopens it.
-                        Some(zstd) => match zstd.frame(filtered).await {
-                            Some(frame) => frame,
-                            None => break,
-                        },
-                        None => crate::link_deflate::frame(deflate, &filtered).await,
-                    };
-                    account.count(tag, frame.len());
-                    if sender.send(frame).await.is_err() {
-                        break;
-                    }
-                }
-                Some(Ok(Message::Binary(bytes))) => {
-                    let state = relay.state();
-                    if state.configured || !state.available {
-                        break;
-                    }
-                    if sender.send(bytes).await.is_err() {
-                        break;
-                    }
-                }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
-                Some(Ok(_)) => {}
-            }
-        }
-    };
-    let exposure_watch = async {
-        let mut exposure = peer.session_exposure.clone();
-        let Some(exposure) = exposure.as_mut() else { return std::future::pending::<()>().await };
-        loop {
-            if exposure.changed().await.is_err() {
-                return;
-            }
-            let state = exposure.borrow().clone();
-            if relay.closed(&state) {
-                return;
-            }
-        }
-    };
-    let outcome = tokio::select! {
-        outcome = upstream => outcome,
-        () = downstream => Ok(()),
-        () = exposure_watch => Ok(()),
-    };
-    // The unfinished halves are dropped by the select; now the socket can close.
-    let _ = ws_sink.close().await;
-    outcome
 }
 
 /// The acpmux WebSocket on the dashboard token. Supervised, the app's acpmux may have
@@ -4011,59 +3759,8 @@ mod tests {
         assert_eq!(assembler.push(b"not json").unwrap_err().code, "bad_request");
     }
 
-    #[tokio::test]
-    async fn cloud_handshake_refuses_old_daemons_before_sending_mobile_commands() {
-        for (caps, allowed) in [
-            (serde_json::json!([]), false),
-            (serde_json::json!(["agent-session-tabs-v1"]), false),
-            (serde_json::json!(["cloud-mobile-chat-v1"]), true),
-        ] {
-            let replies = format!(
-                "{}\n{}\n",
-                serde_json::json!({"id":"cloud-mobile-identify","ok":true,"data":{"capabilities":caps}}),
-                serde_json::json!({"id":"cloud-mobile-host","ok":true})
-            );
-            let mut read = std::io::Cursor::new(replies.into_bytes());
-            let mut write = Vec::new();
-            let result = cloud_mobile_handshake(&mut read, &mut write).await;
-            assert_eq!(result.is_ok(), allowed);
-            let commands: Vec<Value> = String::from_utf8(write)
-                .unwrap()
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            assert_eq!(commands[0]["cmd"], "identify");
-            assert_eq!(commands.len(), if allowed { 2 } else { 1 });
-            if allowed {
-                assert_eq!(commands[1]["capabilities"][0], "cloud-mobile-chat-v1");
-            }
-        }
-    }
 
-    #[tokio::test]
-    async fn cloud_native_line_preserves_partial_data_when_read_is_cancelled() {
-        let (mut writer, reader) = tokio::io::duplex(64);
-        writer.write_all(b"{\"id\":1").await.unwrap();
-        let mut reader = BufReader::new(reader);
-        let mut partial = Vec::new();
-        assert!(
-            tokio::time::timeout(Duration::from_millis(5), read_cloud_line(&mut reader, &mut partial),)
-                .await
-                .is_err()
-        );
-        assert_eq!(partial, br#"{"id":1"#);
-        writer.write_all(b"}\n").await.unwrap();
-        assert_eq!(read_cloud_line(&mut reader, &mut partial).await.unwrap(), br#"{"id":1}"#);
-    }
 
-    #[tokio::test]
-    async fn cloud_native_line_rejects_oversize_before_newline() {
-        let (mut writer, reader) = tokio::io::duplex(MAX_CLOUD_NATIVE_LINE + 16);
-        writer.write_all(&vec![b'x'; MAX_CLOUD_NATIVE_LINE + 1]).await.unwrap();
-        let mut reader = BufReader::new(reader);
-        let mut partial = Vec::new();
-        assert_eq!(read_cloud_line(&mut reader, &mut partial).await.unwrap_err().code, "bad_request");
-    }
 
     #[test]
     fn session_names() {

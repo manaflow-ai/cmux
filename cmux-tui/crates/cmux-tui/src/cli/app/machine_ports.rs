@@ -10,7 +10,7 @@
 //! answered.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -18,8 +18,6 @@ use super::{AppCommand, GlobalArgs, OutputMode, UsageError};
 
 /// `agent.acpmux` on the app socket.
 const APP_DEADLINE: Duration = Duration::from_secs(5);
-/// acpmux ready, then the far machine's answer (its relay waits up to 15 s).
-const CALL_DEADLINE: Duration = Duration::from_secs(25);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::cli) struct Command {
@@ -77,17 +75,6 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
             }
         }
         Err(Failure::Daemon(code, message)) => failure(code, message, global.output, 3),
-        Err(Failure::Refused(error)) => {
-            let code = error
-                .pointer("/data/code")
-                .and_then(Value::as_str)
-                .or_else(|| error.pointer("/data/reason").and_then(Value::as_str))
-                .unwrap_or("machine.refused")
-                .to_owned();
-            let message =
-                error.get("message").and_then(Value::as_str).unwrap_or("refused").to_owned();
-            failure(&code, message, global.output, 1)
-        }
     }
 }
 
@@ -128,58 +115,12 @@ fn human(machine: &str, shaped: &Value) -> String {
 enum Failure {
     /// This machine's acpmux did not answer.
     Daemon(&'static str, String),
-    /// It, or the far machine, answered with an error.
-    Refused(Value),
 }
 
-fn ask(socket: &Path, machine: &str) -> Result<Value, Failure> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| Failure::Daemon("acpmux.runtime", error.to_string()))?;
-    let until = Instant::now().checked_add(CALL_DEADLINE).unwrap_or_else(Instant::now);
-    runtime.block_on(async {
-        let work = async {
-            let client = acpmux::client::Client::connect_without_caller(socket)
-                .await
-                .map_err(|error| Failure::Daemon("acpmux.connect", format!("{error:#}")))?;
-            loop {
-                let status = client
-                    .request(acpmux::rpc::method::MUX_STATUS, json!({}))
-                    .await
-                    .map_err(|error| Failure::Daemon("acpmux.status", format!("{error:#}")))?;
-                if status.get("ready") != Some(&Value::Bool(false)) {
-                    break;
-                }
-                if Instant::now() >= until {
-                    return Err(Failure::Daemon(
-                        "acpmux.not_ready",
-                        "acpmux never said ready".into(),
-                    ));
-                }
-                tokio::time::sleep(Duration::from_millis(250)).await;
-            }
-            client
-                .request(acpmux::rpc::method::MUX_MACHINE_PORTS_CALL, json!({"machine": machine}))
-                .await
-                .map_err(|error| Failure::Refused(error_value(&error)))
-        };
-        match tokio::time::timeout(CALL_DEADLINE, work).await {
-            Ok(result) => result,
-            Err(_) => Err(Failure::Daemon(
-                "deadline",
-                format!("no answer from {machine:?} in {} s", CALL_DEADLINE.as_secs()),
-            )),
-        }
-    })
-}
-
-/// The RPC error's `{code, message, data}`, when the client kept it; its text otherwise.
-fn error_value(error: &anyhow::Error) -> Value {
-    if let Some(acpmux::client::DaemonError(rpc)) = error.downcast_ref() {
-        return serde_json::to_value(rpc).unwrap_or_else(|_| json!({"message": rpc.message}));
-    }
-    json!({"message": format!("{error:#}")})
+/// The far machine's ports. The old agent daemon relayed the call to the machine; until the
+/// agent engine does (engine port pending), the call fails and says so.
+fn ask(_socket: &Path, _machine: &str) -> Result<Value, Failure> {
+    Err(Failure::Daemon("engine.pending", "the agent engine is not in this build yet".into()))
 }
 
 #[cfg(test)]

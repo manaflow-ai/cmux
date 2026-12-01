@@ -1,6 +1,6 @@
 // RFD 0083 slice 1 in a real browser: the cmux-remote-web wasm client, loaded in Playwright's Chromium,
 // completes the daemon's own Noise XX handshake (examples/ws_daemon.rs runs cmux_remote's
-// accept_secure_link behind a WebSocket), opens acpmux on the Tunnel lane and reads the daemon's
+// accept_secure_link behind a WebSocket), opens a local socket stream on the Tunnel lane and reads the daemon's
 // JSON-RPC answer back; a daemon that refuses the device is heard with its reason.
 //
 //   node browser/run.mjs --pkg DIR --daemon BIN [--webviews DIR]
@@ -82,7 +82,7 @@ try {
   check(!accepted.error, "the daemon accepts the browser's handshake", accepted);
   check(accepted.states?.includes("established"), "the client reaches established", accepted);
   const answer = accepted.event ? JSON.parse(accepted.event) : null;
-  check(answer?.id === 7 && answer?.result?.echo === request, "acpmux JSON-RPC crosses both ways", accepted);
+  check(answer?.id === 7 && answer?.result?.echo === request, "a tunnel payload crosses both ways", accepted);
 
   const refused = await page.evaluate(([url, body]) => window.remoteWebCheck(url, body), [refusing, request]);
   check(

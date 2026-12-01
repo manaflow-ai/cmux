@@ -44,8 +44,6 @@ use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(test)]
-use sha2::Digest;
-#[cfg(test)]
 use tungstenite::WebSocket;
 use zeroize::Zeroize;
 
@@ -3396,9 +3394,4 @@ mod open_persistent_bench_tests;
 #[cfg(test)]
 mod tests;
 
-mod cloud_api;
-#[cfg(unix)]
-mod cloud_repos;
-#[cfg(unix)]
-mod cloud_runs;
 mod language_packs_op;

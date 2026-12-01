@@ -4,7 +4,7 @@
 //! generator's normalization), and a proxy may answer with HTML. [`ApiError`]
 //! keeps the status, the tag, the code and the message, whatever came back.
 
-use cmux_cloud_machine::refusals;
+use crate::refusals;
 #[cfg(feature = "http")]
 use futures::StreamExt;
 use serde_json::Value;
@@ -30,7 +30,7 @@ pub struct ApiError {
     /// Whether the same call (with the same idempotency key) may succeed if
     /// sent again: the body's own `retryable` (cmux-platform#1192 sends one on
     /// every refusal); with none, the platform's table for its code
-    /// ([`cmux_cloud_machine::refusals`]); with neither, a 429, a 502, 503 or
+    /// ([`crate::refusals`]); with neither, a 429, a 502, 503 or
     /// 504 from a proxy, or no answer at all.
     pub retryable: bool,
     /// How long a rate limit (429) asks to wait before the same call again:
@@ -194,7 +194,7 @@ mod tests {
     /// 503 is not, a cap's 403 never).
     #[test]
     fn every_platform_refusal_is_retried_as_its_body_says() {
-        use cmux_cloud_machine::refusals::{Handling, PLATFORM};
+        use crate::refusals::{Handling, PLATFORM};
         for refusal in PLATFORM {
             let body = serde_json::json!({
                 "_tag": "MachineRefusal", "code": refusal.code, "message": "m",

@@ -64,12 +64,11 @@ pub(super) async fn serve_dial_line<C, O>(
     let Some(record) = pairings.by_install(&request.host) else {
         return reply(&mut caller, DialReply::failed(DialError::UnknownHost)).await;
     };
-    // A paired peer serves its daemon entry, its owner session and phone
-    // chat to the owner (the far link decides who that is), and its acpmux
-    // listener (acpmux checks its own token).
+    // A paired peer serves its daemon entry, and its owner session, remote
+    // daemon and Computer Use to the owner (the far link decides who that is).
     if !matches!(
         request.service,
-        Service::Daemon | Service::OwnerSession | Service::Acpmux | Service::PhoneChat
+        Service::Daemon | Service::OwnerSession | Service::RemoteDaemon | Service::ComputerUse
     ) {
         return reply(&mut caller, DialReply::failed(DialError::NotAuthorized)).await;
     }

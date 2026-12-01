@@ -75,6 +75,7 @@ pub mod mirror;
 mod mirror_state;
 pub mod reattach;
 pub mod resume_class;
+pub mod resume_policy;
 pub mod spaces;
 
 pub use app_connection::AppConnection;

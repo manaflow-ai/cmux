@@ -372,7 +372,7 @@ fn load_faces(request: &Value) -> Result<Value, OpError> {
 
 // MARK: chat_roots.*
 
-const PROTECTED: &str = include_str!("../../../acpmux/data/protected-folders.json");
+const PROTECTED: &str = include_str!("../../data/protected-folders.json");
 const MAX_LINKS: usize = 40;
 
 #[derive(Deserialize, Default)]

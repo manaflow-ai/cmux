@@ -40,12 +40,7 @@ pub(super) fn activate_for(command: &[String]) {
     ACTIVE.store(speaks_vm, Ordering::Relaxed);
 }
 
-#[cfg(unix)]
-fn machine_vm_verb(verb: &str) -> bool {
-    super::vm::MACHINE_VERBS.contains(&verb)
-}
-
-#[cfg(not(unix))]
+/// Whether `machine VERB` was a Cloud machine verb: none now (`cmux vm` is gone).
 fn machine_vm_verb(_verb: &str) -> bool {
     false
 }
@@ -176,12 +171,7 @@ fn cloud_commands(text: &str) -> String {
     out
 }
 
-#[cfg(unix)]
-fn vm_runs_cloud_verb(verb: &str) -> bool {
-    !verb.is_empty() && super::vm::vm_runs_cloud_verb(verb)
-}
-
-#[cfg(not(unix))]
+/// Whether `cmux vm VERB` runs `cloud VERB`: never now (`cmux vm` is gone).
 fn vm_runs_cloud_verb(_verb: &str) -> bool {
     false
 }
@@ -192,11 +182,6 @@ pub(super) fn app_target(value: Value) -> Value {
         Some(id) => Value::String(format!("machine:{id}")),
         None => value,
     }
-}
-
-/// A VM selector without its `vm:` (or old `machine:`) prefix.
-pub(super) fn bare_id(selector: &str) -> &str {
-    selector.strip_prefix("vm:").or_else(|| selector.strip_prefix("machine:")).unwrap_or(selector)
 }
 
 #[cfg(all(test, unix))]
@@ -273,8 +258,5 @@ mod tests {
         assert_eq!(app_target(json!("vm:vm-1")), json!("machine:vm-1"));
         assert_eq!(app_target(json!("machine:vm-1")), json!("machine:vm-1"));
         assert_eq!(app_target(json!("dev")), json!("dev"));
-        assert_eq!(bare_id("vm:vm-1"), "vm-1");
-        assert_eq!(bare_id("machine:vm-1"), "vm-1");
-        assert_eq!(bare_id("dev"), "dev");
     }
 }

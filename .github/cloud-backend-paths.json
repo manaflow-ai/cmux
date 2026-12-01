@@ -21,7 +21,6 @@
     "workers/presence"
   ],
   "stays": [
-    "workers/cmux-vm/cli",
     "workers/cmux-vm/sdk"
   ]
 }

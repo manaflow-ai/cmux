@@ -81,6 +81,7 @@ mod route_last_good;
 mod route_race;
 mod startup_progress;
 mod warm_standby;
+mod write_behind;
 use cmux_remote::connection::StandbyGroup;
 #[cfg(test)]
 use daemon_run::{finish_daemon_shutdown, load_daemon_auth_during_handoff};
@@ -603,17 +604,6 @@ impl ResolvedRouteCandidate {
         }
         let supported_client_auth = providers.supported_client_auth(endpoint.scheme())?;
         Ok(Self { endpoint, routing, supported_client_auth })
-    }
-
-    /// A route that `provider` dials, outside any registry (the Cloud
-    /// carrier builds its relay provider per attempt, around that attempt's
-    /// tickets).
-    pub(crate) fn for_provider(endpoint: Url, provider: &dyn TransportProvider) -> Self {
-        Self {
-            endpoint,
-            routing: BTreeMap::new(),
-            supported_client_auth: provider.supported_client_auth(),
-        }
     }
 
     #[cfg(test)]
@@ -1182,28 +1172,7 @@ pub(crate) trait InitialRouteAttempt<T: Send, E: Send = anyhow::Error>: Sync {
     ) -> Result<T, InitialRouteAttemptError<E>>;
 }
 
-/// One pass over `routes` in their own order, one at a time.
-pub(crate) async fn select_initial_route<T: Send, E: RouteFailure>(
-    routes: &[ResolvedRouteCandidate],
-    session: SessionId,
-    lane_policy: LanePolicy,
-    auth: AuthKind,
-    upgrade: bool,
-    attempt: &impl InitialRouteAttempt<T, E>,
-) -> Result<T, InitialRouteSelectionError<E>> {
-    select_initial_route_from(
-        routes,
-        RouteOrder::default(),
-        session,
-        lane_policy,
-        auth,
-        upgrade,
-        attempt,
-    )
-    .await
-}
-
-/// [`select_initial_route`] in `order`: `routes[order.first]` (the last-known-good route,
+/// One pass over `routes` in `order`: `routes[order.first]` (the last-known-good route,
 /// [`LastGoodRoute`]) before the others, the rest in their own order, raced when `order.race`
 /// is set ([`route_race`]). Each attempt still gets the route's index in `routes`. The order
 /// is ignored when `upgrade` is set: SSH at 0 must go first, alone.
@@ -1920,26 +1889,10 @@ async fn keep_standby(weak: std::sync::Weak<ReconnectGroupsInner>, wake: Arc<tok
     }
 }
 
-/// The next route of an established link after its current one failed:
-/// from `next` (one past the route that last connected) round the list,
-/// and `next` moves past the route that connects. `remote connect` and the
-/// Cloud carrier (`carrier::source`) both rotate this way; `remote connect` races the routes
-/// (`race`), the carrier, whose grants are single-use, does not.
-pub(crate) async fn next_reconnect_route<T: Send>(
-    next: &AtomicUsize,
-    routes: &[ResolvedRouteCandidate],
-    race: Option<RouteRace>,
-    session: SessionId,
-    lane_policy: LanePolicy,
-    auth: AuthKind,
-    attempt: &impl ReconnectRouteAttempt<T>,
-) -> Result<T, ProviderError> {
-    next_reconnect_route_skipping(next, routes, None, race, session, lane_policy, auth, attempt)
-        .await
-}
-
-/// [`next_reconnect_route`] with one route left out of the pass (the route a warm standby
-/// was just taken from), unless it is the only one.
+/// The next route of an established link after its current one failed: from `next` (one past
+/// the route that last connected) round the list, and `next` moves past the route that
+/// connects; `remote connect` races the routes (`race`). `skip` leaves one route out of the
+/// pass (the route a warm standby was just taken from), unless it is the only one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn next_reconnect_route_skipping<T: Send>(
     next: &AtomicUsize,

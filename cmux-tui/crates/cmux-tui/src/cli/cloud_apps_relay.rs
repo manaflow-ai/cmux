@@ -16,7 +16,7 @@ use std::time::Duration;
 use cmux_apps::account;
 use serde_json::Value;
 
-use super::cloud_client_session::secure_origin;
+use super::cloud_origin::secure_origin;
 
 // timeout: the app's bound on one Cloud read; a read that never answers fails that call.
 const TIMEOUT: Duration = Duration::from_secs(20);

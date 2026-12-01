@@ -624,9 +624,12 @@ fn serve(
                 if let Some(delay) = fixture.accept_after {
                     std::thread::sleep(delay);
                 }
-                let provenance =
-                    acpmux::author::of_prompt(params).unwrap().map(|author| author.provenance());
-                let held = acpmux::author::awaits_owner(provenance.as_ref());
+                // A guest's prompt waits for the owner (the agent service's rule, inlined: a
+                // fresh author carries no approval and no drive role).
+                let held = params
+                    .pointer("/_meta/acpmux/author/id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.starts_with("guest:"));
                 let accepted = json!({"jsonrpc":"2.0","method":"_acpmux/prompt_accepted","params":{
                     "sessionId": params.get("sessionId"), "promptId": params.pointer("/_meta/acpmux/promptId"),
                     "turnId": "turn_1", "queued": held, "awaitingOwner": held}});

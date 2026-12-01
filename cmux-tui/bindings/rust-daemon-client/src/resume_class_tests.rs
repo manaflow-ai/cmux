@@ -1,7 +1,7 @@
 use super::*;
 use crate::attach::Reattach;
 use crate::client::{DaemonConfig, Reconnect, reconnect_after};
-use acpmux_list_types::resume::ResumeBudget;
+use crate::resume_policy::ResumeBudget;
 use cmux::ResourceKind;
 use std::io::{self, ErrorKind};
 use std::time::Duration;

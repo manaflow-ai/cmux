@@ -2242,8 +2242,7 @@ jobs:
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true'
         run: |
           ./scripts/install-rust-ci.sh
-          # ghostty-next's Zig for an in-tree acpmux build (app-build-in-tree-acpmux.sh), as refresh-compilation-cache,
-          # from the install kept on this Mac (install-zig-ci.sh ZIG_KEEP_DIR).
+          # ghostty-next's Zig, as refresh-compilation-cache, from the install kept on this Mac (install-zig-ci.sh ZIG_KEEP_DIR).
           export ZIG_KEEP_DIR="$HOME/Library/Caches/cmux-ci/zig"
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
           ./scripts/download-prebuilt-ghosttykit.sh
@@ -2291,13 +2290,6 @@ jobs:
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
         run: bash scripts/ci/nightly-steps/app-prefetch-pending-cmux-tui.sh start
-
-      - &x21
-        name: Start building in-tree acpmux for the compilation cache
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
-        env:
-          CMUX_NEXT_ACPMUX_ARCHS: ${{ needs.decide.outputs.compile_archs }}
-        run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh start
 
       - &x22
         name: Prepare the OptChat Chief cache key
@@ -2467,11 +2459,6 @@ jobs:
         name: Finish fetching the Chromium engine
         if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine
-
-      - &x33
-        name: Finish building in-tree acpmux for the compilation cache
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
-        run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh join
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-7.md
       - name: Stop when the run can no longer publish (before the compile)
@@ -6962,7 +6949,6 @@ jobs:
       - *x18
       - *x19
       - *x20
-      - *x21
       - *x22
       - *x23
       - *x24
@@ -6977,7 +6963,6 @@ jobs:
       - *x30
       - *x31
       - *x32
-      - *x33
       # Why: docs/ci/nightly-workflow-notes.md#note-48
       - &one-release-build
         name: Build nightly app (Release)
@@ -7410,7 +7395,6 @@ jobs:
       - *x18
       - *x19
       - *x20
-      - *x21
       - *x22
       - *x23
       - *x24
@@ -7425,7 +7409,6 @@ jobs:
       - *x30
       - *x31
       - *x32
-      - *x33
       - *one-release-build
       - *x34
       - *x35
@@ -7555,7 +7538,6 @@ jobs:
       - *x18
       - *x19
       - *x20
-      - *x21
       - *x22
       - *x23
       - *x24
@@ -7574,7 +7556,6 @@ jobs:
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
       - *x32
-      - *x33
       - *one-release-build
 
   # One row per signer (the build and the hedge) to the summary and an artifact; a split verdict is the flake signal.

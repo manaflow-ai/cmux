@@ -2322,10 +2322,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_acpmux_job_home.py
 
-      - name: Validate acpmux full-ci own-path routing
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_acpmux_tests_full_ci_own_paths.py
-
       - name: Validate Rust workspace coverage on the landing head
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rust_workspaces_land_head.py

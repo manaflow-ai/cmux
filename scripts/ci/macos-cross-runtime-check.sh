@@ -40,13 +40,13 @@ load_info() { # <binary>: platform/minos and dylib install names, one per line
 }
 version_of() { # <name> <binary>
   case "$1" in
-    cmux-tui|cmux-tui-hook|cmux-tui-acpmux|cmux-relay|chatmux-relay) "$2" --version 2>&1 || true ;;
+    cmux-tui|cmux-tui-hook|cmux-relay|chatmux-relay) "$2" --version 2>&1 || true ;;
     *) "$2" version 2>&1 || true ;;
   esac
 }
 
-for name in cmux-tui cmux-tui-hook cmux-tui-acpmux cmux-relay chatmux-relay \
-            cmux-tui-app-host cmux-tui-browser-host cmux-tui-cloud-server; do
+for name in cmux-tui cmux-tui-hook cmux-relay chatmux-relay \
+            cmux-tui-app-host cmux-tui-browser-host; do
   linux="$LINUX_DIR/$name-$TARGET" mac="$MAC_DIR/$name-$TARGET"
   if [[ ! -f "$linux" || ! -f "$mac" ]]; then
     echo "SKIP $name-$TARGET: missing $( [[ -f "$linux" ]] || echo linux ) $( [[ -f "$mac" ]] || echo mac )"
@@ -63,7 +63,7 @@ for name in cmux-tui cmux-tui-hook cmux-tui-acpmux cmux-relay chatmux-relay \
     problems+=("signed although the Mac build is not")
   fi
   # The stamps are the same source commit, so the version text must match.
-  if [[ "$name" != cmux-tui-app-host && "$name" != cmux-tui-cloud-server ]] \
+  if [[ "$name" != cmux-tui-app-host ]] \
      && [[ "$(version_of "$name" "$WORK/$name.linux")" != "$(version_of "$name" "$WORK/$name.mac")" ]]; then
     problems+=("version output differs")
   fi

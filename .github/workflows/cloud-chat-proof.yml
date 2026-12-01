@@ -722,23 +722,9 @@ jobs:
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
           ./scripts/download-prebuilt-ghosttykit.sh || ./scripts/ensure-ghosttykit.sh
 
-      # As in reload-build.yml: without these, reload.sh waits for a cmux-tui
-      # artifacts run of the exact tree, which stopped run 41806140144. The
-      # app bundle starts the in-tree acpmux, and the client comes from the
-      # newest published commit with the same cmux-tui and Ghostty inputs,
-      # checked against its build-provenance attestation.
-      - name: Build in-tree acpmux
+      - name: Install Rust
         if: env.CMUX_PROOF_BUILD != 'published'
-        run: |
-          set -euo pipefail
-          ./scripts/install-rust-ci.sh
-          # ghostty-vt-sys reads ZIG first (as refresh-build-in-tree-acpmux.sh does).
-          if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then
-            export ZIG="$CMUX_VT_ZIG"
-          fi
-          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
-          scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
-          echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
+        run: ./scripts/install-rust-ci.sh
 
       # The published client of this tree, else (the tree is unpublished) the client set
       # built here, as reload.sh does for an nx-remote build. On feat-cmux-next most

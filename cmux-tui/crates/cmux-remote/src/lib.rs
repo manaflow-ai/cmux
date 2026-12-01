@@ -1,6 +1,5 @@
 //! Native remote runtime for cmux-tui.
 
-pub mod acpmux_bridge;
 #[cfg(unix)]
 pub mod admin;
 pub mod bridge;
@@ -56,3 +55,6 @@ pub mod wireguard_hub;
 #[cfg(all(feature = "wireguard-transport", unix))]
 pub mod wireguard_hub_control;
 pub mod workspace;
+
+#[cfg(test)]
+mod test_support;

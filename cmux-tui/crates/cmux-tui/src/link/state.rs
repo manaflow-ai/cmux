@@ -250,7 +250,7 @@ impl LinkState {
             return Ok(public_key(&enrolled(&config)?.wireguard_key()));
         }
         if let Some(adopted) = super::key_adoption::adopted(self)? {
-            return acpmux::cli::mesh_node_key::public_key_at(&adopted.key_dir).ok_or_else(|| {
+            return cmux_node_key::public_key_at(&adopted.key_dir).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotFound, "the adopted node key is missing")
             });
         }

@@ -48,7 +48,6 @@ fn the_dial_contract_has_stable_wire_shapes() {
     assert_eq!(line(&cloud), "{\"service\":\"ssh\",\"link_token\":\"tok\",\"epoch\":3}\n");
     let desktop = ServiceHello { service: Service::Desktop, link_token: None, epoch: None };
     assert_eq!(line(&desktop), "{\"service\":\"desktop\"}\n");
-    assert_eq!(line(&ServiceHello::paired(Service::Acpmux)), "{\"service\":\"acpmux\"}\n");
     assert_eq!(
         line(&DialReply::failed(DialError::HostPaused)),
         "{\"ok\":false,\"path_state\":\"unreachable\",\"relay_available\":false,\"error_code\":\"host_paused\"}\n"

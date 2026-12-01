@@ -1567,13 +1567,9 @@ fn cloud_machine(
     if let Some(id) = wanted.filter(|w| w.starts_with("vm_")) {
         return Ok(Ok(id.to_string()));
     }
-    let machines = super::app::connect_command(global)
-        .map_err(|e| e.get("message").and_then(Value::as_str).unwrap_or("no app").to_string())
-        .and_then(|mut stream| super::cloud_machines::cloud_machines(&mut stream));
-    let machines = match machines {
-        Ok(m) => m,
-        Err(reason) => return Ok(Err(messages().cloud_machine_read.replace("{reason}", &reason))),
-    };
+    // The app's Cloud machine list went with Cloud machines: name the machine by its id.
+    let _ = global;
+    let machines: Vec<Value> = Vec::new();
     let id = |m: &Value| m.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
     let title = |m: &Value| m.get("title").and_then(Value::as_str).unwrap_or_default().to_string();
     let fits: Vec<&Value> = match wanted {
@@ -1616,18 +1612,11 @@ fn cloud_logs(a: &Args, global: &super::GlobalArgs, out: &Out) -> Outcome {
     let Some(machine) = body.and_then(cloud::command_machine).map(str::to_string) else {
         return usage(messages().cloud_logs_prompt);
     };
-    let mut runner = super::cloud_start_chat::SelfRunner::new(global);
-    match super::cloud_start_chat::exec(&mut runner, &machine, &cloud::log_script(&run)) {
-        Ok(log) => {
-            if out.mode == OutputMode::Json {
-                println!("{}", json!({"run": run, "machine": machine, "log": log}));
-            } else {
-                print!("{log}");
-            }
-            Ok(0)
-        }
-        Err(error) => Ok(cloud::print_refusal(&error, out.mode)),
-    }
+    // Reading the log off the machine went with Cloud machines.
+    let _ = (global, out);
+    Err(Failure::Usage(format!(
+        "the log of run {run} is on machine {machine}; reading it from here is not available"
+    )))
 }
 
 /// Prints a Cloud answer; refusals go through `print_refusal`.

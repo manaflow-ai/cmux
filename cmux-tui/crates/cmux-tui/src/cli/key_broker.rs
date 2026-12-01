@@ -103,7 +103,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             &local::OsVault,
             &LiveSinks,
             &local::LiveApp(&global),
-            &|name| acpmux::cli::harness_secret::read_value(name).map_err(|e| e.to_string()),
+            &|name| cmux_secret_store::read_value(name).map_err(|e| e.to_string()),
         ),
         Command::MintR2(mint) if mint.via.is_some() => {
             mint_via(mint, &paths, &LivePeerBroker, &LiveSinks)
@@ -411,7 +411,7 @@ impl Sinks for LiveSinks {
                     .into(),
             );
         }
-        let store = acpmux::cli::harness_secret::store_item(
+        let store = cmux_secret_store::store_item(
             "macos",
             PROVIDER_SERVICE,
             provider_account,
@@ -419,11 +419,11 @@ impl Sinks for LiveSinks {
             token,
         )
         .map_err(|e| e.to_string())?;
-        acpmux::cli::harness_secret::run_store(&store).map_err(|e| e.to_string())
+        cmux_secret_store::run_store(&store).map_err(|e| e.to_string())
     }
 
     fn read_bootstrap(&self) -> Result<Zeroizing<String>, String> {
-        acpmux::cli::harness_secret::read_value("Cloudflare bootstrap token")
+        cmux_secret_store::read_value("Cloudflare bootstrap token")
             .map_err(|e| e.to_string())
     }
 
@@ -1051,8 +1051,8 @@ fn append_audit(paths: &Paths, record: &Value, id: &str) -> Result<(), String> {
     })
 }
 
-/// Asks another machine's broker for a key over the acpmux peer link. A trait so tests answer
-/// without a daemon.
+/// Asks another machine's broker for a key. The peer link that carried it went with the retired
+/// agent daemon, so the live broker refuses. A trait so tests answer without a daemon.
 pub(super) trait PeerBroker {
     fn mint(&self, ask: Value) -> Result<Value, String>;
 }
@@ -1060,9 +1060,8 @@ pub(super) trait PeerBroker {
 struct LivePeerBroker;
 
 impl PeerBroker for LivePeerBroker {
-    fn mint(&self, ask: Value) -> Result<Value, String> {
-        acpmux::computer_use::client::acpmux_request(acpmux::rpc::method::MUX_KEYS_MINT, ask)
-            .map_err(|e| e.to_string())
+    fn mint(&self, _ask: Value) -> Result<Value, String> {
+        Err("minting a key on another machine (--via) is unavailable in this build".to_owned())
     }
 }
 

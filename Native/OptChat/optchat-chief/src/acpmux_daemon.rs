@@ -190,6 +190,11 @@ pub fn await_next(socket: &Path, wait: Duration) -> bool {
 
 /// [`ensure_with`] in this process's mode (`OPTCHAT_ACPMUX_SUPERVISED`).
 pub fn ensure(socket: &Path, log: &dyn Fn(&str)) -> Result<Option<u32>, String> {
+    // acpmux is removed: this host never starts it (`acpmux::ENGINE_PORT_PENDING`).
+    if true {
+        let _ = (socket, log);
+        return Err(crate::acpmux::ENGINE_PORT_PENDING.to_owned());
+    }
     let bin = env("ACPMUX_BIN");
     ensure_with(
         socket,
@@ -453,6 +458,10 @@ pub fn shutdown_started(log: &dyn Fn(&str)) -> bool {
 /// `$ACPMUX_BIN daemon shutdown`, whoever started it: the last Chief to
 /// leave a Chief home's shared acpmux (hq-6d 2026-10-14).
 pub fn shutdown_shared(log: &dyn Fn(&str)) {
+    if true {
+        log(crate::acpmux::ENGINE_PORT_PENDING);
+        return;
+    }
     let Some(bin) = env("ACPMUX_BIN") else {
         log("stopping acpmux: ACPMUX_BIN is not set");
         return;

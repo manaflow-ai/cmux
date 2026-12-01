@@ -12,15 +12,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Launch/LastAppCLIPointer.swift	1	
 Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Managed/ManagedStatusReport.swift	1	keep	classicURL: removes the status file older builds left in classic cmux's folder
 cmux-tui/crates/cmux-cloud-environment/src/lib.rs	1	keep	resolver: classic_bundle_folder, the old per-bundle folder the one-time move reads (state is in bundle_folder, cmux-next/<bundle id>)
 cmux-tui/crates/cmux-daemon-launch-core/src/ensure.rs	1	keep	resolver: tag daemon state (kept names, S3), the rule of DaemonLauncher.tagStateDirectory
-cmux-tui/crates/acpmux/src/chats/sources.rs	3	move	unreviewed at S7 (cx-is1kf.8)
-cmux-tui/crates/acpmux/src/cli/hosts.rs	3	keep	~/.acpmux on a remote SSH host
-cmux-tui/crates/acpmux/src/config.rs	1	keep	resolver: acpmux default home
-cmux-tui/crates/acpmux/src/config/folder_profiles.rs	1	move	unreviewed at S7 (cx-is1kf.8)
-cmux-tui/crates/acpmux/src/config/profiles.rs	1	move	unreviewed at S7 (cx-is1kf.8)
-cmux-tui/crates/acpmux/src/daemon.rs	1	move	unreviewed at S7 (cx-is1kf.8)
-cmux-tui/crates/acpmux/src/hub/turns/prompt_blocks.rs	1	move	unreviewed at S7 (cx-is1kf.8)
-cmux-tui/crates/acpmux/src/peer.rs	1	keep	~/.acpmux on a remote SSH host
-cmux-tui/crates/acpmux/src/hand/policy.rs	1	keep	security classifier keyword, not a filesystem state root
 cmux-tui/crates/cmux-agent-pane-policy/src/build_identity.rs	2	keep	resolver: build_identity
 cmux-tui/crates/cmux-agent-pane-policy/src/environment.rs	2	keep	resolver: acpmux home
 cmux-tui/crates/cmux-agent-pane-policy/src/new_tab_project_groups.rs	1	keep	pure classifier of incoming historical worktree paths; never opens or constructs a state path
@@ -39,12 +30,6 @@ cmux-tui/crates/cmux-tui/src/remote_cli/acpmux_peer.rs	1	keep	~/.acpmux on a rem
 cmux-tui/crates/cmux-git/src/worktree_root.rs	1	keep	resolver: worktree_root, the person's worktrees (~/.cmux/worktrees.noindex on macOS), not per-build state; acpmux sub-sessions and git.worktree.create both ask it
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/JoinConsent+App.swift	1	keep	watches acpmux's machine-wide per-OS-user consent folder (cli/machine_consent.rs), shared across app tags by design; never read or written
 cmux-tui/crates/cmux-tui/src/cli/workflow.rs	1	keep	project-owned workflow source directory specified by native workflows; never a per-build daemon state root
-cmux-tui/crates/acpmux/src/hub/prefetch.rs	1	keep	a folder-name deny list (secret-looking paths prefetch never reads), not a state root
-cmux-tui/crates/acpmux-tui/src/actions.rs	1	move	unreviewed at S7 (cx-is1kf.8)
-cmux-tui/crates/acpmux-tui/src/session_ops.rs	2	move	unreviewed at S7 (cx-is1kf.8)
-cmux-tui/crates/acpmux-tui/src/skills.rs	2	move	unreviewed at S7 (cx-is1kf.8)
-cmux-tui/crates/acpmux/src/memory_mount.rs	1	move	not yet reviewed at S7: the fleet memory mount under ~/.cmux; ask the build's resolver
-cmux-tui/crates/acpmux/src/memory_mount/link.rs	1	move	not yet reviewed at S7: the fleet memory mount under ~/.cmux; ask the build's resolver
 cmux-tui/crates/cmux-home-rules/src/chief_home/home.rs	1	keep	resolver: ChiefHome (the Rust port of ChiefHome.swift's chief root)
 cmux-tui/crates/cmux-home-rules/src/chief_home/migration.rs	1	keep	reads the old per-tag Chiefs (NIGHTLY only; the Rust port of ChiefMigration.swift)
 cmux-tui/crates/cmux-critpath/src/main.rs	1	keep	dev analysis CLI (Leo #55582): reads acpmux session logs under ~/.acpmux/sessions by default, --root overrides; ships in no app, writes nothing there

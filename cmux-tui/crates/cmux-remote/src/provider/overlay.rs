@@ -12,7 +12,8 @@ use std::io;
 use std::path::Path;
 
 use cmux_link::dial::{
-    DialError, DialOp, DialReply, DialRequest, MAX_LINE_BYTES, PathState, Service, line, parse_line,
+    DialError, DialOp, DialReply, DialRequest, MAX_LINE_BYTES, OwnerServiceAnswer, PathState,
+    Service, line, parse_line,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -93,6 +94,70 @@ pub async fn dial_link(
         path_state: reply.path_state,
         relay_available: reply.relay_available,
     })
+}
+
+/// Why an owner service dial ([`dial_owner_service`]) did not open.
+#[derive(Debug)]
+pub enum OwnerServiceError {
+    /// The local link did not open the overlay stream.
+    Dial(OverlayDialError),
+    /// The far link answered with a refusal: its `reason` code and what to do.
+    Refused { reason: String, error: String },
+    /// The far link closed the stream with no answer: it predates the service, or it does not
+    /// pair this machine's key.
+    Closed,
+}
+
+impl std::fmt::Display for OwnerServiceError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Dial(error) => error.fmt(formatter),
+            Self::Refused { reason, error } => write!(formatter, "{error} ({reason})"),
+            Self::Closed => formatter.write_str(
+                "the machine's cmux link closed the stream without an answer: it is older than \
+                 this service, or it does not pair this machine",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for OwnerServiceError {}
+
+/// Dial an owner service (`RemoteDaemon`, `ComputerUse`) of paired host `host`: the dial,
+/// then `request` (one line, when the service takes one), then the far link's one
+/// [`OwnerServiceAnswer`] line. On `ok` the stream carries the service from then on.
+pub async fn dial_owner_service(
+    link_socket: &Path,
+    host: &str,
+    service: Service,
+    request: Option<&str>,
+) -> Result<UnixStream, OwnerServiceError> {
+    let mut stream =
+        dial_link(link_socket, host, service).await.map_err(OwnerServiceError::Dial)?.stream;
+    if let Some(request) = request {
+        stream.write_all(request.as_bytes()).await.map_err(|_| OwnerServiceError::Closed)?;
+    }
+    let mut bytes = Vec::with_capacity(128);
+    loop {
+        let Ok(byte) = stream.read_u8().await else { return Err(OwnerServiceError::Closed) };
+        if byte == b'\n' {
+            break;
+        }
+        if bytes.len() >= MAX_LINE_BYTES {
+            return Err(OwnerServiceError::Closed);
+        }
+        bytes.push(byte);
+    }
+    let answer = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(parse_line::<OwnerServiceAnswer>)
+        .ok_or(OwnerServiceError::Closed)?;
+    if answer.ok {
+        return Ok(stream);
+    }
+    let reason = answer.reason.unwrap_or_else(|| "refused".to_owned());
+    let error = answer.error.unwrap_or_else(|| reason.clone());
+    Err(OwnerServiceError::Refused { reason, error })
 }
 
 /// Read the reply one byte at a time, so the stream's first bytes stay unread.

@@ -161,18 +161,15 @@ struct Link {
 enum Carried {
     /// A `remote exec` route.
     Route(super::ConnectedRuntime),
-    /// A carrier session to a Cloud machine.
-    Cloud(crate::carrier::workspace::WorkspaceSession),
 }
 
 impl Link {
-    fn close(self, runtime: &tokio::runtime::Runtime) {
+    fn close(self, _runtime: &tokio::runtime::Runtime) {
         drop(self.client);
         match self.carried {
             Carried::Route(connected) => {
                 let _ = connected.runtime.shutdown();
             }
-            Carried::Cloud(session) => runtime.block_on(session.close()),
         }
     }
 }
@@ -196,8 +193,7 @@ impl NoLink {
 fn connect(runtime: &tokio::runtime::Runtime, connect: &[String]) -> Result<Link, NoLink> {
     let route = route_word(connect);
     if spill_cloud::is_cloud(connect, route) {
-        let (name, session) = spill_cloud::open(runtime, route).map_err(NoLink::Cloud)?;
-        return Ok(Link { name, client: session.client.clone(), carried: Carried::Cloud(session) });
+        return Err(NoLink::Cloud(spill_cloud::open()));
     }
     let made = (|| {
         let connected = start_connected(parse_connect_flags(connect)?)?;

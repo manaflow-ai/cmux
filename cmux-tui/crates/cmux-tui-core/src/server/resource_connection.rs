@@ -152,9 +152,6 @@ pub(super) fn handle_resource_connection_message(
         operation if super::participant_avatars::handles(operation) => {
             super::participant_avatars::handle(mux, client, request, writer)
         }
-        operation if super::cloud_api::handles(operation) => {
-            super::cloud_api::handle(mux, client, request, writer)
-        }
         // A download and an unpack: never on this reader thread (server/language_packs_op.rs).
         ResourceOperation::LanguagePacksEnsure => {
             super::language_packs_op::handle(mux, client, request, writer)

@@ -89,10 +89,10 @@ const BOILERPLATE: [&str; 4] = [
      focus.",
 ];
 
-pub(super) const INSTRUCTIONS: &str = acpmux::agent_tools::prompt_sources::CODE_MODE_INSTRUCTIONS;
+pub(super) const INSTRUCTIONS: &str = crate::agent_tools::CODE_MODE_INSTRUCTIONS;
 
 /// The tool family of the computer use server (`cmux-computer-use` folds as `cu_*`).
-pub(super) const COMPUTER_USE_FAMILY: &str = acpmux::computer_use::tools::TOOL_PREFIX;
+pub(super) const COMPUTER_USE_FAMILY: &str = crate::computer_use_bridge::tools::TOOL_PREFIX;
 /// The one tool `serve` lists in code mode, `cmux_exec` (Lawrence 2026-10-23:
 /// an agent sees no other cmux tool name; a script searches with
 /// `cmux.docs`, and `cmux_docs` stays callable for older prompts). `tools`
@@ -227,7 +227,7 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
 
 /// acpmux's `bg_start` behind this server (its upstream prefix `acpmux`).
 /// Only the bg_start rule: the parallel-work rule reaches the chat once, in the
-/// first-turn context (`acpmux::agent_tools::CONCURRENT_WORK_RULE`), and Claude Code's
+/// first-turn context (`crate::agent_tools::CONCURRENT_WORK_RULE`), and Claude Code's
 /// own prompt says it too.
 const BG_START: &str = "acpmux_bg_start";
 const BG_STEER: &str = " Long-running commands (a dev server, a watcher, a long build or \
@@ -572,9 +572,12 @@ pub(super) enum Request {
     Call { name: String, arguments: Map<String, Value> },
     /// `cmux.docs(query)`.
     Docs { query: String },
-    /// Launch or reattach without waiting; the workflow runner journals it first.
+    /// Launch or reattach without waiting; the workflow runner journals it first. The runner
+    /// that read these went with the retired agent daemon.
+    #[allow(dead_code)]
     ActivityStart { kind: String, prompt: String, options: Map<String, Value> },
     /// Wait for one of the named activities; the journal records completion order.
+    #[allow(dead_code)]
     ActivityWait { ids: Vec<String> },
 }
 
@@ -638,15 +641,6 @@ fn exec_mode(
     for message in &from_script {
         match message {
             ToServer::Request(request, reply) => {
-                // The wrap-up's box, for the agent pane to draw from the transcript: built from
-                // the call's own input, because its answer no longer echoes it back to the agent
-                // (`acpmux_mcp_wrap_up.rs`, RFD 0087).
-                let drawn = match &request {
-                    Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
-                        acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
-                    }
-                    _ => None,
-                };
                 let name = match &request {
                     Request::Call { name, .. } => Some(name.clone()),
                     Request::ActivityStart { kind, .. } => Some(kind.clone()),
@@ -666,9 +660,6 @@ fn exec_mode(
                         }
                         if let Some(key) = answered["error"]["idempotency_key"].as_str() {
                             record.set("idempotency_key", json!(key));
-                        }
-                        if ok && let Some(shown) = drawn {
-                            record.set("shown", shown);
                         }
                         records.push(record);
                     }
@@ -722,7 +713,9 @@ fn exec_mode(
     })
 }
 
-/// The daemon-owned runner uses this entry point with pinned inputs and source.
+/// The daemon-owned runner's entry point with pinned inputs and source. That runner went with
+/// the retired agent daemon; the code-mode workflow engine stays for its replacement.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn workflow_exec(
     script: &str,
     inputs: Value,
@@ -1342,7 +1335,7 @@ fn from_content(content: &Value, images: &mut Vec<Value>, failed: bool) -> Value
     let outline = |block: &Value| -> Option<String> {
         block
             .get("_meta")
-            .and_then(|meta| meta.get(acpmux::computer_use::OUTLINE_META))
+            .and_then(|meta| meta.get(crate::computer_use_bridge::OUTLINE_META))
             .and_then(Value::as_str)
             .map(str::to_owned)
     };

@@ -454,19 +454,9 @@ jobs:
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
 
-      - name: Build in-tree acpmux for the app bundle
+      - name: Require the built-in uBlock Origin
         if: steps.guard_release_assets.outputs.skip_all != 'true'
-        env:
-          CMUX_NEXT_ACPMUX_ARCHS: arm64,x86_64
         run: |
-          set -euo pipefail
-          # ghostty-vt-sys runs ZIG first; the ghostty-next Zig (CMUX_VT_ZIG, 0.17) goes there, not the
-          # default classic Zig on PATH (0.16), as nightly's refresh-build-in-tree-acpmux.sh does.
-          if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
-          echo "libghostty-vt zig: ${ZIG:-zig} ($("${ZIG:-zig}" version 2>/dev/null || echo unknown))"
-          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
-          scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
-          echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
           # The built-in full uBlock Origin must be in every release (bundle-ublock.sh).
           echo "CMUX_NEXT_REQUIRE_UBLOCK=1" >> "$GITHUB_ENV"
 
@@ -544,7 +534,7 @@ jobs:
       # THIRD_PARTY_LICENSES.md for exactly what this release bundles: the
       # daemon, app host and Cloud server come from this commit's cmux-tui tree
       # (resolve-release-cmux-tui-client), so the notices do too, with exact
-      # closures from `cargo tree` (build-acpmux.sh needs cargo on this runner).
+      # closures from `cargo tree`.
       # The Release build copies the regenerated file; verify-app-bundle-licenses.sh
       # checks the signed bundle against scripts/cmux-next/notices/bundle-map.json.
       - name: Generate third-party notices (this commit's cmux-tui)

@@ -43,8 +43,6 @@ CONCAT_PREFIX = re.compile(r'\s*concat!\s*\(\s*"([^"]+)"', re.S)
 # The packages scripts/ci/macos-cross.sh and cmux-tui-build-package.yml build
 # into the tree (cmux-tui-hook and cmux-tui-host are cmux-tui bins).
 PUBLISHED_ROOTS = (
-    "acpmux",
-    "acpmux-standalone",
     "chatmux-relay",
     "cmux-app-host",
     "cmux-browser-host",
@@ -56,7 +54,6 @@ PUBLISHED_ROOTS = (
 # Tree binaries built from their own Cargo workspaces (macos-cross.sh hosts):
 # the cmux-tui crates their lockfiles list are linked too.
 OTHER_PUBLISHED_LOCKS = (
-    "first-party-apps/cloud/server/Cargo.lock",
     "cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock",
 )
 

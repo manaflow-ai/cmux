@@ -44,8 +44,6 @@ pub(crate) fn hooks() -> ServerHooks {
         static_capabilities: super::static_capabilities,
         #[cfg(all(test, unix))]
         endpoint_harness_capabilities: &super::agent_session_attach::ENDPOINT_HARNESS_CAPABILITIES,
-        #[cfg(test)]
-        serve_session_socket_for_test,
     }
 }
 
@@ -57,16 +55,6 @@ pub fn install_hooks() -> bool {
 
 fn clipboard_read(mux: &Mux, signal: crate::clipboard_read_signal::HostSignal) {
     mux.control_clients().clipboard_reads.handle(signal);
-}
-
-#[cfg(test)]
-fn serve_session_socket_for_test(
-    session: &str,
-    path: std::path::PathBuf,
-    mux: Arc<Mux>,
-) -> anyhow::Result<Box<dyn std::any::Any>> {
-    let pending = super::bind_session_socket(session, Some(path))?.serve_restoring()?;
-    Ok(Box::new(pending.attach(mux)))
 }
 
 fn feed_github_push_live(mux: &Arc<Mux>) -> bool {

@@ -4,7 +4,7 @@ use super::*;
 /// script; an unmarked second text block (another tool's) is left as content.
 #[test]
 fn computer_use_outlines_return_to_their_place() {
-    let mut out = acpmux::computer_use::ToolOutput::ok(json!({
+    let mut out = crate::computer_use_bridge::ToolOutput::ok(json!({
         "route": "ax_press",
         "state": {"unchanged": false, "tree": "~ [3] button \"Save\" (was: disabled)"},
     }));

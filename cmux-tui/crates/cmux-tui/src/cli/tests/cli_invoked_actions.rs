@@ -88,10 +88,6 @@ fn cli_invoked_action_names() -> BTreeMap<String, BTreeSet<String>> {
             }
         }
     }
-    // `cmux vm pause dev` runs `cloud pause-machine` (vm_short.rs's table).
-    for (_, long) in super::super::vm_short::VERBS {
-        names.entry(format!("cloud {long}")).or_default().insert("cli/vm_short.rs".to_owned());
-    }
     names.retain(|name, _| {
         shape.is_match(name) && name.split(' ').next().is_some_and(|noun| nouns.contains(noun))
     });
@@ -123,7 +119,7 @@ fn every_action_the_cli_runs_by_cli_name_is_a_cli_action_in_the_catalog() {
         let action = cmux_action_catalog::actions().find(|action| action.cli_name == name);
         match action {
             None => {
-                broken.push(format!("`{name}` ({files:?}): no catalog action has this CLI name"))
+                broken.push(format!("`{name}` ({files:?}): no catalog action has this CLI name"));
             }
             Some(action) if !action.cli() => broken.push(format!(
                 "`{name}` ({files:?}): `{}` is not offered to the CLI ({:?}), so the app answers \

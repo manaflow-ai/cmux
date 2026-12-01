@@ -40,6 +40,11 @@ pub struct OwnerSession {
     pub socket: PathBuf,
     /// The brain's home; the socket must be inside it (absolute).
     pub brain_home: PathBuf,
+    /// The loopback address of this server's cmux-tui remote daemon (`--remote-ws
+    /// 127.0.0.1:PORT`), which the owner reaches with [`crate::dial::Service::RemoteDaemon`].
+    /// None: the link serves no remote daemon.
+    #[serde(default)]
+    pub remote_daemon: Option<std::net::SocketAddr>,
 }
 
 /// Why an owner session stream was refused.
@@ -93,6 +98,7 @@ impl OwnerSession {
             && valid_id(&self.owner_team)
             && self.socket.is_absolute()
             && self.brain_home.is_absolute()
+            && self.remote_daemon.is_none_or(|address| address.ip().is_loopback())
     }
 
     /// The peer may open an owner session only as the owner user in the
@@ -163,6 +169,7 @@ mod tests {
             owner_team: "team_a".into(),
             socket: socket.to_path_buf(),
             brain_home: home.to_path_buf(),
+            remote_daemon: None,
         }
     }
 

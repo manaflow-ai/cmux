@@ -17,10 +17,9 @@
 #   toolchain <sdk-version>        sysroot + clang wrappers under $XC_ROOT
 #   fetch-refs <sha>               Mac-built binaries of <sha> from files.cmux.com (checksums verified)
 #   ref-sdk <mac-binary>           print the SDK version recorded in a Mac binary
-#   hosts <sha> <ghostty-sha> [version]  cmux-app-host, cmux-browser-host, cmux-cloud and the
+#   hosts <sha> <ghostty-sha> [version]  cmux-app-host, cmux-browser-host and the
 #                                  agent screen-detection plugin for both macOS targets
-#   acpmux                          focused feature-enabled acpmux link for both targets
-#   bins <sha> <ghostty-sha> <version>  cmux-tui, cmux-tui-hook, cmux-tui-host, cmux-holder, acpmux, cmux-relay, chatmux-relay
+#   bins <sha> <ghostty-sha> <version>  cmux-tui, cmux-tui-hook, cmux-tui-host, cmux-holder, cmux-relay, chatmux-relay
 #                                  (framework stubs) for both macOS targets
 #   all <sha> <ghostty-sha> <version>   hosts and bins, every cargo invocation at once
 #   parity-bins                    compare the daemon family with the Mac references
@@ -47,9 +46,9 @@ STUBS_DIR="$repo_root/scripts/ci/macos-stubs"
 # The rustc defaults the Mac build relies on (it sets no MACOSX_DEPLOYMENT_TARGET).
 declare -A MIN_OS=([aarch64-apple-darwin]=11.0 [x86_64-apple-darwin]=10.12)
 # Mac-built references under cmux-tui/<sha>/ (the relays have their own prefixes).
-REF_NAMES=(cmux-tui-app-host cmux-tui-browser-host cmux-tui-cloud-server cmux-tui cmux-tui-hook cmux-tui-acpmux)
+REF_NAMES=(cmux-tui-app-host cmux-tui-browser-host cmux-tui cmux-tui-hook)
 # The daemon family: the binaries that link Apple frameworks through the stubs.
-BIN_NAMES=(cmux-tui cmux-tui-hook cmux-tui-acpmux cmux-relay chatmux-relay)
+BIN_NAMES=(cmux-tui cmux-tui-hook cmux-relay chatmux-relay)
 # Pinned third-party sources for the FFI prelink linker.
 CCTOOLS_PORT_SHA=904de2a71d4da6a9b30d2efaf912a10ddc7d9ddb
 LIBDISPATCH_SHA=323b9b4e0ca05d6c56a0c2f2d7d8d47363e612b7
@@ -252,7 +251,6 @@ cmd_hosts() {
       CMUX_TUI_BUILD_COMMIT=$sha CMUX_TUI_GHOSTTY_COMMIT=$ghostty CMUX_TUI_DISTRIBUTION_VERSION=$version \
         cargo build -p cmux-app-host --bin cmux-app-host --release --locked --target "$t"
       CMUX_BUILD_SHA=$sha cargo build -p cmux-browser-host --bin cmux-browser-host --release --locked --target "$t")
-    (cd "$repo_root/first-party-apps/cloud/server" && cargo build --bin cmux-cloud --release --locked --target "$t")
     # The agent screen-detection plugin is its own Cargo workspace (own Cargo.lock).
     # Required: a failed build fails the publication, and a stale copy never
     # stands in for it.
@@ -262,19 +260,8 @@ cmd_hosts() {
     echo "hosts $t: $(( $(date +%s) - start )) s"
     cp "$CARGO_TARGET_DIR/$t/release/cmux-app-host" "$out/cmux-tui-app-host-$t"
     cp "$CARGO_TARGET_DIR/$t/release/cmux-browser-host" "$out/cmux-tui-browser-host-$t"
-    cp "$CARGO_TARGET_DIR/$t/release/cmux-cloud" "$out/cmux-tui-cloud-server-$t"
     # Required: a missing detector prints an error annotation and fails.
     "$repo_root/scripts/ci/stage-agent-detector.sh" "$CARGO_TARGET_DIR/$t/release" "$t" "$out/cmux-tui-agent-screen-detection-$t"
-  done
-}
-
-# The focused check uses exactly the production compiler wrappers and sysroot.
-cmd_acpmux() {
-  export CARGO_TARGET_DIR="${XC_CARGO_TARGET_DIR:-$XC_ROOT/target-acpmux}"
-  for t in "${TARGETS[@]}"; do
-    use_target "$t" "${MIN_OS[$t]}"
-    (cd "$repo_root/cmux-tui" && cargo build --locked -p acpmux --bin acpmux --target "$t" \
-      $("$repo_root/scripts/ci/acpmux-build-features.sh" crates/acpmux/Cargo.toml "$t"))
   done
 }
 
@@ -299,14 +286,9 @@ cmd_bins() {
         cargo build -p cmux-launch-preread --bin cmux-launch-preread --release --locked --target "$t"
       fi
       cargo build -p cmux-relay --bin cmux-relay --release --locked --target "$t"
-      cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t"
-      cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" \
-        $("$repo_root/scripts/ci/acpmux-build-features.sh" crates/acpmux/Cargo.toml "$t" acpmux))
+      cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t")
     echo "bins $t: $(( $(date +%s) - start )) s"
     local r="$CARGO_TARGET_DIR/$t/release"
-    # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit
-    # does not recompile the acpmux lib. Staged, and read by the package build, as acpmux.
-    cp "$r/acpmux-standalone" "$r/acpmux"
     cp "$r/cmux-tui" "$out/cmux-tui-$t"
     cp "$r/cmux-tui-hook" "$out/cmux-tui-hook-$t"
     cp "$r/cmux-tui-host" "$out/cmux-tui-host-$t"
@@ -315,7 +297,6 @@ cmd_bins() {
     if [[ -f "$repo_root/cmux-tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
       cp "$r/cmux-launch-preread" "$out/cmux-tui-launch-preread-$t"
     fi
-    cp "$r/acpmux" "$out/cmux-tui-acpmux-$t"
     cp "$r/cmux-relay" "$out/cmux-relay-$t"
     cp "$r/chatmux-relay" "$out/chatmux-relay-$t"
   done
@@ -355,20 +336,13 @@ cmd_all() {
       "cmux-holder" "cd $(q "$tui") && $stamps $build -p cmux-holder --bin cmux-holder" \
       "cmux-app-host" "cd $(q "$tui") && $stamps $build -p cmux-app-host --bin cmux-app-host" \
       "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $build -p cmux-browser-host --bin cmux-browser-host" \
-      "cmux-cloud" "cd $(q "$repo_root/first-party-apps/cloud/server") && $build --bin cmux-cloud" \
       "cmux-agent-screen-detection" "cd $(q "$tui") && $build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
       "cmux-relay" "cd $(q "$tui") && $stamps $build -p cmux-relay --bin cmux-relay" \
-      "chatmux-relay" "cd $(q "$tui") && $stamps $build -p chatmux-relay --bin chatmux-relay" \
-      "acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
+      "chatmux-relay" "cd $(q "$tui") && $stamps $build -p chatmux-relay --bin chatmux-relay"
     echo "all $t: $(( $(date +%s) - start )) s"
     local r="$target_dir/$t/release"
-    # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit
-    # that leaves its sources alone does not recompile the acpmux lib (the lib took 390 s of this
-    # group's 678 s in run 43727128661). Staged, and read by "Stage binary", as acpmux.
-    cp "$r/acpmux-standalone" "$r/acpmux"
     cp "$r/cmux-app-host" "$out/cmux-tui-app-host-$t"
     cp "$r/cmux-browser-host" "$out/cmux-tui-browser-host-$t"
-    cp "$r/cmux-cloud" "$out/cmux-tui-cloud-server-$t"
     rm -f "$out/cmux-tui-agent-screen-detection-$t"
     # Required: a missing detector prints an error annotation and fails.
     "$repo_root/scripts/ci/stage-agent-detector.sh" "$r" "$t" "$out/cmux-tui-agent-screen-detection-$t"
@@ -380,7 +354,6 @@ cmd_all() {
     if [[ -f "$repo_root/cmux-tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
       cp "$r/cmux-launch-preread" "$out/cmux-tui-launch-preread-$t"
     fi
-    cp "$r/acpmux" "$out/cmux-tui-acpmux-$t"
     cp "$r/cmux-relay" "$out/cmux-relay-$t"
     cp "$r/chatmux-relay" "$out/chatmux-relay-$t"
   done
@@ -432,7 +405,7 @@ PY
 
 cmd_parity_hosts() {
   local status=0 reports="$XC_ROOT/reports"; mkdir -p "$reports"
-  for n in cmux-tui-app-host cmux-tui-browser-host cmux-tui-cloud-server; do
+  for n in cmux-tui-app-host cmux-tui-browser-host; do
     for t in "${TARGETS[@]}"; do
       python3 "$repo_root/scripts/ci/macho_parity.py" "$n-$t" "$XC_ROOT/ref/$n-$t" "$XC_ROOT/linux/$n-$t" \
         > "$reports/$n-$t.json" || status=1
@@ -547,7 +520,6 @@ case "$command" in
   ref-sdk) cmd_ref_sdk "$@" ;;
   hosts) cmd_hosts "$@" ;;
   bins) cmd_bins "$@" ;;
-  acpmux) cmd_acpmux ;;
   all) cmd_all "$@" ;;
   weaken-compiler-rt) cmd_weaken_compiler_rt "$@" ;;
   parity-bins) cmd_parity_bins ;;

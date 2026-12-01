@@ -131,7 +131,6 @@
           "cmux-tui/bindings/go-pane/testdata/pane-protocol.rich.json": "generated_merge.py REGENERATE: a command's --ir, not read by the audit",
           "scripts/generate-claude-launch-environment-policy.py": "generated_merge.py REGENERATE: a command, not run by the audit",
           "web/scripts/export-next-docs.ts": "generated_merge.py REGENERATE: a command, not run by the audit",
-          "workers/cmux-vm/cli/scripts/regenerate.sh": "generated_merge.py REGENERATE: a command, not run by the audit",
           "workers/iroh-v2/": "generated_merge.py REGENERATE: a command's working directory, not read by the audit",
           "scripts/install-git-hooks.sh": "generated_merge.py names it in its advice; the check never runs it",
           "scripts/ios-ffi-bindings.sh": "generated_merge.py REGENERATE: the merge driver's regeneration command for the FFI bindings, not run by the check",

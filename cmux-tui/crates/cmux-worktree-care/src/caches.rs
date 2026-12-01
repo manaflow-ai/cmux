@@ -468,7 +468,7 @@ fn guarded_in_home() -> &'static [String] {
     static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     LIST.get_or_init(|| {
         let json: serde_json::Value =
-            serde_json::from_str(include_str!("../../acpmux/data/protected-folders.json"))
+            serde_json::from_str(include_str!("../../cmux-config/data/protected-folders.json"))
                 .unwrap_or_default();
         let rows = json.get("inHome").and_then(|rows| rows.as_array());
         rows.into_iter()

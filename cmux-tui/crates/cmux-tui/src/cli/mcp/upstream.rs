@@ -15,7 +15,7 @@
 //!
 //! Servers whose specs name the same `shared` launch (acpmux's own five, `acpmux tools-mcp`,
 //! `tools_mcp.rs`) run in one process: each sends its requests with its name in `_meta`
-//! ([`acpmux::tools_mcp::SERVER_META`]), and each answer goes back to the request that waits
+//! ([`crate::agent_tools::SERVER_META`]), and each answer goes back to the request that waits
 //! for it, so a call that waits (a secret card) holds no other server's call.
 //!
 //! A spec with `http` names a loopback streamable HTTP endpoint instead (acpmux's daemon serving
@@ -148,8 +148,8 @@ pub(super) fn without_rules(description: &str) -> &str {
 /// The tool name prefix of server `name`: `cmux-secrets` is `secrets`,
 /// `cmux-computer-use` is `cu` (`cu_screenshot`).
 fn prefix(name: &str) -> String {
-    if name == acpmux::computer_use::tools::SERVER_NAME {
-        return acpmux::computer_use::tools::TOOL_PREFIX.to_owned();
+    if name == crate::computer_use_bridge::tools::SERVER_NAME {
+        return crate::computer_use_bridge::tools::TOOL_PREFIX.to_owned();
     }
     let name = name.strip_prefix("cmux-").unwrap_or(name);
     name.chars()
@@ -278,9 +278,9 @@ impl Conn {
             // A guest mode this server inherited (a person's own `cmux` entry that `cmux acp
             // desktop link` wrote, merged by Codex into this server) never reaches a folded
             // server: the acpmux server would list no tools inside a chat.
-            .env_remove(acpmux::desktop_link::GUEST_ENV)
+            .env_remove(crate::agent_tools::GUEST_ENV)
             // The gateway's mark is for the server it started, not a server behind it.
-            .env_remove(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV)
+            .env_remove(crate::agent_tools::NO_CLIENT_NOTICES_ENV)
             .envs(launch.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -418,7 +418,7 @@ impl Upstream {
 
     /// Whether this is the Computer Use server (`cu_*`).
     pub(super) fn is_computer_use(&self) -> bool {
-        self.spec.name == acpmux::computer_use::tools::SERVER_NAME
+        self.spec.name == crate::computer_use_bridge::tools::SERVER_NAME
     }
 
     /// Marks the `cu_*` tools second choice for a client with its own
@@ -489,10 +489,10 @@ impl Upstream {
             self.instructions = rules(&self.spec, stored.instructions.as_deref());
             self.tools = Some(stored.tools);
         }
-        if self.tools.is_none() && self.spec.name == acpmux::computer_use::tools::SERVER_NAME {
-            let catalog = acpmux::computer_use::tools::mcp_list();
+        if self.tools.is_none() && self.spec.name == crate::computer_use_bridge::tools::SERVER_NAME {
+            let catalog = crate::computer_use_bridge::tools::mcp_list();
             self.tools = catalog.get("tools").and_then(Value::as_array).cloned();
-            self.instructions = rules(&self.spec, Some(acpmux::computer_use::tools::INSTRUCTIONS));
+            self.instructions = rules(&self.spec, Some(crate::computer_use_bridge::tools::INSTRUCTIONS));
         }
         if self.tools.is_none() {
             if self.failed.as_ref().is_some_and(|(_, at)| at.elapsed() < START_BACKOFF) {
@@ -511,13 +511,13 @@ impl Upstream {
             // Use first (acpmux `computer_use/mcp.rs`), whatever the bridge
             // told this server, whose client name is `cmux`.
             self.instructions = Some(if self.defer {
-                acpmux::computer_use::mcp::DEFER_INSTRUCTIONS.to_owned()
+                crate::computer_use_bridge::mcp::DEFER_INSTRUCTIONS.to_owned()
             } else {
-                acpmux::computer_use::tools::INSTRUCTIONS.to_owned()
+                crate::computer_use_bridge::tools::INSTRUCTIONS.to_owned()
             });
         }
         let server = self.spec.name.clone();
-        let defer_prefix = if self.defer { acpmux::computer_use::mcp::DEFER_PREFIX } else { "" };
+        let defer_prefix = if self.defer { crate::computer_use_bridge::mcp::DEFER_PREFIX } else { "" };
         self.tools
             .iter()
             .flatten()
@@ -624,7 +624,7 @@ impl Upstream {
                 // The Computer Use bridge names its caller on the person's approval
                 // cards by its MCP client, which is this server ("cmux"): the agent's
                 // own name goes in its env instead, unless the spec names one.
-                let label = acpmux::computer_use::mcp::LABEL_ENV;
+                let label = crate::computer_use_bridge::mcp::LABEL_ENV;
                 if self.is_computer_use()
                     && !own.env.iter().any(|(k, _)| k == label)
                     && let Some(client) = super::chat_tools::client_name()
@@ -697,7 +697,7 @@ impl Upstream {
             && let Some(fields) = params.as_object_mut()
             && let Some(meta) = fields.entry("_meta").or_insert_with(|| json!({})).as_object_mut()
         {
-            meta.insert(acpmux::tools_mcp::SERVER_META.to_owned(), json!(self.spec.name));
+            meta.insert(crate::agent_tools::SERVER_META.to_owned(), json!(self.spec.name));
         }
         conn.request(method, params, timeout)
     }

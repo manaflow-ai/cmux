@@ -26,7 +26,6 @@ fn process_help(args: &[String]) -> Option<i32> {
     }
     let flag = || vec![scope.clone(), "--help".to_owned()];
     match scope.as_str() {
-        "acp" => Some(crate::acp::run(vec!["--help".into()])),
         "link" => Some(crate::link::run(&["--help".to_owned()])),
         "mcp" => super::super::mcp::run_if_requested(&flag()),
         "billing" => super::super::billing::run_if_requested(&flag()),
@@ -74,18 +73,6 @@ fn scope_text(args: &[String]) -> Option<String> {
         ["status", ..] => return Some(super::super::scope_help::STATUS_HELP.to_owned()),
         ["agent", "open"] => return Some(messages.agent_open_usage.to_owned()),
         ["agent", "open-tab"] => return Some(messages.agent_open_tab_usage.to_owned()),
-        ["cloud", verb] => {
-            let japanese = crate::localization::catalog().is_japanese();
-            return Some(
-                super::super::cloud_help::verb_help(verb, japanese)
-                    .unwrap_or_else(|| super::super::cloud_help::overview(japanese)),
-            );
-        }
-        ["cloud", ..] => {
-            return Some(super::super::cloud_help::overview(
-                crate::localization::catalog().is_japanese(),
-            ));
-        }
         // The classic `cmux identify|ping|capabilities` are `cmux app …`.
         ["identify" | "ping" | "capabilities"] => {
             return Some(format!("{APP_HELP}\n\n{}", APP_FOOTER.replace("{scope}", "app")));

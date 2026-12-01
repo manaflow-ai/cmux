@@ -109,7 +109,7 @@ async fn handshake(client: &mut RemoteWebClient, link: &ChannelLink) -> Result<(
 }
 
 #[tokio::test]
-async fn the_daemon_accepts_the_browser_and_acpmux_frames_cross_both_ways() {
+async fn the_daemon_accepts_the_browser_and_tunnel_frames_cross_both_ways() {
     let daemon = StaticIdentity::generate().unwrap();
     let browser_key = StaticIdentity::generate().unwrap();
     let authenticator = Arc::new(Authenticator::default());
@@ -133,7 +133,7 @@ async fn the_daemon_accepts_the_browser_and_acpmux_frames_cross_both_ways() {
             assert_eq!(open.lane, Lane::Tunnel);
             assert!(open.flags.contains(FrameFlags::OPEN));
             let control: ServiceControl = serde_json::from_slice(&open.payload).unwrap();
-            assert!(matches!(control, ServiceControl::Open { service: Service::Acpmux, .. }));
+            assert!(matches!(control, ServiceControl::Open { service: Service::LocalSocket, .. }));
 
             let request =
                 WireFrame::decode(&accepted.link.receive().await.unwrap().unwrap()).unwrap();
@@ -159,8 +159,8 @@ async fn the_daemon_accepts_the_browser_and_acpmux_frames_cross_both_ways() {
     handshake(&mut client, &near).await.expect("browser completes the daemon's handshake");
     assert_eq!(client.state(), ClientState::Established);
 
-    client.open_acpmux().unwrap();
-    client.send_acpmux(br#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#).unwrap();
+    client.open_local_socket("/run/cmux-rd/desktop.sock").unwrap();
+    client.send_tunnel(br#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#).unwrap();
     flush(&mut client, &near).await;
     feed(&mut client, &near).await.unwrap();
     assert_eq!(

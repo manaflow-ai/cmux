@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use serde_json::{Value, json};
 
-use acpmux::agent_tools::claude_plugin_dirs::{
+use crate::agent_tools::claude_plugin_dirs::{
     CLAUDE_PLUGIN_DIRS_ENV, MANIFEST, PLUGIN_NAME, is_cmux_tui_plugin, without_cmux_tui_plugins,
 };
 
@@ -40,9 +40,8 @@ use crate::agent_hook_install;
 pub(crate) const PLUGIN_DIRS_ENV: &str = CLAUDE_PLUGIN_DIRS_ENV;
 /// The folder a build writes its plugin into, inside its build folder
 /// (`<data>/cmux-tui/builds/<build>/claude-plugin`, own_build_helpers.rs).
-/// Which folders are cmux-tui plugins is acpmux's rule
-/// (`agent_tools::claude_plugin_dirs`), shared with its agent environment.
-pub(crate) const PLUGIN_FOLDER: &str = acpmux::agent_tools::claude_plugin_dirs::PLUGIN_FOLDER;
+/// Which folders are cmux-tui plugins is one rule (`agent_tools::claude_plugin_dirs`).
+pub(crate) const PLUGIN_FOLDER: &str = crate::agent_tools::claude_plugin_dirs::PLUGIN_FOLDER;
 const HOOKS: &str = "hooks/hooks.json";
 /// The policy key that makes Claude Code refuse plugin folders from the
 /// environment.

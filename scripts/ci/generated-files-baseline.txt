@@ -7,7 +7,6 @@ backend/apps/api/src/domains/public-suffix-data.ts
 clients/ts/cloud/src/automation-cmux.ts
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
 cmux-tui/build-support/notices/REVIEW.md
-cmux-tui/crates/acpmux/rules/secrets/gitleaks.toml
 cmux-tui/crates/cmux-app-host/js/dist/cmux-app-runtime.js
 cmux-tui/crates/cmux-tasks-core/catalog/mux-task.d.ts
 first-party-apps/codemirror/THIRD_PARTY_NOTICES
@@ -22,5 +21,3 @@ webviews/src/diff/generated/protocol.ts
 webviews/src/icon-picker/generated/LICENSES.md
 webviews/src/icon-picker/generated/emoji-data.json
 webviews/src/pages/shared/generated/pageRouter.ts
-workers/cmux-vm/cli/crates/cmux-vm-client/src/generated.rs
-workers/cmux-vm/cli/crates/cmux-vm-client/src/generated_raw.rs

@@ -60,7 +60,6 @@ on:
       - "webviews/**"
       - "cmux-tui/**"
       - "acpmux/**"
-      - "first-party-apps/cloud/server/**"
       # The app layer (cmux#63712): the plan makes a Swift change eligible for a look with a fleet app build of the
       # head, and cmux/ui-proof holds every head under these roots (scripts/ci/ui_proof_verdict.py APP_VISUAL)
       # pending until that look's record. Without them here the look never started for a Swift-only head: 13 of

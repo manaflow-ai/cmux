@@ -74,30 +74,74 @@ if launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
 fi
 if launchctl bootstrap "gui/$uid" "$f" >/dev/null 2>&1; then echo load=bootstrapped; else echo load=failed; fi"#;
 
-/// Installs and loads this user's acpmux daemon LaunchAgent (`com.acpmux.daemon`, RunAtLoad,
-/// KeepAlive, in `gui/<uid>`), the thing that keeps the daemon serving with no app running, through
-/// acpmux's own `daemon service install` (idempotent: an unchanged, loaded job is left as it runs).
-/// The app's bundled acpmux when it can point the job at its bundle
-/// (`acpmux::capabilities::DAEMON_SERVICE_APP`), else the join's `~/.local/bin/acpmux`. Then it reads back what the job
-/// runs and whether launchd has it loaded.
+/// Installs, starts and reads back this user's share host LaunchAgent
+/// (`com.cmuxterm.share-host`: `cmux share-host serve`, RunAtLoad, KeepAlive, in `gui/<uid>`),
+/// the thing that serves Share This Mac with no app running. It runs the installed app's bundled
+/// cmux when that has the share host, else the join's `~/.local/bin/cmux` (with its node home
+/// `~/.acpmux` named, since that binary belongs to no app). The old agent daemon's job
+/// (`com.acpmux.daemon`) is migrated: booted out and its plist removed, so two hosts never serve
+/// one Mac. An unchanged, loaded job is left as it runs. Then it reads back what the job runs and
+/// whether launchd has it loaded and running.
 pub(super) const DAEMON: &str = r#"set -u
-B='/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux'; L="$HOME/.local/bin/acpmux"
-f="$HOME/Library/LaunchAgents/com.acpmux.daemon.plist"
-if [ -x "$B" ] && "$B" capabilities 2>/dev/null | grep -qx daemon-service-app-v1; then bin=$B; echo by=app
-elif [ -x "$L" ] && "$L" daemon service --help >/dev/null 2>&1; then bin=$L; echo by=join
-else echo 'error=no acpmux here installs its LaunchAgent: cmux NIGHTLY is too old and the Mac has not joined'; exit 1; fi
-out=$("$bin" --json daemon service install 2>&1); rc=$?
-echo "service=$(printf '%s' "$out" | tr -d '\n')"
-[ "$rc" = 0 ] || { echo "error=$(printf '%s\n' "$out" | tail -n 1)"; exit 1; }
-p=$(plutil -extract ProgramArguments.0 raw -o - "$f" 2>/dev/null); [ "$p" = /bin/sh ] && p=$(plutil -extract ProgramArguments.3 raw -o - "$f" 2>/dev/null)
-echo "program=$p"
-if launchctl print "gui/$(id -u)/com.acpmux.daemon" >/dev/null 2>&1; then echo loaded=1; else echo loaded=0; fi"#;
+label=com.cmuxterm.share-host; old=com.acpmux.daemon; uid=$(id -u)
+B='/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux'; L="$HOME/.local/bin/cmux"
+dir="$HOME/Library/LaunchAgents"; f="$dir/$label.plist"; oldf="$dir/$old.plist"
+if [ -x "$B" ] && "$B" share-host --help >/dev/null 2>&1; then bin=$B; echo by=app
+elif [ -x "$L" ] && "$L" share-host --help >/dev/null 2>&1; then bin=$L; echo by=join
+else echo 'error=no cmux here runs the share host: cmux NIGHTLY is too old and the Mac has not joined'; exit 1; fi
+migrated=0
+if launchctl print "gui/$uid/$old" >/dev/null 2>&1; then launchctl bootout "gui/$uid/$old" >/dev/null 2>&1; migrated=1; fi
+if [ -e "$oldf" ] || [ -L "$oldf" ]; then rm -f -- "$oldf" || { echo 'error=cannot remove the old agent daemon LaunchAgent'; exit 1; }; migrated=1; fi
+echo "migrated=$migrated"
+x() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+envs=''
+[ "$bin" = "$L" ] && envs="<key>EnvironmentVariables</key><dict><key>ACPMUX_HOME</key><string>$(x "$HOME/.acpmux")</string></dict>"
+mkdir -p "$dir" || { echo 'error=cannot make ~/Library/LaunchAgents'; exit 1; }
+tmp=$(mktemp "$dir/.share-host.XXXXXX") || { echo 'error=mktemp failed'; exit 1; }
+cat > "$tmp" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>$label</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>$(x "$bin")</string>
+		<string>share-host</string>
+		<string>serve</string>
+	</array>
+	$envs
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>
+PLIST
+if [ -f "$f" ] && cmp -s "$tmp" "$f"; then rm -f "$tmp"; file=same; else mv "$tmp" "$f" || { rm -f "$tmp"; echo 'error=cannot write the plist'; exit 1; }; file=written; fi
+echo "file=$file"
+if [ "$(stat -f%Su /dev/console 2>/dev/null)" != "$(id -un)" ]; then echo load=next-login
+elif launchctl print "gui/$uid/$label" >/dev/null 2>&1 && [ "$file" = same ]; then echo load=loaded
+else
+  launchctl bootout "gui/$uid/$label" >/dev/null 2>&1
+  if launchctl bootstrap "gui/$uid" "$f" >/dev/null 2>&1; then echo load=bootstrapped; else echo load=failed; fi
+fi
+echo "program=$bin"
+printed=$(launchctl print "gui/$uid/$label" 2>/dev/null) && echo loaded=1 || echo loaded=0
+case "$printed" in *'state = running'*) echo running=1 ;; *) echo running=0 ;; esac"#;
 
-/// [`DAEMON`] without installing: what the job runs and whether it is loaded.
-pub(super) const DAEMON_CHECK: &str = r#"f="$HOME/Library/LaunchAgents/com.acpmux.daemon.plist"
-p=$(plutil -extract ProgramArguments.0 raw -o - "$f" 2>/dev/null); [ "$p" = /bin/sh ] && p=$(plutil -extract ProgramArguments.3 raw -o - "$f" 2>/dev/null)
+/// [`DAEMON`] without installing: what the job runs, whether it is loaded, and whether the old
+/// agent daemon's job is still there to migrate.
+pub(super) const DAEMON_CHECK: &str = r#"f="$HOME/Library/LaunchAgents/com.cmuxterm.share-host.plist"
+p=$(plutil -extract ProgramArguments.0 raw -o - "$f" 2>/dev/null)
 echo "program=$p"
-if launchctl print "gui/$(id -u)/com.acpmux.daemon" >/dev/null 2>&1; then echo loaded=1; else echo loaded=0; fi"#;
+if launchctl print "gui/$(id -u)/com.cmuxterm.share-host" >/dev/null 2>&1; then echo loaded=1; else echo loaded=0; fi
+if [ -e "$HOME/Library/LaunchAgents/com.acpmux.daemon.plist" ] || launchctl print "gui/$(id -u)/com.acpmux.daemon" >/dev/null 2>&1; then echo old=1; else echo old=0; fi"#;
 
 /// [`KEEPALIVE`] without writing: whether the file there is this content (stdin).
 pub(super) const KEEPALIVE_CHECK: &str = r#"f="$HOME/Library/LaunchAgents/com.cmuxterm.app.nightly.keepalive.plist"

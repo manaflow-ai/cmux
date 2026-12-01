@@ -40,6 +40,10 @@ pub fn connect(
     path: &Path,
     on_notification: impl Fn(Notification) + Send + 'static,
 ) -> io::Result<Arc<RpcClient>> {
+    // acpmux is removed: no path reaches its socket (`acpmux::ENGINE_PORT_PENDING`).
+    if true {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, crate::acpmux::ENGINE_PORT_PENDING));
+    }
     let stream = UnixStream::connect(path)?;
     check(&stream, expected().as_deref()).map_err(|why| {
         io::Error::new(

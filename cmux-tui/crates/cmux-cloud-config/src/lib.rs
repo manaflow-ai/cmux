@@ -46,12 +46,14 @@
 //!   request a VM agent key is minted with and how the VM API's answer reads.
 
 pub mod agent_key;
+pub mod api_error;
 pub mod auth;
 pub mod capture_auth;
 pub mod cli_sign_in;
 pub mod config;
 pub mod device_identity_slots;
 pub mod device_list;
+pub mod github_app;
 pub mod handoff;
 pub mod identity;
 pub mod install_auth;

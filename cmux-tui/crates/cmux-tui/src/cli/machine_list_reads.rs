@@ -22,7 +22,10 @@ pub(super) struct SideReads {
 /// machines and acpmux's own machines added (each a `cmux chat --on` target).
 pub(super) fn merge(global: &GlobalArgs, result: Value) -> Value {
     let reads = read_all(
-        || super::cloud_machines::read(global),
+        || {
+            let _ = global;
+            None
+        },
         super::machine_join::read_joined,
         super::machine_join::read_peers,
     );
@@ -50,9 +53,8 @@ where
 
 /// `result` with each read's rows added, in the order they always were.
 fn apply(global: &GlobalArgs, mut result: Value, reads: SideReads) -> Value {
-    if let Some(cloud) = reads.cloud {
-        result = super::cloud_machines::apply(global, result, cloud);
-    }
+    // Cloud machines are gone: no read gives `cloud` rows.
+    let _ = reads.cloud;
     if let Some(joined) = reads.joined {
         result = super::machine_join::apply_joined(result, joined);
     }

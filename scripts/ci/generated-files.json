@@ -218,7 +218,7 @@
         "webviews/src/agent-session/acpmux/protectedFolders.generated.ts"
       ],
       "inputs": [
-        "cmux-tui/crates/acpmux/data/protected-folders.json"
+        "cmux-tui/crates/cmux-config/data/protected-folders.json"
       ],
       "check": [
         "--check"
@@ -247,8 +247,7 @@
       "outputs": [
         "Packages/Shared/CmuxAgentBrands/Sources/CmuxAgentBrands/AgentBrandCatalog+Generated.swift",
         "webviews/src/agent-session/shared/agentBrands.generated.ts",
-        "agent-chat/src/agentBrands.generated.ts",
-        "cmux-tui/crates/acpmux/src/chats/brand/table.rs"
+        "agent-chat/src/agentBrands.generated.ts"
       ],
       "inputs": [
         "scripts/agent-icons/**",
@@ -289,7 +288,6 @@
         "webviews/src/agent-session/acpmux/protocol/generated/*"
       ],
       "inputs": [
-        "cmux-tui/crates/acpmux/spec/**",
         "webviews/src/protocol/codegen/**"
       ],
       "status": "build"

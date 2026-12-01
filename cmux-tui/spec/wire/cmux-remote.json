@@ -84,7 +84,6 @@
     "param:mux-control#line_codecs",
     "param:terminal-bytes-v1#terminal",
     "param:workspace-rpc#lane",
-    "service:acpmux",
     "service:local-socket",
     "service:terminal-bytes-v1",
     "service:workspace-rpc"

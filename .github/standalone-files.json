@@ -6,14 +6,12 @@
       "name": "stub-agent",
       "consumer": "cmuxterm-hq .github/actions/cmux-files: synthetic-probes.yml (notify-banner-click, notify-banner-sweep, ...), own-machines-e2e.yml, next-dogfood.yml; build-fleet/cloud_round_trip/guest.py; build-fleet/pr_capture (raw URL); stub agent",
       "files": [
-        "cmux-tui/crates/acpmux/tests/fake_agent.py"
       ]
     },
     {
       "name": "stub-agent-classic-to-next",
       "consumer": "cmuxterm-hq .github/actions/cmux-files: synthetic-probes.yml classic-to-next stub",
       "files": [
-        "cmux-tui/crates/acpmux/tests/fake_agent.py",
         "tests/fixtures/classic-to-next/session-com.cmuxterm.app.json"
       ]
     },
@@ -104,7 +102,6 @@
         "scripts/ci/release-signer/verify_appcast_item.py",
         "scripts/ci/frame-pacing/console-session.sh",
         "scripts/ci/lib/signing-runtime-guard.sh",
-        "cmux-tui/crates/acpmux/tests/fake_agent.py",
         "scripts/ci/nightly_next_fix_forward.py"
       ]
     },
@@ -121,7 +118,6 @@
         "scripts/ci/frame-pacing/console-session.sh",
         "scripts/ci/lib/signing-runtime-guard.sh",
         "scripts/cmux-next/safe_log.py",
-        "cmux-tui/crates/acpmux/tests/fake_agent.py",
         "scripts/ci/nightly_next_fix_forward.py"
       ]
     },

@@ -18,14 +18,12 @@ use cmux_mobile_link::{
 use tokio::runtime::Runtime;
 
 mod attachment_upload;
-mod auto_chats;
 mod browser;
 #[doc(hidden)]
 pub mod bundle;
 mod catch_up;
 mod chat_prompt_outbox;
 mod classic_leftovers;
-mod cloud_wake;
 mod cmux_link;
 mod composer_outbox;
 mod feed_list_edit;
@@ -69,9 +67,6 @@ pub use attachment_upload::{
     AttachmentUploads, ImagePlan, Timings, UploadObserver, UploadProgress, UploadSpec, UploadStage,
     VideoPlan, image_plan, video_plan,
 };
-pub use auto_chats::{
-    AutoChat, AutoChatError, AutoChats, AutoHttp, AutoHttpError, AutoHttpReply, AutoHttpRequest,
-};
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use catch_up::{
     CatchUpAnswer, CatchUpAsk, CatchUpChatAsk, CatchUpChatPage, CatchUpCut, CatchUpError, CatchUpTree,
@@ -82,10 +77,6 @@ pub use chat_prompt_outbox::{
     ChatPromptOutcome, ChatPromptRequest, ChatPromptTaken, ChatUploadState, ChatUploadedAttachment,
 };
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
-pub use cloud_wake::{
-    CloudWakeAnswer, CloudWakeHint, CloudWakeIdle, CloudWakeOutcome, cloud_wake_hint, cloud_wake_idle,
-    cloud_wake_input, cloud_wake_resumed, cloud_wake_version,
-};
 pub use cmux_link::{CmuxLinkTarget, ParsedCmuxLink, cmux_link_parse};
 pub use composer_outbox::{
     ComposerOutbox, ComposerSendAnswer, ComposerSendDone, ComposerSendOutcome, ComposerSendRequest,

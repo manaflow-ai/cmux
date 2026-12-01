@@ -28,7 +28,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::auth_handoff::is_code;
-use super::cloud_client_session::secure_origin;
+use super::cloud_origin::secure_origin;
 
 /// One hand-off request's bound (the app's control method allows 25 s for the whole call).
 // timeout: the app's bound; a cmux-api call that never answers fails that call.

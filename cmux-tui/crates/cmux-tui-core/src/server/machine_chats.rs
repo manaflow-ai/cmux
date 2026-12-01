@@ -7,10 +7,9 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use acpmux_client::wire::{ListFilter, ListView};
 use cmux_projection::reap::{Chat, Chats};
 
-use super::agent_session_attach::agent_session_link::list_source::{self, Opened};
+use super::agent_session_attach::agent_session_link::list_source::{self, ListFilter, ListView, Opened};
 
 /// The chats of the acpmux at `socket`, read whole within `within`, or [`Chats::unread`].
 #[must_use]
@@ -19,7 +18,7 @@ pub fn machine_chats(socket: &Path, within: Duration) -> Chats {
         return Chats::unread();
     };
     let mut rows = Vec::new();
-    let local = ListFilter { origin: Some("local".into()), ..ListFilter::default() };
+    let local = ListFilter { origin: Some("local".into()) };
     let read = source.walk(ListView::All, Some(local), |page| {
         rows.extend(page.into_iter().map(|row| Chat {
             id: row.chat_id,

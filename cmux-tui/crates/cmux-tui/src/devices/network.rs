@@ -5,7 +5,7 @@
 
 use std::net::IpAddr;
 
-use acpmux::tailnet::{Node, Status};
+use crate::tailnet_cli::{Node, Status};
 use serde::Serialize;
 
 /// Which overlay a [`DeviceNetwork`] is.
@@ -93,7 +93,7 @@ pub(crate) trait DeviceNetwork {
     fn nodes(&self) -> Vec<NetworkNode>;
 }
 
-/// Tailscale through the one wrapper cmux has (`acpmux::tailnet`).
+/// Tailscale through the one wrapper cmux has (`crate::tailnet_cli`).
 pub(crate) struct TailscaleNetwork {
     status: Result<Status, String>,
 }
@@ -101,7 +101,7 @@ pub(crate) struct TailscaleNetwork {
 impl TailscaleNetwork {
     /// Reads `tailscale status --json` once.
     pub(crate) fn read() -> Self {
-        let status = acpmux::tailnet::Tailnet::locate()
+        let status = crate::tailnet_cli::Tailnet::locate()
             .and_then(|t| t.status())
             .map_err(|e| format!("{e:#}"));
         Self { status }

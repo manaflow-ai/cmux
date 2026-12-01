@@ -16,7 +16,6 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UdpSocket;
 use zeroize::Zeroizing;
 
-use super::acpmux::AcpmuxTarget;
 use super::control::{Peers, serve_overlay};
 use super::dial::{Overlay, serve_dial};
 use super::mesh::MeshOverlay;
@@ -91,7 +90,7 @@ async fn exchange(a: Node, b: Node) {
     let listener = overlay_a.listen(cmux_link::LINK_PORT).await.unwrap();
     let peers = Arc::new(Peers::load(peers_path).unwrap());
     let server =
-        tokio::spawn(serve_overlay(listener, peers, Some(session), None, AcpmuxTarget::Off));
+        tokio::spawn(serve_overlay(listener, peers, Some(session), None));
 
     let (mut caller, link_side) = tokio::io::duplex(64 * 1024);
     let dial = tokio::spawn(async move { serve_dial(link_side, &overlay_b, &pairings_b).await });
@@ -254,6 +253,7 @@ async fn a_revoke_closes_the_owner_session_on_the_dialing_side() {
         owner_team: "team_a".into(),
         socket: brain_socket,
         brain_home: home,
+        remote_daemon: None,
     };
     let session = directory.path().join("s.sock");
     let listener = overlay_a.listen(cmux_link::LINK_PORT).await.unwrap();
@@ -263,7 +263,6 @@ async fn a_revoke_closes_the_owner_session_on_the_dialing_side() {
         peers.clone(),
         Some(session),
         Some(Arc::new(owner)),
-        AcpmuxTarget::Off,
     ));
 
     let (mut caller, link_side) = tokio::io::duplex(64 * 1024);
@@ -346,7 +345,6 @@ async fn a_revoke_closes_the_daemon_stream_before_removing_its_wireguard_peer() 
         peers.clone(),
         Some(session),
         None,
-        AcpmuxTarget::Off,
     ));
     let (mut caller, link_side) = tokio::io::duplex(64 * 1024);
     let dial = tokio::spawn(async move { serve_dial(link_side, &overlay_b, &pairings_b).await });
@@ -421,7 +419,6 @@ async fn outgoing_revocation_and_endpoint_updates_work_across_two_real_meshes() 
         Arc::new(Peers::load(path_a).unwrap()),
         Some(session),
         None,
-        AcpmuxTarget::Off,
     ));
     let local_path = directory.path().join("l.sock");
     let local = tokio::net::UnixListener::bind(&local_path).unwrap();

@@ -74,7 +74,7 @@ pub(super) struct EnrollAdminArgs {
     pub(super) device_key: Option<String>,
     pub(super) device_name: Option<String>,
     /// `create --via-machine KEY`: the hub route the invitation carries, else this machine's
-    /// own node key when it is joined to a hub ([`local_hub_route`]).
+    /// own link key when its `cmux link` is set up ([`local_hub_route`]).
     pub(super) via_machine: Option<String>,
 }
 
@@ -188,7 +188,7 @@ pub(super) fn parse_enroll_admin_args(args: &[String]) -> anyhow::Result<EnrollA
                 index += 1;
                 if !cmux_remote::identity::is_hub_machine_key(&key) {
                     return Err(anyhow!(
-                        "--via-machine takes the machine's node key (`acpmux machine status --json`, wgPublicKey: base64 of 32 bytes)"
+                        "--via-machine takes the machine's link key (`cmux link show`, public_key: base64 of 32 bytes)"
                     ));
                 }
                 parsed.via_machine = Some(key);
@@ -293,12 +293,11 @@ pub(super) fn run_enroll(
     print_admin_response(parsed.action.name(), response, parsed.json)
 }
 
-/// This machine's node key as its hub knows it, when it is joined to one (acpmux's join record
-/// in the home `cmux acp` uses): the route another machine of the account reaches its loopback
-/// daemon by.
+/// This machine's link key, when its `cmux link` is set up: the route a paired machine reaches
+/// its loopback daemon by (`--via-machine KEY`, which that machine's link resolves to this
+/// machine's pairing record).
 pub(super) fn local_hub_route() -> Option<String> {
-    crate::acp::daemon_acpmux_home()
-        .and_then(|home| acpmux::cli::cloud_join::joined_node_key_at(&home))
+    crate::link::machines::own_key()
 }
 
 /// Put `via` into the invitation a create answered (`via_machine`), unless it names one

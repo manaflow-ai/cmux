@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::super::terminal_talk::{self, roster_names, send};
-use super::agent_wait_tool::{Progress, Ticker};
+use super::wait_progress::{Progress, Ticker};
 use super::{Backend, envelope, failure_result, success, tool_error, v2_tools};
 
 pub(super) const LIST: &str = "agents_terminal_list";

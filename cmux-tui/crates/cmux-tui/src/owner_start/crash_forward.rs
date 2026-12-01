@@ -174,10 +174,10 @@ const ACPMUX_PANIC_LOG: &str = "panics.jsonl";
 /// of a pre-isolation home, so forwarding moves nothing.
 pub(super) fn acpmux_panic_log() -> PathBuf {
     #[cfg(unix)]
-    if let Some(home) = crate::acp::key_lock_home() {
+    if let Some(home) = crate::node_home::path() {
         return home.join(ACPMUX_PANIC_LOG);
     }
-    acpmux::config::panic_log_path()
+    crate::nested_env::legacy_home().join(ACPMUX_PANIC_LOG)
 }
 
 /// The Sentry event for one panic line; None for a test line or a line that is not a panic.

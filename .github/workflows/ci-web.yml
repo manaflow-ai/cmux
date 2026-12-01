@@ -138,8 +138,7 @@ jobs:
 
       # A pull request whose React inputs (this head's and its merge parent's, web_subareas.py green_key) match a head
       # whose react-apps-check, or agent pane check, already passed has nothing new to prove: the area is
-      # routed off, exactly as for a pull request touching no React input. The passing run saves the marker (react-apps-check,
-      # agent-pane-real-acpmux). Never on a push, a post-merge batch or a full-ci pull request. ci500k, Leo: "de facto,
+      # routed off, exactly as for a pull request touching no React input. The passing run saves the marker (react-apps-check). Never on a push, a post-merge batch or a full-ci pull request. ci500k, Leo: "de facto,
       # im asking for 99% fewer minutes of ci time, period."
       - name: Look up a green marker for the React inputs
         id: react-green
@@ -861,184 +860,6 @@ jobs:
           path: ${{ runner.temp }}/web-test-junit/junit.xml
           if-no-files-found: ignore
           retention-days: 7  # retention-class: publish
-
-  # The agent pane against the real acpmux daemon (webviews/test/support/realAcpmux.ts): a new chat
-  # settles with no layout shift, and the model, effort and access picks hold through a first send,
-  # a reload, a daemon restart and a harness switch. Leo, 2026-11-17: "we need to test out more of
-  # these permission related combinations in ci and whatnot so things are as people would expect".
-  # The webview shards build no Rust, so these files skip there; this job builds acpmux and sets
-  # CMUX_REAL_ACPMUX=1, which fails a file that cannot run instead of skipping it.
-  agent-pane-real-acpmux:
-    needs: web-subarea-scope
-    # A feat-cmux-next pull request runs this job's commands as the ci/steps.toml step `agent-pane-real-acpmux` (pr-pipeline.yml's
-    # web-browser job); a push, dispatch, the post-merge batch and a pull request into any other base still run them
-    # here. Web status counts the skip as fine only on such a pull request.
-    if: ${{ inputs.web == 'true' && needs.web-subarea-scope.outputs.agent_pane == 'true' && (inputs.only == '' || inputs.only == 'agent-pane-real-acpmux') && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') }}
-    name: Agent pane on real acpmux
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 30
-    env:
-      # A slow link to the cache store must lose to a cold install, not eat the job's 30 minutes. On the controller
-      # timing feed (2026-11-23 00:10-06:10Z, 369 jobs, 95 runner-h) the 1.1 GB Bun package cache restored at about
-      # 1-2 MB/s on fsr-* and the pool's hs/hx/hd runners: 600-955 s at the median, then "Failed to restore: Server
-      # failed to authenticate" at 10 minutes, where a cold `bun install` took 3-24 s. 70 of the 78 jobs with such a
-      # restore were cut at the 30-minute timeout (35 runner-h of the 95). actions/cache (and rust-cache, which uses
-      # it) gives up on a 128 MB segment that takes longer than this and restores nothing, so a restore under about
-      # 2 MB/s costs a minute; the fast pools restore the same entry in 26-43 s and are untouched.
-      SEGMENT_DOWNLOAD_TIMEOUT_MINS: "1"
-    steps:
-      # Why: docs/ci/cmux-next-workflow-notes.md#note-stall-step-bounds (a stalled runner fails in minutes)
-      - name: Checkout
-        timeout-minutes: 6
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ inputs.sha || '' }}
-          persist-credentials: false
-
-      # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
-      - name: Give this job a HOME and Bun temp dir it can write
-        # A job that never checked out has no script; skip like its checkout did.
-        if: hashFiles('scripts/ci/job-own-home.sh') != ''
-        shell: bash
-        working-directory: .
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
-      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        shell: bash
-        continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-
-      - name: Use the VM runner guest Bun cache
-        id: fsr-bun-cache
-        timeout-minutes: 2
-        if: ${{ startsWith(runner.name, 'fsr-') }}
-        run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
-
-      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
-      - name: Is this runner's own Bun package cache warm
-        id: bun-warm
-        timeout-minutes: 1
-        shell: bash
-        run: |
-          d="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
-          if [[ "${RESTORE_ON_WARM:-}" != 1 && -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
-            echo "warm=true" >> "$GITHUB_OUTPUT"
-            echo "$d is already filled from this runner's earlier jobs; the cache archive is not unpacked over it"
-          fi
-        env:
-          RESTORE_ON_WARM: ${{ vars.CI_BUN_CACHE_RESTORE_WARM }}
-
-      - name: Cache Bun package cache
-        timeout-minutes: 3
-        continue-on-error: true
-        if: ${{ github.ref == 'refs/heads/feat-cmux-next' && steps.fsr-bun-cache.outputs.hit != 'true' }}
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock', 'webviews/bun.lock', 'cmux-tui/frontends/web/bun.lock', 'scripts/react-doctor/bun.lock', 'agent-chat/bun.lock', 'backend/bun.lock') }}
-          restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Cache Bun package cache (restore only off feat-cmux-next)
-        timeout-minutes: 3
-        continue-on-error: true
-        if: ${{ (github.ref != 'refs/heads/feat-cmux-next' && steps.fsr-bun-cache.outputs.hit != 'true') && steps.bun-warm.outputs.warm != 'true' }}
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ~/.bun/install/cache
-          key: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bun.lock', 'webviews/bun.lock', 'cmux-tui/frontends/web/bun.lock', 'scripts/react-doctor/bun.lock', 'agent-chat/bun.lock', 'backend/bun.lock') }}
-          restore-keys: bun-web-shared-v1-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Install webviews dependencies
-        working-directory: webviews
-        run: bun install --frozen-lockfile
-
-      - name: Set up pinned Rust
-        timeout-minutes: 8
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      - name: Cache cargo build
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
-          add-rust-environment-hash-key: false
-          cache-bin: false
-          shared-key: agent-pane-real-acpmux-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          # A feat-cmux-next push saves; a pull request restores only. `|| github.base_ref == 'feat-cmux-next'` saved a
-          # copy per pull request that only that pull request reads: 114 entries, 53 GB written in 6 h (2026-11-24, RFD 0148 row 19).
-          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
-          workspaces: cmux-tui -> target
-
-      - name: Build acpmux
-        working-directory: cmux-tui
-        env:
-          # The pane checks drive the daemon; nobody reads its full debuginfo here. Line tables keep a panic's
-          # backtrace readable and skip most of the debug codegen and link of the workspace crates (opt-level 1 in
-          # profile.dev), the bulk of this step's ~5 minutes on every run (dependencies already build without it).
-          CARGO_PROFILE_DEV_DEBUG: line-tables-only
-        run: |
-          # scripts/ci/cargo-mem-env.sh: one job per 6 GiB of a memory-capped slot, and the acpmux/cmux_tui rustc one at a time (-j2 alone still SIGKILLed both in 14 GiB).
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build --locked -p acpmux --bin acpmux
-          # CARGO_TARGET_DIR (a fleet runner's shared target) moves the binary out of cmux-tui/target.
-          target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-          echo "ACPMUX_BIN=$target_dir/debug/acpmux" >> "$GITHUB_ENV"
-
-      - name: Cache Playwright's apt packages
-        continue-on-error: true
-        uses: ./.github/actions/playwright-apt-cache
-        with:
-          engines: chromium-webkit
-
-      - name: Install headless engines
-        working-directory: webviews
-        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/apt-no-service-restarts.sh" && ./node_modules/.bin/playwright install --with-deps webkit && bash "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
-
-      - name: Run the real-daemon pane checks
-        working-directory: webviews
-        env:
-          CMUX_REAL_ACPMUX: "1"
-          CMUX_BROWSER_TESTS: "1"
-          FAST_CHECKS_OUT: ${{ runner.temp }}/agent-pane-real-acpmux
-          # Both files share one cache of the React Compiler's output (reactCompiler.mjs), as
-          # scripts/ci/run-webviews-tests.sh gives every other web file: without it each file's Vite
-          # compiles the pane again (cold warm-up 37-60 s on a 16-core VM, past warmDevServer's 100 s
-          # on a busy runner), and with it the second file warms in about 10 s.
-          CMUX_VITE_TRANSFORM_CACHE: ${{ runner.temp }}/vite-transforms
-        run: |
-          status=0
-          for file in test/agent-pane-new-chat-settles.test.ts test/agent-pane-picks-hold.test.ts; do
-            echo "::group::$file"
-            bun test "$file" || status=1
-            echo "::endgroup::"
-          done
-          exit "$status"
-
-      - name: Mark these agent pane inputs green
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.agent_key != '' }}
-        continue-on-error: true
-        run: mkdir -p "$RUNNER_TEMP/agent-green-marker" && date -u > "$RUNNER_TEMP/agent-green-marker/passed"
-
-      - name: Save the agent pane green marker
-        if: ${{ success() && github.event_name == 'pull_request' && needs.web-subarea-scope.outputs.agent_key != '' }}
-        continue-on-error: true
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: ${{ runner.temp }}/agent-green-marker
-          key: webviews-agent-green-${{ needs.web-subarea-scope.outputs.agent_key }}
-
-      - name: Upload the measurements
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: agent-pane-real-acpmux-attempt${{ github.run_attempt }}
-          path: ${{ runner.temp }}/agent-pane-real-acpmux
-          if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
 
   web-instant-navigation:
     needs: web-subarea-scope
@@ -3552,7 +3373,6 @@ jobs:
       - web-tests
       - web-instant-navigation
       - react-apps-check
-      - agent-pane-real-acpmux
       - diff-sidecar-check
       - web-db-migrations
     # Keep the web verdict after a failed dependency, but skip it after run
@@ -3639,7 +3459,6 @@ jobs:
               "web-instant-navigation": inputs["web"] == "true" and subareas.get("instant") == "true",
               "react-apps-check": inputs["web"] == "true" and subareas.get("react_apps") == "true",
               "webviews-typecheck": inputs["web"] == "true" and subareas.get("react_apps") == "true",
-              "agent-pane-real-acpmux": inputs["web"] == "true" and subareas.get("agent_pane") == "true",
               "diff-sidecar-check": scope_required and subareas.get("diff_sidecar") == "true",
               "web-db-migrations": inputs["web"] == "true" and subareas.get("db") == "true",
           }
@@ -3647,7 +3466,7 @@ jobs:
           may_skip = {job for job, is_required in required.items() if not is_required}
           # A feat-cmux-next pull request runs these as ci/steps.toml steps (pr-pipeline.yml): the jobs skip.
           if os.environ.get("WEB_EVENT") == "pull_request" and os.environ.get("WEB_BASE_REF") == "feat-cmux-next":
-              may_skip.update({"web-typecheck", "web-tests", "web-production-build", "web-instant-navigation", "agent-pane-real-acpmux"})
+              may_skip.update({"web-typecheck", "web-tests", "web-production-build", "web-instant-navigation"})
               # The docs-only fallback still runs diff-sidecar-check as its own job.
               if os.environ.get("WEB_WORKFLOW") != "docs-only fallback":
                   may_skip.add("diff-sidecar-check")

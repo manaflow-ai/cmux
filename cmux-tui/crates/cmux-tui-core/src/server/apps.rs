@@ -197,12 +197,12 @@ enum Command {
     /// `team.event` line (`Supervisor::team_event`). Verified app only.
     #[serde(rename = "apps-team-event")]
     TeamEvent { event: String, data: Value },
-    /// The Cloud machines the app shows: the daemon holds each one's state socket and answers
-    /// with `apps-cloud-machine` events (`machine_state_push.rs`). Replaces this
-    /// connection's list; an empty one closes its sockets. Verified app only.
+    /// The Cloud machines' state sockets: refused since the Cloud VM code was removed. The
+    /// list is read as plain JSON and dropped.
     #[serde(rename = "apps-machine-state-watch")]
+    #[allow(dead_code)]
     MachineStateWatch {
-        machines: Vec<cmux_cloud_machine::record::Machine>,
+        machines: Vec<Value>,
         #[serde(default)]
         platform: String,
         #[serde(default)]
@@ -612,25 +612,6 @@ pub(super) fn try_handle(
         Command::TerminalLinks => Ok(supervisor.terminal_links_list()),
         Command::LinkChanged => Ok(json!({ "servers": supervisor.host_link_changed() })),
         Command::TeamEvent { event, data } => supervisor.team_event(&event, &data),
-        #[cfg(unix)]
-        Command::MachineStateWatch { machines, platform, team } => {
-            let sink: crate::machine_state_push::Sink = {
-                let writer = writer.clone();
-                Arc::new(move |event: &Value| writer.send_control(event).is_ok())
-            };
-            let host = Arc::new(crate::machine_state_push::MuxHost(Arc::downgrade(mux)));
-            mux.cloud_services()
-                .machine_state
-                .watch(
-                    client,
-                    sink,
-                    host,
-                    crate::machine_state_push::Watch { machines, platform, team },
-                )
-                .map(|()| json!({ "ok": true }))
-                .map_err(|why| crate::apps::ApiError::new("validation.invalid", why))
-        }
-        #[cfg(not(unix))]
         Command::MachineStateWatch { .. } => Err(crate::apps::ApiError::new(
             "apps.unavailable",
             "this daemon holds no state sockets",

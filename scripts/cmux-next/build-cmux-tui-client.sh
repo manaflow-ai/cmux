@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds this checkout's cmux-tui client set on a build host whose tree is not
 # published: cmux-tui and the companions the bundle scripts install beside it
-# (cmux-tui-host, the Cloud app server as cmux-cloud-plugin, cmux-holder,
+# (cmux-tui-host, cmux-holder,
 # cmux-agent-screen-detection, cmux-launch-preread).
 # reload.sh uses it for an
 # nx-remote build (NX_JOB_ID) or a cmux-ci fleet step (CMUX_CI_PHASE_FILE: the
@@ -44,7 +44,7 @@ key="$("$pin" key)"
 out="$repo_root/cmux-tui/target/client-local/$key"
 # Uncommitted edits (an nx-remote warm tree syncs them) are not in the key:
 # such a tree always rebuilds, incrementally.
-dirty="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- cmux-tui first-party-apps/cloud/server ghostty-next 2>/dev/null | grep -v ' cmux-tui/target/' || true)"
+dirty="$(git -C "$repo_root" status --porcelain --untracked-files=normal -- cmux-tui ghostty-next 2>/dev/null | grep -v ' cmux-tui/target/' || true)"
 if [[ -z "$dirty" ]] && "$pin" local-build "$out/cmux-tui" >/dev/null 2>&1; then
   say "cmux-tui client set for tree $key already built: $out"
   [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
@@ -80,9 +80,8 @@ trap 'rm -rf "$stage"' EXIT
 # target last built another checkout, this tree's Rust sources are touched:
 # Cargo rebuilds its own crates (what a new checkout path costs anyway) and
 # keeps the registry crates. A lock keeps two checkouts from interleaving.
-# The roots are the Rust sources this script builds: cmux-tui, the cmux-cloud
-# workspace, and the path dependencies they reach outside it.
-rust_roots=(cmux-tui first-party-apps/cloud/server workers/cmux-vm/cli)
+# The roots are the Rust sources this script builds: cmux-tui.
+rust_roots=(cmux-tui)
 exec 9>>"$target_dir/.cmux-build-lock"
 python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' \
   || { echo "error: could not lock $target_dir" >&2; exit 1; }
@@ -109,14 +108,13 @@ install -m 755 "$target_dir/release/cmux-tui-host" "$stage/cmux-tui-host"
 # libc only): with cmux-tui their libc features would unify with the daemon's.
 # The app host and the browser host are not built here: cmux-tui runs both by
 # argv[0], and the bundle scripts link them to it (link-folded-hosts.sh).
-for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-preread; do
+for name in cmux-holder cmux-agent-screen-detection cmux-launch-preread; do
   named=0
   for script in scripts/cmux-next/bundle-cmux-tui.sh scripts/install-cmux-tui-client.sh; do
     if [[ -f "$repo_root/$script" ]] && grep -q -- "$name" "$repo_root/$script"; then named=1; fi
   done
   [[ "$named" -eq 1 ]] || continue
   case "$name" in
-    cmux-cloud) dir="first-party-apps/cloud/server" ;;
     # Its own Cargo workspace and Cargo.lock, inside the cmux-tui tree.
     cmux-agent-screen-detection) dir="cmux-tui/bindings/examples/rust-agent-screen-detection" ;;
     *) dir="cmux-tui/crates/$name" ;;
@@ -125,17 +123,13 @@ for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-prere
   [[ "$name" == cmux-launch-preread && ! -f "$repo_root/$dir/Cargo.toml" ]] && continue
   [[ -f "$repo_root/$dir/Cargo.toml" ]] || { echo "error: this source bundles $name but has no $dir/Cargo.toml" >&2; exit 1; }
   say "==> building $name beside cmux-tui"
-  if [[ "$name" == cmux-cloud || "$name" == cmux-agent-screen-detection ]]; then
+  if [[ "$name" == cmux-agent-screen-detection ]]; then
     (cd "$repo_root/$dir" && CARGO_TARGET_DIR="$target_dir" cargo build --bin "$name" --release --locked >&2)
   else
     (cd "$repo_root/cmux-tui" && CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$target_dir" \
       cargo build -p "$name" --bin "$name" --release --locked >&2)
   fi
-  # The Cloud server's Cargo binary is cmux-cloud; the bundle names it cmux-cloud-plugin
-  # (cmux-cloud is the cmux Cloud CLI people type, CMUX-938).
-  staged="$name"
-  [[ "$name" == cmux-cloud ]] && staged=cmux-cloud-plugin
-  install -m 755 "$target_dir/release/$name" "$stage/$staged"
+  install -m 755 "$target_dir/release/$name" "$stage/$name"
 done
 
 rm -rf "$out"

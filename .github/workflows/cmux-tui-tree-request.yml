@@ -222,7 +222,6 @@ jobs:
           names = (
               "cmux-tui-aarch64-apple-darwin",
               "cmux-tui-app-host-aarch64-apple-darwin",
-              "cmux-tui-cloud-server-aarch64-apple-darwin",
           )
           ok = source.get("key") == key and completion.get("key") == key and all(
               re.fullmatch(r"[0-9a-f]{64}", str(binaries.get(name, ""))) for name in names)

@@ -7,10 +7,10 @@
 //! here: they go through `cmux settings` (`computerUse.*`), which agents may
 //! not change.
 
-use acpmux::computer_use::client::{
+use crate::computer_use_bridge::client::{
     Caller, Daemon, DaemonError, ENDPOINT_CMD, Outcome, new_call_id,
 };
-use acpmux::computer_use::tools;
+use crate::computer_use_bridge::tools;
 use base64::Engine as _;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
@@ -214,7 +214,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request, String> {
 }
 
 /// The CLI's daemons: the session daemon of `--socket`/`--session` (or the
-/// default) for the worker endpoint, and acpmux for other machines.
+/// default) for the worker endpoint, and the person's cmux links for other machines.
 struct CliDaemon {
     global: GlobalArgs,
 }
@@ -243,16 +243,10 @@ impl Daemon for CliDaemon {
         legacy(&self.global, ENDPOINT_CMD, json!({}))
     }
     fn remote_call(&self, params: Value) -> Result<Value, DaemonError> {
-        acpmux::computer_use::client::acpmux_request(
-            acpmux::rpc::method::MUX_COMPUTER_USE_CALL,
-            params,
-        )
+        crate::computer_use_bridge::relay::call_machine(params)
     }
     fn machines(&self) -> Result<Value, DaemonError> {
-        acpmux::computer_use::client::acpmux_request(
-            acpmux::rpc::method::MUX_COMPUTER_USE_MACHINES,
-            json!({}),
-        )
+        crate::computer_use_bridge::relay::machines()
     }
     /// No socket file where this CLI would connect: no app runs the daemon (cmux19 with
     /// NIGHTLY installed but not open, 2026-11-27: `status` waited out the 30 s budget, then
@@ -262,8 +256,8 @@ impl Daemon for CliDaemon {
         let app = std::env::current_exe()
             .ok()
             .map(|exe| exe.canonicalize().unwrap_or(exe))
-            .and_then(|exe| acpmux::computer_use::daemon_socket::bundle_name(&exe));
-        acpmux::computer_use::client::not_running_message(app.as_deref(), &[socket.as_path()])
+            .and_then(|exe| crate::computer_use_bridge::daemon_socket::bundle_name(&exe));
+        crate::computer_use_bridge::client::not_running_message(app.as_deref(), &[socket.as_path()])
     }
 }
 
@@ -387,7 +381,7 @@ fn run(global: &GlobalArgs, args: &[String]) -> i32 {
             0
         }
         Request::Mcp { primary } => {
-            // The same bridge acpmux gives every agent session, on stdio.
+            // The same bridge a terminal agent's `cmux` server folds in, on stdio.
             let runtime = match tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
@@ -399,7 +393,7 @@ fn run(global: &GlobalArgs, args: &[String]) -> i32 {
                     return 1;
                 }
             };
-            match runtime.block_on(acpmux::computer_use::mcp::run(primary)) {
+            match runtime.block_on(crate::computer_use_bridge::mcp::run(primary)) {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("cmux computer-use mcp: {e:#}");

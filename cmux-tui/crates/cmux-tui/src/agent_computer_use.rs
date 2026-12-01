@@ -62,8 +62,8 @@ use std::path::Path;
 
 use serde_json::json;
 
-/// The MCP server name agents see: the cmux server (acpmux's [`acpmux::agent_tools::CMUX_SERVER`]).
-pub(crate) const SERVER: &str = acpmux::agent_tools::CMUX_SERVER;
+/// The MCP server name agents see: the cmux server (acpmux's [`crate::agent_tools::CMUX_SERVER`]).
+pub(crate) const SERVER: &str = crate::agent_tools::CMUX_SERVER;
 
 /// The Computer Use server folded behind it (acpmux `computer_use::SERVER_NAME`).
 const COMPUTER_USE_SERVER: &str = "cmux-computer-use";
@@ -101,7 +101,7 @@ fn session(getenv: &dyn Fn(&str) -> Option<OsString>, pid: u32) -> Option<String
 }
 
 /// This launch's `cmux` server: acpmux's one definition for every agent cmux
-/// starts ([`acpmux::agent_tools::cmux_server`]: the name, this CLI's `mcp
+/// starts ([`crate::agent_tools::cmux_server`]: the name, this CLI's `mcp
 /// serve`, the pane's settings file), plus the pane's own routing env: its
 /// socket, the terminal-agent mark, the Computer Use bridge as its folded
 /// server, and the pane's routing env that is set.
@@ -109,7 +109,7 @@ fn server(
     executable: &Path,
     socket: &Path,
     getenv: &dyn Fn(&str) -> Option<OsString>,
-) -> Option<acpmux::agent_tools::McpServer> {
+) -> Option<crate::agent_tools::McpServer> {
     let socket = socket.to_str()?;
     let all_tools = getenv(CODE_MODE_ENV).is_some_and(|v| v.to_str().map(str::trim) == Some("0"));
     // The pane's settings file, else the one this CLI resolves (the shared file): always named.
@@ -117,7 +117,7 @@ fn server(
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .unwrap_or_else(cmux_tui_core::user_settings::config_path);
-    let mut server = acpmux::agent_tools::cmux_server(executable, all_tools, &settings_file);
+    let mut server = crate::agent_tools::cmux_server(executable, all_tools, &settings_file);
     let mut bridge_env = serde_json::Map::new();
     bridge_env.insert("CMUX_TUI_SOCKET".into(), json!(socket));
     if let Some(session) = session(getenv, std::process::id()) {

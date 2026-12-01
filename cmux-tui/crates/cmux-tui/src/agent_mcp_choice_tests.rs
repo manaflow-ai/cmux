@@ -43,31 +43,6 @@ fn passes_the_server(on: AgentsCmuxMcp) {
     assert!(codex.iter().all(|s| s.to_str().unwrap().starts_with(&prefix)), "{codex:?}");
 }
 
-/// The terminal shims and acpmux's sessions read the setting the same way, so the
-/// terminal and the agent pane never disagree on whether an agent gets cmux's tools.
-#[test]
-fn the_shims_and_acpmux_read_the_answer_alike() {
-    for text in [
-        "",
-        "{}",
-        "{",
-        r#"{"agents": {"cmuxMcp": "on"}}"#,
-        r#"{"agents.cmuxMcp": "on"}"#,
-        r#"{"agents": {"cmuxMcp": "off"}}"#,
-        r#"{"agents": {"cmuxMcp": "ask"}}"#,
-        r#"{"agents": {"cmuxMcp": "maybe"}}"#,
-        r#"{"agents": {"cmuxMcp": true}}"#,
-        "{\n// mine\n\"agents.cmuxMcp\": \"on\",\n}",
-    ] {
-        assert_eq!(
-            choice(text).injects(),
-            acpmux::agent_tools::agents_get_cmux(Some(text)),
-            "{text}"
-        );
-    }
-    assert!(acpmux::agent_tools::agents_get_cmux(None), "no file is on");
-}
-
 #[test]
 fn off_passes_no_server_to_either_agent() {
     for text in [r#"{"agents": {"cmuxMcp": "off"}}"#, r#"{"agents.cmuxMcp": "off"}"#] {

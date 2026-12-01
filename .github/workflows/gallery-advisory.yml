@@ -194,7 +194,6 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /webviews/
-            /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
             /examples/gallery/
             /examples/looks/
             /examples/setups/
@@ -542,8 +541,6 @@ jobs:
             /.gitmodules
             /scripts/ci/
             /cmux-tui/
-            /workers/cmux-vm/cli/
-            /first-party-apps/cloud/server/
             /.github/actions/
             .gitmodules
       - name: Download the receipt

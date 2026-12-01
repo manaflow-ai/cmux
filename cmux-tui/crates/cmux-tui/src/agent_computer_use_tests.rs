@@ -82,7 +82,7 @@ fn codex_gets_one_cmux_server_with_computer_use_behind_it() {
     assert!(env.get("CMUX_TAG").is_none(), "an unset pane env is left out");
     // The acpmux guest mode always off (a desktop-link `cmux` entry would merge it in), and
     // the settings file always named.
-    assert_eq!(env[acpmux::desktop_link::GUEST_ENV].as_str(), Some(""));
+    assert_eq!(env[crate::agent_tools::GUEST_ENV].as_str(), Some(""));
     assert!(env["CMUX_NEXT_CONFIG_FILE"].as_str().is_some_and(|f| !f.is_empty()));
     assert_upstreams(env[UPSTREAMS_ENV].as_str().unwrap(), "/A pp/cmux", "/tmp/s \"q\".sock");
 }

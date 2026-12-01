@@ -179,32 +179,12 @@ fn a_waiting_proxied_call_never_holds_up_the_other_tools() {
     let _ = std::fs::remove_file(&release);
 }
 
-/// The code-mode instructions name every server acpmux folds behind `cmux`
-/// by its tool prefix, and say a folded call's in_progress has no key: the
-/// text listed only cu_*, secrets_* and sessions_*, so an agent looked for
-/// sub-session tools under the offer server's prefix.
-#[test]
-fn code_mode_instructions_name_every_folded_servers_prefix() {
-    let text = code_mode::INSTRUCTIONS;
-    assert!(text.contains(&format!("{}_*", acpmux::computer_use::tools::TOOL_PREFIX)), "{text}");
-    for server in [
-        acpmux::secret_mcp::SERVER_NAME,
-        acpmux::offer_mcp::SERVER_NAME,
-        acpmux::subsession_mcp::SERVER_NAME,
-        acpmux::forum_mcp::SERVER_NAME,
-    ] {
-        let prefix = server.strip_prefix("cmux-").unwrap_or(server);
-        assert!(text.contains(&format!("{prefix}_*")), "{server}: {text}");
-    }
-    assert!(text.contains("has no key and may have run"), "{text}");
-}
-
 /// Both modes' instructions end with the rule on asking the person (Leo 2026-10-21: an agent in
 /// Full access asked a question that read "Waiting for you: allow this?"; decide, say why,
-/// continue), and the bundled agents skill says the same.
+/// continue).
 #[test]
 fn instructions_in_both_modes_tell_the_agent_never_to_ask_for_permission() {
-    let rule = acpmux::agent_tools::ASKING_RULE;
+    let rule = crate::agent_tools::ASKING_RULE;
     for phrase in [
         "Full access",
         "never ask them to allow",
@@ -230,16 +210,6 @@ fn instructions_in_both_modes_tell_the_agent_never_to_ask_for_permission() {
             "code mode {code_mode}: {} chars",
             text.chars().count()
         );
-    }
-    let skill = include_str!("../../../../acpmux/skills/agents/SKILL.md").replace('\n', " ");
-    for phrase in [
-        "Full access",
-        "Never ask the user to allow",
-        "decide, say",
-        "never widens",
-        "product taste",
-    ] {
-        assert!(skill.contains(phrase), "agents skill lacks {phrase}");
     }
 }
 
@@ -279,7 +249,7 @@ fn cmux_exec_says_it_includes_computer_use_only_when_the_chat_has_it() {
 /// start: listing must never need it.
 fn computer_use_server() -> upstream::Upstream {
     let specs = upstream::specs(Some(
-        json!([{"name": acpmux::computer_use::tools::SERVER_NAME,
+        json!([{"name": crate::computer_use_bridge::tools::SERVER_NAME,
                 "command": "/nonexistent/acpmux", "args": ["computer-use-mcp"], "env": {}}])
         .to_string()
         .into(),
@@ -296,7 +266,7 @@ fn computer_use_folds_as_cu_from_the_compiled_catalog() {
     let listed = cu.descriptors(&BTreeSet::new());
     assert!(!cu.started(), "listing Computer Use starts nothing");
     let names: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
-    let catalog = acpmux::computer_use::tools::mcp_list();
+    let catalog = crate::computer_use_bridge::tools::mcp_list();
     let want: Vec<String> = catalog["tools"]
         .as_array()
         .unwrap()
@@ -308,7 +278,7 @@ fn computer_use_folds_as_cu_from_the_compiled_catalog() {
         assert!(names.contains(&name), "{name}: {names:?}");
     }
     let text = listed[0]["description"].as_str().unwrap();
-    assert!(text.ends_with(acpmux::computer_use::tools::INSTRUCTIONS), "{text}");
+    assert!(text.ends_with(crate::computer_use_bridge::tools::INSTRUCTIONS), "{text}");
     // A call that cannot reach the bridge says so, as not run, and is retryable.
     let mut server = code_mode_server(Fake::with_actions());
     server.code_mode = false;

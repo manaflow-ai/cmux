@@ -22,7 +22,6 @@ use cmux_link::owner_session::{IDENTIFY_REQUEST, OwnerRefused, OwnerSession, is_
 use cmux_link::pairing::Pairings;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 
-use super::acpmux::{AcpmuxTarget, hand_to_acpmux};
 use super::control::RekeyTarget;
 use super::lines::read_line;
 
@@ -41,14 +40,6 @@ pub(super) enum InboundRefused {
     NotAnEntry,
     /// An owner session that the link refused (who, or which socket).
     Owner(OwnerRefused),
-    /// This link serves no `acpmux` stream.
-    AcpmuxUnavailable,
-    /// No live, proven acpmux listener (`acpmux::listener_record`); no byte
-    /// of the stream was sent anywhere.
-    AcpmuxNotLive(acpmux::listener_record::NotLive),
-    /// A phone chat whose daemon carrier failed (handshake, a bad line) or
-    /// whose phone sent a frame the adapter refuses.
-    PhoneCarrier(cmux_cloud_phone_acp::Fault),
 }
 
 pub(super) use super::paired_streams::Revocations;
@@ -142,7 +133,6 @@ where
         pairings,
         Some(session_socket),
         owner,
-        &AcpmuxTarget::Off,
         None,
         None,
     )
@@ -152,8 +142,7 @@ where
 /// [`serve_inbound`], where `revocations` carries every new pairing view: a
 /// handshake or stream closes when the view no longer pairs its key to
 /// the same identity (a peer-map update or `cmux link peer remove`).
-/// Without a `session_socket` a `daemon` stream is refused; an `acpmux`
-/// stream goes to `acpmux` (`super::acpmux`).
+/// Without a `session_socket` a `daemon` stream is refused.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn serve_inbound_watched<S>(
     mut stream: S,
@@ -162,7 +151,6 @@ pub(super) async fn serve_inbound_watched<S>(
     pairings: &Pairings,
     session_socket: Option<&Path>,
     owner: Option<&OwnerSession>,
-    acpmux: &AcpmuxTarget,
     mut revocations: Option<Revocations>,
     rekey: Option<&RekeyTarget>,
 ) -> Result<(), InboundRefused>
@@ -217,24 +205,27 @@ where
             .await,
             true,
         ),
-        // acpmux checks its own token on the upgrade; the link only carries it.
-        Some(ServiceHello { service: Service::Acpmux, link_token: None, epoch: None }) => (
+        Some(ServiceHello { service: Service::RemoteDaemon, link_token: None, epoch: None }) => (
             while_paired(
                 revocations.as_mut(),
                 peer_key,
                 &peer,
-                hand_to_acpmux(&mut stream, acpmux),
+                super::owner_services::serve_remote_daemon(&mut stream, &peer, owner),
             )
             .await,
-            false,
+            true,
         ),
-        // The owner's phone, the Mac off: a mobile client of the daemon's local socket.
-        Some(ServiceHello { service: Service::PhoneChat, link_token: None, epoch: None }) => (
+        Some(ServiceHello { service: Service::ComputerUse, link_token: None, epoch: None }) => (
             while_paired(
                 revocations.as_mut(),
                 peer_key,
                 &peer,
-                super::phone_chat::serve(&mut stream, &peer, owner, session_socket),
+                super::computer_use_service::serve_computer_use(
+                    &mut stream,
+                    &peer,
+                    owner,
+                    session_socket,
+                ),
             )
             .await,
             true,

@@ -92,7 +92,6 @@ fi
 # from ghostty-next.
 export CI=1
 git submodule update --init --depth 1 ghostty-next
-scripts/cmux-next/build-acpmux.sh --output "$work/bin/acpmux"
 scripts/cmux-next/build-optchat-chief.sh --output "$work/bin/optchat-chief"
 key="$(python3 scripts/ci/cmux_tui_tree_key.py HEAD)"
 tree="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}/tree/$key"
@@ -109,6 +108,8 @@ fi
 # chat `cmux mcp serve` from its own folder (agent_tools.rs), the server whose
 # tools this guard keeps out of the first turn.
 cp "$work/bin/cmux-tui" "$work/bin/cmux"
+# As in the app bundle, bin/acpmux is a link to cmux.
+ln -sf cmux "$work/bin/acpmux"
 chmod 755 "$work/bin/"*
 git rev-parse HEAD > "$work/bin/REV"
 

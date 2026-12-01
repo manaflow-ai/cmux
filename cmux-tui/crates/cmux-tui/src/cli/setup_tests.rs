@@ -17,12 +17,8 @@ fn command_words(command: &str) -> String {
 #[test]
 fn status_checks_have_typed_recovery_without_losing_task_fields() {
     let matrix = [
-        ("trust", "needs_setup", "needs_action"),
-        ("machine", "needs_user", "needs_action"),
-        ("harness", "needs_user", "needs_action"),
         ("mcp", "failed", "failed"),
         ("computer_use", "not_applicable", "ok"),
-        ("cloud_machine", "ok", "ok"),
         ("notifications", "needs_user", "needs_action"),
         ("browser_import", "ok", "ok"),
         ("tailnet", "unknown", "needs_action"),

@@ -82,7 +82,7 @@ fn open_metadata(service: Service) -> &'static [&'static str] {
         Service::TerminalBytes => &["terminal", TERMINAL_BYTES_VIEWER_SIZE_PRIORITY],
         Service::TcpTunnel => &["route"],
         Service::LocalSocket => &["path"],
-        Service::ComputerUse | Service::Acpmux => &[],
+        Service::ComputerUse => &[],
     }
 }
 

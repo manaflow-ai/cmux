@@ -10,6 +10,8 @@ pub mod hedge;
 mod iroh;
 mod iroh_config;
 #[cfg(unix)]
+mod link_machine;
+#[cfg(unix)]
 mod machine_pipe;
 #[cfg(unix)]
 pub mod overlay;
@@ -51,6 +53,8 @@ pub use iroh::{
 pub use iroh_config::{
     CMUX_IROH_ALPN, IrohPathMode, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID, ROUTING_RELAY_URL,
 };
+#[cfg(unix)]
+pub use link_machine::LinkMachineDialer;
 #[cfg(unix)]
 pub use machine_pipe::{
     MACHINE_PIPE_METHOD, MachinePipeDialer, TERMINAL_REFUSALS, machine_pipe_reply,

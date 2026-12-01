@@ -11,7 +11,7 @@
 use std::io::Write as _;
 use std::path::PathBuf;
 
-use acpmux::cli::harness_secret::{read_value, run_store, store_item};
+use cmux_secret_store::{read_value, run_store, store_item};
 use serde_json::{Map, Value, json};
 
 use super::{OutputMode, UsageError};

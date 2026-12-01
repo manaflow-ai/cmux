@@ -173,8 +173,9 @@ fn lower(global: &GlobalArgs, change: LowerChange) -> i32 {
 /// the app closed, cmuxterm-hq docs/design/remote-screen-share-zero-touch.md Z4); elsewhere
 /// the agent's ticket or cmux Remote's worker or the app, as before (`share_off_agent`).
 fn share_off(global: &GlobalArgs) -> i32 {
-    crate::acp::configure_home();
-    match share_off_result(acpmux::share_host::share_off_here()) {
+    let off = crate::node_home::path()
+        .map_or(cmux_share_host::OffHere::NoHost, |home| cmux_share_host::share_off_here(&home));
+    match share_off_result(off) {
         None => share_off_agent(global),
         Some(Ok(value)) => super::wire::print_local_success(&value, global.output),
         Some(Err(error)) => super::wire::print_local_error(&error, global.output, 1),
@@ -183,9 +184,9 @@ fn share_off(global: &GlobalArgs) -> i32 {
 
 /// What `share off` prints for the share host's answer; None keeps the old path.
 pub(super) fn share_off_result(
-    outcome: acpmux::share_host::OffHere,
+    outcome: cmux_share_host::OffHere,
 ) -> Option<Result<Value, Value>> {
-    use acpmux::share_host::OffHere;
+    use cmux_share_host::OffHere;
     match outcome {
         OffHere::NoHost => None,
         OffHere::Off(answer) => {

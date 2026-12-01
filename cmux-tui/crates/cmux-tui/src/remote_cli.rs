@@ -28,7 +28,7 @@ use cmux_remote::identity::{
     KnownDaemonAuth, MAX_INVITATION_URI_BYTES, credential_free_route_hint, default_state_dir,
 };
 use cmux_remote::provider::{
-    Dialer, IrohPathMode, MachinePipeDialer, ProviderError, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID,
+    Dialer, IrohPathMode, ProviderError, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID,
     ROUTING_RELAY_URL, RelayCredentialSource, SocksDialer, SshProvider, SshProviderConfig,
     SupportedClientAuthModes, TailnetCarrierMode, WireGuardDialer, sanitized_route,
 };
@@ -56,7 +56,6 @@ use crate::remote_runtime::{
     start_recovering_client_runtime,
 };
 use crate::session::{RemoteSession, Session};
-mod acpmux_peer;
 mod daemon_lifecycle;
 mod enroll;
 mod exec_cp;
@@ -303,7 +302,7 @@ struct ConnectFlags {
     /// stdin, so it never appears in argv, the environment or a file.
     wireguard_hub_token_stdin: bool,
     /// `--via-machine M`: dial the route, a loopback daemon on machine M, through this
-    /// machine's acpmux and its hub carrier (`MachinePipeDialer`).
+    /// machine's `cmux link` to M (`LinkMachineDialer`): M's install id or link key.
     via_machine: Option<String>,
     /// Dial `ws`/`wss` routes with carrier authentication: no enrollment, no
     /// invitation. Only a daemon serving a trusted-network listener accepts it.
@@ -337,8 +336,8 @@ struct ConnectFlags {
     forward_scheme: String,
     rpc_request: Option<String>,
     /// `--repo LOCAL[:REMOTE]`: once connected, seed LOCAL's repo into REMOTE on the
-    /// host over this same link (`link/seed_cli.rs`: the git carry pack, else clone,
-    /// else copy). REMOTE defaults to `~/<LOCAL's folder name>`.
+    /// host. Off in this build ([`RepoSeed::seed`] answers `seed.unavailable`): the seed
+    /// went with the Cloud machine copy. REMOTE defaults to `~/<LOCAL's folder name>`.
     repo: Option<String>,
 }
 
@@ -693,7 +692,6 @@ fn connect_with_flags(
     let headless = flags.headless;
     let json = flags.json;
     let owner = flags.exit_with_parent.then(current_parent_process_id);
-    let vm_owner = flags.vm_owner;
     let repo = flags.repo.as_deref().map(|spec| RepoSeed::plan(spec, &flags)).transpose()?;
     let connected = start_connected(flags)?;
     if let Some(repo) = repo {
@@ -709,9 +707,6 @@ fn connect_with_flags(
         if json {
             let runtime = tokio_runtime()?;
             runtime.block_on(async {
-                // Off by default (`CMUX_ACPMUX_CLOUD_PEER=1`); ends with this loop.
-                let _peer_bridge =
-                    acpmux_peer::AcpmuxPeerBridge::spawn(&connected.runtime, vm_owner);
                 let mut previous = None;
                 let mut finished = connected.runtime.subscribe_finished();
                 while !crate::shutdown_requested()
@@ -868,11 +863,8 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
                 }))
             }
             (None, None) => match flags.via_machine.take() {
-                Some(machine) => {
-                    let socket = crate::acp::daemon_socket_path()
-                        .ok_or_else(|| anyhow!(catalog().remote_client.acpmux_socket_unknown))?;
-                    Some(Arc::new(MachinePipeDialer::new(socket, machine)))
-                }
+                // M's loopback daemon through this machine's link (`link/machines.rs`).
+                Some(machine) => Some(Arc::new(crate::link::machines::remote_daemon_dialer(&machine)?)),
                 None => None,
             },
         };
@@ -1628,7 +1620,17 @@ impl RepoSeed {
     /// pushed this folder to that place before, else a full seed.
     fn seed(&self, socket: &Path) -> Value {
         let started = Instant::now();
-        let mut line = crate::link::seed_repo(socket, &self.local, &self.remote);
+        // Off: `link seed push` (link/seed_cli.rs before the cut) fell back to the Cloud machine
+        // copy (`link sync push`, link/sync_cli), uploaded its bundle through sync_cli (fs-v1 or
+        // the CAS store with a Cloud credential), projected folders with sync_cli/project.rs and
+        // gated on link/machine_gate's Cloud machine checks; all of that went with Cloud
+        // machines.
+        let _ = socket;
+        let mut line = serde_json::json!({
+            "seeded": false,
+            "code": "seed.unavailable",
+            "error": "seeding a repo onto the host is not available in this build",
+        });
         if let Some(object) = line.as_object_mut() {
             object.insert("remote".into(), serde_json::json!(self.remote));
             object.insert(
@@ -1822,7 +1824,7 @@ fn parent_process_is(_: u32) -> bool {
 
 /// Returns when the process `expected` (our parent at launch) exits. It
 /// waits on a kernel process-exit event (kqueue `NOTE_EXIT`, Linux pidfd,
-/// `acpmux::parent_watch`); it used to re-check `getppid` every 100 ms.
+/// `cmux_process::parent_watch`); it used to re-check `getppid` every 100 ms.
 /// Kernels without pidfd keep the old check as a fallback.
 ///
 /// The kernel wait runs on a detached thread, not tokio's blocking pool: a
@@ -1834,7 +1836,7 @@ async fn wait_for_parent_exit(expected: u32) {
     }
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let waiter = thread::Builder::new().name("cmux-parent-exit".into()).spawn(move || {
-        let _ = sender.send(acpmux::parent_watch::wait_for_parent(expected));
+        let _ = sender.send(cmux_process::parent_watch::wait_for_parent(expected));
     });
     if waiter.is_ok() && matches!(receiver.await, Ok(Ok(()))) {
         return;

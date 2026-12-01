@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::hub::{error_json, platform_for};
-use super::inference_gateway::{TokenSource, backend_credential};
+use super::token_source::{TokenSource, backend_credential};
 
 pub(super) const HELP: &str = "\
 cmux mcp-servers: connect remote MCP servers once; every agent chat gets their tools.
@@ -156,7 +156,7 @@ pub(super) fn parse(
     });
     let platform = match platform.or_else(|| env("CMUX_PLATFORM_URL")) {
         Some(p) => Some(
-            super::cloud_client_session::secure_origin(p.trim())
+            super::cloud_origin::secure_origin(p.trim())
                 .map_err(|m| m.replace("the cmux API", "the cmux platform"))?,
         ),
         None => None,
@@ -555,10 +555,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         [h, rest @ ..] if h == "mcp-servers" => rest,
         _ => return None,
     };
-    if let [verb, serve_args @ ..] = rest {
-        if verb == "loopback-serve" {
-            return Some(super::mcp_loopback::serve_main(serve_args));
-        }
+    if let [verb, serve_args @ ..] = rest
+        && verb == "loopback-serve"
+    {
+        return Some(super::mcp_loopback::serve_main(serve_args));
     }
     if rest.is_empty()
         || rest.iter().any(|a| a == "--help" || a == "-h")

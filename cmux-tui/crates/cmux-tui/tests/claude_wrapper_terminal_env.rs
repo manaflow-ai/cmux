@@ -51,7 +51,7 @@ fn a_terminal_claude_waits_out_a_529_and_gets_the_chats_knobs() {
     let root = tempfile::tempdir().unwrap();
     let env = launched_env(root.path(), &[]);
     for (key, value) in
-        acpmux::harness_limits::CLAUDE_ENV.iter().chain(acpmux::harness_limits::CLAUDE_TERMINAL_ENV)
+        crate::harness_limits::CLAUDE_ENV.iter().chain(crate::harness_limits::CLAUDE_TERMINAL_ENV)
     {
         assert_eq!(env.get(*key).map(String::as_str), Some(*value), "{key}: {env:?}");
     }
@@ -74,7 +74,7 @@ fn a_terminal_claude_keeps_the_persons_own_values() {
     );
     // Their own retry choice decides: none of the capacity wait is added on top of it.
     assert_eq!(env["CLAUDE_CODE_MAX_RETRIES"], "5");
-    for (key, _) in acpmux::harness_limits::CLAUDE_TERMINAL_ENV {
+    for (key, _) in crate::harness_limits::CLAUDE_TERMINAL_ENV {
         assert!(!env.contains_key(*key), "{key}: {env:?}");
     }
     assert_eq!(env["CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY"], "4");

@@ -36,14 +36,11 @@ on:
       - scripts/ci/macos-cross.sh
       - scripts/ci/cargo-groups.sh
       - scripts/ci/cmux-tui-mac-cargo-builds.sh
-      - scripts/ci/acpmux-build-features.sh
       - scripts/ci/tailnet-go.sh
       # Why: note-524
       - scripts/ci/check-screen-share-identity.sh
       - scripts/ci/timeout.sh
       - scripts/ci/macos-stubs/**
-      - first-party-apps/cloud/server/**
-      - workers/cmux-vm/cli/**
       - scripts/ci/macos_stubs.py
       # Why: 2026-11-24-paths-1.md
       - backend/catalog/cloud-operations.json
@@ -239,7 +236,7 @@ on:
       - release-notes/next/kill-switches.json
       - release-notes/next/flags.json
       - scripts/cmux-next/gen-protected-folders.py
-      - cmux-tui/crates/acpmux/data/protected-folders.json
+      - cmux-tui/crates/cmux-config/data/protected-folders.json
       - scripts/cmux-next/gen-settings-sources.py
       - scripts/cmux-next/gen-agent-pane-policy-swift.py
       - cmux-tui/crates/cmux-agent-pane-policy/policy.json
@@ -257,7 +254,6 @@ on:
       - Resources/bin/**
       - ghostty-next
       - plans/cmux-next/daemon-capabilities.json
-      - scripts/cmux-next/build-acpmux.sh
       - scripts/ci/run-xcodebuild-with-diagnostics.sh
       - scripts/ci/github-egress-direct.sh
       - scripts/ci/github-egress-run.sh
@@ -462,14 +458,11 @@ on:
       - scripts/ci/macos-cross.sh
       - scripts/ci/cargo-groups.sh
       - scripts/ci/cmux-tui-mac-cargo-builds.sh
-      - scripts/ci/acpmux-build-features.sh
       - scripts/ci/tailnet-go.sh
       # Why: note-528
       - scripts/ci/check-screen-share-identity.sh
       - scripts/ci/timeout.sh
       - scripts/ci/macos-stubs/**
-      - first-party-apps/cloud/server/**
-      - workers/cmux-vm/cli/**
       - scripts/ci/macos_stubs.py
       # Why: note-417
       - .github/workflows/cmux-tui-build-package.yml
@@ -648,7 +641,7 @@ on:
       - release-notes/next/kill-switches.json
       - release-notes/next/flags.json
       - scripts/cmux-next/gen-protected-folders.py
-      - cmux-tui/crates/acpmux/data/protected-folders.json
+      - cmux-tui/crates/cmux-config/data/protected-folders.json
       - scripts/cmux-next/gen-settings-sources.py
       - scripts/cmux-next/gen-agent-pane-policy-swift.py
       - cmux-tui/crates/cmux-agent-pane-policy/policy.json
@@ -666,7 +659,6 @@ on:
       - Resources/bin/**
       - ghostty-next
       - plans/cmux-next/daemon-capabilities.json
-      - scripts/cmux-next/build-acpmux.sh
       - scripts/ci/run-xcodebuild-with-diagnostics.sh
       - scripts/ci/github-egress-direct.sh
       - scripts/ci/github-egress-run.sh
@@ -1109,7 +1101,7 @@ jobs:
       - name: Fetch the base copies of the changed files
         if: github.event_name == 'pull_request'
         continue-on-error: true
-        run: git diff --no-renames --numstat HEAD^1 HEAD -- .github scripts tests cmux-tui first-party-apps/cloud workers/cmux-vm/cli Packages/macOS/CmuxNext ':(glob)Packages/*/*/Package.swift' vendor/stack-auth-swift-sdk-prerelease/Package.swift cmux.xcodeproj/project.pbxproj AGENTS.md > /dev/null
+        run: git diff --no-renames --numstat HEAD^1 HEAD -- .github scripts tests cmux-tui first-party-apps/cloud Packages/macOS/CmuxNext ':(glob)Packages/*/*/Package.swift' vendor/stack-auth-swift-sdk-prerelease/Package.swift cmux.xcodeproj/project.pbxproj AGENTS.md > /dev/null
       - name: Classify pull request paths
         id: route
         env:
@@ -6413,12 +6405,6 @@ jobs:
           go-version-file: daemon/remote/go.mod
           cache: false
 
-      - name: Build in-tree acpmux for the app bundle
-        if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
-        env:
-          CMUX_NEXT_ACPMUX_ARCHS: arm64
-        run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
-
       # Why: 2026-11-24-cmux-scheme-compile-4.md, note-75
       - name: Source key of the web bundles
         id: web-bundle-key
@@ -7009,11 +6995,6 @@ jobs:
           go-version-file: daemon/remote/go.mod
           cache: false
 
-      - name: Build in-tree acpmux for the app bundle
-        if: steps.dev-product.outputs.hit != 'true'
-        env:
-          CMUX_NEXT_ACPMUX_ARCHS: arm64
-        run: bash -e scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.dev-product.outputs.hit != 'true'
         shell: bash
