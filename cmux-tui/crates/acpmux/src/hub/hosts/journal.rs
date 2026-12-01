@@ -1016,7 +1016,7 @@ impl WorkFold {
         if work.turn.is_some() && mux_sign {
             work.heard_at = work.heard_at.max(e.at);
         }
-        if work.turn.is_some() && super::super::tap::logged_from_the_model(&e) {
+        if work.turn.is_some() && super::super::tap::logged_alive_sign(&e) {
             work.heard_at = e.at;
             if let Some(update) = e.msg.pointer("/params/update") {
                 super::super::stalled_turn::track_tool(&mut work.open_tools, update);
