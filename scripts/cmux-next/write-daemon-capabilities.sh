@@ -54,34 +54,42 @@ give_up() {
 }
 
 # cmux-tui's mode is private: `cmux capabilities` is the app's classic verb.
-for name in cmux-tui acpmux; do
-  mode=capabilities
-  [[ "$name" == cmux-tui ]] && mode=__daemon-capabilities
-  [[ -x "$bin_dir/$name" ]] || give_up "$bin_dir/$name is not an executable"
-  # stdin closed: an older binary that does not know the command must not wait on it.
-  "$bin_dir/$name" "$mode" --json </dev/null >"$work/$name.json" 2>"$work/$name.err" \
-    || give_up "\`$name $mode --json\` failed: $(head -c 300 "$work/$name.err")"
-done
+[[ -x "$bin_dir/cmux-tui" ]] || give_up "$bin_dir/cmux-tui is not an executable"
+# stdin closed: an older binary that does not know the command must not wait on it.
+"$bin_dir/cmux-tui" __daemon-capabilities --json </dev/null >"$work/cmux-tui.json" 2>"$work/cmux-tui.err" \
+  || give_up "\`cmux-tui __daemon-capabilities --json\` failed: $(head -c 300 "$work/cmux-tui.err")"
+
+# Legacy acpmux is retired in favor of the bundled agent-server; keep the JSON key for schema compatibility.
+if [[ -x "$bin_dir/acpmux" ]]; then
+  "$bin_dir/acpmux" capabilities --json </dev/null >"$work/acpmux.json" 2>"$work/acpmux.err" \
+    || give_up "\`acpmux capabilities --json\` failed: $(head -c 300 "$work/acpmux.err")"
+else
+  printf '{"capabilities":[]}\n' >"$work/acpmux.json"
+fi
 
 if ! python3 -I - "$work/cmux-tui.json" "$work/acpmux.json" "$work/out.json" 2>"$work/py.err" <<'PY'
 import json
 import sys
 
 
-def listed(path, name):
+def listed(path, name, allow_empty=False):
     try:
         with open(path, encoding="utf-8") as handle:
             value = json.load(handle)
     except ValueError as error:
         sys.exit(f"`{name}` printed no capabilities JSON ({error})")
     capabilities = value.get("capabilities") if isinstance(value, dict) else None
-    if (not isinstance(capabilities, list) or not capabilities
+    if (not isinstance(capabilities, list)
+            or (not allow_empty and not capabilities)
             or not all(isinstance(item, str) and item for item in capabilities)):
         sys.exit(f"`{name}` printed no capability list")
     return capabilities
 
 
-document = {"cmuxTui": listed(sys.argv[1], "cmux-tui"), "acpmux": listed(sys.argv[2], "acpmux")}
+document = {
+    "cmuxTui": listed(sys.argv[1], "cmux-tui"),
+    "acpmux": listed(sys.argv[2], "acpmux", allow_empty=True),
+}
 with open(sys.argv[3], "w", encoding="utf-8") as handle:
     json.dump(document, handle, indent=2)
     handle.write("\n")
