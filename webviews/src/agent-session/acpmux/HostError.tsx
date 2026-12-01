@@ -6,7 +6,6 @@ import { noteHostLine } from "./flickerLog";
 import { useNow } from "./subagents/subagentGroupModel";
 import { useT } from "./i18n";
 import { waitedText } from "./hostErrorModel";
-import { useDotSaysRecovery } from "./composerStatusStore";
 import { Icon } from "./icons/Icon";
 import "./conversation/cardFit.css";
 
@@ -232,16 +231,13 @@ export function HostRecoveringLine({
   now?: number;
 }) {
   const t = useT();
-  // Once mounted, the composer's status dot says this recovery instead (ComposerStatusDot.tsx), so the
-  // words never draw over the transcript (Leo, 2026-11-22); the line still yields to `otherwise`.
-  const dotSays = useDotSaysRecovery();
   // Only the restore's m:ss needs the clock.
-  const ticking = useNow(fixedNow === undefined && !dotSays && linkDown === true && restoring !== undefined);
+  const ticking = useNow(fixedNow === undefined && linkDown === true && restoring !== undefined);
   const line = hostRecoveryLine({ linkDown, restoring, failureShown, now: fixedNow ?? ticking });
   // A returning connection shows nothing: the composer stays live and a prompt sent meanwhile goes once
   // back (Leo, 2026-11-24: "let's just keep optimistically connecting and reinforcing the connection").
-  // Only an acpmux-reported restore keeps its chip, and the status dot says even that once mounted.
-  if (!line || dotSays || line.kind !== "restoring") return otherwise;
+  // Only an acpmux-reported restore keeps its chip.
+  if (!line || line.kind !== "restoring") return otherwise;
   return (
     <ConnectionChip
       kind="restoring"
