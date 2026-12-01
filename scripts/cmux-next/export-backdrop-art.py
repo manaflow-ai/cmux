@@ -13,7 +13,7 @@ Read from Packages/macOS/CmuxNext/Sources/CmuxNextDesign:
   in 0...1), subject (the box the window keeps whole and in view, from the top-left, 0...1), tint (the preferred tint opacity), darkest and lightest (the image's range, #RRGGBB);
 - BackdropArt+Library.swift: the collections in picker order with their titles, and retired ids;
 - BackdropArt+DailyRotation.swift: the Shuffle Daily list (BackdropArt.dailyRotation);
-- BackdropArtDownloads.swift: the download base (remoteBase), for the full image URL;
+- cmux-design-core's wallpaper/catalog/downloads.rs: the download base (REMOTE_BASE), for the full image URL;
 - AppleWallpapers.swift: the macOS wallpaper and video sources, which the app lists at run time.
 
 URLs are the ones .github/workflows/cmux-art-publish.yml uploads: the full image is
@@ -34,6 +34,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DESIGN = ROOT / "Packages/macOS/CmuxNext/Sources/CmuxNextDesign"
 RESOURCES = DESIGN / "Resources/BackdropArt"
 OUT = ROOT / "plans/cmux-next/backdrop-art.json"
+DAILY_RS = "cmux-tui/crates/cmux-design-core/src/wallpaper/catalog/daily.rs"
+DOWNLOADS_RS = "cmux-tui/crates/cmux-design-core/src/wallpaper/catalog/downloads.rs"
 STRING = r'"((?:[^"\\]|\\.)*)"'
 
 
@@ -93,9 +95,10 @@ def works() -> list[dict]:
                              focal={"x": float(focal_x), "y": float(focal_y)},
                              subject={"minX": float(sub_x0), "minY": float(sub_y0), "maxX": float(sub_x1), "maxY": float(sub_y1)}, tint=float(tint),
                              darkest=f"#{darkest}", lightest=f"#{lightest}")
-    remote = re.search(r'static let remoteBase = URL\(string: ' + STRING + r'\)', read("BackdropArtDownloads.swift"))
+    # The download base moved to Rust with the catalog rules (#69584): cmux-design-core's REMOTE_BASE.
+    remote = re.search(r'pub const REMOTE_BASE: &str = ' + STRING + r';', (ROOT / DOWNLOADS_RS).read_text())
     if not remote:
-        fail("BackdropArtDownloads.swift: no remoteBase")
+        fail(f"{DOWNLOADS_RS}: no REMOTE_BASE")
     base = remote.group(1)
     out = []
     for case, slug in cases:
@@ -136,12 +139,18 @@ def library(case_ids: dict) -> tuple[list[dict], dict]:
 
 
 def daily(case_ids: dict) -> list[str]:
-    body = block(read("BackdropArt+DailyRotation.swift"), "static let dailyRotation: [BackdropArt] = [", "BackdropArt+DailyRotation.swift")
-    cases = re.findall(r'\.(\w+)', body)
-    unknown = [c for c in cases if c not in case_ids]
-    if unknown or not cases:
-        fail(f"dailyRotation: unknown cases {unknown}")
-    return [case_ids[c] for c in cases]
+    """Shuffle Daily's order lives in cmux-design-core (`ROTATION`); BackdropArt+DailyRotation.swift reads it."""
+    text = (ROOT / DAILY_RS).read_text(encoding="utf-8")
+    head = re.search(r"pub const ROTATION: \[&str; \d+\] = \[", text)
+    if not head:
+        fail(f"{DAILY_RS}: no ROTATION")
+    body = block(text, head.group(0), DAILY_RS)
+    ids = [unescape(i) for i in re.findall(STRING, body)]
+    known = set(case_ids.values())
+    unknown = [i for i in ids if i not in known]
+    if unknown or not ids:
+        fail(f"{DAILY_RS}: ROTATION names unknown works {unknown}")
+    return ids
 
 
 def apple() -> dict:
