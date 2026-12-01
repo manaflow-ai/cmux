@@ -63,6 +63,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 import unicodedata
 
 # The names children of the hook may look up on PATH. Each gets a link in the
@@ -282,46 +283,102 @@ def child_plan(search_path, dirs, found):
     return links, stubbed
 
 
+# Shared temporary directories, tried before this process\x27s own. An acpmux session gives
+# each agent its own TMPDIR, so a PATH directory kept under tempfile.gettempdir() was made
+# again by every session and never reused: cherry-chi-2, 2026-12-01, held 131 of them
+# (about 2,550 inodes each, 330k in all) and its /tmp ran out of inodes (ENOSPC on every
+# shell). A shared one that refuses (a name another user took) falls back to the next.
+SHARED_TEMP = ("/tmp",)
+# This user\x27s other PATH directories (a plan no commit has used, or a staging directory a
+# killed commit left) go once untouched this long; a reused one is touched on each commit.
+PRUNE_AFTER_S = 86400
+
+
 def child_path(search_path, dirs, found):
     """A private directory (mode 0700, outside the checkout) of links to the checked
     CHILD_TOOLS: the only PATH children of the hook get. It is named by what it holds
     and kept: the next commit with the same tools reuses it once every entry reads back
     as planned, so a commit makes no new paths. macOS fseventsd keeps a record of every
     path it has seen until reboot, and a new directory of a link per PATH name each
-    commit (about a thousand) was one of the busiest makers of new paths on a busy Mac."""
-    for base in (tempfile.gettempdir(), "/tmp"):
+    commit (about a thousand) was one of the busiest makers of new paths on a busy Mac.
+    It lives in a shared temporary directory (SHARED_TEMP) when one takes it, so every
+    session of this user reuses one copy."""
+    bases = []
+    for base in SHARED_TEMP + (tempfile.gettempdir(), "/tmp"):
         if base.startswith("/") and os.path.isdir(base) \
-                and not any(within(real(base), directory) for directory in dirs):
-            break
-    else:
+                and not any(within(real(base), directory) for directory in dirs) \
+                and real(base) not in bases:
+            bases.append(real(base))
+    if not bases:
         say("no temporary directory outside this checkout for the PATH of its children; not committing.")
         sys.exit(1)
-    plain(real(base))  # the directory name must reach bash whole, or nothing is made
+    for base in bases:
+        plain(base)  # the directory name must reach bash whole, or nothing is made
     links, stubbed = child_plan(search_path, dirs, found)
     plan = json.dumps([links, stubbed, STUBS, NOT_LISTED], sort_keys=True).encode()
-    shims = os.path.join(real(base), "cmux-pre-commit-path.%d.%s" % (os.geteuid(), hashlib.sha256(plan).hexdigest()[:20]))
+    name = "cmux-pre-commit-path.%d.%s" % (os.geteuid(), hashlib.sha256(plan).hexdigest()[:20])
+    failed = ""
+    for base in bases:
+        shims, failed = shims_in(base, os.path.join(base, name), links, stubbed)
+        if shims:
+            return shims
+    say(f"could not make the PATH of the hook\x27s children ({failed}); not committing.")
+    sys.exit(1)
+
+
+def shims_in(base, shims, links, stubbed):
+    """SHIMS (in BASE) as planned, reused or made: (SHIMS, "") or (None, why not)."""
     if as_planned(shims, links, stubbed):
-        return shims
-    staging = real(tempfile.mkdtemp(prefix="cmux-pre-commit-path.", dir=base))
+        try:
+            os.utime(shims)  # in use: prune keeps it
+        except OSError:
+            pass
+        return shims, ""
+    try:
+        staging = real(tempfile.mkdtemp(prefix="cmux-pre-commit-path.", dir=base))
+    except OSError as error:
+        return None, f"{base}: {error.strerror or error}"
     fill(staging, shims, links, stubbed)
     try:
         os.rename(staging, shims)
-        return shims
+        prune(base, shims)
+        return shims, ""
     except OSError:
         pass
     # Another commit made it first, or a stale one is in the way.
     if as_planned(shims, links, stubbed):
         shutil.rmtree(staging, ignore_errors=True)
-        return shims
+        return shims, ""
     if owned_dir(shims):
         shutil.rmtree(shims, ignore_errors=True)
     try:
         os.rename(staging, shims)
     except OSError as error:
         shutil.rmtree(staging, ignore_errors=True)
-        say(f"could not make the PATH of the hook\x27s children ({shims}): {error.strerror or error}; not committing.")
-        sys.exit(1)
-    return shims
+        return None, f"{shims}: {error.strerror or error}"
+    prune(base, shims)
+    return shims, ""
+
+
+def prune(base, keep):
+    """Remove this user\x27s other cmux-pre-commit-path.* directories in BASE (owned_dir)
+    that no commit touched for PRUNE_AFTER_S: a changed PATH makes a new plan, and the
+    old one was otherwise kept until reboot."""
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return
+    now = time.time()
+    for entry in names:
+        path = os.path.join(base, entry)
+        if not entry.startswith("cmux-pre-commit-path.") or path == keep or not owned_dir(path):
+            continue
+        try:
+            if now - os.lstat(path).st_mtime < PRUNE_AFTER_S:
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def fill(staging, shims, links, stubbed):
