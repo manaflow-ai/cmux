@@ -1019,6 +1019,7 @@ pub mod sidebar_model_selection;
 pub mod sidebar_pending_records;
 pub mod sidebar_rail_layout;
 pub mod sidebar_region_layout;
+pub mod sidebar_region_sections;
 pub mod sidebar_row;
 pub mod sidebar_row_content;
 pub mod sidebar_row_layout;
