@@ -194,6 +194,8 @@ fn a_failed_heartbeat_without_a_reason_still_projects_failure() {
             handle: None,
             tags: None,
             updated_at: None,
+            call_started_at: None,
+            call_bound_ms: None,
         },
     );
     assert_eq!(row["status"], "idle");
@@ -223,6 +225,8 @@ fn heartbeat_roundtrip_preserves_an_optional_stuck_reason() {
             roles: Vec::new(),
             tags: None,
             updated_at: None,
+            call_started_at: None,
+            call_bound_ms: None,
         }],
         leaving: false,
         health: None,
@@ -787,4 +791,68 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
     hub.apply_mesh_book(book(), "person-1", Some("d-a"));
     assert_eq!(hub.mesh_book_beat("ssh-box"), Some(5));
     assert_eq!(hub.mesh_book_beat("teammate-box"), None, "a teammate's machine is not mine");
+}
+
+/// A hub-served row carries the running call's start and bound as `turn.wchan`, the shape a
+/// local row has, so a reader's stuck-call gate (leo-workspace `lane_place.call_stuck`) sees it.
+#[test]
+fn a_hub_row_carries_the_long_running_call_as_turn_wchan() {
+    let mut long = session("s-1", "busy", "machine-b", "d-b", "running");
+    long.call_started_at = Some(1_000);
+    long.call_bound_ms = Some(600_000);
+    let row = row_of("s-1", &Fields::of(&long));
+    assert_eq!(row["turn.wchan"], json!({"startedAt": 1_000, "boundMs": 600_000}));
+
+    long.call_bound_ms = None;
+    let row = row_of("s-1", &Fields::of(&long));
+    assert_eq!(row["turn.wchan"], json!({"startedAt": 1_000, "boundMs": null}));
+
+    let idle = session("s-2", "idle", "machine-b", "d-b", "idle");
+    assert!(row_of("s-2", &Fields::of(&idle)).get("turn.wchan").is_none());
+
+    // A bound without a start says nothing; a zero start is no call.
+    let mut odd = session("s-3", "odd", "machine-b", "d-b", "running");
+    odd.call_bound_ms = Some(5);
+    assert!(row_of("s-3", &Fields::of(&odd)).get("turn.wchan").is_none());
+    odd.call_started_at = Some(0);
+    assert!(row_of("s-3", &Fields::of(&odd)).get("turn.wchan").is_none());
+}
+
+/// The heartbeat names a call only once it has run 5 minutes, so short calls cost no bytes,
+/// and an old hub's book without the fields still parses.
+#[test]
+fn the_heartbeat_names_only_a_call_past_five_minutes() {
+    use crate::mesh::{HEARTBEAT_CALL_AFTER_MS, heartbeat_call};
+    use crate::protocol::session::Wchan;
+    let now = 10 * 60_000;
+    let call = |started_at, bound_ms| Wchan {
+        tool_call_id: "t-1".into(),
+        title: Some("Bash".into()),
+        started_at,
+        bound_ms,
+    };
+    assert_eq!(heartbeat_call(None, now), (None, None));
+    let fresh = call(now - HEARTBEAT_CALL_AFTER_MS + 1, Some(60_000));
+    assert_eq!(heartbeat_call(Some(&fresh), now), (None, None));
+    let old = call(now - HEARTBEAT_CALL_AFTER_MS, Some(60_000));
+    assert_eq!(
+        heartbeat_call(Some(&old), now),
+        (Some(now - HEARTBEAT_CALL_AFTER_MS), Some(60_000))
+    );
+    assert_eq!(heartbeat_call(Some(&call(1, Some(0))), now), (Some(1), None));
+
+    let row: SessionRow = serde_json::from_value(json!({
+        "name": "a", "sessionId": "s-1", "harness": "claude", "state": "running",
+        "callStartedAt": 7, "callBoundMs": 9,
+    }))
+    .expect("heartbeat row");
+    assert_eq!((row.call_started_at, row.call_bound_ms), (Some(7), Some(9)));
+    let wire = serde_json::to_value(&row).expect("row JSON");
+    assert_eq!((wire["callStartedAt"].clone(), wire["callBoundMs"].clone()), (json!(7), json!(9)));
+    let old_book: BookSession = serde_json::from_value(json!({
+        "name": "a", "sessionId": "s-1", "host": "h", "daemonId": "d", "harness": "claude",
+        "state": "running", "lastSeenAt": 5,
+    }))
+    .expect("old book row");
+    assert_eq!((old_book.call_started_at, old_book.call_bound_ms), (None, None));
 }

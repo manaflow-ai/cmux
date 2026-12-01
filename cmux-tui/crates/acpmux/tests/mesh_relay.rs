@@ -629,6 +629,8 @@ async fn a_send_through_the_hub_from_no_session_carries_its_relay_record() {
         roles: Vec::new(),
         tags: None,
         updated_at: None,
+        call_started_at: None,
+        call_bound_ms: None,
     };
     fake.with(|s| {
         s.heartbeats.push(Heartbeat {
@@ -1604,6 +1606,8 @@ async fn a_send_through_the_hub_names_its_proven_session_not_a_claimed_one() {
         roles: Vec::new(),
         tags: None,
         updated_at: None,
+        call_started_at: None,
+        call_bound_ms: None,
     };
     fake.with(|s| {
         s.heartbeats.push(Heartbeat {
@@ -1656,6 +1660,8 @@ async fn the_sender_of_a_direct_send_through_the_hub_reads_its_status_and_no_oth
         roles: Vec::new(),
         tags: None,
         updated_at: None,
+        call_started_at: None,
+        call_bound_ms: None,
     };
     fake.with(|s| {
         s.heartbeats.push(Heartbeat {
@@ -1727,6 +1733,8 @@ async fn a_send_through_the_hub_carries_its_sender_claim() {
         roles: Vec::new(),
         tags: None,
         updated_at: None,
+        call_started_at: None,
+        call_bound_ms: None,
     };
     fake.with(|s| {
         s.heartbeats.push(Heartbeat {
