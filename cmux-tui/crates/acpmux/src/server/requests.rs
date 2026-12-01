@@ -1231,21 +1231,16 @@ async fn prepare_request<'m>(
     super::trust_gate::check(hub, conn.origin, m, &params, resolved.as_ref()).await?; // the folder-trust gate
     // A message's class is checked here, before a peer's prompt is forwarded: an older peer
     // ignores the field, and a send queued for later would fail only once it is delivered.
-    // A picture's metadata (EXIF, GPS, PNG text) goes before the outbox keeps the prompt, a peer
-    // gets it or the chat's log names its images (`image_privacy.rs`).
+    // A picture's EXIF, GPS and PNG text go first (`image_privacy.rs`).
     crate::image_privacy::sanitize_prompt(m, &mut params).await;
-    match m {
-        method::SESSION_PROMPT => {
-            crate::prompt_class::declared(&params)?;
-            crate::prompt_provenance::notice_checked(&params)?;
-        }
-        method::MUX_SEND_QUEUE => {
-            if let Some(request) = params.get("request") {
-                crate::prompt_class::declared(request)?;
-                crate::prompt_provenance::notice_checked(request)?;
-            }
-        }
-        _ => {}
+    let sent = match m {
+        method::SESSION_PROMPT => Some(&params),
+        method::MUX_SEND_QUEUE => params.get("request"),
+        _ => None,
+    };
+    if let Some(sent) = sent {
+        crate::prompt_class::declared(sent)?;
+        crate::prompt_provenance::notice_checked(sent)?;
     }
     // What the socket peer's process chain shows of a send that names its harness, looked at
     // once here, before the outbox keeps it or a peer gets it (`sender_harness.rs`).

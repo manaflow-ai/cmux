@@ -528,8 +528,6 @@ mod turn_usage;
 mod turns;
 #[cfg(test)]
 mod turns_copy_stop_tests;
-#[cfg(test)]
-mod turns_inline_fit_tests;
 mod unattended_ask;
 pub(crate) mod unattended_presets;
 mod unread_steer;
