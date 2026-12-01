@@ -101,18 +101,22 @@ test("shows folder names and dependency environments, and picks without values",
   expect([...container.querySelectorAll("code")].map((node) => node.textContent)).toEqual(["STRIPE_KEY", "PORT"]);
   expect(container.textContent).toContain("api");
   expect(container.textContent).toContain("API_URL");
-  // The environment selector offers Auto and the account's environments.
+  // The environment selector offers Auto and the account's environments, and Edit environment stays enabled on Auto.
   const select = container.querySelector("select")!;
   expect([...select.options].map((o) => o.value)).toEqual(["auto", "env_api"]);
+  const editButton = container.querySelector<HTMLButtonElement>("button")!;
+  expect(editButton.disabled).toBe(false);
 
   const switches = [...container.querySelectorAll<HTMLElement>('[role="switch"]')];
-  // Include all, the two folder names, then the dependency.
-  expect(switches.length).toBe(4);
-  await act(async () => switches[1]!.click());
+  // Secret-shaped folder vars (STRIPE_KEY) route to Vault Secrets editor instead of a plaintext switch;
+  // only plain folder var (PORT) and the dependency environment have switches.
+  expect(container.querySelector("[data-folder-secret='STRIPE_KEY']")).not.toBeNull();
+  expect(switches.length).toBe(2);
+  await act(async () => switches[0]!.click());
   expect(patches.at(-1)).toEqual({
-    envVars: [{ name: "STRIPE_KEY", scope: "folder", secretRef: "folder:.env#STRIPE_KEY" }],
+    envVars: [{ name: "PORT", scope: "folder", secretRef: "folder:.env#PORT" }],
   });
-  await act(async () => switches[3]!.click());
+  await act(async () => switches[1]!.click());
   expect(patches.at(-1)).toEqual({
     envVars: [{ name: "API_URL", value: "http://api", scope: "dependency", secretRef: "env:env_api" }],
   });

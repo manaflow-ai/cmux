@@ -755,6 +755,36 @@ export interface AllotmentDecision {
   apply: boolean;
 }
 
+/** One meter of `cmux billing usage --json` (cmux-tui cli/billing_usage.rs): used of the plan's
+ * limit, with what is left and the bar's fraction already worked out there. */
+export interface BillingMeter {
+  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan";
+  unit: "hours" | "machines" | "gib" | "usd";
+  used: number;
+  /** null: no limit on this plan, or none reported. */
+  limit: number | null;
+  left: number | null;
+  /** 0 to 1; null with no limit. */
+  fraction: number | null;
+  state: "ok" | "near" | "over" | "no_limit";
+}
+
+/** Answer of `cmux.settings.billing.summary`: Settings > Accounts > Billing,
+ * the CLI's summary passed through. The page renders it and computes nothing. */
+export interface BillingSummary {
+  plan_id: string;
+  plan_name: string;
+  has_plan: boolean;
+  upgrade_plan: string | null;
+  /** Unix milliseconds. */
+  period_end_ms: number | null;
+  meters: BillingMeter[];
+  payment: { attached: boolean; brand: string | null; last4: string | null } | null;
+  test_mode: boolean;
+  /** Reads that failed: "usage", "machines". */
+  missing: string[];
+}
+
 /** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */
 export interface AllotmentView {
   allotment: TeamAllotment | null;
@@ -2771,6 +2801,9 @@ export type SettingsOps = {
   "cmux.settings.customize.run": [{ verb: "status" | "keep" | "revert" }, CustomizeAnswer];
   /** Settings > Team > Compute: team Cloud allotment, usage, and scheduler proposal
    * (`cloud.allotment.get`). Only the mock provider serves it today. */
+  /** Settings > Accounts > Billing: the plan and this period's meters,
+   * `cmux billing usage --json` passed through. Refused while the switch is off or signed out. */
+  "cmux.settings.billing.summary": [Record<string, never>, BillingSummary];
   "cmux.settings.cloud.allotment.get": [Record<string, never>, AllotmentView];
   /** Settings > Team > Compute, an admin's click: scale down, hold, scale up, or Auto
    * (`cloud.allotment.set`); answers the resulting view. */
@@ -2792,6 +2825,10 @@ export type SettingsOps = {
    * error envelope (`code`, `message`, `details`). install, remove, on, off, order run only on the
    * person's click or key. */
   "cmux.settings.looks": [LooksRun, unknown];
+  /** Settings > Accounts > Delete Account: deletes the signed-in cmux account (cmux.com's `DELETE /api/account`)
+   * after this Mac's own dialog, then signs out. `confirmation` is the word the person typed; the app refuses
+   * any other, and any call the person did not approve on the dialog. */
+  "cmux.settings.account.delete": [{ confirmation: string }, { deleted: boolean }];
   /** Native: read-only Customize cmux checklist via the bundled CLI (`cmux --json customize checklist
    * --has NAME...`; Settings > General). */
   "cmux.settings.customize.checklist": [
@@ -2971,8 +3008,6 @@ export type SettingsStreams = {
   "cmux.page.command": { command: "find" | "focusSearch" | "back" | "forward" | "reset" };
 };
 
-export type SettingsStreamName = keyof SettingsStreams;
-
 /**
  * Page client (react-pages.md 1.1, `webviews/src/pages/shared/pageClient.ts`): a call rejects
  * with `code`, `message` and optional `details` (the protocol's ProtocolError). Any object of
@@ -3052,6 +3087,9 @@ export const settingsPageActions = [
   "importFromBrowser",
   // Settings > Mobile Sign In, from the iPhone card (msg 3790).
   "palette.auth.signIn",
+  // Settings > Accounts > Billing: Manage Billing (portal) and Choose Plan / Upgrade (checkout).
+  "billing.openPortal",
+  "palette.pro.upgrade",
   // A search no setting matches: opens the Customize chat with the words.
   "customize.open",
 ] as const;
