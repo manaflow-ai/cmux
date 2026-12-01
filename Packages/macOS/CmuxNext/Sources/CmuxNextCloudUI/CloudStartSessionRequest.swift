@@ -1,6 +1,7 @@
 package import CmuxNextActions
 package import CmuxNextCloud
 import CmuxNextCloudStart
+import CmuxNextWakeups
 package import Foundation
 
 /// The named or automatic destination and the agent a Cloud session should open.
@@ -49,9 +50,20 @@ package struct CloudStartSessionRequest: Equatable {
     @MainActor package func preflight(setup: CloudSetup, scheme: String, refreshNamed: @MainActor () async throws -> Void = Self.skipNamedRefresh,
                                      heldRefusal: (String) -> String? = { _ in nil }) async throws -> Self {
         if agent == "claude", machineID == nil, name != nil { try await refreshNamed() }
-        let signedIn = agent == "claude" ? await setup.readyClaudeMachines(machine: machineID, name: machineID == nil ? name : nil) : []
+        let (initialChoice, initialRefusal) = await setup.launchReadiness(harness: agent, model: model, readyClaude: false)
+        let signedIn: [String]
+        let choice: CloudSetup.Choice
+        let refusal: CloudSetup.Refusal?
+        if agent == "claude", initialRefusal != nil {
+            signedIn = await setup.readyClaudeMachines(machine: machineID, name: machineID == nil ? name : nil)
+            (choice, refusal) = signedIn.isEmpty
+                ? (initialChoice, initialRefusal)
+                : await setup.launchReadiness(harness: agent, model: model, readyClaude: true)
+        } else {
+            signedIn = []
+            (choice, refusal) = (initialChoice, initialRefusal)
+        }
         let ready = signedIn.first
-        let (choice, refusal) = await setup.launchReadiness(harness: agent, model: model, readyClaude: ready != nil)
         let named = agent == "claude" ? setup.claudeMachine(named: destinationName) : nil
         let candidate = machineID ?? ready ?? named
         var request = self
@@ -68,15 +80,33 @@ package struct CloudStartSessionRequest: Equatable {
     /// Both setup and placement use only the current list to resolve a name.
     /// `failure`: why the list read failed (the service's last list error or why Cloud cannot run), or nil; a refusal
     /// names it instead of guessing that a machine by the name may exist.
+    /// A read that did not land is read again `reread.tries` times, each after `reread.pause(attempt)`, before the start
+    /// refuses: production 2026-12-01, 4 of 11 new Cloud chats stopped here in 6 to 46 s on a busy team's list (the
+    /// server overloaded, or a read another refresh superseded, which said "may already exist").
+    package struct ListReread {
+        package var tries: Int
+        package var pause: @MainActor (Int) async -> Void
+        package init(tries: Int, pause: @escaping @MainActor (Int) async -> Void) { (self.tries, self.pause) = (tries, pause) }
+        /// Two more reads, about 1 s then 3 s apart (a failed read's backoff, never a poll).
+        package static let standard = ListReread(tries: 2) { attempt in
+            var backoff = Backoff(initial: .seconds(1), maximum: .seconds(3), multiplier: 3)
+            for _ in 0..<attempt { _ = backoff.next() }
+            try? await backoff.wait(owner: "cloud.start.list")
+        }
+    }
+
     @MainActor package func requireFreshNamedList(
         isFresh: () -> Bool, refresh: @MainActor () async -> Void, check: () throws -> Void,
-        failure: () -> String? = { nil }
+        failure: () -> String? = { nil }, reread: ListReread? = nil
     ) async throws {
         if !isFresh() { await refresh() }
+        for attempt in 0..<(reread?.tries ?? 0) where !isFresh() && !Task.isCancelled {
+            try check(); await reread?.pause(attempt); await refresh()
+        }
         try check()
         guard isFresh() else {
             let asked = asked(machine: destinationName)
-            if let reason = failure()?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+            if let reason = failure()?.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "."))), !reason.isEmpty {
                 throw Refusal(message: CloudStartSessionStrings.listFailed(asked, reason: reason))
             }
             throw Refusal(message: CloudStartSessionStrings.listUnread(asked))
@@ -115,9 +145,11 @@ package struct CloudStartSessionRequest: Equatable {
     }
 
     @MainActor package func launchReadiness(setup: CloudSetup, machine: String) async -> Readiness {
-        var ready = agent == "claude" && claudeSignedIn.contains(machine)
-        if agent == "claude", !ready { ready = await setup.readyClaudeMachines(machine: machine).contains(machine) }
-        return await setup.launchReadiness(harness: agent, model: model, readyClaude: ready)
+        let initial = await setup.launchReadiness(harness: agent, model: model, readyClaude: false)
+        guard agent == "claude", initial.refusal != nil else { return initial }
+        var ready = claudeSignedIn.contains(machine)
+        if !ready { ready = await setup.readyClaudeMachines(machine: machine).contains(machine) }
+        return ready ? await setup.launchReadiness(harness: agent, model: model, readyClaude: true) : initial
     }
 
     /// The run as asked: what ``preflight(setup:scheme:refreshNamed:heldRefusal:)`` read on the way (``claudeSignedIn``) is no part of it.
