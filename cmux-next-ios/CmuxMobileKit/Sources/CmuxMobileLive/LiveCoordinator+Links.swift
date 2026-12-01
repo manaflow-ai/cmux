@@ -777,6 +777,7 @@ extension LiveCoordinator {
         let capabilities = Set(object?["capabilities"] as? [String] ?? [])
         if store.macCapabilities[macID] != capabilities { store.macCapabilities[macID] = capabilities }
         #if canImport(CmuxMobileLinkFFI)
+        Self.noteMailboxSends(macID: macID, capabilities: capabilities)
         // The signal a pairing-requests poll that found no capabilities yet waits for (ask-45c37458ea).
         pairRequests.capabilitiesKnown(macID: macID)
         #endif

@@ -1181,6 +1181,9 @@ public final class LiveCoordinator {
         session.acpmux.transcriptCache = transcriptCache
         let macID = mac.id
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
+        #if canImport(CmuxMobileLinkFFI)
+        session.acpmux.heldSendMailbox = self
+        #endif
         wire(session)
         sessions[mac.id] = session
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {
