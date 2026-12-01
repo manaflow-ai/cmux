@@ -98,9 +98,15 @@ def run(argv: list[str], root: Path) -> tuple[int, str, float]:
 
 
 def export(repo: Path, rev: str, into: Path) -> None:
-    archive = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", rev], check=True,
-                             capture_output=True).stdout
-    subprocess.run(["tar", "-x", "-C", str(into)], input=archive, check=True)
+    """REV's tree into INTO, streamed from git archive into tar (the tree is about 1.6 GB: holding it in memory first
+    cost a runner that much RAM and the copy's time)."""
+    archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", rev], stdout=subprocess.PIPE)
+    try:
+        subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
+    finally:
+        archive.stdout.close()
+        if archive.wait() != 0:
+            raise subprocess.CalledProcessError(archive.returncode, "git archive")
     give_history(repo, rev, into)
 
 
@@ -202,20 +208,32 @@ def main(argv: list[str] | None = None) -> int:
         if not guards:
             print("static checks: the change touches no guard's inputs")
         return 0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(guards)) as pool:
-        futs = {name: pool.submit(run, cmd, repo) for name, cmd, _ in guards}
-        results = {n: f.result() for n, f in futs.items()}
-    reds = [n for n, (rc, _, _) in results.items() if rc != 0]
-    base_results: dict[str, tuple[int, str, float]] = {}
-    base_root = ""
-    if reds:
-        with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp:
-            base_root = tmp
-            export(repo, args.base, Path(tmp))
-            by_name = {n: c for n, c, _ in guards}
-            with concurrent.futures.ThreadPoolExecutor(max_workers=len(reds)) as pool:
-                futs = {n: pool.submit(run, by_name[n], Path(tmp)) for n in reds}
-                base_results = {n: f.result() for n, f in futs.items()}
+    # The base runs beside the merge, not after it: the base has been red on most of these guards for days, so nearly
+    # every run needed the base pass anyway, and running it second doubled the job (2026-12-01, job 142475969178: the
+    # step took 178 s, its slowest merge guard 57 s). A base result is read only for a guard
+    # red on the merge, as before; one green on the merge is computed and dropped. Detector:
+    # test_ci_fast_gate_static_checks.BaseBesideMerge
+    with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp, \
+            concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
+        base_root = tmp
+        exported = pool.submit(export, repo, args.base, Path(tmp))
+        merge_futs = {name: pool.submit(run, cmd, repo) for name, cmd, _ in guards}
+
+        def on_base(cmd: list[str]) -> tuple[int, str, float]:
+            exported.result()
+            return run(cmd, Path(tmp))
+
+        base_futs = {name: pool.submit(on_base, cmd) for name, cmd, _ in guards}
+        results = {n: f.result() for n, f in merge_futs.items()}
+        reds = [n for n, (rc, _, _) in results.items() if rc != 0]
+        base_results: dict[str, tuple[int, str, float]] = {n: base_futs[n].result() for n in reds}
+        for n, f in base_futs.items():
+            if n not in base_results:
+                f.cancel()
+        if not reds:
+            base_root = ""
+        else:
+            exported.result()
     roots = (str(repo), str(base_root))
     new = judge(results, base_results, roots)
     lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]
