@@ -3,7 +3,12 @@
 Lawrence (2026-11-09): Home is Swift. Toasts, dialogs, toolbars, the sidebar and everything in
 Cmd+Shift+P are Swift. Only the agent chat UI is React. Core logic is Rust.
 
-This file is the rule for new work and for review. It replaces the MOVE verdicts of
+This file is the rule for new work and for review. Why it was decided, and every later fork between
+two ways to build a surface or two defaults, is one entry in the team's junction log (cmuxterm-hq
+`decisions/junctions.md`); a change that reverses one updates its entry and deletes the losing side's plan
+and unreachable code the same day.
+
+This file replaces the MOVE verdicts of
 `react-screens.md` for native chrome; that file's KEEP rows already said the same.
 
 ## The rule
@@ -60,5 +65,11 @@ under `webviews/src/pages/` needs a row:
 - `review`: hosted inside native chrome and not judged yet. Judge it, then make it `page` or `debt`.
 
 A directory with no row fails. With `--base`, a row that is new since the base must be `page`: no
-change may add debt. The check cannot see a web view hosted inside native chrome; that part is the
-review bots' (`.github/review-bot-rules/native-chrome-layer.md`).
+change may add debt.
+
+The same check keeps the Command Palette in Swift (question 3): a file of `CmuxNextPalette` that
+imports WebKit or the pages module, or names `WKWebView` or `PageWebView`, fails. On 2026-11-11 the
+target has none, and it does not depend on the pages module.
+
+The check cannot see a web view hosted inside other native chrome; that part is the review bots'
+(`.github/review-bot-rules/native-chrome-layer.md`).

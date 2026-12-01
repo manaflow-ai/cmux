@@ -19,9 +19,12 @@ check counts `findings` only; a key in a home, a workspace (its node_modules too
 every live process's environment and command line, read every file and directory, and finished the walk
 inside its budget. Anything less is listed (`gaps`), and a clean check must treat it as unknown.
 
-Usage: python3 -I cloud-key-probe.py [--root DIR] [--budget-s N]
+Usage: python3 -I cloud-key-probe.py [--root DIR] [--budget-s N] [--stuck-grace-s N]
   --root DIR    read DIR/proc, DIR/home, DIR/etc ... instead of the real ones (the tests plant keys there)
   --budget-s N  stop the file walk after N seconds and say so (`truncated`); default 90
+  --stuck-grace-s N  a read stuck past the budget by N more seconds (a slow lazily fetched disk, a FIFO named as
+                a process's environ) ends the probe there: it answers with what it read, a gap named, and exits, so it
+                never outlives the exec that waits for it; default 25
   --as-root     count the run as root (the tests' planted tree is read as its owner)
 """
 
@@ -31,6 +34,7 @@ import os
 import re
 import stat
 import sys
+import threading
 import time
 import urllib.parse
 
@@ -153,6 +157,11 @@ LOGIN_FILES = {
 # Installed software, by place: what the image build put in /opt, and the harnesses' plugin caches.
 # Only the harnesses' own caches in a home count: a project's `.claude/plugins` (in a workspace) is the person's.
 SHIPPED = re.compile(r"^/opt/|^/(?:root|home/[^/]+)/(?:\.codex/\.tmp/plugins|\.claude/plugins)/")
+# An installed Python library's own tree under /opt: its source and test data name the `"refresh_token":` field (an
+# OAuth client library's grants), so that context is its public text there too. Prod 11-28 (run 46130359207): 6 of 8
+# clean-room findings were these. A key's name given a value stays a finding even here.
+SHIPPED_LIBRARY = re.compile(r"^/opt/.*/(?:site|dist)-packages/")
+SHIPPED_LIBRARY_CONTEXT = frozenset({"an OAuth refresh token"})
 # Programs the machine's installers put in its home, matched only when the file is a program (ELF), each with the only
 # kinds of match it ships: acpmux and cmux carry a secret scanner's list of known public Google keys, and Codex (copied
 # to arg0/apply_patch) its own key prefixes. Any other kind in such a file, or a match in any other program there, is a
@@ -710,21 +719,23 @@ def scan_file(path, deadline=math.inf):
             whole, rest = block[:cut], block[cut - carried:]
             # `dead`: a line whose escapes lead nowhere. escape_hit reads the whole line, so each of its other `\u00`
             # hits would read it again: a line of many escapes cost its length times their number.
-            seen_to, last, dead = 0, -1, -1
+            # `start` and `end` bound the line of the last hit (`end` at its newline): a hit before `end` is on that line,
+            # and the next line's bounds are searched from there, so each byte is searched once however many hits a line has.
+            seen_to, last, dead, start, end = 0, -1, -1, 0, -1
             for hit in PREFILTER.finditer(whole):
                 if time.monotonic() > deadline:
                     raise OutOfTime(out)
-                start = whole.rfind(b"\n", 0, hit.start()) + 1
+                if hit.start() > end:
+                    start = whole.rfind(b"\n", max(end, 0), hit.start()) + 1
+                    end = whole.find(b"\n", hit.start())
+                    end = len(whole) if end < 0 else end
                 if start == last or (start == dead and hit.group(0) == b"\\u00"):
                     continue
-                stop_at = whole.find(b"\n", hit.start())
-                if escape_hit(hit, whole[start:len(whole) if stop_at < 0 else stop_at].decode("utf-8", "replace")):
+                if escape_hit(hit, whole[start:end].decode("utf-8", "replace")):
                     dead = start
                     continue
                 line += whole.count(b"\n", seen_to, start)
                 seen_to = last = start
-                end = whole.find(b"\n", hit.start())
-                end = len(whole) if end < 0 else end
                 seen = {what for _, what in scan_text(whole[start:end].decode("utf-8", "replace"))}
                 # A value on a later line: the stretch after the hit, read ahead past this chunk's end if need be
                 # (what is read ahead is kept for the next chunk).
@@ -924,8 +935,10 @@ def scan_files(root, deadline, report):
                 # found by its context (a key's name given a secret, or a `"refresh_token":` field, as in an
                 # assignment in /opt/tool/.env) is configuration, a finding anywhere.
                 shipped = shipped_kinds(where, path) or frozenset()
+                library = SHIPPED_LIBRARY_CONTEXT if SHIPPED_LIBRARY.search(where) else frozenset()
                 for line, what in hits:
-                    listed = report["shipped"] if what in shipped and what not in CONTEXTUAL else report["findings"]
+                    public = what in shipped and (what not in CONTEXTUAL or what in library)
+                    listed = report["shipped"] if public else report["findings"]
                     listed.append({"place": "file", "where": where, "line": line, "what": what})
                 if out_of_time:
                     # A file read in part: what it showed is reported, and the walk is cut there.
@@ -960,6 +973,7 @@ def shown(root, path):
 def main(argv):
     root = "/"
     budget = 90.0
+    grace = 25.0
     as_root = os.geteuid() == 0
     i = 0
     while i < len(argv):
@@ -973,6 +987,9 @@ def main(argv):
         elif argv[i] == "--budget-s":
             budget = float(argv[i + 1])
             i += 2
+        elif argv[i] == "--stuck-grace-s":
+            grace = float(argv[i + 1])
+            i += 2
         else:
             print(__doc__, file=sys.stderr)
             return 2
@@ -985,30 +1002,68 @@ def main(argv):
         "unreadable": [],
         "truncated": False,
     }
+    # One answer, from whichever gets there first: the walk's end, or the watchdog when a read is stuck past the
+    # budget. Production run 46230923865 (11-29 06:39Z): the probe's exec gave no answer in 305 s against its 240 s
+    # budget, and the guest's next execs then got none either while it kept reading.
+    answered = threading.Lock()
+
+    def answer(stuck):
+        # The watchdog answers only if the walk has not; a walk that ends while the watchdog answers waits for its exit.
+        if not answered.acquire(blocking=not stuck):
+            return
+        for _ in range(20):
+            try:
+                print(answer_line(report, budget, t0, as_root, stuck), flush=True)
+                break
+            except RuntimeError:  # the walk grew a list while it was copied: try again
+                time.sleep(0.01)
+        if stuck:
+            # The stuck read holds this process open: close its output so the exec's answer ends here, then exit.
+            for fd in (1, 2):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            os._exit(0)
+
+    watchdog = threading.Timer(budget + grace, answer, args=(True,))
+    watchdog.daemon = True
+    watchdog.start()
     me = own_chain()
     scan_processes(root, me, report)
     report["_login"] = set()
     scan_login_files(root, report)
     scan_files(root, t0 + budget, report)
-    del report["_login"]
+    watchdog.cancel()
+    answer(False)
+    return 0
+
+
+def answer_line(report, budget, t0, as_root, stuck):
+    """The `@@keyprobe ` line: what was read, and every gap in it."""
     unreadable = sorted(set(report["unreadable"]))
+    scanned = dict(report["scanned"])
     gaps = []
     if not as_root:
         gaps.append("not run as root")
-    if report["scanned"]["procs_unreadable"]:
-        gaps.append(f"{report['scanned']['procs_unreadable']} processes unreadable")
-    if report["scanned"]["files_unreadable"]:
-        gaps.append(f"{report['scanned']['files_unreadable']} files unreadable")
+    if scanned["procs_unreadable"]:
+        gaps.append(f"{scanned['procs_unreadable']} processes unreadable")
+    if scanned["files_unreadable"]:
+        gaps.append(f"{scanned['files_unreadable']} files unreadable")
     if unreadable:
         gaps.append(f"{len(unreadable)} folders or /proc unreadable")
-    if report["truncated"]:
+    if stuck:
+        gaps.append(f"a read was stuck past the {budget:g} s budget, so the probe stopped there")
+    elif report["truncated"]:
         gaps.append(f"the file walk ran past its {budget:g} s budget")
-    report["unreadable"] = unreadable[:20]
-    report["gaps"] = gaps
-    report["complete"] = not gaps
-    report["ms"] = int((time.monotonic() - t0) * 1000)
-    print("@@keyprobe " + json.dumps(redacted(report), sort_keys=True))
-    return 0
+    out = {k: v for k, v in report.items() if k != "_login"}
+    out["findings"], out["shipped"], out["scanned"] = list(report["findings"]), list(report["shipped"]), scanned
+    out["truncated"] = bool(report["truncated"] or stuck)
+    out["unreadable"] = unreadable[:20]
+    out["gaps"] = gaps
+    out["complete"] = not gaps
+    out["ms"] = int((time.monotonic() - t0) * 1000)
+    return "@@keyprobe " + json.dumps(redacted(out), sort_keys=True)
 
 
 if __name__ == "__main__":

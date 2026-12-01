@@ -37,7 +37,7 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
     private var lines: [Int: (look: HomeRecipientLook, detail: String)] = [:]
 
     let table = NSTableView()
-    let scroll = NSScrollView()
+    let scroll = OverlayScrollView()
     let emptyLabel = ThemedLabel(wrappingLabelWithString: "")
     /// The list floats over the page: the shared overlay glass, never the solid popup surface
     /// (Leo 2026-10-21: "STOP DOING SOLID. WE HAVE GLASS, SO JUST USE GLASS.").
@@ -110,10 +110,31 @@ public final class HomeRecipientSuggestionsView: NSView, NSTableViewDataSource, 
     }
 
     /// The height the view wants for its rows (at most ``maxRows`` rows' height).
+    /// Rust's `compose.list.preferredHeight`: a row's height is by its kind, so each row goes as one.
     public var preferredHeight: CGFloat {
-        if emptyText != nil { return 44 }
-        let all = rows.reduce(CGFloat(0)) { $0 + Self.height(of: $1) }
-        return min(all, CGFloat(Self.maxRows) * Self.rowHeight) + 8
+        let list = HeightList(rows: rows.map(HeightRow.init), showsEmptyText: emptyText != nil)
+        let fallback = Double(min(CGFloat(rows.count), CGFloat(Self.maxRows)) * Self.rowHeight + 8)
+        return CGFloat(HomeComposeRules().call("list.preferredHeight", HeightRequest(list: list), fallback: fallback))
+    }
+
+    /// `compose.list.preferredHeight`'s request: the list's rows by kind (a header's own section
+    /// does not change its height, so every header goes as `chiefs`).
+    private nonisolated struct HeightRequest: Encodable { var list: HeightList }
+    private nonisolated struct HeightList: Encodable {
+        var rows: [HeightRow]
+        var showsEmptyText: Bool
+    }
+    private nonisolated struct HeightRow: Encodable {
+        var kind: String
+        var section: String?
+        init(_ row: HomeRecipientSuggestion) {
+            if case .header = row {
+                kind = "header"
+                section = "chiefs"
+            } else {
+                kind = "newChief"
+            }
+        }
     }
 
     /// Moves the highlight by `offset` pickable rows (headers are skipped), stopping at the ends.

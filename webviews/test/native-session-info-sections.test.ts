@@ -14,6 +14,32 @@ import { until } from "./support/until";
 
 const t: Translate = (key, values) => translate(key, values, "en");
 
+test("screen sharing is one action below the named machine and preserves Cloud lifetime", async () => {
+  const actions = new NativeInfoActions();
+  let requests = 0;
+  const section = environmentSection(
+    {
+      summary: { sessionId: "cloud-chat", hostKind: "cloud", host: "Maple" },
+      onShareScreen: () => {
+        requests += 1;
+      },
+      screenShareKind: "view",
+      screenShareNote: "Host approval is required.",
+    },
+    actions,
+    t,
+  )!;
+  expect(section.rows[0]!.id).toBe("machine");
+  expect(section.rows[0]!.subtitle).toBe(t("cloudRepository.lifetime"));
+  const share = section.rows[1]!;
+  expect(share.id).toBe("screen-sharing");
+  expect(share.title).toBe(t("sessionInfo.environment.viewScreen"));
+  expect(share.subtitle).toBe("Host approval is required.");
+  actions.run(share.action!);
+  await Promise.resolve();
+  expect(requests).toBe(1);
+});
+
 test("Cloud environment actions retain anchors, grants and one Remote Control switch", async () => {
   const actions = new NativeInfoActions();
   let anchored: unknown;
@@ -195,7 +221,9 @@ test("Context keeps measured colored segments, expandable lists and Compact", as
     actions,
     t,
   )!;
-  expect(section.segments).toEqual([
+  // The head shows the title alone; the bar sits under the open section's "N% used" line (#53132).
+  expect(section.segments).toBeUndefined();
+  expect(section.rows[0]!.segments).toEqual([
     { share: 0.3, color: "context0" },
     { share: 0.1, color: "buffer" },
   ]);
@@ -378,7 +406,7 @@ test("Changes uses the state color for every pull-request glyph", () => {
   );
 });
 
-test("Sources preserves scoped paths and renders refused opens", () => {
+test("Sources resolves file paths and renders refused opens", () => {
   const section = sourcesSection(
     {
       sources: [
@@ -397,5 +425,7 @@ test("Sources preserves scoped paths and renders refused opens", () => {
   )!;
   expect(section.rows[0]).toMatchObject({ tone: "failed", subtitle: "Could not open" });
   expect(section.rows[0]!.action).toBeUndefined();
-  expect(section.rows[1]!.action).toBeUndefined();
+  // A file outside the chat's folder opens too: the App decides how (sourcesSectionModel.ts
+  // `openSourceFile`: `file.open`, else the path chip's `link.openPath`; cmux#66270).
+  expect(section.rows[1]).toMatchObject({ help: "/secret", action: "sources.openFile:/secret" });
 });

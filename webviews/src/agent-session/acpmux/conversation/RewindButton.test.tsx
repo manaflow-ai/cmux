@@ -10,7 +10,8 @@ import { translate } from "../i18n";
 import { TranscriptReadOnly } from "./readOnly";
 import { TurnActionsContext, type TurnActions } from "./turnActions";
 import { UserBubble } from "./UserBubble";
-import { rewindSeconds } from "./MessageActions";
+import { rewindSeconds } from "./rewindSeconds";
+import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -48,6 +49,7 @@ function installDom(): HTMLElement {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
