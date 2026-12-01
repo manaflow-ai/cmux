@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 import os
 
@@ -1295,10 +1296,23 @@ public struct AgentSessionAttachError: Error, Sendable, Equatable {
 }
 
 /// The current push handler, read on the transport's reader thread.
-private final class HandlerBox: Sendable {
-    private let lock = OSAllocatedUnfairLock<AgentSessionAttachClient.EventHandler?>(initialState: nil)
-    var current: AgentSessionAttachClient.EventHandler? { lock.withLock { $0 } }
-    func set(_ handler: AgentSessionAttachClient.EventHandler?) { lock.withLock { $0 = handler } }
+///
+/// The closure lives inside a non-generic struct rather than directly as the lock's generic `Value`
+/// so `withLock` never performs an `inout` reabstraction writeback that wraps the stored closure in
+/// two more thunks on every read (#40144).
+final class HandlerBox: Sendable {
+    private struct State {
+        var handler: AgentSessionAttachClient.EventHandler?
+    }
+
+    private let lock = Mutex(State())
+    var current: AgentSessionAttachClient.EventHandler? { lock.withLock { $0.handler } }
+    func set(_ handler: AgentSessionAttachClient.EventHandler?) { lock.withLock { $0.handler = handler } }
     /// The handler, which is cleared: one caller tells it the attachment ended.
-    func take() -> AgentSessionAttachClient.EventHandler? { lock.withLock { current in defer { current = nil }; return current } }
+    func take() -> AgentSessionAttachClient.EventHandler? {
+        lock.withLock { state in
+            defer { state.handler = nil }
+            return state.handler
+        }
+    }
 }
