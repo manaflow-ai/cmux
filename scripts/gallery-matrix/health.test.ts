@@ -1,7 +1,17 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { brokenReason, brokenStates, judge, shardStates, stateKey, stillBroken, summary } from "./health";
+import {
+  brokenReason,
+  brokenStates,
+  judge,
+  shardStates,
+  stateKey,
+  stillBroken,
+  summary,
+  axeReport,
+  axeSummary,
+} from "./health";
 
 const ready = { id: "a", params: { entry: "ui.select", variant: "open" }, ready: "1" };
 
@@ -125,4 +135,19 @@ test("the last retry of a few cases renders them one at a time, as the base repl
   expect(retryConcurrency(12, true, 86)).toBe(3);
   // An earlier retry still runs a quarter, however few cases it has.
   expect(retryConcurrency(12, false, 4)).toBe(3);
+});
+
+test("axe violations are counted by rule and state, and a state without axe is not checked", () => {
+  const report = axeReport([
+    { params: { entry: "a", variant: "x" }, axe: [{ id: "color-contrast", impact: "serious", nodes: 2 }] },
+    { params: { entry: "a", variant: "x", colorScheme: "dark" }, axe: [{ id: "color-contrast", impact: "serious", nodes: 1 }, { id: "label", impact: "critical", nodes: 1 }] },
+    { params: { entry: "b", variant: "y" }, axe: [] },
+    { params: { entry: "c", variant: "z" }, axe: null },
+  ]);
+  expect(report.states).toBe(2);
+  expect(report.withViolations).toBe(1);
+  expect(report.nodes).toBe(4);
+  expect(report.rules.map((r) => r.rule)).toEqual(["color-contrast", "label"]);
+  expect(axeSummary(report)).toContain("1 of 2 states");
+  expect(axeSummary(axeReport([]))).toBe("");
 });
