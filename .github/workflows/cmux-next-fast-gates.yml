@@ -659,7 +659,11 @@ jobs:
             /tests/test_outbound_hosts.py
             /tests/guard_delta.py
             /tests/test_classic_cloud_routes.py
+            /tests/test_cmux_next_static_capability_runtime_only.py
             /tests/guard_delta.py
+            # The static capabilities gate runs this test (#70786); without it the gate failed on every merge, the base's
+            # too (fast-gates run 46603838286, tests/test_fast_gates_sparse_covers_check_inputs.py).
+            /tests/test_cmux_next_static_capability_runtime_only.py
             /docs/mdm/
             /docs/ci/cmux-next-workflow-notes.md
             /docs/ci/nightly-workflow-notes.md
@@ -925,7 +929,7 @@ jobs:
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
             # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
-            grep -qE '^Packages/macOS/.+(\.swift|/Package\.resolved)$' <<<"$changed" && swift=true
+            grep -qE '^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$' <<<"$changed" && swift=true
             # What cmux-tui-clippy-changed.py reads as a member change, the lock, the pin or the cargo config.
             grep -qE '^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$' <<<"$changed" && rust=true
             # Any Cargo manifest, lock, toolchain pin or cargo config in any of the tracked workspaces: what

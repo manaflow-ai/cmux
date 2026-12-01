@@ -69,6 +69,7 @@ import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
 import { rememberPick } from "./lastPick";
+import { selectedChatPlace, useSelectedChatPick } from "./selectedChatPick";
 import {
   cloudPickerEntries,
   cloudServedEntries,
@@ -541,6 +542,30 @@ export function ComposerPickers({
   // A pick in a chat on another machine names that machine's models: this one's new chats keep theirs. A Cloud machine's pick is the machine's (cloudAgentPick.ts), never this Mac's remembered pick.
   // Only a New Tab's pick is New Tab's (lastPick.ts): a started chat's pick is that chat's, which acpmux saves as the next chat's start (Leo 2026-11-27: "it should purely just be new tab"). A New Tab's chips and its pre-start chat name no session (newTabStart).
   const remembers = !summary?.host && summary?.hostKind !== "cloud" && !onCloud && (onNewTab || !summary?.sessionId);
+  // The chat the person is on is what Cmd+N, Cmd+D and Cmd+Shift+D start as (selectedChatPick.ts): a
+  // started chat notes its agent, model, level, Fast, permission mode and place while it has the
+  // keyboard. A harness still switching reports nothing it runs yet.
+  const selectedPlace = sessionId && !onNewTab && !startsChat ? selectedChatPlace(snapshot) : undefined;
+  const selectedUltracode = ultracode !== undefined && ultracode.current === ultracode.on;
+  const selectedEffort = selectedUltracode ? "ultracode" : currentEffort;
+  const reportedFastOption = summary?.configOptions?.find(isFastModeOption);
+  const selectedFast =
+    reportedFastOption && fastMode ? (fastModeIsOn(fastMode) ? fastMode.currentValue : fastMode.offValue) : undefined;
+  const selectedMode = summary?.modes?.currentModeId;
+  useSelectedChatPick(
+    selectedPlace && harness && current && !switching
+      ? {
+          harness,
+          model: current,
+          ...(selectedEffort ? { effort: selectedEffort } : {}),
+          ...(selectedFast ? { fast: selectedFast } : {}),
+          ...(selectedMode ? { mode: selectedMode } : {}),
+          optionsLoaded: summary?.configOptions !== undefined,
+          ...((folder ?? summary?.cwd) ? { folder: folder ?? summary?.cwd } : {}),
+          place: selectedPlace,
+        }
+      : undefined,
+  );
   // Before the chat has a session (a New Tab's deferred chat, a harness still starting) the switch
   // holds every pick and applies it before the first prompt (harnessSwitch.ts), so a combo's effort
   // and Fast go with it. An option with no row yet is held under its kind's id; the switch maps it
@@ -967,7 +992,16 @@ export function ComposerPickers({
         ? (openingEntry?.effort ?? (keptModel && listedModel === keptModel ? keptChips?.effort : undefined))
         : snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effort);
   const startEffortKey = startEffort ? LEVEL_KEYS[startEffort] : undefined;
-  const pendingEffort = lastChips?.effort ?? (startEffortKey ? t(startEffortKey) : undefined);
+  const pendingEffort =
+    (summary?.pendingEffort
+      ? summary.pendingEffort === "ultracode"
+        ? t("effort.level.ultracode")
+        : startEffortKey
+          ? t(startEffortKey)
+          : undefined
+      : undefined) ??
+    lastChips?.effort ??
+    (startEffortKey ? t(startEffortKey) : undefined);
   // The button names a level, never the word Reasoning (Leo 2026-10-20): the listed level, else the
   // level the effort value is (one the model's row lacks), else what this harness's chats last
   // showed, else acpmux's start level. Unknown: the button names the model alone.
@@ -1030,7 +1064,9 @@ export function ComposerPickers({
           ? heldLevels.find((choice) => choice.id === heldModel?.defaultEffort)?.id
           : undefined)));
   // The held chip steps down like the reported one: "Med" in a narrow row (composerRowFit.ts).
-  const heldChoice = heldLevels.find((choice) => choice.id === heldValue);
+  const heldChoice =
+    heldLevels.find((choice) => choice.id === heldValue) ??
+    (heldValue === "ultracode" ? { id: "ultracode", name: t("effort.level.ultracode") } : undefined);
   const heldShort = heldChoice && heldChoice.id !== "ultracode" ? shortLevel(heldChoice, t) : undefined;
   // Before a chat reports its modes, the access chip names the mode acpmux says it will start in
   // (`_acpmux/start_mode`: kept answer first, then the asked one), never the harness's last chat's

@@ -31,6 +31,8 @@ pub(super) struct Loop<C> {
     pub projections: Arc<super::projection::Projections>,
     network: Option<watch::Receiver<u64>>,
     new_chats: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// The machine each chat's folder is synced with now, as last told to `ctx.live`.
+    live: HashMap<String, super::live::LiveTo>,
 }
 
 /// Ends when the network changed. Never, for a machine that is not told.
@@ -56,7 +58,15 @@ impl<C: AutoCloud + 'static> Loop<C> {
         commands: Commands,
     ) -> Loop<C> {
         let side = if me.is_vm() { Side::Machine } else { Side::Laptop };
-        let ctx = Ctx { hub: hub.clone(), cloud, me, commands, clock: options.clock, importer };
+        let ctx = Ctx {
+            hub: hub.clone(),
+            cloud,
+            me,
+            commands,
+            clock: options.clock,
+            importer,
+            live: options.live,
+        };
         Loop {
             hub,
             ctx,
@@ -66,6 +76,7 @@ impl<C: AutoCloud + 'static> Loop<C> {
             projections: Arc::default(),
             network: options.network,
             new_chats: options.new_chats,
+            live: HashMap::new(),
         }
     }
 
@@ -103,6 +114,7 @@ impl<C: AutoCloud + 'static> Loop<C> {
                 () = timer => self.ticks().await,
                 () = network_changed(&mut network) => self.network_changed().await,
             }
+            self.sync_live();
         }
     }
 
@@ -429,6 +441,43 @@ impl<C: AutoCloud + 'static> Loop<C> {
         }
         if let Some(change) = again {
             self.read_work(id, change);
+        }
+    }
+}
+
+impl<C: AutoCloud + 'static> Loop<C> {
+    /// Tells `ctx.live` each chat whose live sync should change: started when a Cloud machine
+    /// holds it, stopped when it is home, Auto is off or the loop no longer follows it.
+    fn sync_live(&mut self) {
+        let Some(live) = self.ctx.live.clone() else { return };
+        let side = self.side;
+        for (id, tracked) in &self.chats {
+            let want = super::live::wanted(side, tracked.view.as_ref());
+            let now = self.live.get(id);
+            let same = match (&want, now) {
+                (Some((machine, _)), Some(now)) => *machine == now.machine,
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                continue;
+            }
+            let to = want.and_then(|(machine, team)| {
+                let session = self.hub.auto_session(id)?;
+                let folder = session.read_meta(|meta| meta.cwd.clone());
+                Some(super::live::LiveTo { machine, team, folder })
+            });
+            live.set(id, to.clone());
+            match to {
+                Some(to) => self.live.insert(id.clone(), to),
+                None => self.live.remove(id),
+            };
+        }
+        let gone: Vec<String> =
+            self.live.keys().filter(|id| !self.chats.contains_key(*id)).cloned().collect();
+        for id in gone {
+            live.set(&id, None);
+            self.live.remove(&id);
         }
     }
 }
