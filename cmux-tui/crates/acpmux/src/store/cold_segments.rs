@@ -65,9 +65,8 @@ pub const DEFAULT_LEVEL: i32 = 3;
 /// `Store::history_writer`, never appended to) goes cold with the others:
 /// `agents.chats.coldSegmentsHistory`, on unless set false. Forked and moved chats keep most of
 /// their bytes there.
-/// Written again (a failed meta save, a move received again), it is renamed in under the
-/// writers' lock, so a commit never removes the new one; the next settle finds the `.ndjson`
-/// beside an archive whose SHA-256 it does not match and sets the archive aside.
+/// Written again (a failed meta save, a move received again), the new one is the log: see
+/// [`supersede_history`].
 static HISTORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Sets [`HISTORY`] (`hub/cold_segments.rs`, from the settings at each move).
@@ -77,6 +76,20 @@ pub(crate) fn set_history(on: bool) {
 
 fn history_goes_cold() -> bool {
     HISTORY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A `000000` just renamed into `events` (`Store::history_writer`'s commit, under the writers'
+/// lock, so a move's commit, which checks and removes the segment under it too, never removes the
+/// new one) supersedes a cold archive of the old one: its index goes aside, so the next settle
+/// removes the archive as never committed. A crash before this leaves both; the settle then sets
+/// the archive aside for `000000`, whose rewrite always wins.
+pub(crate) fn supersede_history(events: &Path) -> Result<()> {
+    let idx = events.join(format!("{:06}{IDX_SUFFIX}", 0));
+    if crate::home_fs::try_exists_nofollow(&idx)? {
+        let aside = events.join(format!("{:06}{IDX_SUFFIX}.superseded-{}", 0, now_ms()));
+        crate::home_fs::rename(&idx, &aside)?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1109,6 +1122,18 @@ impl LocalStore {
                         #[cfg(test)]
                         super::log_sync::hold(&HOLD_SETTLE_BEFORE_REMOVE);
                         crate::home_fs::remove_file(&src)?;
+                    } else if index == 0 {
+                        // `000000` written again (`supersede_history`): the rewrite is the log.
+                        let at = now_ms();
+                        crate::home_fs::rename(
+                            &idx,
+                            events.join(format!("{index:06}{IDX_SUFFIX}.superseded-{at}")),
+                        )?;
+                        crate::home_fs::rename(
+                            &path,
+                            cold_dir.join(format!("{name}.superseded-{at}")),
+                        )?;
+                        changed.1 = true;
                     } else {
                         let aside = events.join(format!("{index:06}.ndjson.orphan-{}", now_ms()));
                         tracing::warn!(session = %id, index, "a segment beside its committed archive reads differently: kept as {}", aside.display());

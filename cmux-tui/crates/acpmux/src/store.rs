@@ -1311,7 +1311,6 @@ pub(crate) mod test_write_fault;
 
 /// [`LocalStore::history_writer`]'s segment `000000`.
 struct SegmentZero<'a> {
-    /// Renamed in under `writers`: a cold commit never removes a new one.
     store: &'a LocalStore,
     /// Taken by `commit`.
     file: Option<std::io::BufWriter<File>>,
@@ -1334,6 +1333,7 @@ impl HistoryWriter for SegmentZero<'_> {
         {
             let _writers = self.store.writers.lock_or_recover();
             crate::home_fs::rename(&self.tmp, &self.path)?;
+            cold_segments::supersede_history(&self.dir)?;
         }
         sync_directory(&self.dir)?;
         // `events/`, and the chat's folder, may be new (a fork with no record of its own yet): the
