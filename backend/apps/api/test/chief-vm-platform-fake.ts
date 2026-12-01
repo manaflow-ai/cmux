@@ -66,6 +66,37 @@ const chiefVm = async (env: Env, method: string, args: ReadonlyArray<any>): Prom
     await res.body?.cancel()
     return { ok: true, value: res.ok || res.status === 404 }
   }
+  const id = (x: unknown) => encodeURIComponent(String(x))
+  const status = async (res: Response) => (await res.body?.cancel(), res.status)
+  if (method === "identity.create") {
+    const res = await call(env, "POST", "/v5/identities", {})
+    const body = (await res.json().catch(() => null)) as { id?: unknown } | null
+    return { ok: true, value: { status: res.status, id: res.ok && typeof body?.id === "string" ? body.id : null } }
+  }
+  if (method === "identity.get") return { ok: true, value: await status(await call(env, "GET", `/v5/identities/${id(args[0])}`)) }
+  if (method === "identity.remove") return { ok: true, value: await status(await call(env, "DELETE", `/v5/identities/${id(args[0])}`)) }
+  if (method === "grant.add") return { ok: true, value: await status(await call(env, "POST", `/v5/identities/${id(args[0])}/permissions/vm`, { vmId: args[1], allowedLinuxUsers: args[2] })) }
+  if (method === "grant.remove") return { ok: true, value: await status(await call(env, "DELETE", `/v5/identities/${id(args[0])}/permissions/vm/${id(args[1])}`)) }
+  if (method === "token.revoke") return { ok: true, value: await status(await call(env, "DELETE", `/v5/identities/${id(args[0])}/tokens/${id(args[1])}`)) }
+  if (method === "token.mint") {
+    const res = await call(env, "POST", `/v5/identities/${id(args[0])}/tokens`, { expiresAt: new Date(Number(args[1])).toISOString() })
+    const body = (await res.json().catch(() => null)) as { id?: unknown; token?: unknown } | null
+    const ok = res.ok && typeof body?.token === "string" && typeof body.id === "string"
+    return { ok: true, value: { status: res.status, id: ok ? body!.id : null, token: ok ? body!.token : null } }
+  }
+  if (method === "execAs") {
+    const x = args[0] as { vm: string; token: string; command: string; timeoutMs: number; user: string; env?: Record<string, string>; stdin?: string }
+    const HEADER = "x-freestyle-identity-access-token"
+    const sent = await fetch(`${base(env)}/v5/vms/${id(x.vm)}/exec-await`, { method: "POST", redirect: "manual", headers: { ...BACKGROUND_AFTER, [HEADER]: x.token, "content-type": "application/json" }, body: JSON.stringify({ command: x.command, timeoutMs: x.timeoutMs, linuxUser: x.user, ...(x.env ? { env: x.env } : {}), ...(x.stdin ? { stdin: x.stdin } : {}) }) })
+    let settled: { res: Response; polled: boolean }
+    try {
+      settled = await settleBackground(sent, base(env), { [HEADER]: x.token }, Date.now() + x.timeoutMs + 15_000)
+    } catch (e) {
+      return fail("chief_vm.exec_lost", e instanceof BackgroundLost && e.outage ? `POST /exec-await: ${e.message}` : "POST /exec-await: no answer by the deadline (the command may have run)")
+    }
+    const r = (await settled.res.json().catch(() => ({}))) as { statusCode?: unknown; stdout?: unknown; stderr?: unknown; message?: unknown }
+    return { ok: true, value: { status: settled.res.status, polled: settled.polled, exit: typeof r.statusCode === "number" ? r.statusCode : 124, stdout: typeof r.stdout === "string" ? r.stdout : "", stderr: typeof r.stderr === "string" ? r.stderr : "", message: typeof r.message === "string" ? r.message.slice(0, 200) : null } }
+  }
   return { ok: false, error: { code: "chief_vm.unknown_method", message: `no chiefVm method ${method}`, final: true } }
 }
 
