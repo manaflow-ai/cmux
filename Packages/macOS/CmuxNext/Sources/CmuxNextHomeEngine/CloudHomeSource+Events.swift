@@ -123,7 +123,7 @@ nonisolated extension CloudHomeSource {
 }
 
 /// `cloud_home.changed`'s wire (cmux-home-rules `cloud_home/events.rs`).
-struct CloudHomeChangedRequest: Encodable {
+nonisolated struct CloudHomeChangedRequest: Encodable {
     struct Head: Encodable {
         let lastSeq: UInt64
         let rev: UInt64
@@ -143,7 +143,7 @@ struct CloudHomeChangedRequest: Encodable {
     let seq: UInt64?
 }
 
-struct CloudHomeChangedReply: Decodable {
+nonisolated struct CloudHomeChangedReply: Decodable {
     struct Patch: Decodable {
         let lastSeq: UInt64?
         let lastMessage: Bool
@@ -157,14 +157,14 @@ struct CloudHomeChangedReply: Decodable {
 }
 
 /// `cloud_home.report`'s wire.
-struct CloudHomeReportRequest: Encodable {
+nonisolated struct CloudHomeReportRequest: Encodable {
     let state: String
     let scope: String
     let conversation: String?
     let subscribed: Bool
 }
 
-struct CloudHomeReportReply: Decodable {
+nonisolated struct CloudHomeReportReply: Decodable {
     let degraded: Bool
     let reached: Bool
     let target: String
