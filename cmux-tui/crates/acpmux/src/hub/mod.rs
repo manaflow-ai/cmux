@@ -406,7 +406,6 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
-mod turn_window;
 mod turns_file;
 pub use shared::Shared;
 #[cfg(test)]
@@ -668,7 +667,6 @@ pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,
 };
 pub use spawn::expand_env_value;
-pub use turn_window::{MAX_WINDOW_TURNS, TurnWindow};
 /// Debug builds only: the next `n` reads of whether a copy of `peer` is ahead fail, as a timed
 /// out or dead store would (`peer_snapshot/restore.rs`).
 #[cfg(debug_assertions)]
