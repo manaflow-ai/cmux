@@ -39,7 +39,7 @@ fn item_ids(section: &Section) -> Vec<&str> {
 }
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
-    Rect { x, y, width, height }
+    Rect { x, y, width, height } // struct-literal-ok: a rect is its four numbers
 }
 
 fn row(kind: RowKind, frame: Rect) -> Row {
