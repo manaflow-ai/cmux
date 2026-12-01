@@ -72,9 +72,7 @@ extension CloudHandlers {
         if services.cloud.placeDriver == nil { services.cloud.placeDriver = place; place.start() }
         for id in [AppServices.placeSet, AppServices.prioritySet, AppServices.placeRetry, AppServices.placeEvacuate, AppServices.placeCancel, AppServices.placeEvacuateCancel, AppServices.placeBringBackAll] {
             let cancels = id == AppServices.placeCancel || id == AppServices.placeEvacuateCancel
-            // A cancel is never refused.
-            // Every other place action is refused only for why this chat cannot move now (`reason`), never for an experiment
-            // switch: every chat is offered Local, Cloud and AutoCloud (Leo, 2026-12-01: "this is not an experiment. dont do off by default").
+            // A cancel is never refused; the rest only for why this chat cannot move now (`reason`), never an experiment switch (Leo, 2026-12-01: "this is not an experiment. dont do off by default").
             let allowed: @MainActor () -> String? = { nil }, gated: @MainActor () -> String? = { reason() }, modes = { services.settings?.snapshot.placeModes ?? [] }
             bind(id, registry, reason: cancels ? allowed : gated) { invocation in
                 guard !CloudMoveAsks.isAgent(invocation), !invocation.viaControlSocket else { throw ActionFailure(message: CloudMoveStrings.placeIsPersons) }
