@@ -93,6 +93,7 @@ OWN_DIR="$TMP_DIR/cmux-reload-logs-$(id -u)"
 echo "PASS: reload.sh logs in this account's own folder, at the path scripts/lib/reload-log-path.sh names"
 
 # 3. This account's own log blocked: the reload still runs, logging to a fresh file in TMPDIR, and says so.
+rm -f -- "$OWN"
 block "$OWN"
 run_reload
 reached_build "a blocked per-account log"
