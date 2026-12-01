@@ -1481,7 +1481,7 @@
       }
     },
     "Session": {
-      "$comment": "Hand-written still: browser-host-provider and device-setup (the schema adds a capability the app lacks), client-hello (not in the schema), set-client-info (sends person_name, which the schema lacks; defaults kind), ScopedPageCredentialRequest (a second type for page-credential). Chief inspect and machine-listening-tcp are hand-written for the same capability reason.",
+      "$comment": "Hand-written still: device-setup (the schema adds a capability the app lacks), client-hello (not in the schema), set-client-info (sends person_name, which the schema lacks; defaults kind), ScopedPageCredentialRequest (a second type for page-credential). machine-listening-tcp is hand-written for the same capability reason. browser-host-provider and chief-inspect are generated with allow_unadvertised_capability.",
       "enums": {},
       "requests": {
         "shutdown-daemon": {
