@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46580938926",
+  "recorded_at": "2026-12-01T05:27:19Z",
+  "reason": "cmux-tui 1166ec140ef7 changes the image's cmux-tui (pinned 1e406d177494)",
+  "dry_run": false,
+  "cmux_tui": "1166ec140ef7ae8969d6505f29d7c173d6b97b98",
+  "fixes": [
+    {
+      "sha": "4a42968fdfc606781e94d1a4e5fa1dde0ca26157",
+      "mergedAt": "2026-12-01T04:42:40Z",
+      "subject": "cmux NEXT launch: the frame-pin decision lives in Rust (Reason::pins_frame) (#70662)"
+    },
+    {
+      "sha": "59d5d4e8f89e7bd925d116abb6cb4f8d5d8f8eb5",
+      "mergedAt": "2026-12-01T04:39:40Z",
+      "subject": "Compaction transitions: no shifts from late Edit/Fork or a /compact turn's queue row (#70071)"
+    },
+    {
+      "sha": "06d902087a4b3f37cf69f0d0af6d4654fc7d9a08",
+      "mergedAt": "2026-12-01T04:17:16Z",
+      "subject": "mobile link: tailnet-init/tailnet-resp get wire fixtures and their own capability (base red) (#70720)"
+    },
+    {
+      "sha": "f176e30f5913a664aa14ba15778cbe725985ddf4",
+      "mergedAt": "2026-12-01T04:09:26Z",
+      "subject": "privacy: gate the new clients from #54956 and #64292, list their hosts, and make the base re-run scan what the head scanned (#66511)"
+    },
+    {
+      "sha": "41ab5066c724b962df9fff3169e569eeccfb837f",
+      "mergedAt": "2026-12-01T04:08:26Z",
+      "subject": "acpmux: move a record's mux meta fields instead of cloning them (#70524)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T05:27:19Z",
+    "snapshot_id": "sh-d7b30a5b4e6049608f8d429d4e80b430",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46580938926): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1a5d16688b910444f0272df025011b8fb37d7ff2",
+    "image": "cloud-native-auto-1166ec14-46580938926-1",
+    "revision": "ci-46580938926-1",
+    "at": "2026-12-01T05:27:19Z"
+  },
+  "rolled_back": false
+}
