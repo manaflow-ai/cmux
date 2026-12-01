@@ -111,6 +111,13 @@ fn the_create_rules_answer() {
     let (_, refusal) =
         call(c"cloud_create_definitive_refusal", &json!({"code": "cmux.cloud.plan_required"}));
     assert_eq!(refusal, json!({"definitive": true}));
+    let (_, renews) = call(
+        c"cloud_create_renews_key",
+        &json!({"code": "cmux.cloud.upstream_error", "message": "Cloud could not confirm this create; any machine it made is being deleted. Try again."}),
+    );
+    assert_eq!(renews, json!({"renews": true}));
+    let (_, kept) = call(c"cloud_create_renews_key", &json!({"code": "cmux.cloud.indeterminate"}));
+    assert_eq!(kept, json!({"renews": false}));
     let (_, gone) = call(
         c"cloud_create_machine_gone_retries",
         &json!({"code": "cmux.cloud.not_found", "message": "no such machine in this team", "attempt": 1}),
