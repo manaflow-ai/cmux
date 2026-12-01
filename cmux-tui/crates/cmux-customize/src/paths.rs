@@ -66,8 +66,11 @@ impl Roots {
         // The daemon's order too (`apps::catalog::user_apps_dir`).
         let apps_dir = env("CMUX_USER_APPS_DIR")
             .map(PathBuf::from)
-            .or_else(|| env("XDG_CONFIG_HOME").map(|xdg| PathBuf::from(xdg).join("cmux/apps")))
-            .or_else(|| home.as_ref().map(|home| home.join(".config/cmux/apps")))
+            .or_else(|| {
+                env("XDG_CONFIG_HOME")
+                    .map(|xdg| PathBuf::from(xdg).join(cmux_config::NEXT_DIR).join("apps"))
+            })
+            .or_else(|| shared.as_ref().map(|dir| dir.join("apps")))
             .unwrap_or_else(|| config_dir.join("apps"));
         let state_dir = if let Some(dir) = env(STATE_OVERRIDE) {
             PathBuf::from(dir)
@@ -78,7 +81,14 @@ impl Roots {
         } else {
             default_state_dir(&env, home.as_deref()?)
         };
-        Some(Roots { config_dir, settings_file, customize_dir, automations_dir, apps_dir, state_dir })
+        Some(Roots {
+            config_dir,
+            settings_file,
+            customize_dir,
+            automations_dir,
+            apps_dir,
+            state_dir,
+        })
     }
 
     /// Roots under one folder, for tests and benches: `<root>/config` and
@@ -191,10 +201,12 @@ mod tests {
 
     #[test]
     fn the_apps_folder_follows_the_daemons_order() {
+        // `cmux-next` on macOS (cmux Classic owns `cmux` there), `cmux` elsewhere.
+        let dir = cmux_config::NEXT_DIR;
         let roots = Roots::from(env(&[("HOME", "/home/pat")])).unwrap();
-        assert_eq!(roots.apps_dir, PathBuf::from("/home/pat/.config/cmux/apps"));
+        assert_eq!(roots.apps_dir, PathBuf::from("/home/pat/.config").join(dir).join("apps"));
         let roots = Roots::from(env(&[("HOME", "/home/pat"), ("XDG_CONFIG_HOME", "/x")])).unwrap();
-        assert_eq!(roots.apps_dir, PathBuf::from("/x/cmux/apps"));
+        assert_eq!(roots.apps_dir, PathBuf::from("/x").join(dir).join("apps"));
         let roots = Roots::from(env(&[
             ("HOME", "/home/pat"),
             ("XDG_CONFIG_HOME", "/x"),

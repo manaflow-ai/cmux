@@ -486,7 +486,8 @@ fn setup_layers(root: &Path) -> (Layers, Refused) {
 }
 
 /// The person's own apps folder (`Sources::apps`): `$CMUX_USER_APPS_DIR`,
-/// else `$XDG_CONFIG_HOME/cmux/apps`, else `~/.config/cmux/apps`, the order
+/// else `$XDG_CONFIG_HOME/<dir>/apps`, else `~/.config/<dir>/apps` (`<dir>`
+/// is `cmux-next` on macOS, as for the customize folder), the order
 /// cmux-customize's `Roots::apps_dir` reads it in.
 pub fn user_apps_dir() -> Option<PathBuf> {
     let non_empty =
@@ -496,7 +497,7 @@ pub fn user_apps_dir() -> Option<PathBuf> {
     }
     let config =
         non_empty("XDG_CONFIG_HOME").or_else(|| non_empty("HOME").map(|h| h.join(".config")))?;
-    Some(config.join("cmux").join("apps"))
+    Some(config.join(cmux_config::NEXT_DIR).join("apps"))
 }
 
 /// The customization app's id: its manifest must use it.

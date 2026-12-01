@@ -67,6 +67,7 @@ fn store_supervisor(root: &TempDir) -> Arc<Supervisor> {
                 bundled: vec![root.0.join("bundled")],
                 extra: vec![],
                 local: None,
+                apps: None,
                 customize: None,
                 setups: None,
                 saved_prompts: None,
