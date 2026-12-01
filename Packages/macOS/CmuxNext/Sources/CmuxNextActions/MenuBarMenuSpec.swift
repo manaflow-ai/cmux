@@ -125,6 +125,7 @@ nonisolated extension MenuBarMenuState {
         var out: [String: Any] = [
             "unread": chats(unread), "running": chats(running), "agentsWorking": agentsWorking,
             "agentsNeedingInput": agentsNeedingInput, "updateReady": updateReady, "showsGlobalKey": showsGlobalKey,
+            "quitCompletely": quitCompletely,
         ]
         if let signInBackend { out["signInBackend"] = signInBackend }
         if let account {

@@ -536,3 +536,12 @@ fn floating_preview_row_shows_or_hides_the_panel() {
     let off = sub(json!({ "sessions": [{ "id": "s1" }] }));
     assert!(!ids(&off).iter().any(|id| id.contains("FloatingPreview")));
 }
+
+#[test]
+fn quit_completely_follows_quit_only_when_offered() {
+    let off = ids(&items(json!({})));
+    assert_eq!(off.last().map(String::as_str), Some("quit"));
+    assert!(!off.iter().any(|id| id == "quitCompletely"));
+    let on = ids(&items(json!({ "quitCompletely": true })));
+    assert_eq!(on[on.len() - 2..], ["quit", "quitCompletely"]);
+}
