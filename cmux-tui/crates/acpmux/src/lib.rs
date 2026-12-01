@@ -542,3 +542,4 @@ pub mod model_catalog;
 /// The per-host model-name hot patch (`$ACPMUX_HOME/model-aliases.json`), read by
 /// `model_catalog::canonical_model`.
 pub mod model_hot_patch;
+// ci250k probe: measures #70912 on a seeded acpmux selection; never merged.
