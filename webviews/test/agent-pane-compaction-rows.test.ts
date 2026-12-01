@@ -1502,14 +1502,12 @@ test("a compaction an older page noted as failed after a forced Stop is the newe
 // His chat's 15 compactions, replayed from its acpmux log through the client before #22727, drew 51
 // rows with up to 5 spinning at once; since #22727 and #22791 they draw 15, never more than one
 // spinning. These pin that against the ways the same events reach the pane again.
-// A running compaction draws as the live line's shimmer, no spinner icon (#66638, Leo: "this is
-// some sort of weird special compact that occurs out-of turn that doesnt have the same appearance as
-// the usual non-icon glimmer"): its `data-compacting` mark is what spins.
 const spinners = (rows: AcpmuxRow[]) =>
   rows
     .filter((row) => row.kind === "compaction" && row.compaction)
     .map((row) => renderToStaticMarkup(createElement(CompactionNote, { compaction: row.compaction! })))
     .join("")
+    // A running compaction draws the live line's shimmer, not a spinner icon (#66638); count those.
     .split('data-compacting=""').length - 1;
 const compactionSteps = (prompt: string, preTokens: number): Step[] => [
   ["mux", "user_message", { text: prompt }],
@@ -1811,11 +1809,11 @@ const lateSteerHistory = (): Step[] => [
   ["mux", "turn_end", { stopReason: "cancelled", turnId: "turn-1" }],
   ["mux", "turn_result", { status: "cancelled", stopReason: "cancelled", turnId: "turn-1", cancelForced: true }],
 ];
-// The hidden prompt row that opens the turn a steer was carried into draws nothing (#66969: the
-// steer keeps its place, `carries`).
 const drawnKinds = (rows: AcpmuxRow[]) =>
   rows
-    .filter((row) => (row.kind === "user" && !row.carries) || row.kind === "turnSummary" || row.kind === "notice")
+    // The hidden row opening the turn that carries the late steer draws nothing (#66969, `openCarriedTurn`).
+    .filter((row) => row.incoming?.kind !== "hidden")
+    .filter((row) => row.kind === "user" || row.kind === "turnSummary" || row.kind === "notice")
     .map((row) => (row.kind === "user" ? row.text : row.kind));
 
 for (const live of [true, false])

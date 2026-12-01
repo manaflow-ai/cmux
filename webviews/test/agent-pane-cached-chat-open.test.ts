@@ -266,9 +266,10 @@ const paneOn = async (daemon: Daemon) => {
     {
       protocolVersion: 1,
       transport: "acpmux-websocket",
-      // A loopback socket, as this daemon's `origin: "local"` says: the attach sent with initialize
-      // (#55175, 0-RTT open) guesses the origin from the endpoint, and a miss asks the attach again.
-      endpoint: "ws://127.0.0.1:7777/",
+      // A loopback endpoint, as the fake answers `origin: "local"`: an open guesses its origin from the
+      // endpoint to send the chat's attach with `initialize` (#55175, `guessLocalOrigin`). A guess the
+      // handshake misses sends the attach again, which took this fake's next visit's page on the open.
+      endpoint: "ws://127.0.0.1:1/",
       token: "t",
       sessionId: daemon.sessionA,
     },

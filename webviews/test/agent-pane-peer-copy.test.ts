@@ -44,6 +44,7 @@ import { importWithDom } from "./support/importWithDom";
 
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { eventKindsFilter } = await importWithDom(() => import("./support/eventKinds"));
 const { keptTail, rememberTail, resetKeptTailsForTests } = await importWithDom(
   () => import("../src/agent-session/acpmux/tailCache"),
 );
@@ -427,13 +428,12 @@ class Daemon {
         : [];
       return this.reply(message.id, { result: { events, hasMore: false, lastSeq: seq } });
     }
+    // A read of named kinds only (the turn-end read before a page) gets only those (support/eventKinds.ts).
+    const ofKinds = eventKindsFilter(p.kinds);
     if (message.method === "_acpmux/events" && p.beforeSeq !== undefined) {
-      // An older page: the newest records before `beforeSeq` (and after `afterSeq`), as many as the
-      // limit takes. A read for a turn's end (#69264 `wholeEndedTurn`) names those kinds: only they come.
+      // An older page: the newest records before `beforeSeq`, as many as the limit takes.
       const before = Number(p.beforeSeq);
-      const after = Number(p.afterSeq ?? -1);
-      const ends = Array.isArray(p.kinds) && p.kinds.includes("turn_end") ? new Set<unknown>(p.kinds) : undefined;
-      const older = this.log.filter((r) => r.seq < before && r.seq > after && (!ends || ends.has(r.kind)));
+      const older = this.log.filter((r) => r.seq < before && ofKinds(r));
       const events = older.slice(-Number(p.limit ?? 400));
       return this.reply(message.id, {
         result: {
@@ -445,7 +445,7 @@ class Daemon {
     }
     if (message.method === "_acpmux/events") {
       const after = Number(p.afterSeq ?? 0);
-      const events = this.log.filter((r) => r.seq > after);
+      const events = this.log.filter((r) => r.seq > after && ofKinds(r));
       return this.reply(message.id, {
         result: { events, hasMore: false, lastSeq: this.log.at(-1)?.seq ?? 0 },
       });
