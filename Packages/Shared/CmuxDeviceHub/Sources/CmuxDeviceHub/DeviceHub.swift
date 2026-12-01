@@ -1,4 +1,7 @@
 public import Foundation
+#if canImport(FoundationNetworking)
+public import FoundationNetworking
+#endif
 public import Observation
 
 /// The signed-in user's devices as this app sees them: who is online, who
@@ -51,6 +54,10 @@ public final class DeviceHub {
     @ObservationIgnored public var onSessionPush: ((DeviceHubPush) -> Void)?
     /// The name this device registers with.
     @ObservationIgnored public var deviceName: String
+    /// What kind of device this is (PROTOCOL.md, Device kind: `iphone`, `ipad`), sent with each
+    /// registration; nil sends none and the hub keeps what it has (the Mac's screen-sharing helper
+    /// registers without one, after the app sent it).
+    @ObservationIgnored public var deviceKind: String?
 
     @ObservationIgnored public let client: DeviceHubClient
     @ObservationIgnored let socket: DeviceHubSocket
@@ -78,16 +85,18 @@ public final class DeviceHub {
         self.now = now
     }
 
+    #if canImport(Security)
     /// The app's hub: its Secure Enclave identity under `<bundleIdentifier>.device-hub`
     /// (loaded off the main thread, renewed when the hub refuses it), relay secrets
-    /// in the same Keychain service, and `tokens` for the account (CloudAuth's access token).
+    /// in the same Keychain service, and `tokens` for the account (CloudAuth's access token), in `buildSpace`.
     public static func forApp(baseURL: URL, bundleIdentifier: String, deviceName: String, platform: DevicePlatform = .macos,
-                              tokens: any DeviceHubAccountTokenProvider) async throws -> DeviceHub {
+                              tokens: any DeviceHubAccountTokenProvider, buildSpace: DeviceHubBuildSpace = .nightly) async throws -> DeviceHub {
         let identity = try await loadIdentity { try DeviceIdentity.forApp(bundleIdentifier: bundleIdentifier) }
-        return DeviceHub(client: DeviceHubClient(baseURL: baseURL, identity: identity, tokens: tokens),
+        return DeviceHub(client: DeviceHubClient(baseURL: baseURL, identity: identity, tokens: tokens, buildSpace: buildSpace),
                          secrets: KeychainRelaySecretStore(bundleIdentifier: bundleIdentifier), deviceName: deviceName,
                          platform: platform, renewIdentity: { try DeviceIdentity.renew(bundleIdentifier: bundleIdentifier) })
     }
+    #endif
 
     /// Runs `load` off the main thread: the file Keychain and Secure Enclave
     /// calls behind an identity took 8-20 s on some Macs (H7).
@@ -118,7 +127,7 @@ public final class DeviceHub {
         devicesListError = nil
         do {
             do {
-                _ = try await client.registerDevice(name: deviceName, platform: platform)
+                _ = try await client.registerDevice(name: deviceName, platform: platform, kind: deviceKind)
             } catch let error as DeviceHubError where (error.code == .deviceRemoved || error.code == .deviceKeyMismatch) && renewIdentity != nil {
                 // This id was removed (or holds another key): register as a new device, once.
                 guard run == generation, let renewIdentity else { return }
@@ -126,7 +135,7 @@ public final class DeviceHub {
                 do { fresh = try await Self.loadIdentity(renewIdentity) } catch { throw DeviceHubError.identity("\(error)") }
                 guard run == generation else { return }
                 client.setIdentity(fresh)
-                _ = try await client.registerDevice(name: deviceName, platform: platform)
+                _ = try await client.registerDevice(name: deviceName, platform: platform, kind: deviceKind)
             }
             guard run == generation else { return }
             status = .ready
@@ -323,6 +332,11 @@ public final class DeviceHub {
     public func setMacScreenShared(_ shared: Bool) async throws {
         let device = try await perform { try await $0.setMacScreenShared(shared) }
         replace(device)
+    }
+
+    /// Carries a signed share approval to `target` (``DeviceHubClient/sendShareApproval(target:approvalJSON:)``).
+    public func sendShareApproval(target: String, approvalJSON: String) async throws {
+        try await perform { try await $0.sendShareApproval(target: target, approvalJSON: approvalJSON) }
     }
 
     public func setPermission(host: String, viewer: String, scope: DeviceScope) async throws {

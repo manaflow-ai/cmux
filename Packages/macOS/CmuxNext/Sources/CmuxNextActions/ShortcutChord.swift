@@ -1,4 +1,7 @@
+import Foundation
+#if canImport(AppKit)
 public import AppKit
+#endif
 
 /// A two-key shortcut (`["ctrl+b", "c"]` in cmux.json), as the old app's
 /// Prefix-chord bindings: the first key arms it, the next key runs the action.
@@ -27,6 +30,7 @@ public nonisolated struct ChordBinding: Hashable, Sendable {
     }
 }
 
+#if canImport(AppKit)
 extension ActionRegistry {
     /// `id`'s chord: from cmux.json (it replaces the single key), else its
     /// default chord (it adds to it; `LeaderLayer.defaultChord(for:)`).
@@ -43,13 +47,6 @@ extension ActionRegistry {
         chordOverrides[id] = chord
     }
 
-    /// Whether `shortcut` starts a chord whose action could run now.
-    public func startsChord(_ shortcut: Shortcut) -> Bool {
-        let index = currentShortcutIndex()
-        let seconds = Array((index.chords[shortcut] ?? [:]).values) + Array((index.chordDigitFamilies[shortcut] ?? [:]).values)
-        return seconds.joined().contains { canPerform($0) }
-    }
-
     /// The action the second key of a chord started by `prefix` runs, plus
     /// the digit for a numbered family (`ctrl+b` then `3`).
     public func resolveChord(after prefix: Shortcut, _ second: Shortcut) -> (id: ActionID, argument: String?)? {
@@ -62,15 +59,10 @@ extension ActionRegistry {
         return nil
     }
 
-    /// The first key of a chord a key-down starts, or nil.
-    public func chordPrefix(for event: NSEvent) -> Shortcut? {
-        Self.shortcuts(for: event).first(where: startsChord)
-    }
-
     /// The action a key-down completes after `prefix`, with its tier.
     public func resolveChord(after prefix: Shortcut, event: NSEvent) -> (id: ActionID, argument: String?, tier: ActionKeyTier)? {
         guard event.type == .keyDown else { return nil }
-        for shortcut in Self.shortcuts(for: event) {
+        for shortcut in shortcuts(for: event) {
             if let resolved = resolveChord(after: prefix, shortcut) {
                 return (resolved.id, resolved.argument, keyTier(for: resolved.id))
             }
@@ -79,10 +71,13 @@ extension ActionRegistry {
     }
 
     /// The shortcuts a key-down may mean: its characters, then the unshifted
-    /// key ("}" or "]" for Shift-]), with its modifiers.
-    public static func shortcuts(for event: NSEvent) -> [Shortcut] {
+    /// key ("}" or "]" for Shift-]), with its modifiers. With
+    /// `app.shortcutLayout` Keep QWERTY Positions, a Command or Control key is only
+    /// its US QWERTY key (``ActionRegistry/matchesQwertyPositions``).
+    public static func shortcuts(for event: NSEvent, qwerty: Bool) -> [Shortcut] {
         guard event.type == .keyDown else { return [] }
         let flags = event.modifierFlags.intersection(Shortcut.relevantModifiers)
+        if let key = Shortcut.qwertyKey(for: event, qwerty: qwerty) { return [Shortcut(key, modifiers: flags)] }
         var keys: [String] = []
         if let key = event.charactersIgnoringModifiers?.lowercased() { keys.append(key) }
         if let base = event.characters(byApplyingModifiers: [])?.lowercased(), !keys.contains(base) { keys.append(base) }
@@ -91,3 +86,4 @@ extension ActionRegistry {
         return keys.map { Shortcut($0, modifiers: flags) }
     }
 }
+#endif
