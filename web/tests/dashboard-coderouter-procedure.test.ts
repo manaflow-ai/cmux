@@ -46,27 +46,27 @@ mock.module("../app/lib/stack", () => ({
   }),
 }));
 
-class TestSubrouterAuthorizationUnavailableError extends Error {}
+class TestModelPoolAuthorizationUnavailableError extends Error {}
 
 // The route's JSON helper imports the rest of the auth module, so only the
 // dashboard authorization entrypoints are replaced.
 const realAuth = { ...await import("../services/vms/auth") };
 mock.module("../services/vms/auth", () => ({
   ...realAuth,
-  withSubrouterAuthorizationDeadline: async (
+  withModelPoolAuthorizationDeadline: async (
     operation: (signal: AbortSignal) => Promise<unknown>,
   ) => {
     if (!authorizationAvailable) throw authorizationFailure;
     return await operation(new AbortController().signal);
   },
-  verifySubrouterRequest: async (_request: Request, _signal: AbortSignal, options: unknown) => {
+  verifyModelPoolRequest: async (_request: Request, _signal: AbortSignal, options: unknown) => {
     authorizationCalls += 1;
     verifyOptions.push(options);
     return signedIn ? { id: "user-1", selectedTeamId } : null;
   },
-  SubrouterAuthorizationUnavailableError: TestSubrouterAuthorizationUnavailableError,
-  isSubrouterAuthorizationError: (error: unknown) =>
-    error === authorizationFailure || error instanceof TestSubrouterAuthorizationUnavailableError,
+  ModelPoolAuthorizationUnavailableError: TestModelPoolAuthorizationUnavailableError,
+  isModelPoolAuthorizationError: (error: unknown) =>
+    error === authorizationFailure || error instanceof TestModelPoolAuthorizationUnavailableError,
 }));
 
 mock.module("../services/coderouter/permissions", () => ({
@@ -78,10 +78,10 @@ mock.module("../services/coderouter/permissions", () => ({
     })),
 }));
 
-const realHostedClient = await import("../services/subrouter/hostedClient");
-mock.module("../services/subrouter/hostedClient", () => ({
+const realHostedClient = await import("../services/modelPool/hostedClient");
+mock.module("../services/modelPool/hostedClient", () => ({
   ...realHostedClient,
-  createHostedSubrouterClient: () => ({
+  createHostedModelPoolClient: () => ({
     tenantControlConfigured: hostedControlConfigured,
     exchangeTeam: async () => {
       hostedExchangeCalls += 1;
@@ -99,8 +99,8 @@ mock.module("../services/subrouter/hostedClient", () => ({
   }),
 }));
 
-mock.module("../services/subrouter/cutover", () => ({
-  hostedSubrouterCutoverReadyForTeam: async () => cutoverReady,
+mock.module("../services/modelPool/cutover", () => ({
+  hostedModelPoolCutoverReadyForTeam: async () => cutoverReady,
 }));
 
 mock.module("../services/coderouter/teamMetrics", () => ({

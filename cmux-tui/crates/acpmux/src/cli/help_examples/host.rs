@@ -40,6 +40,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine echo",
+        &[
+            ("Time 20 round trips to a hub machine", "acpmux machine echo mini-3"),
+            ("Time 200 round trips for steadier percentiles", "acpmux machine echo mini-3 -n 200"),
+        ],
+    ),
+    (
         "machine pick",
         &[
             ("See where a new agent session should go, and why", "acpmux machine pick"),
@@ -51,6 +58,16 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[
             ("See which lane hosts run past their lane cap", "acpmux machine cells"),
             ("The same as JSON, for a script or a dashboard row", "acpmux machine cells --json"),
+        ],
+    ),
+    (
+        "machine unreachable",
+        &[
+            (
+                "Keep a machine out of the pick after a copy to it failed",
+                "acpmux machine unreachable build-1 --why 'scp: Connection closed'",
+            ),
+            ("Let the pick use it again", "acpmux machine unreachable build-1 --clear"),
         ],
     ),
     (
@@ -164,6 +181,27 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[(
             "Ask to turn screen consent off; a shell is refused, the cmux app changes it",
             "acpmux machine consent revoke --screen",
+        )],
+    ),
+    (
+        "machine grantors",
+        &[(
+            "List the Macs that may switch Control and Screen here",
+            "acpmux machine grantors list",
+        )],
+    ),
+    (
+        "machine grantors list",
+        &[(
+            "List the Macs that may switch Control and Screen here",
+            "acpmux machine grantors list",
+        )],
+    ),
+    (
+        "machine grantors rm",
+        &[(
+            "Stop a Mac's Control and Screen grants here at once",
+            "acpmux machine grantors rm mac-0123456789abcdef",
         )],
     ),
     (
@@ -392,6 +430,29 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine working-set",
+        &[
+            (
+                "Measure this machine's working set (idle machines only)",
+                "acpmux machine working-set",
+            ),
+            (
+                "Measure one cgroup in smaller steps",
+                "acpmux machine working-set --cgroup user.slice --step-permille 10",
+            ),
+        ],
+    ),
+    (
+        "machine pipe",
+        &[
+            (
+                "Carry stdin and stdout to devbox's ssh port, held across restarts",
+                "acpmux machine pipe devbox",
+            ),
+            ("Carry them to another loopback port there", "acpmux machine pipe devbox --port 2222"),
+        ],
+    ),
+    (
         "machine key",
         &[
             ("Print the line a new machine adds to authorized_keys", "acpmux machine key"),
@@ -401,8 +462,8 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
     (
         "machine broker-forward",
         &[(
-            "Reach huge-blue's lane-gh broker over the carrier for lane-gh here",
-            "acpmux machine broker-forward huge-blue --socket ~/.cache/lane-gh/carrier.sock",
+            "Reach build-box's lane-gh broker over the carrier for lane-gh here",
+            "acpmux machine broker-forward build-box --socket ~/.cache/lane-gh/carrier.sock",
         )],
     ),
     (
@@ -459,6 +520,49 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine hypervisor",
+        &[
+            (
+                "Run the host agent on this libvirt host",
+                "acpmux machine hypervisor serve --base-image /var/lib/cmux/base.qcow2",
+            ),
+            ("List this host's cmux VMs and their leases", "acpmux machine hypervisor ls"),
+        ],
+    ),
+    (
+        "machine hypervisor serve",
+        &[
+            (
+                "Serve VMs backed by a base image",
+                "acpmux machine hypervisor serve --base-image /var/lib/cmux/base.qcow2",
+            ),
+            (
+                "One pass against the system libvirt, as JSON",
+                "acpmux machine hypervisor serve --connect qemu:///system --once --json",
+            ),
+        ],
+    ),
+    (
+        "machine hypervisor apply",
+        &[
+            (
+                "Queue a VM that is deleted after a day",
+                "cat create.json | acpmux machine hypervisor apply",
+            ),
+            (
+                "Queue a command under your own id",
+                "cat pause.json | acpmux machine hypervisor apply --id pause-a1",
+            ),
+        ],
+    ),
+    (
+        "machine hypervisor ls",
+        &[
+            ("List this host's cmux VMs", "acpmux machine hypervisor ls"),
+            ("List them with their leases as JSON", "acpmux machine hypervisor ls --json"),
+        ],
+    ),
+    (
         "channel",
         &[
             (
@@ -497,5 +601,10 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
                 "acpmux channel open review --text hi --reply",
             ),
         ],
+    ),
+    ("machine vault audit", &[("Audit this machine's vault state", "acpmux machine vault audit")]),
+    (
+        "machine approvals grant",
+        &[("Record a standing pre-grant on this machine", "acpmux machine approvals grant")],
     ),
 ];

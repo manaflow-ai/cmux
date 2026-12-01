@@ -170,7 +170,7 @@ Where things are:
   `tooling-tests` the script tests; `web / ...` the webview typecheck and test shards; `cmux-next/compile`
   the app compile. Which suites run is chosen from your diff ([PR CI coverage](../../skills/cmux-testing/references/pr-ci-coverage.md)).
 - Runners: most Linux jobs on our own branches run on the one `cmux-linux` label since 2026-11-22
-  (cmux#48644; fork PRs use `CI_FORK_LINUX_RUNNER` or `ubuntu-24.04`), and the rest pick from the fleet's
+  (cmux#48644; fork PRs use `ubuntu-24.04`), and the rest pick from the fleet's
   Linux pool (`RUNNER_POOLS`). Mac jobs on our own Mac minis by
   capability label ([runner labels](../ci-runner-capability-labels.md), [runners](../ci-runners.md)).
   A job queued for long is a capacity problem, not your PR's.
@@ -195,10 +195,21 @@ Where things are:
   on exit 0 (1 is frozen, 2 is unknown, which counts as frozen). Don't wait for, rerun or fix base reds in
   your PR; a red it causes keeps it out until you fix it. Don't merge with `gh-merge-green` here
   (`--revert` still works), and never with `--admin`.
-- **Into `main`, a PR needs a review SHIP at its exact head** (any reviewer, any model family; no one's
-  by-name approval, Leo, 2026-11-15: "why are you guys still asking me to approve things") and merges
+- **Into `main`, a PR merges on green CI of its own diff, with no review SHIP** (Leo, 2026-12-01: "we dont
+  need revies"; no one's by-name approval either, 2026-11-15: "why are you guys still asking me to approve
+  things"). Reviews run beside it; their findings are fixed in follow-up passes. It merges pinned
   through `gh-merge-green` and main's rulesets, which wait for the checks main requires (main is the
   nightly, which "NEVER AGAIN" guards; never get around them with `--override` or the API merge path).
   `gh-merge-green` refuses a PR that touches a path an open
   `merge-freeze` issue freezes, or when the freeze state can't be read; only the freeze owner's
   `freeze-ok` label lets that PR through ([merge freezes](merge-freeze.md)).
+
+## A unittest test's own output is never a crash
+
+`scripts/ci/test_reds.py` reads a log for crashes. A `unittest -v` test prints its verdict after whatever it printed,
+so the indented lines (and the rest of the `name (mod.Cls.name) ... ` line) are that test's output. A probe that quotes
+`crash report x.ips: EXC_BAD_ACCESS` there is not the process dying. Only the quoted-diagnostic patterns (`SIGNALED`,
+`CRASH_AT_START`) are muted in that span; `Fatal Python error`, a signal exit status and a shell kill still count, and a
+crash, cut-short or truncated log is never excused. hq#26226 (run 45717138906, job 139565977393): 4 named
+`FAILED module` lines read as "the test process crashed (no signal named)" and land-judge refused a normal exit 1.
+Test: `tests/test_test_reds.py::UnittestOutputQuotingADiagnosticIsNotACrash`.
