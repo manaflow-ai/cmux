@@ -3231,19 +3231,6 @@ land-judge had no verdict to read: job 131984422217 (run 43454315926) and job 13
 as a compile) and ran out in "UI font". A job the placement put on a mini gets 35 minutes; every
 other route keeps 20 (2026-11-27: `cmux-next-workflow-notes/2026-11-27-checks-timeout-20.md`).
 
-## Fast-tier optional arguments on the Mac's shell
-
-The fast-tier runner's non-repin path has no `--only` arguments. Bash 3.2 under
-`set -u` treats an empty array as unset, so its expansion must use
-`${selected[@]+"${selected[@]}"}`. The populated case still passes the handler
-suite name as one argument, and the empty case passes no placeholder argument.
-Detector: `GatewayRunsOnlyTheFleetClient.test_the_mac_runner_selects_only_handler_coverage_for_a_repin`
-executes the workflow's actual script for `true`, `false`, and empty repin values.
-On Linux, point `CMUX_PARSE_BASH` at the pinned interpreter built by
-`scripts/ci/build-bash32.sh` to exercise the Mac's runtime, rather than Bash 5.
-The unguarded expansion failed both non-repin cases in run 43606321888,
-job 132481675435; changing the test's default shell would hide that regression.
-
 ## note-350
 
 Above `macos-placement: CI_BLACKSMITH_MACOS` in `.github/workflows/cmux-next.yml`.
@@ -5401,3 +5388,12 @@ compile's `phase=tip` probe took in #53465. That job now ends in about 4 s.
 A labeled head (and every later head of that pull request) still gets the check and waits for it. The verdict
 `awaiting_land` is no reason for the Mac Release compile (release-compile's `if`): the Release compile at land
 compiles the head. Undo: drop `--tier`, or set CMUX_CI_TIP_LAND_TIER=0 on the controller.
+
+## note-fixture-capabilities
+
+Above `checks: Test stand-in daemons advertise what their commands need` in `.github/workflows/cmux-next.yml`.
+
+A generated request carries its schema capability and the app refuses to send it to a daemon whose `identify`
+leaves it out. A test's stand-in daemon that answered `set-viewport-pane-width` without `viewport-column-resize-v1`
+kept the daemon tests red on feat-cmux-next (#56679 generated the request, #69977 fixed the stand-in);
+check-daemon-capabilities.sh checks only the real daemon, so this checks the stand-ins.
