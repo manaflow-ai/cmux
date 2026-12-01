@@ -6,6 +6,7 @@
 // machine opens in a workspace once it runs (store `openWhenRunning`).
 import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 import { useLoadingShown } from "../../ui/lasting";
+import { Button } from "../../ui/Button";
 import { SignInBackend } from "../../ui/SignInButton";
 import type { Strings } from "../shared/i18n";
 import { AccountPanel } from "./AccountPanel";
@@ -46,9 +47,9 @@ export function Storefront({ store, state, strings }: { store: CloudStore; state
   const upgrade = plan?.upgrade_plan ?? undefined;
   const seePlans = (className: string, label?: string) =>
     upgrade && !state.paymentOff ? (
-      <button type="button" className={className} aria-label={label} onClick={() => void store.checkoutPlan(upgrade)}>
+      <Button bare className={className} aria-label={label} onClick={() => void store.checkoutPlan(upgrade)}>
         {t(L.seePlans)}
-      </button>
+      </Button>
     ) : (
       <a className={className} href={PLANS_URL} aria-label={label}>
         {t(L.seePlans)}
