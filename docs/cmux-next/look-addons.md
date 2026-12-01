@@ -69,6 +69,7 @@ or changes what moves, so the transcript still never shifts.
 | `--cmux-motion-standard` | 180ms | a panel or card entering, a row's move |
 | `--cmux-motion-large` | 240ms | a sheet, a drawer, the chat switch |
 | `--cmux-motion-settle` | 180ms | a fold or Show more growing or shrinking |
+| `--cmux-motion-arrive` | the move step | a row arriving in a running turn (a thought, a tool call) and the rows it moves; `0ms` lands rows in place |
 | `--cmux-motion-send` | 0ms | a sent prompt's room, bubble and the thread's rise |
 | `--cmux-motion-stream` | the host's fade-in (120ms) | a streamed reply's newest words fading in |
 | `--cmux-ease-out` | `cubic-bezier(0, 0, 0.58, 1)` | anything entering |
@@ -76,6 +77,8 @@ or changes what moves, so the transcript still never shifts.
 | `--cmux-ease-settle` | `cubic-bezier(0.16, 1, 0.3, 1)` | a fold settling into its height |
 | `--cmux-ease-send` | `cubic-bezier(0.16, 1, 0.3, 1)` | a sent prompt's motion |
 | `--cmux-ease-stream` | the host's ease-out | the curve those words fade in on |
+| `--cmux-motion-morph` | the move step | the send slot turning Send into Stop and back; the button never moves |
+| `--cmux-ease-morph` | the host's ease-out | the curve that glyph turns on |
 
 A duration is 0 to 600ms (`150ms`, `0.15s`) or another motion token (`var(--cmux-motion-large)`). An
 easing is `cubic-bezier(x1, y1, x2, y2)` with x1 and x2 within 0 to 1, `linear`, `linear(...)` or

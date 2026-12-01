@@ -78,6 +78,7 @@ static TO_PERSON: AtomicU64 = AtomicU64::new(0);
 static MS_TOTAL: AtomicU64 = AtomicU64::new(0);
 
 /// This daemon's counts so far: reviewed, allowed, sent to the person, total ms.
+#[cfg(test)]
 pub(crate) fn counts() -> Value {
     json!({
         "reviewed": REVIEWED.load(Ordering::Relaxed),
@@ -168,11 +169,8 @@ fn cap(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{} …(cut)", &text[..end])
+    let end = (0..=max).rev().find(|&at| text.is_char_boundary(at)).unwrap_or(0);
+    format!("{} …(cut)", text.get(..end).unwrap_or_default())
 }
 
 /// The reviewer's brief for `request`, run in `cwd`.

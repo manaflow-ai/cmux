@@ -56,6 +56,8 @@
 //!   `role: "raw"` and `rawStart,rawEnd,rawOffset,completeThrough` instead of a turn index.
 //!   These search rendered JSONL source literally (ASCII case-insensitive), including across
 //!   chunks. JSON escape sequences are matched as written on disk.
+//! - `_acpmux/chat_export {keys?, all?, sessionId?}`: one call returns the chats as one
+//!   portable `cmux.chat-bundle.v1` JSON document (`hub/chat_export.rs`).
 //! - `_acpmux/chat_fork {harness, agentSessionId, cwd?}`: a terminal chat's fork, made by its
 //!   harness's ACP agent (`chat_fork.rs`): `{harness, agentSessionId}` of the new session.
 //! - `_acpmux/chat_roots`: the roots, refused roots with reasons, watcher errors.
@@ -67,7 +69,7 @@
 //!   a transcript; its store root joins the index (recorded roots file).
 //! - `_acpmux/chat_settings {enabled, discovery, roots, managedRoots,
 //!   permissionMode?, permissionModeManaged?, allowFullAccess?,
-//!   allowFullAccessManaged?, promptSuggestions?, promptSuggestionsManaged?}`:
+//!   allowFullAccessManaged?, promptSuggestions?, promptSuggestionsManaged?, lockdown?}`:
 //!   the app's effective cmux.json `agents.chats.*` values (`chats/settings.rs`)
 //!   and its effective `agents.defaultPermissionMode`, `sessions.allowFullAccess`
 //!   and `agents.promptSuggestions`, each with whether MDM or the team policy
@@ -232,6 +234,10 @@ pub(super) async fn route(
     if let Some(reply) = super::github_prs::dispatch(conn, m, &params).await {
         return reply;
     }
+    // A local caller's GitHub write with its own token (`github_write.rs`).
+    if let Some(reply) = super::github_write::dispatch(hub, conn, m, &params).await {
+        return reply;
+    }
     if let Some(reply) = heap(|| super::surgery::dispatch(hub, conn, m, &params)).await {
         return reply;
     }
@@ -275,10 +281,23 @@ pub(super) async fn route(
         }
         // A move's finish may carry the owner's login for the chat's agent (`transfer_in.rs`),
         // taken as `session/new` takes one: never from an agent's own connection.
-        if params.get(crate::agent_credentials::FIELD).is_some() {
+        // So may values its person offers as the chat's secrets there (`chat_secrets.rs`).
+        if params.get(crate::agent_credentials::FIELD).is_some()
+            || params.get(crate::chat_secrets::MOVE_FIELD).is_some()
+        {
             crate::agent_credentials::admit(true, conn.caller())?;
         }
-        return heap(|| hub.transfer_request(m, &params)).await;
+        let reply = heap(|| hub.transfer_request(m, &params)).await;
+        // The move this connection began ends soon after the connection does, unless its
+        // client came back (`transfer_watch.rs`, `watch_move_client`).
+        if m == "_acpmux/transfer_begin"
+            && let Ok(begun) = &reply
+            && let (Some(session), Some(transfer)) =
+                (begun["sessionId"].as_str(), begun["transferId"].as_str())
+        {
+            hub.watch_move_client(session, transfer, conn.ended.subscribe());
+        }
+        return reply;
     }
     // An incognito workspace's chats, ended and deleted (`workspace_purge.rs`): local only.
     if m == workspace_purge::METHOD {
@@ -495,6 +514,12 @@ pub(super) async fn route(
             })
             .await
         }
+        "_acpmux/chat_export" => {
+            let service = service.clone();
+            let hub = hub.clone();
+            blocking(move || crate::hub::chat_export::export_value(&hub, service.as_ref(), &params))
+                .await
+        }
         // Fork Conversation of a terminal chat whose agent's CLI has no fork (`chat_fork.rs`).
         "_acpmux/chat_fork" => {
             let text = |key: &str| {
@@ -596,6 +621,10 @@ pub(super) async fn route(
                 .then(|| params.get("allowFullAccess") == Some(&Value::Bool(true)));
             hub.apply_full_access_push(forced).await;
             hub.apply_prompt_suggestions_push(prompt_suggestions_forced(&params)?).await;
+            hub.apply_lockdown_push(
+                crate::lockdown::from_params(&params).map_err(RpcError::invalid_params)?,
+            )
+            .await;
             hub.set_session_recap(settings.session_recap);
             hub.set_terminal_chat_writable(settings.terminal_chat_writable).await;
             let hub = hub.clone();
@@ -801,34 +830,6 @@ fn terminal_unverified() -> RpcError {
     .with_data(json!({"reason": "watch.terminal_unverified"}))
 }
 
-#[cfg(test)]
-mod prompt_suggestions_push_tests {
-    use super::prompt_suggestions_forced;
-    use serde_json::json;
-
-    #[test]
-    fn only_a_managed_push_forces_and_a_non_boolean_is_off() {
-        let forced = |p| prompt_suggestions_forced(&p).unwrap();
-        assert_eq!(forced(json!({})), None, "an older app sends neither key");
-        assert_eq!(
-            forced(json!({"promptSuggestions": false})),
-            None,
-            "not managed: the file decides"
-        );
-        assert_eq!(forced(json!({"promptSuggestionsManaged": null})), None);
-        assert_eq!(
-            forced(json!({"promptSuggestions": false, "promptSuggestionsManaged": true})),
-            Some(false)
-        );
-        assert_eq!(
-            forced(json!({"promptSuggestions": true, "promptSuggestionsManaged": true})),
-            Some(true)
-        );
-        assert_eq!(
-            forced(json!({"promptSuggestions": "true", "promptSuggestionsManaged": true})),
-            Some(false)
-        );
-        assert_eq!(forced(json!({"promptSuggestionsManaged": true})), Some(false));
-        assert!(prompt_suggestions_forced(&json!({"promptSuggestionsManaged": "yes"})).is_err());
-    }
-}
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "chats_prompt_suggestions_push_tests.rs"]
+mod prompt_suggestions_push_tests;
