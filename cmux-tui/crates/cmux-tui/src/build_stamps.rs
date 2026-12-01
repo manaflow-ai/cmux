@@ -66,3 +66,40 @@ fn compiled_in() -> Stamps {
 fn compiled_in() -> Stamps {
     Stamps::default()
 }
+
+/// The packaged build's source stamps. The cmux-tui binary reads them at
+/// compile time and installs them (build_stamps.rs); cmux-tui-core gets them
+/// at start (`install_build_stamp`), so a new stamp recompiles that binary and
+/// not this library or the ones below it.
+pub(crate) fn build_stamp() -> cmux_tui_core::server::BuildStamp {
+    // The source commit's time (`identify {revisions: true}`): what
+    // `link machine update --if-older` orders two builds by.
+    #[cfg(unix)]
+    let build_time = crate::build_identity::time();
+    #[cfg(not(unix))]
+    let build_time = 0;
+    // Test seam, debug builds only: a daemon that reports another build time,
+    // so a journey can stand one binary in for an older or a newer machine
+    // daemon (machine_update_journey.rs). Release builds report their own.
+    #[cfg(debug_assertions)]
+    let build_time = std::env::var("CMUX_TEST_DAEMON_BUILD_TIME")
+        .ok()
+        .and_then(|time| time.trim().parse().ok())
+        .unwrap_or(build_time);
+    let stamps = get();
+    cmux_tui_core::server::BuildStamp::new(
+        // `or` before the filter: a set but empty CMUX_TUI_BUILD_COMMIT hides
+        // CMUX_MUX_BUILD_COMMIT (no stamp), as before the stamp moved here.
+        stamps.build_commit.or(stamps.mux_build_commit).filter(|commit| !commit.is_empty()),
+        stamps.ghostty_commit,
+    )
+    .with_build_time(build_time)
+}
+
+/// The browser host as this binary's argv[0] entry; its `version` names this
+/// build's commit, installed rather than compiled into cmux-browser-host.
+#[cfg(unix)]
+pub(crate) fn run_browser_host(args: Vec<String>) -> i32 {
+    cmux_browser_host::cli::install_build_commit(get().build_commit);
+    cmux_browser_host::cli::run(args)
+}

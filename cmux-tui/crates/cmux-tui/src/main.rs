@@ -19,6 +19,7 @@ mod agent_computer_use;
 mod agent_mcp_choice;
 pub mod build_identity;
 pub mod build_stamps;
+use build_stamps::build_stamp;
 use cmux_tui_hooks as agent_hook_install;
 mod agent_plugin_config;
 #[cfg(unix)]
@@ -1144,35 +1145,6 @@ fn parse_args_result(args: impl IntoIterator<Item = String>) -> Result<Args, Str
     Ok(out)
 }
 
-/// The packaged build's source stamps. The cmux-tui binary reads them at
-/// compile time and installs them (build_stamps.rs); cmux-tui-core gets them
-/// at start (`install_build_stamp`), so a new stamp recompiles that binary and
-/// not this library or the ones below it.
-fn build_stamp() -> cmux_tui_core::server::BuildStamp {
-    // The source commit's time (`identify {revisions: true}`): what
-    // `link machine update --if-older` orders two builds by.
-    #[cfg(unix)]
-    let build_time = build_identity::time();
-    #[cfg(not(unix))]
-    let build_time = 0;
-    // Test seam, debug builds only: a daemon that reports another build time,
-    // so a journey can stand one binary in for an older or a newer machine
-    // daemon (machine_update_journey.rs). Release builds report their own.
-    #[cfg(debug_assertions)]
-    let build_time = std::env::var("CMUX_TEST_DAEMON_BUILD_TIME")
-        .ok()
-        .and_then(|time| time.trim().parse().ok())
-        .unwrap_or(build_time);
-    let stamps = build_stamps::get();
-    cmux_tui_core::server::BuildStamp::new(
-        // `or` before the filter: a set but empty CMUX_TUI_BUILD_COMMIT hides
-        // CMUX_MUX_BUILD_COMMIT (no stamp), as before the stamp moved here.
-        stamps.build_commit.or(stamps.mux_build_commit).filter(|commit| !commit.is_empty()),
-        stamps.ghostty_commit,
-    )
-    .with_build_time(build_time)
-}
-
 pub(crate) fn version_string() -> String {
     // Packaged builds stamp both source identities so artifact validation can
     // reject a cmux binary built against a different Ghostty checkout before
@@ -1976,11 +1948,7 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
     }
     let args = || std::env::args().skip(1).collect::<Vec<_>>();
     Some(match name {
-        "cmux-browser-host" => {
-            // Its `version` names this build's commit, installed rather than compiled in.
-            cmux_browser_host::cli::install_build_commit(build_stamps::get().build_commit);
-            low_byte(cmux_browser_host::cli::run(args()))
-        }
+        "cmux-browser-host" => low_byte(build_stamps::run_browser_host(args())),
         "cmux-app-host" => low_byte(cmux_app_host::entry::run(&args())),
         // A panic in the plugin still ends its process here, where panics
         // unwind: `cli::run` installs that hook (its own build is panic=abort).
