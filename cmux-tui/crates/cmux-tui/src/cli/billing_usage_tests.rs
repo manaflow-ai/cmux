@@ -122,5 +122,5 @@ fn render_names_each_meter_and_what_is_missing() {
     assert!(text.starts_with("Plan: Pro\n"));
     assert!(text.contains("Machines running  3 of 5 (2 left)"));
     assert!(text.contains("Memory in use     48 GiB (no limit)"));
-    assert!(text.contains("(usage could not be read; run again to retry)"));
+    assert!(text.contains("(usage: not read, so its meters are left out)"));
 }

@@ -288,7 +288,7 @@ pub(super) fn render(summary: &Summary) -> String {
         out.push_str(&format!("  {:<17} {line}\n", label(meter.id)));
     }
     for read in &summary.missing {
-        out.push_str(&format!("({read} could not be read; run again to retry)\n"));
+        out.push_str(&format!("({read}: not read, so its meters are left out)\n"));
     }
     out
 }
