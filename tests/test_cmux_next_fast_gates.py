@@ -1952,6 +1952,46 @@ class ScriptBehavior(unittest.TestCase):
             self.assertEqual(code, 0, output)
             self.assertIn("webviews checks", output)
 
+    def test_lane_next_gate_starts_after_its_log_dir_is_removed(self):
+        # The harness crashed at the next gate's open of gate-logs/<slug>.log once a sweep had removed the folder;
+        # a missing log folder is made again, and both gates in the lane report their own results.
+        module = load(SCRIPT)
+        with tempfile.TemporaryDirectory(prefix="fast-gates-logs-") as tmp:
+            log_dir = Path(tmp) / "gate-logs"
+            first = [sys.executable, "-c", f"import shutil; print('first'); shutil.rmtree({str(log_dir)!r})"]
+            second = [sys.executable, "-c", "print('webviews checks')"]
+            results = module.run_gate_batch([[("crash ratchet", first), ("webviews checks", second)]],
+                                            Path(tmp), None, log_dir)
+            self.assertEqual(results["crash ratchet"][0], 0, results["crash ratchet"][2])
+            code, _seconds, output, _cpu = results["webviews checks"]
+            self.assertEqual(code, 0, output)
+            self.assertIn("webviews checks", output)
+
+    def test_unopenable_log_dir_still_runs_and_judges_each_gate(self):
+        # gate-logs cannot be made (a file sits at its path): each gate logs to a temp file and is judged on its own
+        # exit, so a failing gate still reads as that gate's failure and the harness never raises.
+        module = load(SCRIPT)
+        with tempfile.TemporaryDirectory(prefix="fast-gates-logs-") as tmp:
+            log_dir = Path(tmp) / "gate-logs"
+            log_dir.write_text("not a folder")
+            results = module.run_gate_batch(
+                [[("webviews checks", [sys.executable, "-c", "print('ok')"])],
+                 [("web lint", [sys.executable, "-c", "import sys; print('bad'); sys.exit(3)"])]],
+                Path(tmp), None, log_dir)
+            self.assertEqual(results["webviews checks"][0], 0)
+            self.assertIn("ok", results["webviews checks"][2])
+            self.assertEqual(results["web lint"][0], 3)
+            self.assertIn("bad", results["web lint"][2])
+
+    def test_gate_that_cannot_start_is_its_own_failure(self):
+        module = load(SCRIPT)
+        with tempfile.TemporaryDirectory(prefix="fast-gates-logs-") as tmp:
+            results = module.run_gate_batch(
+                [[("web lint", [str(Path(tmp) / "no-such-gate")]), ("webviews checks", [sys.executable, "-c", "print(1)"])]],
+                Path(tmp), None, Path(tmp) / "gate-logs")
+            self.assertNotEqual(results["web lint"][0], 0)
+            self.assertEqual(results["webviews checks"][0], 0, results["webviews checks"][2])
+
     def test_no_web_change_skips_web_lint_only(self):
         work, out = self.prepared()
         result = self.script(work, "run", "--base", self.tip, "--web", "false", "--checks", "true")
