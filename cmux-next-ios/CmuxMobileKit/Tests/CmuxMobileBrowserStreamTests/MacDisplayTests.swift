@@ -2,7 +2,7 @@ import Testing
 @testable import CmuxMobileBrowserStream
 
 /// The phone's Mac display keys read like hostd's (`surface.rs` `mac_display_of`): one key per display.
-@Suite struct MacDisplayTests {
+@Suite(.timeLimit(.minutes(2))) struct MacDisplayTests {
     @Test func keysNameOneDisplayOnce() {
         #expect(StreamedBrowserDirectory.macDisplayTab() == "d~0")
         #expect(StreamedBrowserDirectory.macDisplayTab(display: 69_734_272) == "d~69734272")

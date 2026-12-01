@@ -157,6 +157,11 @@ fn a_plan_names_its_machine_keys_and_setup_and_without_keys_is_no_answer() {
     );
     // A machine the plan found (or a reservation it bound) is not this send's to delete.
     assert!(!plan.made_for_send);
+    // A plan names a reused machine that may fall back only when it says so.
+    assert!(!plan.falls_back);
+    let reused = json!({"ok": true, "machine": "vm-3", "create_key": "c", "tab_key": "t", "falls_back": true});
+    let (answer, object) = parse(&output(&reused.to_string(), "", 0));
+    assert!(start_chat_plan(answer, object.as_ref()).1.falls_back, "{reused}");
     let made = json!({"ok": true, "machine": "vm-2", "create_key": "c", "tab_key": "t", "ensured": {"created": true}});
     let (answer, object) = parse(&output(&made.to_string(), "", 0));
     assert!(start_chat_plan(answer, object.as_ref()).1.made_for_send, "{made}");
@@ -646,4 +651,29 @@ fn a_copy_answer_carries_its_bytes_and_what_it_left_on_this_mac() {
         (&small["fallbackCode"], &small["copyBytes"], &small["machineTitle"]),
         (&json!("machine.too_small"), &json!(5), &json!("cloud-chats"))
     );
+}
+
+#[test]
+fn an_answers_phases_and_its_sync_spans_read_flat() {
+    let line = r#"{"ok":true,"session_id":"s","phases":{"state":3,"begin":40,"frozen_sync":900,"bad":"x"},"frozen_sync_phases":{"spans":{"pull.read_here":{"ms":350,"n":1},"git cat-file":{"ms":12,"n":1}},"remote":[]},"total_ms":1000}"#;
+    let (answer, _) = parse(&output(line, "", 0));
+    let want: BTreeMap<String, u64> = [
+        ("state", 3),
+        ("begin", 40),
+        ("frozen_sync", 900),
+        ("pull.read_here", 350),
+        ("git cat-file", 12),
+    ]
+    .into_iter()
+    .map(|(name, ms)| (name.to_owned(), ms))
+    .collect();
+    assert_eq!(answer.phases, want);
+    let (pull, _) = parse(&output(
+        r#"{"ok":true,"sync_phases":{"spans":{"pull.export":{"ms":60,"n":2}}}}"#,
+        "",
+        0,
+    ));
+    assert_eq!(pull.phases.get("pull.export"), Some(&60));
+    let (none, _) = parse(&output(r#"{"ok":true}"#, "", 0));
+    assert!(none.phases.is_empty());
 }

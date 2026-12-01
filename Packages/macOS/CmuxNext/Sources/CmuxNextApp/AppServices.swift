@@ -37,6 +37,7 @@ import CmuxNextAccounts
 import CmuxNextAppCore
 import CmuxNextPages
 import CmuxNextPopups
+import CmuxNextRemoteLocalhostService
 import CmuxNextBrowserImport
 import CmuxNextImportCards
 import CmuxNextPhone
@@ -222,7 +223,7 @@ final class AppServices {
     let resizes = ResizeCoordinator()
     /// Browser tabs each pane also lists (`browser.page.mirror`): one live page shown in a second pane.
     let tabMirrors = TabMirrors()
-    private(set) lazy var cache: TabContentCache = TabContentCache(daemon: daemon, cef: CEFEngine(source: chromiumRuntime.source, stores: browserStores, signInCallbacks: signInCallbacks, lifecycleTrace: .shared, contextMenus: self.contextMenus), fileInput: openPanel, resizes: resizes, memoryPressure: memoryPressure)  // first read in init (no IUO)
+    private(set) lazy var cache: TabContentCache = TabContentCache(daemon: daemon, cef: CEFEngine(source: chromiumRuntime.source, stores: browserStores, signInCallbacks: signInCallbacks, lifecycleTrace: .shared, contextMenus: self.contextMenus), fileInput: openPanel, resizes: resizes, memoryPressure: memoryPressure, localhost: remoteLocalhost)  // first read in init (no IUO)
     #if DEBUG || CMUX_BENCH_HOOKS
     /// `debug.window_record` and `--record-launch`'s recordings.
     let windowRecord = DebugWindowRecord()
@@ -317,7 +318,7 @@ final class AppServices {
             guard let self, let tab = daemon.store.tab(terminalResource: ResourceID(rawValue: id)) ?? daemon.store.tab(terminal: TerminalID(rawValue: id)),
                   let host = cache.existingTerminal(tab.id)?.session.view else { return nil }
             return (tab.id, host)
-        }, place: { [weak self] in self?.cmuxRemote.sendComputerUsePreview(session: $0, update: $1) }, controls: { [weak self] in self?.settings?.snapshot.previewFeatures == true })
+        }, place: { [weak self] in self?.cmuxRemote.sendComputerUsePreview(session: $0, update: $1) }, controls: { true })
         agentTabs.onTabSession = { [weak router] in router?.replayChats() } // a chat's page made after its agent started using an app gets the card then
         ComputerUseFloatingPreview().follow(daemon.store, menu: menuBarExtra) { [weak self] in self?.settings?.snapshot.computerUse.floatingPreview ?? false }
         return router
@@ -370,7 +371,7 @@ final class AppServices {
         return service
     }()
     /// This app's own sidebar document (sidebar-v2), whose store starts with `sidebarLayout`; apps never share one.
-    private(set) lazy var sidebarDoc = SidebarDocument(stores: { [machines] in machines.daemons.map(\.store) }, machine: { [machines] in machines.daemon(machine: $0)?.store })
+    private(set) lazy var sidebarDoc = SidebarDocument(stores: { [machines] in machines.daemons.map(\.store) }, machine: { [machines] in machines.daemon(machine: $0)?.store }, home: { [machines] in machines.local.store })
     /// Sleepy Mode, the keep-awake screensaver (`palette.sleepyMode`); tests set one with fake seams.
     lazy var sleepyMode = SleepyModeController(
         keepAwake: SleepyKeepAwakeActivity(),
@@ -388,7 +389,7 @@ final class AppServices {
     /// Pane controller mounts and releases in any window (`PaneMounts`).
     let paneMounts = PaneMounts()
     /// The new tab screen's Search | Ask mode and last agent, and what `!` typed ahead; every workspace's rows for its bar (`NewTabPlacesFeed`).
-    let newTabChoices = NewTabChoiceMemory(); let newTabPlaces: NewTabPlacesKept
+    let newTabChoices = NewTabChoiceMemory(); let newTabPlaces: NewTabPlacesKept; let faviconURLs = PNGDataURLCache()
     /// The models picked per harness in the Chief card's Model menu (its Recent section).
     let chiefModelRecents = HomeChiefModelRecents(defaults: .standard)
     /// Where this Mac's Chief runs and its running move (the Chief card's Runs On row; Home's header
@@ -506,7 +507,7 @@ final class AppServices {
     /// Agent harness profiles (Settings > Agents, `agent.harness.*`), through acpmux.
     private(set) lazy var agentHarnesses = AgentHarnessCenter(services: self)
     /// Every harness's icon (user 12922) for the tab strip and sidebar, and their drawings.
-    private(set) lazy var harnessIcons = HarnessIconBook(work: work, build: environment.build, mock: environment.showcase)
+    let harnessIcons: HarnessIconBook
     let harnessIconArtwork = HarnessIconArtwork()
     /// The drawn harness icons the tab strip and sidebar mappings take.
     var harnessIconLookup: HarnessIconLookup { harnessIconArtwork.lookup(for: harnessIcons.icons) }
@@ -527,6 +528,16 @@ final class AppServices {
     private(set) lazy var themes: ThemeCoordinator = ThemeCoordinator(services: self, terminalThemes: .forApplication(bundleIdentifier: environment.launch.bundleID))  // first read in init (no IUO)
     /// Browser tabs of remote machines reach that machine's localhost.
     private(set) lazy var remoteLocalhost = machines.makeRemoteLocalhost()  // first read in init (no IUO)
+    private(set) lazy var chatSignIn = ChatMachineSignInTab(
+        localhost: remoteLocalhost, chromiumAvailable: { [weak self] in self.map { $0.cache.browserTabs.cefUnavailable() == nil } ?? false },
+        approvalProfile: { [weak self] in self?.cache.browserRouting.callbackProfile },
+        makePage: { [weak self] configuration in
+            guard let self else { throw CancellationError() }
+            return try await cache.makeCEFTab(configuration)
+        },
+        requestClose: { [weak self] in self?.cache.pageRequests.browserTab($0, didRequest: .close) },
+        closeTab: { [weak self] in self?.cache.pageRequests.closeTab($0) }
+    )
     /// Which machines run browser tabs there, and their runtimes (cx-2cob slice 2).
     private(set) lazy var machineBrowserHosts = MachineBrowserHosts(machines: machines, localhost: remoteLocalhost)
     var chromiumLikelyObservations: [Task<Void, Never>] = []
@@ -537,7 +548,7 @@ final class AppServices {
     /// `appearance.agentSignature`: every window's sidebar dot glyphs, asked of this app's acpmux only while on.
     private(set) lazy var agentSignatures = SidebarAgentSignatures(
         socket: { [weak self] in self.flatMap(QuitAgents.environment)?.socketPath }
-    ) { try await AgentActivityLineConnection.oneShot(path: $0, send: $1, deadline: .seconds(10)) }
+    ) { try await AgentActivityLineConnection.oneShot(path: $0, send: $1, deadline: .seconds(10)) }  // timeout: a miss only keeps the old dot glyphs
     /// Posts this launch's installed-update Feed card once (`UpdateFeedPosting.follow`).
     var updateFeedObservation: Task<Void, Never>?
     /// Reads the plan again a few times after a return from the payment page (`paidPlanReturned`).
@@ -638,7 +649,7 @@ final class AppServices {
         // never sees the Browser tip (AgentPaneFeatureTipRecords.settleInstall).
         AgentPaneFeatureTipRecords().settleInstall(launchedBefore: WhatsNewSeenStore(defaults: .standard).hasRecord)
         let crashRecovery = CrashRecoveryService(bundleID: environment.launch.bundleID, marksRun: environment.marksRun); self.crashRecovery = crashRecovery
-        updater = UpdaterService(pausesAutomaticUpdates: AutomaticUpdatePause.app && !crashRecovery.recovery.isSafeRestart, work: work) // a restart loop still fetches its fix
+        updater = UpdaterService(pausesAutomaticUpdates: (AutomaticUpdatePause.app || AutomaticUpdatePause.launchTurnsOffAutomaticChecks()) && !crashRecovery.recovery.isSafeRestart, work: work) // a restart loop still fetches its fix
         registry = ActionRegistry.standard(runTiming: SignpostActionRunTiming(monitor: actionBudget), warmingOn: mainWork, symbolOverride: NSImage.packOverride)
         DaemonService.launchMark = { DebugTimings.markLaunch($0) }  // before any daemon service starts
         self.mainWork = mainWork
@@ -647,6 +658,8 @@ final class AppServices {
         daemon.installRecovery()
         self.launchReveal = launchReveal
         sidebarSnapshots = SidebarSnapshotStore(file: environment.sidebarSnapshotFile)
+        // The last quit's chat tab titles and icons (KeptChatFaces), laid in before the first window; the book draws the icons until acpmux answers.
+        harnessIcons = HarnessIconBook(work: work, build: environment.build, mock: environment.showcase, kept: KeptChatFacesFile.launch(beside: environment.sidebarSnapshotFile?.url).icons)
         let contextMenus = BrowserContextMenuBuilder.shared
         self.contextMenus = contextMenus
         popups = BrowserPopupWindows(contextMenus: contextMenus, activeLook: activeLook)
@@ -685,12 +698,15 @@ final class AppServices {
         cache.onRelease = { [weak self] key in
             self?.home.releaseTabView(key); self?.previews.pictures.forget(key)  // and its kept pane pictures
             self?.madeAgentTabs?.releaseIfGone(key)
-            self?.cache.pageRequests.closedHistories.save(self?.cache.existingBrowser(key)?.tab)
+            if let cache = self?.cache {
+                cache.pageRequests.closedHistories.save(cache.browserTabs.privacy.historySource(for: key, cache.existingBrowser(key)?.tab))
+            }
         }
         cache.machineBadge = { [weak self] key, url in self?.browserMachineBadge(key: key, url: url) }
         cache.crashedPages = crashRecovery.recovery.crashedPages
         cache.pageFrames = BrowserPageFrames(beside: environment.sidebarSnapshotFile?.url.deletingLastPathComponent())
         if let read = cache.pageFrames?.prefetch(on: work) { Task { [weak cache] in await read.value; cache?.phonePictures?.heldChanged() } } // read off the main thread while windows restore; then the phones get the cards of tabs not shown since the relaunch (task-owner: one read; ends on its own)
+        cache.cardPictures = BrowserPageFrames(directory: environment.sidebarSnapshotFile?.url.deletingLastPathComponent().appending(path: "tab-card-pictures", directoryHint: .isDirectory), capacity: 16 << 20); cache.cardPictures?.prefetch(on: work) // terminals' and chats' (#56159)
         cache.onRestoredPageStart = { [weak crashRecovery] key in crashRecovery?.marker?.notePageStarted(key) }
         // Any browser tab, by any path, is a use of the browser: its tip never shows (feature tips).
         cache.onBrowserTab = { AgentPaneFeatureTipRecords().noteFeatureUsed(AgentPaneFeatureTipRecords.browserFeature) }
@@ -960,7 +976,7 @@ final class AppServices {
 extension AppServices {
     /// The upgrade path every paywall takes: cmux.com Checkout as the signed-in account, returning to this build.
     func paidPlanUpgrade() -> PaidPlanUpgrade {
-        let client = cloud.isSignedIn ? accounts.client : nil
+        let client = cloud.isSignedIn ? accounts.billingClient : nil
         return PaidPlanUpgrade(checkout: client.map(PaidPlanUpgrade.cmuxComCheckout), open: { LinkRouter.shared.open($0) },
                                scheme: cloud.configuration.callbackScheme, onboarding: PaidPlanOnboarding(defaults: .standard), pricing: StaticURL.pricing.url, web: cloud.configuration.authWebOrigin)
     }

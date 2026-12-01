@@ -72,7 +72,7 @@ fn new_machine_options_parse_into_one_request() {
     );
     assert_eq!(
         body,
-        json!({"value": {"name": "lane-vm-1", "size": "medium", "memoryMb": 8192, "persistent": false,
+        json!({"value": {"name": "lane-vm-1", "size": "medium", "cpu": 4, "memoryMb": 8192, "persistent": false,
                "bootstrapPath": "/Users/me/boot.sh", "bootstrapKind": "lane", "machineConfigPath": null, "repo": null}})
     );
     let request = body["value"].clone();
@@ -193,6 +193,19 @@ fn answers_and_fields_shape_through_the_abi() {
     let constants = ok(c"cloud_handler_constants", json!({}));
     assert_eq!(constants["createSizes"]["xlarge"], json!({"cpu": 12, "memoryMb": 24576}));
     assert_eq!(constants["resizeSizes"]["xlarge"], json!({"cpu": 16, "memoryMb": 24576}));
+}
+
+#[test]
+fn a_change_gate_answers_whether_it_asks_and_never_toasts_a_routine_change() {
+    assert_eq!(
+        ok(c"cloud_handler_change_gate", json!({"action": "cloudResizeMachine"})),
+        json!({"asks": false, "toast": false})
+    );
+    assert_eq!(
+        ok(c"cloud_handler_change_gate", json!({"action": "palette.cloud.fork"})),
+        json!({"asks": true, "toast": false})
+    );
+    assert_eq!(call(c"cloud_handler_change_gate", b"{}").0, ERR_INVALID);
 }
 
 #[test]

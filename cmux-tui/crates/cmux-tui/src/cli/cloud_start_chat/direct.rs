@@ -526,6 +526,9 @@ impl Runner for DirectRunner<'_> {
     fn stage(&mut self, name: &str) {
         self.inner.stage(name);
     }
+    fn step_begins(&mut self, step: &str, at_ms: u128) {
+        self.inner.step_begins(step, at_ms);
+    }
     /// No app answers on this route.
     fn app(&mut self, _: &str, _: Value, _: Duration) -> Option<Result<Value, Value>> {
         None
@@ -546,8 +549,8 @@ impl Runner for DirectRunner<'_> {
         &mut self,
         _socket: &str,
         _surface: u64,
-        _prompt_id: &str,
-        _text: &str,
+        _settings: &[link_wait::Setting],
+        _prompt: Option<(&str, &str)>,
         _wait: Duration,
     ) -> Result<Value, link_wait::SendFailure> {
         Err(link_wait::SendFailure::NotSent("no app link on the direct route".into()))
@@ -859,14 +862,17 @@ impl Cloud for Api {
                 command,
                 timeout_ms,
             )),
-            _ => self.runtime.block_on(super::super::cloud_client_session::exec_route(
-                &self.exec_client,
-                &self.scope,
-                &self.credential,
-                &handle,
-                command,
-                timeout_ms,
-            )),
+            _ => self
+                .runtime
+                .block_on(super::super::cloud_client_session::exec_route(
+                    &self.exec_client,
+                    &self.scope,
+                    &self.credential,
+                    &handle,
+                    command,
+                    timeout_ms,
+                ))
+                .map_err(String::from),
         }
         .map_err(fail)?;
         let token = session.map(|s| s.token.as_str()).unwrap_or("");
