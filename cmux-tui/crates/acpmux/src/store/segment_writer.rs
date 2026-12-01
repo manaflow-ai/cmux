@@ -27,10 +27,10 @@
 use super::{LocalStore, Writers, cut_back, log_sync, open_private_append};
 use crate::no_panic::LockExt;
 use anyhow::Result;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 /// How many bytes of a chat's log [`super::Store::on_log_grown`]'s hook is called after: each time a
@@ -155,6 +155,8 @@ impl<'a> Closing<'a> {
 impl Drop for Closing<'_> {
     fn drop(&mut self) {
         for (id, seg) in self.segs.drain(..) {
+            #[cfg(test)]
+            log_sync::hold(&log_sync::HOLD_BEFORE_DEFERRED_CLOSE_SYNC);
             if let Err(e) = log_sync::sync_segment(&seg.file, false) {
                 self.store.sync_failed.store(true, Ordering::SeqCst);
                 tracing::warn!(session = %id, "sync event log on close: {e}");

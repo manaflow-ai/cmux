@@ -2271,6 +2271,8 @@ mod journal_write_back_tests;
 mod torn_append_tests;
 
 #[cfg(test)]
+mod deferred_close_tests;
+#[cfg(test)]
 mod held_home_reads_tests;
 
 impl LocalStore {
