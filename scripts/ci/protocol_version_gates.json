@@ -1,0 +1,47 @@
+{
+  "about": "RFD 0246 rule 2 (cmuxterm-hq docs/rfd/0246-compat-rules-capabilities.md): the protocol-version equality gates still in the tree, per file. scripts/ci/protocol_skew_check.py rule 5 fails a file over its count, a file under it, and a list whose total grows. Burn one down: accept a range, gate the feature on a capability, add an old-peer test, lower the count. Measure: python3 -I scripts/ci/protocol_skew_check.py --measure-gates",
+  "measured": "feat-cmux-next a51a77bd2c7, 2026-12-01",
+  "gates": {
+    "Native/DiffSidecar/src/server.rs": {
+      "count": 1,
+      "link": "diff sidecar",
+      "note": "compat: same-build: spawned from the app bundle, never outlives it (RFD 0246 decided 2026-12-01)"
+    },
+    "cmux-tui/bindings/typescript/src/resource-protocol.ts": {
+      "count": 3,
+      "link": "TS resource-protocol"
+    },
+    "cmux-tui/crates/cmux-pane-protocol/src/router/mod.rs": {
+      "count": 1,
+      "link": "pane protocol hello (not in the RFD's list)"
+    },
+    "cmux-tui/crates/cmux-tui-core/src/resource/envelope.rs": {
+      "count": 2,
+      "link": "resource envelope, Rust side (not in the RFD's list)"
+    },
+    "cmux-tui/crates/cmux-tui-core/src/server/page_router.rs": {
+      "count": 1,
+      "link": "page router envelope (not in the RFD's list)"
+    },
+    "cmux-tui/crates/cmux-tui/src/cli/wire.rs": {
+      "count": 2,
+      "link": "cli wire"
+    },
+    "cmux-tui/frontends/web/src/lib/protocol.ts": {
+      "count": 1,
+      "link": "web frontend daemon version, SUPPORTED_PROTOCOL = 12 (not in the RFD's list)"
+    },
+    "web/services/connectivity/model.ts": {
+      "count": 2,
+      "link": "connectivity"
+    },
+    "webviews/src/pages/shared/daemonSocket.ts": {
+      "count": 1,
+      "link": "webviews daemon socket envelope (not in the RFD's list)"
+    },
+    "workers/presence/src/controlPlane.ts": {
+      "count": 1,
+      "link": "presence control plane"
+    }
+  }
+}
