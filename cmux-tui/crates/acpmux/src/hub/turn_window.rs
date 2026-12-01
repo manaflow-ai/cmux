@@ -20,8 +20,8 @@ pub struct TurnWindow {
 impl Hub {
     /// The newest `turns` turns of chat `id` before seq `before`, as one page of `filter`'s
     /// records, oldest first: what a chat shows when it opens, and each older window as the
-    /// person scrolls up. It reads the newest records before `before` that `limit` and
-    /// `max_bytes` allow, then the log's copies of the prompts in that span
+    /// person scrolls up. It finds where the newest `limit` records before `before` start from
+    /// the lines' seq heads, reads the log's copies of the prompts in that span
     /// (`store/kind_index.rs`, as [`Hub::prompt_index`] does), and starts the window at the
     /// `turns`-th prompt that opens a turn, so one read costs the window, never the chat:
     /// opening a chat of 7.5M records read and sent the same newest page as one of a thousand
@@ -39,23 +39,21 @@ impl Hub {
     ) -> Result<TurnWindow> {
         let turns = turns.clamp(1, MAX_WINDOW_TURNS);
         let before_seq = before.unwrap_or(u64::MAX);
-        // The newest records before `before` that `limit` and `max_bytes` allow, read first, so
-        // the read never reaches past what the reply can carry: a chat whose turns run to
-        // megabytes each cost a turn scan of tens of megabytes per window when the prompts were
-        // found first.
-        let page = self.events_page(id, 0, before, limit, max_bytes, true, filter)?;
-        let Some(oldest) = page.events.first().map(|rec| rec.seq) else {
-            return Ok(TurnWindow::default());
+        // Where the newest `limit` records before `before` start, from the lines' seq heads read
+        // back from the end (no line parsed): no window reaches further back, so neither does
+        // the prompt scan below, however big the turns or long the chat.
+        let floor = match before {
+            Some(seq) => self.store.newest_window(id, seq, limit as u64)?.after,
+            None => self.newest_window(id, limit as u64)?.after,
         };
-        // The prompts that open a turn in the page's span, newest first, read from the log's
-        // copies of them: the `turns`-th is where the window starts.
+        // The prompts that open a turn in that span, newest first, from the log's copies of
+        // them: the `turns`-th is where the window starts.
         let skip = |dir: &[u8], kind: &[u8]| dir != b"mux" || kind != b"user_message";
         let mut opened = 0usize;
         let mut start: Option<u64> = None;
-        let after = oldest.saturating_sub(1);
-        self.store.scan_back_indexed(id, after, before_seq, &skip, &mut |rec| {
-            if rec.seq >= before_seq || rec.seq < oldest {
-                return rec.seq >= oldest;
+        self.store.scan_back_indexed(id, floor, before_seq, &skip, &mut |rec| {
+            if rec.seq >= before_seq || rec.seq <= floor {
+                return rec.seq > floor;
             }
             if rec.dir != "mux" || rec.kind != "user_message" {
                 return true;
@@ -67,21 +65,22 @@ impl Hub {
             start = Some(rec.seq);
             opened < turns
         })?;
-        let mut events = page.events;
-        let mut has_more = page.has_more;
-        if let Some(seq) = start.filter(|_| opened >= turns) {
-            // The window holds its turns whole: older records go to the next window.
-            let cut = events.partition_point(|rec| rec.seq < seq);
-            has_more |= cut > 0;
-            events.drain(..cut);
-        }
-        let next = events.first().map(|rec| rec.seq).filter(|seq| has_more && *seq > 1);
-        let has_more = next.is_some();
-        Ok(TurnWindow {
-            page: EventPage { events, has_more },
-            before: next,
-            turns: opened.min(turns),
-        })
+        // Fewer turns than asked in the span: the window reads to its start.
+        let after = match start {
+            Some(seq) if opened >= turns => seq.saturating_sub(1),
+            _ => floor,
+        };
+        let page = self.events_page(id, after, before, limit, max_bytes, true, filter)?;
+        let next = if page.has_more {
+            page.events.first().map(|rec| rec.seq)
+        } else if after > 0 {
+            Some(after + 1)
+        } else {
+            None
+        };
+        let next = next.filter(|seq| *seq > 1);
+        let page = EventPage { events: page.events, has_more: next.is_some() };
+        Ok(TurnWindow { page, before: next, turns: opened.min(turns) })
     }
 }
 
