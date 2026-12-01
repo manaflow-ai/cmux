@@ -108,7 +108,14 @@ public final class CloudAuth {
         struct Credentials: Decodable { var email: String, password: String }
         /// The explicit file's session when it has no password (Rust's `LaunchSession`), adopted into the launch's
         /// own token store when it is empty (``launchSessionStore(_:session:)``); never logged.
-        struct Session: Decodable, Sendable { var accessToken: String?, refreshToken: String }
+        struct Session: Decodable, Sendable {
+            var accessToken: String?
+            var refreshToken: String
+            init(accessToken: String?, refreshToken: String) {
+                self.accessToken = accessToken
+                self.refreshToken = refreshToken
+            }
+        }
         var credentials: Credentials?
         var session: Session?
         var replaceSession: Bool
