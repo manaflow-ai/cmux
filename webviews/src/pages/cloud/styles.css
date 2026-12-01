@@ -717,6 +717,17 @@ select {
   color: var(--cloud-text);
 }
 
+.cloud-month-allowance {
+  display: grid;
+  gap: var(--grid-half-step);
+}
+
+.cloud-month-allowance p {
+  margin: 0;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
 .cloud-month-asof,
 .cloud-month-loading {
   margin: 0;

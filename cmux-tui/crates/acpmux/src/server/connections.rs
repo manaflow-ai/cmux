@@ -476,9 +476,7 @@ fn endpoint_connection(
         .is_some_and(|value| value.starts_with("${keychain:") && value.ends_with('}'));
     let fields = endpoint_fields(profile);
     let can_serve_cloud = has_key
-        && fields
-            .as_ref()
-            .is_some_and(|f| byo_endpoint::check_cloud_base_url(&f.base_url).is_ok());
+        && fields.as_ref().is_some_and(|f| byo_endpoint::check_cloud_base_url(&f.base_url).is_ok());
     Some(Connection {
         id: id.to_owned(),
         credential_instance,
@@ -1171,7 +1169,11 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await.map_err(|e| RpcError::internal(e.to_string()))
 }
 
-const NATIVE_SIGN_INS: [(Agent, &str, &str); 3] = [
+/// Antigravity before Gemini CLI: both keep their Google sign-in under `~/.gemini`, and Antigravity
+/// replaced Gemini CLI (Leo, 2026-11-30), so a Mac signed in to Antigravity lists Antigravity only
+/// ([`include_native_sign_ins`] drops the Gemini CLI row then).
+const NATIVE_SIGN_INS: [(Agent, &str, &str); 4] = [
+    (Agent::Antigravity, "antigravity-login", "Antigravity"),
     (Agent::Gemini, "gemini-login", "Gemini CLI"),
     (Agent::Grok, "grok-native-login", "Grok Build"),
     (Agent::Cursor, "cursor-native-login", "Cursor"),
@@ -1205,6 +1207,15 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
     })
 }
 
+/// The native rows without Gemini CLI's when Antigravity's is there: one Google sign-in, named
+/// for the CLI that runs it now.
+fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
+    if rows.iter().any(|row| row.id == "antigravity-login") {
+        rows.retain(|row| row.id != "gemini-login");
+    }
+    rows
+}
+
 async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
     let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) else {
         return state;
@@ -1212,13 +1223,15 @@ async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
     let config = hub.config.read().await.clone();
     if let Ok((rows, claude_available)) = blocking(move || {
         let claude_available = cfg!(target_os = "macos") && installed_claude_cli(&config).is_some();
-        let rows = NATIVE_SIGN_INS
-            .into_iter()
-            .filter_map(|(agent, id, label)| {
-                let cli = super::agent_login::cli_for(&config, agent, None)?;
-                native_sign_in(agent, id, label, &cli)
-            })
-            .collect::<Vec<_>>();
+        let rows = superseded_gemini(
+            NATIVE_SIGN_INS
+                .into_iter()
+                .filter_map(|(agent, id, label)| {
+                    let cli = super::agent_login::cli_for(&config, agent, None)?;
+                    native_sign_in(agent, id, label, &cli)
+                })
+                .collect::<Vec<_>>(),
+        );
         (rows, claude_available)
     })
     .await
@@ -1654,7 +1667,13 @@ pub(super) async fn handle(
                 blocking(move || resolve("the token", &reference)).await??,
             ));
             claude_token_refusal(
-                &key_check::check("anthropic", &token, None, key_check::CHECK_TIMEOUT).await,
+                &key_check::check(
+                    "anthropic",
+                    &token,
+                    key_check::ci_anthropic_check_base().as_deref(),
+                    key_check::CHECK_TIMEOUT,
+                )
+                .await,
             )?;
             let state = blocking(move || {
                 let added = routes::add_claude_token(dir.as_deref(), &secret, label.as_deref())
@@ -1720,15 +1739,16 @@ pub(super) async fn handle(
                     .or_else(|| launch.models.first().cloned())
                     .ok_or_else(|| not_cloud(&id))?;
                 let var = kind.secret_key();
-                let wire = json!({"env": {var: value}, "endpoint": launch});
-                AgentCredential::parse(&wire)?;
+                let env = json!({var: value});
+                let endpoint = json!(launch);
+                AgentCredential::parse(&json!({"env": env, "endpoint": endpoint}))?;
                 return Ok(json!({
                     "family": id,
                     "kind": "endpoint",
-                    "env": wire["env"],
+                    "env": env,
                     "harness": launch.harness(),
                     "model": model,
-                    "endpoint": wire["endpoint"],
+                    "endpoint": endpoint,
                     "expires_at": null,
                     "credential_instance": instance,
                 }));
@@ -1850,6 +1870,6 @@ pub(super) async fn handle(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "connections_tests.rs"]
 mod tests;

@@ -159,7 +159,7 @@ import Testing
     @Test func downloadsComingOnDownloadTheFoundUpdate() {
         let updater = Self.updater()
         var accepted = 0
-        updater.acceptAvailable = { accepted += 1 }
+        updater.acceptAvailable = { _ in accepted += 1; return false }
         updater.applyDownloadPolicy()
         #expect(accepted == 0, "an update downloaded before the settings loaded")
         updater.downloadSetting = (true, .deferLowData)
@@ -180,7 +180,7 @@ import Testing
     @Test func theLinkCountsAsMeteredUntilTheFirstPath() {
         let updater = Self.updater()
         var accepted = 0
-        updater.acceptAvailable = { accepted += 1 }
+        updater.acceptAvailable = { _ in accepted += 1; return false }
         updater.downloadSetting = (true, .deferLowData)
         updater.networkPending = true
         updater.applyDownloadPolicy()
@@ -265,7 +265,7 @@ import Testing
                                      defaults: UserDefaults(testSuiteName: "SilentBackgroundUpdateTests.\(UUID().uuidString)")!,
                                      enableSparkle: false, recordsUpdates: false)
         var accepted = 0
-        updater.acceptAvailable = { accepted += 1 }
+        updater.acceptAvailable = { _ in accepted += 1; return false }
         updater.downloadSetting = (true, .download)
         updater.applyDownloadPolicy()
         #expect(accepted == 0, "a managed disable downloaded the found update")

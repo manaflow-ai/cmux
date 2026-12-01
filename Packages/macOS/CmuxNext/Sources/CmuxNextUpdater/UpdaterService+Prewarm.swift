@@ -2,7 +2,7 @@ import CmuxNextWakeups
 import Foundation
 
 /// The staged build's pre-warm (``StagedUpdatePrewarm``): started once per build, when the update is
-/// staged, and waited for by the install click for at most ``UpdaterService/prewarmInstallWait``.
+/// staged. An install click does not wait for it (#66176): the install stops it (``UpdaterService/stopPrewarmForInstall()``).
 struct StagedPrewarmRun {
     let build: String
     let started: ContinuousClock.Instant
@@ -15,20 +15,7 @@ struct StagedPrewarmRun {
     var groups = PrewarmProcessGroups()
 }
 
-/// An install click that waits for the pre-warm (``UpdaterService/installAfterPrewarm(_:)``).
-struct PrewarmWaitingInstall {
-    let build: String
-    let clicked: ContinuousClock.Instant
-    let install: @MainActor () -> Void
-}
-
 extension UpdaterService {
-    /// How long an install click waits for a pre-warm still running before the install goes on
-    /// without it: the pre-warm saves the update's first launch about 2.7 s (#43890), and a person
-    /// who clicks Restart to Update seconds after the update staged (Leo's NIGHTLY: 3 s) finds most
-    /// of it done already.
-    static let prewarmInstallBound: Duration = .seconds(3)
-
     /// The staged build whose first launch was pre-warmed or is being pre-warmed.
     var prewarmedBuild: String? { prewarmRun?.build }
 
@@ -62,7 +49,7 @@ extension UpdaterService {
         if let groups = prewarmRun?.groups { launched = { pid in groups.launched(pid) } } else { launched = nil }
         let marker = prewarmMarker(bundleIdentifier: bundleIdentifier)
         // task-owner: one pre-warm per staged build; ends after its last process (each stopped at its timeout).
-        // Best effort until an install click waits for it (``installAfterPrewarm(_:)`` raises `urgency`); its folder
+        // Best effort until an install click (``UpdaterService/send(_:)`` raises `urgency`); its folder
         // scan runs on a files lane slot of its own
         // (``StagedUpdatePrewarm/perform(work:processes:timeout:total:clock:marker:urgency:launched:progress:)``), its processes through AsyncProcess.
         prewarmRun?.task = Task.detached(priority: WorkPriority.bestEffort.taskPriority) { [weak self] in
@@ -72,38 +59,6 @@ extension UpdaterService {
             await self?.prewarmEnded(urgency, line: line)
         }
         return nil
-    }
-
-    /// Restart to Update, after the click's feed read: waits for the staged build's pre-warm, at most
-    /// ``prewarmInstallWait``, then runs `install`. A pre-warm that never started (the update staged in
-    /// the same turn as the click, say) starts now. Logs one `launch pre-warm before install:` line:
-    /// done, partial (still running at the bound) or skipped (and why). A second click while it waits
-    /// adds nothing.
-    func installAfterPrewarm(_ install: @escaping @MainActor () -> Void) {
-        guard prewarmWaitingInstall == nil else { return }
-        if let skipped = prewarmStagedUpdate(trigger: "install") {
-            log.append("launch pre-warm before install: skipped (\(skipped))")
-            return install()
-        }
-        guard let run = prewarmRun else { return install() }
-        if run.line != nil {
-            log.append("launch pre-warm before install: done \(StagedUpdatePrewarm.milliseconds(ContinuousClock.now - run.started)) ms after it started: before the click, no wait")
-            return install()
-        }
-        run.urgency.raise()
-        // The bound counts from the click, not from the end of the click's feed read: the two waits
-        // never add up (they took up to 6 s in all, ask-ad4a68e740).
-        let clicked = installClickedAt ?? ContinuousClock.now
-        let left = prewarmInstallWait - (ContinuousClock.now - clicked)
-        guard left > .zero else {
-            log.append("launch pre-warm before install: partial, still running \(StagedUpdatePrewarm.milliseconds(ContinuousClock.now - clicked)) ms after the click; installing")
-            return install()
-        }
-        prewarmWaitingInstall = PrewarmWaitingInstall(build: run.build, clicked: clicked, install: install)
-        #if DEBUG || CMUX_BENCH_HOOKS
-        UpdateHarness.mark("prewarm_wait_start")
-        #endif
-        prewarmWaitTimer.schedule(after: left) { @MainActor [weak self] in self?.settlePrewarmWait(done: false) }
     }
 
     /// Stops the staged build's pre-warm if it still runs, before the installer moves the staged copy (cmux#63767).
@@ -145,27 +100,11 @@ extension UpdaterService {
     /// How long a stop waits for the pre-warm's SIGKILLed processes to exit before Sparkle goes on.
     static let prewarmStopBound: Duration = .milliseconds(500)
 
-    /// The pre-warm `run` (its ``StagedPrewarmRun/urgency``) ended with `line`; an install waiting for it goes on.
-    /// A pre-warm replaced since (another staged build) changes nothing.
+    /// The pre-warm `run` (its ``StagedPrewarmRun/urgency``) ended with `line`. A pre-warm replaced since (another
+    /// staged build) changes nothing.
     func prewarmEnded(_ run: StagedUpdatePrewarm.Urgency, line: String) {
-        guard let current = prewarmRun, current.urgency === run else { return }
+        guard prewarmRun?.urgency === run else { return }
         prewarmRun?.line = line
-        if prewarmWaitingInstall?.build == current.build { settlePrewarmWait(done: true) }
-    }
-
-    /// Ends the install click's wait: the pre-warm ended (`done`) or the bound passed.
-    private func settlePrewarmWait(done: Bool) {
-        guard let waiting = prewarmWaitingInstall else { return }
-        prewarmWaitingInstall = nil
-        prewarmWaitTimer.cancel()
-        let waited = StagedUpdatePrewarm.milliseconds(ContinuousClock.now - waiting.clicked)
-        log.append(done
-            ? "launch pre-warm before install: done, the install waited \(waited) ms"
-            : "launch pre-warm before install: partial, still running after \(waited) ms; installing")
-        #if DEBUG || CMUX_BENCH_HOOKS
-        UpdateHarness.mark(done ? "prewarm_wait_end.done" : "prewarm_wait_end.partial")
-        #endif
-        waiting.install()
     }
 
     /// Logs why the staged build's pre-warm did not start, once per build and reason, and leaves it in the build's

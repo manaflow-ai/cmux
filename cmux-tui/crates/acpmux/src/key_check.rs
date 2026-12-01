@@ -84,6 +84,26 @@ pub fn without_whitespace(secret: &str) -> String {
         .collect()
 }
 
+/// CI only: the base `claude_token.add` asks about a Claude token instead of Anthropic's, a model
+/// stub on this machine's loopback (the Cloud chat proof's `--model-stub`, whose login is made up
+/// and which Anthropic refuses: runs 46450242852 and 46450289766). Only `http://127.0.0.1:PORT` or
+/// `http://localhost:PORT` counts, so the switch never sends a pasted token off the machine.
+pub const CI_ANTHROPIC_CHECK_BASE_ENV: &str = "ACPMUX_CI_ANTHROPIC_CHECK_BASE";
+
+/// The loopback base [`CI_ANTHROPIC_CHECK_BASE_ENV`] names, read at each call; none when unset or
+/// not a loopback URL.
+pub fn ci_anthropic_check_base() -> Option<String> {
+    loopback_base(std::env::var(CI_ANTHROPIC_CHECK_BASE_ENV).ok().as_deref())
+}
+
+fn loopback_base(value: Option<&str>) -> Option<String> {
+    let value = value?.trim().trim_end_matches('/');
+    let port =
+        ["http://127.0.0.1:", "http://localhost:"].iter().find_map(|p| value.strip_prefix(p))?;
+    (!port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| value.to_owned())
+}
+
 /// What a Claude Code setup token starts with.
 pub const CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat";
 
@@ -185,6 +205,6 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "key_check_tests.rs"]
 mod tests;
