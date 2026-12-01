@@ -17,7 +17,7 @@ fn stats(mux: &Arc<Mux>, client: u64, request: Value) -> Value {
 #[test]
 fn server_stats_include_reports_resource_projection_spans() {
     let mux = Mux::new_for_test("server-stats-projection", crate::SurfaceOptions::default());
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     mux.new_workspace(None, Some((80, 24))).unwrap();
     mux.new_workspace(None, Some((80, 24))).unwrap();
 
@@ -55,7 +55,7 @@ fn server_stats_include_reports_resource_projection_spans() {
 #[test]
 fn server_stats_include_reports_registry_and_state_lock_sites() {
     let mux = Mux::new_for_test("server-stats-locks", crate::SurfaceOptions::default());
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     mux.new_workspace(None, Some((80, 24))).unwrap();
     // A long hold at a known line: it heads the state lock's p99 list.
     let state_line = line!() + 1;
@@ -100,7 +100,7 @@ fn server_stats_include_reports_registry_and_state_lock_sites() {
 #[test]
 fn server_stats_include_reports_the_hook_queue() {
     let mux = Mux::new_for_test("server-stats-hook-queue", crate::SurfaceOptions::default());
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     let mut bytes = [0_u8; 8];
     getrandom::fill(&mut bytes).unwrap();
     let suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -142,11 +142,12 @@ fn server_stats_include_reports_the_hook_queue() {
 }
 
 /// `disk` reports the registry's files, its journal tail by kind and its
-/// sealed segments, only when asked and only for an on-disk registry.
+/// sealed segments, only when asked and only for an on-disk registry;
+/// `disk_checkpoints` adds its checkpoints.
 #[test]
 fn server_stats_include_reports_disk_use_by_file_and_journal_kind() {
     let memory = Mux::new_for_test("server-stats-disk-memory", crate::SurfaceOptions::default());
-    let client = memory.control_clients.register(ClientTransport::Unix, writer());
+    let client = memory.control_clients().register(ClientTransport::Unix, writer());
     let in_memory = stats(&memory, client, json!({"cmd":"server-stats","include":["disk"]}));
     assert!(in_memory.get("disk").is_none(), "{in_memory}");
 
@@ -154,7 +155,7 @@ fn server_stats_include_reports_disk_use_by_file_and_journal_kind() {
         .join(format!("cmux-server-stats-disk-{}", crate::workspace_registry::new_uuid_v4()));
     let mux =
         Mux::open_persistent("server-stats-disk", crate::SurfaceOptions::default(), &root).unwrap();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     mux.new_workspace(None, None).unwrap();
     let plain = stats(&mux, client, json!({"cmd":"server-stats"}));
     assert!(plain.get("disk").is_none(), "{plain}");
@@ -178,6 +179,21 @@ fn server_stats_include_reports_disk_use_by_file_and_journal_kind() {
         assert!(kind["budget_bytes_per_day"].as_u64().unwrap_or(0) > 0, "{kind}");
     }
     assert_eq!(disk["segments"]["segments"], 0, "nothing is sealed yet: {disk}");
+    // An older SDK that asks for `disk` refuses unknown fields: checkpoints
+    // come only with their own section name.
+    assert!(disk.get("checkpoints").is_none(), "disk alone keeps its old shape: {disk}");
+
+    let with_checkpoints =
+        stats(&mux, client, json!({"cmd":"server-stats","include":["disk","disk_checkpoints"]}));
+    let disk = &with_checkpoints["disk"];
+    let checkpoints = &disk["checkpoints"];
+    assert!(checkpoints["checkpoints"].is_u64() && checkpoints["bytes"].is_u64(), "{disk}");
+    assert_eq!(
+        checkpoints["budget_bytes"],
+        crate::diagnostics::JOURNAL_CHECKPOINT_BYTES_BUDGET,
+        "{disk}"
+    );
+    assert_eq!(checkpoints["over_budget"], false, "{disk}");
     mux.shutdown();
     let _ = std::fs::remove_dir_all(root);
 }
