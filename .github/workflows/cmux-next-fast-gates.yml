@@ -1181,10 +1181,20 @@ jobs:
   #
   # On a dispatch it compiles the pull request merged with the current tip (resolve's base, the same merge the gates
   # judge), and post folds its result into cmux-next/fast-gates: the status a merge lands on says the merged tree builds.
+  # Land tier (goal ci-min-per-pr-14; Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time,
+  # period"): a same-repository feat-cmux-next pull request head without ready-to-land or full-ci compiles nothing
+  # here. This job was 35,033 runner min/day on 11-30 (2,154 jobs in 24 h, 4.2 per pull request branch, ~18 min each)
+  # and only the landing head's compile decides a merge. Such a head's post writes pending "Rust compile deferred to
+  # the land tier (stopped), no verdict", which no merger takes as a verdict: next-autoland dispatches this workflow at
+  # once (its FAST_STOPPED_WORD), the dispatch compiles the PR merged with the tip, and land-judge waits on it as a
+  # running check (it is not engine.STOPPED_PENDING's form, which land-judge would pass over). Adding ready-to-land or full-ci compiles the head on that label's event, as
+  # every push to a labelled head does. No merge without a compile of its merged tree either way (Leo, 2026-11-29, on
+  # skipped checks: they "should honestly block changes from going in"). vars.CI_COMPILE_RUST_LAND_TIER=0 compiles
+  # every head again. post's COMPILE_DEFERRED repeats this expression (tests/test_cmux_next_fast_gates.py holds them equal).
   compile-rust:
     name: compile (changed cmux-tui crates)
     needs: [compile-route, resolve]
-    if: ${{ !cancelled() && (needs.compile-route.outputs.rust == 'true' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.rust == 'true') }}
+    if: ${{ !cancelled() && (needs.compile-route.outputs.rust == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'ready-to-land') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && format('{0}', vars.CI_COMPILE_RUST_LAND_TIER) != '0') || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.rust == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 70
     permissions:
@@ -1226,6 +1236,23 @@ jobs:
           HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
+
+      # A land-tier label event (ready-to-land, full-ci) starts this job again while the push's run is still compiling
+      # the same head; the lookup below then missed (nothing saved yet) and the same crates compiled twice. #70747
+      # (2026-12-01): 01:36-01:55Z for the push, 01:53-02:14Z again for ready-to-land, with `pr pipeline / linux` (the
+      # landing tier) queued behind the second. Wait for an OLDER run's compile of this head first (at most 15 min;
+      # never two runs on each other), so the lookup finds its green result. Any unread answer is no wait.
+      # CI_COMPILE_SAME_HEAD_WAIT=0 turns it off. (scripts/ci/same_head_compile_wait.py, tests/test_ci_same_head_compile_wait.py)
+      - name: Wait for an older run's compile of this head
+        if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_SAME_HEAD_WAIT) != '0' }}
+        timeout-minutes: 17
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: python3 scripts/ci/same_head_compile_wait.py --repo "$REPO" --sha "$HEAD_SHA" --run-id "$RUN_ID" --max-wait 900
 
       # A green compile of the same merged tree is this job's verdict again: label events (full-ci, ready-to-land) and
       # reruns start a fresh run on an unchanged head, and 1,539 of 8,350 compile minutes in 6 h (08-14Z 2026-11-30,
@@ -1982,7 +2009,7 @@ jobs:
   post:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: post cmux-next/fast-gates
-    needs: [resolve, fast-gates, panic-ratchet, compile-rust, compile-ios-rust, cargo-locks, compile-swift-tests, compile-swift, compile-ts]
+    needs: [resolve, fast-gates, panic-ratchet, compile-route, compile-rust, compile-ios-rust, cargo-locks, compile-swift-tests, compile-swift, compile-ts]
     # A valid receipt posted the status itself; an audited one is judged here again by the gates.
     if: ${{ (always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.post == 'true' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A light job that holds a write token (statuses), so the ephemeral-only linux_4 pool on every attempt, never
@@ -2037,6 +2064,8 @@ jobs:
           RATCHET: ${{ needs.panic-ratchet.result }}
           # The merged tree's Rust compile (compile-rust): skipped when the change touches no cmux-tui input.
           COMPILE: ${{ needs.compile-rust.result }}
+          # compile-rust skipped a Rust change on purpose (the land tier, above compile-rust): no verdict, never a pass.
+          COMPILE_DEFERRED: ${{ needs.compile-route.outputs.rust == 'true' && (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'ready-to-land') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && format('{0}', vars.CI_COMPILE_RUST_LAND_TIER) != '0') }}
           IOS_RUST: ${{ needs.compile-ios-rust.result }}
           # The merged tree's lockfile check (cargo-locks): skipped when the change touches no Cargo input.
           LOCKS: ${{ needs.cargo-locks.result }}
@@ -2124,6 +2153,17 @@ jobs:
           # The same for the TypeScript typecheck.
           if [[ "$state" != failure && "$GATES" == success && ! "${TS:-skipped}" =~ ^(success|skipped|failure)$ ]]; then
             stopped=true
+          fi
+          # A Rust change compile-rust deferred to the land tier: pending with no verdict, never a pass. next-autoland
+          # reads "stopped" (FAST_STOPPED_WORD) and dispatches the merged-tree compile at once; land-judge's
+          # STOPPED_PENDING ("stopped (...), no verdict") must NOT match, so it counts this as a check still running and
+          # waits for the compile its full-ci pulse or a dispatch starts, never lands past it. A red from another gate
+          # stays red: the head needs a push either way.
+          if [[ "$state" == success && "${COMPILE:-skipped}" == skipped && "${COMPILE_DEFERRED:-}" == true ]]; then
+            stopped=false
+            state=pending
+            description="base $BASE; Rust compile deferred to the land tier (stopped), no verdict"
+            echo "- Rust compile deferred to the land tier: add ready-to-land or full-ci, or a merger's dispatch compiles the merge" >> "$GITHUB_STEP_SUMMARY"
           fi
           if [[ "$stopped" == true ]]; then
             state=pending
