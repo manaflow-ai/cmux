@@ -1755,6 +1755,10 @@ jobs:
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_classic_publish_lease.py
 
+      - name: Validate Cloud design internals stay private
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_internals_stay_private.py
+
       - name: Validate the Linux DEV signer (stock rcodesign, fake-rcodesign fixture)
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_rcodesign_sign_bundle_dev.py

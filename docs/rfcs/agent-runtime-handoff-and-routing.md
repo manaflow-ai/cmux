@@ -19,8 +19,7 @@ source of truth for all the others:
   [`agent-chat/README.md`](../../agent-chat/README.md);
 - CodeRouter's account selection, request IDs, cooldowns, and route telemetry
   in [`web/services/coderouter/README.md`](../../web/services/coderouter/README.md);
-- the sticky, load-aware machine routing model in
-  [`docs/internal/machine-router.md`](../internal/machine-router.md).
+- the sticky, load-aware machine routing that `cmux vm run` ships.
 
 ## User outcome
 
