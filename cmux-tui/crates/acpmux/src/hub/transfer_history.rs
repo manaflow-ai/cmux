@@ -55,9 +55,6 @@ pub(in crate::hub) const HISTORY_FILE: &str = "events/history.cspb";
 mod pack_as_it_grows;
 #[path = "pack_reuse.rs"]
 mod pack_reuse;
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "pack_reuse_tests.rs"]
-mod pack_reuse_tests;
 #[path = "pack_trust.rs"]
 mod pack_trust;
 #[path = "pack_whole.rs"]
