@@ -267,6 +267,10 @@ pub(super) struct Item {
     pub(super) waited: bool,
     /// The sender requested the receiver's cold batch with `--gather`.
     pub(super) gather: bool,
+    /// Its `_meta.acpmux.supersede` key: a later message of its sender under the same key
+    /// replaces it while no notice carried it ([`Hub::inbox_accept`]), as the queue's supersede
+    /// replaces a waiting prompt (`supersede.rs`).
+    pub(super) supersede: Option<String>,
     /// A time watch's wake (`cold_wake.rs` `due_wake`): it was due when it came, so it waits
     /// for no cold batch, only the burst window, as a blocker does.
     pub(super) watch_due: bool,
@@ -439,13 +443,21 @@ pub(super) enum Unsend {
 /// it as that agent message: the app's reply in place answers its `user_message`
 /// (`app_reply_fits`). In the inbox it became a notice, so a reply in place was refused, a send to
 /// a chat that cannot run said delivered, and a send to an idle chat ran no turn.
+///
+/// A tool's notice under a supersede key (`tool_notice`, `acpmux send --notice --supersede K`) is
+/// one: the inbox keeps the key's meaning (`take_superseded` in `inbox_admit.rs`), the sender's
+/// newer message under it replacing the older one no notice carried yet. Kept in the queue, its class meant nothing: an
+/// FYI ran a turn of its own in an idle chat within seconds (the land queue's "was handed to ...
+/// and no verdict has come back" lines, 48 such turns in 24 h on one host, 2026-11-29; Leo, on
+/// the goal: "not getting swamped by our own wake-ups, our own tool calls").
 pub(crate) fn plain_send(
     team: bool,
     supersede: bool,
     steer_only: bool,
     given_provenance: bool,
+    tool_notice: bool,
 ) -> bool {
-    !team && !supersede && !steer_only && !given_provenance
+    !team && (!supersede || tool_notice) && !steer_only && !given_provenance
 }
 
 /// Whether a `session/prompt` is a watch's wake (`_meta.acpmux.watchId`, `watch_timers.rs`

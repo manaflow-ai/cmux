@@ -12,7 +12,7 @@ public import CoreGraphics
 /// let metrics = SignInButtonMetrics(density: DensityPreset.compact.tokens, cornerRadius: Metrics.controlCornerRadius)
 /// metrics.height // 25: Compact is Default scaled by 0.9
 /// ```
-public nonisolated struct SignInButtonMetrics: Equatable, Sendable {
+public nonisolated struct SignInButtonMetrics: Equatable, Sendable, Decodable {
     /// The button's height: a control's height at the density (25 pt at Compact, 22 at Ultra-compact).
     public var height: CGFloat
     /// The room on each side of the title.
@@ -22,16 +22,16 @@ public nonisolated struct SignInButtonMetrics: Equatable, Sendable {
     /// The title's size in points: the density's body text.
     public var textSize: CGFloat
 
-    /// The sizes at `density`, times `scale` (the interface scale; 1 keeps them).
+    /// The sizes at `density`, times `scale` (the interface scale; 1 keeps them): cmux-design-core's
+    /// `tokens.chrome_sign_in_button` (tokens/chrome/small_looks.rs).
     /// - Parameters:
     ///   - density: The density to read (``DensityTokens/active`` for the app's).
     ///   - cornerRadius: The fill's corner, already scaled: `Metrics.buttonCornerRadius` in the app.
     ///   - scale: The interface scale, `Metrics.scale` in the app; 1 in tests.
     public init(density: DensityTokens, cornerRadius: CGFloat, scale: CGFloat = 1) {
-        height = (density.resolve(compact: 24, comfortable: 30, token: "controlHeight") * scale).rounded()
-        paddingX = (density.space(10) * scale).rounded()
-        self.cornerRadius = cornerRadius
-        textSize = density.textSize(compact: 12, comfortable: 13) * scale
+        struct Ask: Encodable { var density: DensityTokens, cornerRadius, scale: CGFloat }
+        self = DesignCore.value("tokens.chrome_sign_in_button", Ask(density: density, cornerRadius: cornerRadius, scale: scale),
+                                else: SignInButtonMetrics(height: 24, paddingX: 10, cornerRadius: cornerRadius, textSize: 12)) // radius-allow: the caller's Metrics.buttonCornerRadius, passed through
     }
 
     /// Makes metrics from exact values.

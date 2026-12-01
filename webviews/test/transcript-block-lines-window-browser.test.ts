@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import type { BlockKind } from "./browser/transcript-block-lines.harness";
+import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
@@ -40,6 +41,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
   const open = async (kind: BlockKind, lines: number, reveal = 0): Promise<Page> => {
     const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
     const { port } = vite!.httpServer!.address() as { port: number };
+    await installPaintedFrames(page);
     await page.goto(`http://127.0.0.1:${port}${PAGE}`);
     await page.waitForFunction(() => "__blockLines" in window);
     await page.evaluate(
@@ -60,8 +62,8 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
       (count) =>
         new Promise<void>((done) => {
           let left = count;
-          const tick = () => (--left <= 0 ? done() : requestAnimationFrame(tick));
-          requestAnimationFrame(tick);
+          const tick = () => void window.cmuxPaintFrame().then(() => (--left <= 0 ? done() : tick()));
+          tick();
         }),
       count,
     );
@@ -83,7 +85,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
         const column = document.getElementById("column")!;
         const reader = document.getElementById("reader")!;
         const lineSelector = ".cv-line, .cv-code-plain__line";
-        const frame = () => new Promise<number>((done) => requestAnimationFrame(done));
+        const frame = () => window.cmuxPaintFrame();
         const top = (node: Element) => node.getBoundingClientRect().top - column.getBoundingClientRect().top;
         const boxTop = top(box);
         const boxHeight = box.getBoundingClientRect().height;
@@ -126,7 +128,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
       const column = document.getElementById("column")!;
       const times: number[] = [];
       for (let index = 0; index < 20; index++) {
-        await new Promise((done) => requestAnimationFrame(done));
+        await window.cmuxPaintFrame();
         const started = performance.now();
         column.style.width = `${index % 2 ? 640 : 600}px`;
         // Reading the box's content height forces the layout the step costs.
@@ -170,7 +172,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     try {
       const text = await page.evaluate(async () => {
         const box = document.querySelector<HTMLElement>("[data-preview]")!;
-        const frame = () => new Promise((done) => requestAnimationFrame(done));
+        const frame = () => window.cmuxPaintFrame();
         // A finished output draws its last 400 lines: the drag starts on the third one drawn.
         const start = [...box.querySelectorAll(".cv-line")][2]!;
         const selection = document.getSelection()!;
@@ -202,7 +204,7 @@ await requireBrowserLane("transcript-block-lines-window-browser.test.ts", async 
     try {
       const { copied, during, after } = await page.evaluate(async () => {
         const box = document.querySelector<HTMLElement>("[data-preview]")!;
-        const frame = () => new Promise((done) => requestAnimationFrame(done));
+        const frame = () => window.cmuxPaintFrame();
         const count = () => box.querySelectorAll(".cv-line").length;
         document.getSelection()!.selectAllChildren(document.body);
         await frame();

@@ -259,6 +259,12 @@ fn the_card_says_what_the_agent_can_get_and_how_to_ask() {
     assert!(text.contains("`cmux machine request --vcpu N --mem M [--fanout K] [--kind mac|gpu] --for \"why\" --until ...`"), "{text}");
     assert!(!text.contains("is not on this build yet"), "{text}");
     assert!(!text.contains("start_session, worktree: true"), "no forks here: {text}");
+    assert!(
+        text.contains(
+            "`cmux machine keep-warm --hours N --for \"why\"`, or the machine_keep_warm tool"
+        ),
+        "{text}"
+    );
     let can = text.find("What you can get").unwrap();
     assert!(can < text.find("This machine now:").unwrap(), "{text}");
     let forks = render(&facts(Place::Cloud), &[], &can_get::CanGet::with_forks(true));

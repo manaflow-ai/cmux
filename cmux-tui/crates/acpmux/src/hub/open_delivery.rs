@@ -539,13 +539,16 @@ pub(crate) fn proofs_past(
     since: &Since,
 ) -> HashMap<String, Vec<Vec<Value>>> {
     let mut out: HashMap<String, Vec<Vec<Value>>> = HashMap::new();
-    for d in outbox.open_on_peers() {
+    let row_of =
+        |pin: &Pin| rows.iter().find(|(s, g, _)| *s == pin.session && *g == pin.generation);
+    // Only `peer`'s whole proofs of a listed row are copied out of the book.
+    let wanted = |d: &Delivery| {
+        d.pin.as_ref().is_some_and(|pin| pin.peer == peer && row_of(pin).is_some())
+            && whole(d, since)
+    };
+    for d in outbox.open_on_peers_where(wanted) {
         let (Some(pin), Some(proof)) = (&d.pin, &d.proof) else { continue };
-        let row = rows.iter().find(|(s, g, _)| *s == pin.session && *g == pin.generation);
-        let Some((_, _, last)) = row else { continue };
-        if pin.peer != peer || !whole(&d, since) {
-            continue;
-        }
+        let Some((_, _, last)) = row_of(pin) else { continue };
         let past: Vec<Value> =
             proof.records.iter().filter(|r| seq(r).is_some_and(|s| s > *last)).cloned().collect();
         if !past.is_empty() {

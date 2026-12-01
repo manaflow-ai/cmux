@@ -376,11 +376,51 @@ def daemon_socket_for_home(home: str | None, rows=None, read_env=None) -> str | 
     return None
 
 
-def daemon_socket_paths(lsof_output: str) -> list:
-    """The acpmux daemon's own socket paths in `lsof -U -Fn` output (pure): `<home>/acpmux.sock` or
-    `/tmp/acpmux-<uid>/<hash>.sock`, never the `.mcp.sock` beside it."""
-    return [line[1:] for line in lsof_output.splitlines()
-            if line.startswith("n/") and line.endswith(".sock") and not line.endswith(".mcp.sock") and "acpmux" in line]
+def dev_reapers(bundle: str, rows=None) -> list:
+    """The pids of the bundle's `cmux-tui __dev-reaper` processes. A tagged DEV build starts one at launch unless
+    CMUX_DEV_KEEP_HELPERS=1 is in its environment (DevBuildReaper.swift); once the app's process is gone it ends every
+    process of the bundle: the acpmux daemon, the terminal owner, the agents. A run that quits the app and measures
+    what the next launch finds still running then measures the reaper, which no shipped build has. `rows` stands in
+    for the process table in tests."""
+    return [pid for pid, _ppid, cmd in (process_table() if rows is None else rows)
+            if in_bundle(cmd, bundle) is not None and " __dev-reaper" in cmd]
+
+
+STAGED_BIND = re.compile(r"^(?P<dir>/.*)/\.b[0-9a-f]+/s$")
+
+
+def _listdir_or_empty(path: str) -> list:
+    try:
+        return os.listdir(path)
+    except OSError:
+        return []
+
+
+def daemon_socket_paths(lsof_output: str, listdir=_listdir_or_empty) -> list:
+    """The acpmux daemon's own socket paths in `lsof -U -Fn` output: `<home>/acpmux.sock` or
+    `/tmp/acpmux-<uid>/<hash>.sock`, never the `.mcp.sock` beside it.
+
+    acpmux binds its socket at `<dir>/.b<pid hex><n>/s` and renames it into place (acpmux
+    `server/unix_bind.rs` `bind_owner_only`); macOS lsof names a socket by the path it was bound at, so
+    a daemon whose staging path fits `sun_path` lists only `<dir>/.b15bb0/s` (steps 2502a61a, 79903677,
+    2026-11-30). Such a name stands for the `.sock` files in `<dir>`, `acpmux.sock` first."""
+    paths = []
+    for line in lsof_output.splitlines():
+        if not line.startswith("n/"):
+            continue
+        name = line[1:]
+        staged = STAGED_BIND.match(name)
+        if staged and "acpmux" in name:
+            folder = staged["dir"]
+            files = sorted((f for f in listdir(folder) if f.endswith(".sock") and not f.endswith(".mcp.sock")),
+                           key=lambda f: (f != "acpmux.sock", f))
+            found = [os.path.join(folder, f) for f in files]
+        elif name.endswith(".sock") and not name.endswith(".mcp.sock") and "acpmux" in name:
+            found = [name]
+        else:
+            continue
+        paths += [p for p in found if p not in paths]
+    return paths
 
 
 def acpmux_cli_env(socket_path: str, base: dict | None = None, home: str | None = None) -> dict:
@@ -1364,7 +1404,10 @@ class FakeChats:
     chat, as one is after its reply. Its sessions stay in that acpmux's
     store (the app's tag under ~/.acpmux)."""
 
-    def __init__(self, app: App, bundle: str, script: str):
+    def __init__(self, app: App, bundle: str, script: str, home: str | None = None):
+        # `home`: the ACPMUX_HOME the caller launched the app with, when it gave one. Without it the socket is a guess
+        # from the bundle id and from lsof names, and a daemon in the caller's own home is found by neither: the
+        # relaunch bench then waited 90 s beside a daemon that was up (step fad038902d09, 2026-11-29).
         self.app = app
         # The app splits `args` into words like a shell: a fleet step's checkout is under
         # "/Library/Application Support/...", so the path is quoted or the agent never starts.
@@ -1380,7 +1423,7 @@ class FakeChats:
             added = {}  # five timeouts: the work went on in the app; a missing harness fails `acp new` below
         if added.get("error") or added.get("code"):
             raise SystemExit(f"bench-memory: agent.harness.add: {added.get('message') or added.get('error')}")
-        self.env = acpmux_cli_env(self.acpmux_socket(bundle))
+        self.env = acpmux_cli_env(self.acpmux_socket(bundle, home), home=home)
 
     @staticmethod
     def acpmux_socket(bundle: str, home: str | None = None) -> str:

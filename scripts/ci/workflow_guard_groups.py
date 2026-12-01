@@ -74,6 +74,9 @@ PATH_OWNERS = {
     "tests/upload_artifact_retention_allowlist.json": frozenset(("ci",)),
     # test_ci_diagnostic_upload_never_fails_job.py reads its allowlist.
     "tests/diagnostic_upload_allowlist.json": frozenset(("ci",)),
+    # ... and the retention classes and their writer (hq#11721 row 8).
+    ".github/artifact-retention.json": frozenset(("ci",)),
+    "scripts/ci/artifact_retention.py": frozenset(("ci",)),
     ".github/workflows/ci-health-report.yml": frozenset(("ci",)),
     ".github/workflows/ci-queue-janitor.yml": frozenset(("ci",)),
     ".github/workflows/required-checks-drift.yml": frozenset(("ci",)),

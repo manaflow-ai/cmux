@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 use super::{
     NOTIFICATION_QUEUE_LIMIT, NOTIFICATION_WORK_LIMIT, REQUEST_WORK_LIMIT, notification_deadline,
     request_uses_work_budget, try_request_slot,

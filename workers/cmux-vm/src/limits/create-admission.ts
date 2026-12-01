@@ -57,18 +57,26 @@ export const DEFAULT_CREATE_CONCURRENCY = 3;
  */
 export const DEFAULT_CREATE_QUEUE_WAIT_MS = 25_000;
 
+/** cmux-platform's call for a create (CloudProvider CREATE_TIMEOUT_MS). The wait is counted from this try's arrival, not from the machine's deadline, which is the 300 s of the whole journey. */
+export const CREATE_CALL_MS = 270_000;
+
 /**
  * What a create needs after its slot comes: the provider create at its staging median (14.4 s at 1 to 3 in flight),
  * reads and records, and the platform's attach after it. A create that names its deadline (`x-cmux-create-deadline`)
  * waits for a slot until this long before it, so an admitted create still has time to finish.
+ *
+ * 75 s = PROVIDER_CREATE_BUDGET_MS (the send, which may go unanswered its whole 45 s) + 30 s for reads, records and
+ * the attach. It was 30 s, less than the send alone: production 2026-11-29 20:03Z (vm_e138e83c552df7f001a7, cmux run
+ * 46300449309) waited up to 240 s for a slot and then sent for 45 s, past the platform's 270 s call, so the call was
+ * cut with no answer and tries 2-8 met the first try's claim until create_overdue at 300 s.
  */
-export const CREATE_DEADLINE_MARGIN_MS = 30_000;
+export const CREATE_DEADLINE_MARGIN_MS = 75_000;
 
 /**
  * The longest a create that names its deadline waits for a slot: under the platform's 270 s call (CloudProvider
  * CREATE_TIMEOUT_MS) less the margin above.
  */
-export const CREATE_QUEUE_WAIT_CEILING_MS = 240_000;
+export const CREATE_QUEUE_WAIT_CEILING_MS = CREATE_CALL_MS - CREATE_DEADLINE_MARGIN_MS;
 
 /**
  * How long this create may wait for a slot. With no deadline: the configured wait. With one: the time left before it
@@ -315,6 +323,14 @@ export class CreateAdmissionQueue {
   async release(holder: string): Promise<void> {
     const slots = await this.load();
     const now = this.clock.now();
+    // A create still queued whose caller gave up leaves the queue now, not when its wait ends: it would otherwise
+    // take a slot for nobody and keep the key's claim.
+    const waiting = this.waiters.findIndex((w) => w.holder === holder);
+    if (waiting >= 0) {
+      const [waiter] = this.waiters.splice(waiting, 1);
+      waiter!.cancel();
+      waiter!.answer({ admitted: false, reason: "wait_expired", waitedMs: now - waiter!.arrivedMs, inFlight: slots.size, queued: this.waiters.length, retryAfterMs: 0 });
+    }
     const held = slots.get(holder);
     if (held !== undefined) {
       slots.delete(holder);

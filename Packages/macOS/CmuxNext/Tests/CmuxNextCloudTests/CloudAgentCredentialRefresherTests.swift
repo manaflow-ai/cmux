@@ -297,11 +297,43 @@ struct CloudAgentCredentialRefresherTests {
     }
 
     @Test func aChosenConnectionThatCannotBeReadRefusesTheStart() async {
-        let credentials = CloudAgentCredentials { _ in Data(#"{"error":"nope"}"#.utf8) }
+        var reads = 0
+        let credentials = CloudAgentCredentials { _ in reads += 1; return Data(#"{"error":"nope"}"#.utf8) }
         credentials.use(choice: .connection(id: "gone", family: "claude"), chat: "tab", machine: "m")
         await #expect(throws: CloudAgentCredentials.Failure.unavailable(connection: "gone")) {
             try await credentials.launchCredential(chat: "tab", machine: "m")
         }
+        #expect(reads == CloudAgentCredentials.unavailableRetries + 1, "bounded: read again, then refused")
+    }
+
+    /// Production probe, 2026-11-29 16Z to 20Z: one `.unavailable` read of a start's chosen connection (this Mac's
+    /// acpmux not answering for a moment) refused the start, and the start deleted its new machine: "started but its
+    /// agent didn't (The connection is temporarily unavailable)". A pick with no other route (a chosen connection
+    /// with no saved instance, an endpoint or ChatGPT plan pick, Gemini, Grok) is read again within the bound first.
+    @Test func aChosenConnectionReadOnceUnavailableIsReadAgainAndStarts() async throws {
+        var reads = 0
+        let credentials = CloudAgentCredentials { _ in
+            reads += 1
+            if reads == 1 { return Data(#"{"error":"nope"}"#.utf8) }
+            return Data(#"{"family":"claude","kind":"api-key","env":{"ANTHROPIC_API_KEY":"sk-ant-api03-abc"},"expires_at":null}"#.utf8)
+        }
+        credentials.use(choice: .connection(id: "route-claude", family: "claude"), chat: "tab", machine: "m")
+        let launch = try #require(try await credentials.launchCredential(chat: "tab", machine: "m"))
+        #expect(launch.connectionID == "route-claude" && reads == 2)
+    }
+
+    @Test func anInstanceMismatchIsNotReadAgain() async {
+        var reads = 0
+        let credentials = CloudAgentCredentials { _ in
+            reads += 1
+            return Data(#"{"family":"gemini","kind":"api-key","env":{"GEMINI_API_KEY":"fixture"},"credential_instance":"c0ffee00-0000-4000-8000-0000000000ff"}"#.utf8)
+        }
+        let pick = CloudSetup.Choice.connection(id: "gemini-key", family: "gemini", credentialInstance: "c0ffee00-0000-4000-8000-000000000001")
+        credentials.use(choice: pick, chat: "g", machine: "m", harness: "gemini")
+        await #expect(throws: CloudAgentCredentials.Failure.unavailable(connection: "gemini-key")) {
+            try await credentials.launchCredential(chat: "g", machine: "m", harness: "gemini")
+        }
+        #expect(reads == 1, "another instance: a read again gives the same")
     }
 
     /// A chat no Cloud start chose for (`cmux chat --on vm`'s `cloud start-session`, a new chat in a
@@ -363,7 +395,7 @@ struct CloudAgentCredentialRefresherTests {
         await #expect(throws: CloudAgentCredentials.Failure.unavailable(connection: "gemini-key")) {
             try await credentials.launchCredential(chat: "tab", machine: "m", harness: "gemini")
         }
-        #expect(reads == 1, "a native harness's pick is not retried here: its start says so")
+        #expect(reads == CloudAgentCredentials.unavailableRetries + 1, "a native harness's pick is read again within the bound, then its start says so")
     }
 
     /// Production probe, 2026-11-28 06Z to 21Z: `cmux cloud start-session` and a chat's first send record Cloud first
@@ -398,7 +430,7 @@ struct CloudAgentCredentialRefresherTests {
         await #expect(throws: CloudAgentCredentials.Failure.unavailable(connection: "gemini-key")) {
             try await credentials.launchCredential(chat: "g", machine: "m", harness: "gemini")
         }
-        #expect(reads == 1, "Gemini has no other route: its start says so")
+        #expect(reads == CloudAgentCredentials.unavailableRetries + 1, "Gemini has no other route: read again within the bound, then its start says so")
     }
 
     @Test func anotherMacCannotDeliverOrWithdrawTheSameNamedConnection() async throws {

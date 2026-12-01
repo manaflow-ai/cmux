@@ -645,6 +645,12 @@ fn the_app_connection_and_resource_row_requests_answer_as_it_reads_them() {
         ask(json!({"rule": "resource_row", "report": true, "history": []})),
         json!({"row": {"tone": "secondary", "bars": null}})
     );
+    assert_eq!(
+        ask(
+            json!({"rule": "resource_row", "report": true, "cpu": 0.01, "history": [0.0, 0.01, 0.02]})
+        ),
+        json!({"row": {"tone": "secondary", "bars": null}})
+    );
 }
 
 /// The since_looked request as WorkspaceHoverCardContent.sinceLooked (RustSidebarHoverCard.swift) sends it.
