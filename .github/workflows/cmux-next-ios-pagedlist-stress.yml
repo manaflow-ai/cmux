@@ -39,6 +39,8 @@ on:
       - cmux-next-ios/scripts/pagedlist_stress_gate.py
       - scripts/bench/benches/ios_pagedlist.py
       - .github/workflows/cmux-next-ios-pagedlist-stress.yml
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/select-ci-xcode.sh
   workflow_dispatch:
     inputs:
       ref:

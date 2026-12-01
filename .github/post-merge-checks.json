@@ -383,6 +383,38 @@
     "cmux-patch-bundle.yml": {
       "kind": "publish",
       "why": "signs and publishes the patch bundles hosts apply (RFD 0224 phase 5)"
+    },
+    "agent-pane-acpmux-cache.yml": {
+      "kind": "publish",
+      "why": "publishes the base's agent pane acpmux cargo build as the cache seed later runs restore"
+    },
+    "cloud-prod-test-sweep.yml": {
+      "kind": "publish",
+      "why": "a bot that deletes stale Cloud production probe machines; the push only carries a sweep request"
+    },
+    "cmux-next-degenerate-lab-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the degenerate lab's release build seed to R2 from the base"
+    },
+    "cmux-projection-publish.yml": {
+      "kind": "publish",
+      "why": "publishes one checked cmux-projection Linux build per commit; the push only registers it for dispatch"
+    },
+    "key-glass-probe.yml": {
+      "kind": "publish",
+      "why": "a probe of live key-to-glass latency over LAN and relay; the push only registers it for dispatch"
+    },
+    "punch-pair-staging.yml": {
+      "kind": "publish",
+      "why": "a probe of the live staging punch pair from a Mac to AutoCloud; the push only registers it for dispatch"
+    },
+    "screen-share-remote-commands-timing.yml": {
+      "kind": "publish",
+      "why": "times Screen Sharing remote commands on a live joined machine and comments on the pull request; the push only registers it for dispatch"
+    },
+    "vm-image-rootfs-export.yml": {
+      "kind": "publish",
+      "why": "exports a dev VM image rootfs into presigned URLs; the push only registers it for dispatch"
     }
   }
 }

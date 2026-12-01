@@ -30,6 +30,7 @@ on:
     paths:
       - .github/cloud-prod-test-sweep/request
       - .github/workflows/cloud-prod-test-sweep.yml
+      - scripts/ci/toolchain-r2.sh
       - scripts/cmux-next/cloud-test-sweep.ts
 
 permissions:

@@ -39,6 +39,8 @@ on:
       - "scripts/cmux-next/cmux-tui-tree-inputs.txt"
       - "webviews/**"
       - ".github/workflows/cas-replay.yml"
+      - "cmux-tui/Cargo.lock"
+      - "cmux-tui/rust-toolchain.toml"
       - "scripts/ci/verify_cas_replay_artifact.py"
       - "tests/test_cas_web_ota_replay.py"
       - "tests/test_cas_derived_data_replay.py"

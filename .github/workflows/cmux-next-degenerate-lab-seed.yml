@@ -25,6 +25,8 @@ on:
       - scripts/cmux-next/degenerate-lab/lab.py
       - .github/actions/cargo-build-r2/action.yml
       - .github/workflows/cmux-next-degenerate-lab-seed.yml
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/cargo_target_strip.py
 
 permissions: {}
 

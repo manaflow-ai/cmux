@@ -77,6 +77,8 @@ on:
       - cmux-tui/rust-toolchain.toml
       - scripts/cmux-next/cloud-journey-cargo-key.sh
       - .github/workflows/cloud-journey-pr.yml
+      - scripts/ci/pool-token-pick.sh
+      - scripts/cmux-next/cloud-chat-token-readback.ts
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/cache-restore/action.yml
       - .github/actions/cache-save/action.yml

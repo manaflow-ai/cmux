@@ -142,6 +142,7 @@ on:
       - scripts/ci/check_cmux_tui_tree_inputs.py
       - scripts/cmux-next/cmux-tui-tree-inputs.txt
       - .github/workflows/cmux-next-base-autofix.yml
+      - scripts/ci/pool-token-pick.sh
       # The GhosttyKit checksum pin (ghosttykit-checksum below).
       - ghostty
       - scripts/ghosttykit-checksums.txt

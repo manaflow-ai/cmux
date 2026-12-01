@@ -18,6 +18,7 @@ on:
     paths:
       - "cmux-tui/crates/cmux-chat-index/**"
       - ".github/workflows/cmux-chat-index-bench.yml"
+      - ".github/actions/setup-cmux-tui-rust/action.yml"
   workflow_dispatch:
 
 permissions:

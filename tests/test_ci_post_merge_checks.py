@@ -229,6 +229,8 @@ FOLDED: dict[str, tuple[str, ...]] = {
     "app-platform.yml": ("app-platform",),
     "app-store-shelf.yml": ("app-store-shelf",),
     "cmux-next-ios-kit.yml": ("ios-kit",),
+    # Its push job builds zlib before the packed-page test (#68495, #68521); step shim-cpp runs the same tests.
+    "cmux-next-shim-cpp.yml": ("shim-cpp",),
 }
 # ios-reliability-matrix.yml has no push left (its phone and protocol cells run in the post-merge batch, suites
 # pr-pipeline-ios and pr-pipeline-linux); cmux-next-ios-kit.yml's push names only its own file (registration).
