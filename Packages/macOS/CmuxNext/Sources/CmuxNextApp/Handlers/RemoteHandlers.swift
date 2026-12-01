@@ -133,7 +133,8 @@ enum RemoteHandlers {
                 return RemoteForgetUndo.forget(session, ssh: ssh, in: window)
             }
             let work: ActionWork = Task {
-                await ssh.forget(session) ? nil : ActionWorkFailure(RemoteStrings.forgetFailed(session.host.label))
+                await ssh.forget(session)
+                return nil
             }
             registry.track(work)
         }
