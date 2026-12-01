@@ -159,12 +159,15 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
   {
     st="$API_CALL_LOG_DIR/pace-$fp"
     now=$(date +%s)
-    last=0 calls=0 spent=0
-    [ -f "$st" ] && read -r last calls spent <"$st"
+    last=0 calls=0 spent=0 total=0
+    [ -f "$st" ] && read -r last calls spent total <"$st"
     case "$last$calls$spent" in *[!0-9]* | "") last=0 calls=0 spent=0 ;; esac
-    calls=$((calls + 1))
-    if [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
-      printf '%s %s %s\n' "$last" "$calls" "$spent" >"$st"
+    case $total in *[!0-9]* | "") total=0 ;; esac
+    calls=$((calls + 1)) total=$((total + 1))
+    free=${API_CALL_LOG_PACE_FREE:-50}
+    case $free in *[!0-9]* | "") free=50 ;; esac
+    if [ "$total" -le "$free" ] || { [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; }; then
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
     else
       left=$((600 - spent))
       [ "$left" -gt 120 ] && left=120
@@ -198,7 +201,7 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
             ;;
         esac
       fi
-      printf '%s 0 %s\n' "$(date +%s)" "$((spent + waited))" >"$st"
+      printf '%s 0 %s %s\n' "$(date +%s)" "$((spent + waited))" "$total" >"$st"
     fi
   } >/dev/null 2>&1 </dev/null
 fi

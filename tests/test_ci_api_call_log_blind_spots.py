@@ -219,10 +219,11 @@ class ShimPace(unittest.TestCase):
     write_exe = BlindSpots.write_exe
     step = BlindSpots.step
 
-    def pool(self, used: int, opened_ago: int) -> dict[str, str]:
+    def pool(self, used: int, opened_ago: int, free: int = 0) -> dict[str, str]:
         import time
         reset = int(time.time()) - opened_ago + 3600
-        return {"FAKE_POOL": f"{used} {5000 - used} {reset}", "API_CALL_LOG_PACE_SLEEP": str(self.bin / "fakesleep")}
+        return {"FAKE_POOL": f"{used} {5000 - used} {reset}", "API_CALL_LOG_PACE_SLEEP": str(self.bin / "fakesleep"),
+                "API_CALL_LOG_PACE_FREE": str(free)}
 
     def sleeps(self) -> list[int]:
         return [int(x) for x in self.slept.read_text().split()] if self.slept.exists() else []
@@ -271,6 +272,27 @@ class ShimPace(unittest.TestCase):
         env["API_CALL_LOG_PACE"] = "off"
         self.step("gh api repos/o/r/pulls/1 >/dev/null", extra_env=env)
         self.assertEqual(self.sleeps(), [])
+
+    def test_a_light_job_never_sleeps_a_billed_runner(self) -> None:
+        # risk evidence (cmux#70872): about ten calls, and 120 s of its 150 s job was this sleep. Sleeping a light
+        # job only moves its few calls two minutes later while the runner bills; the pace is for bulk callers.
+        env = self.pool(3000, 600)
+        del env["API_CALL_LOG_PACE_FREE"]
+        done = self.step("for i in $(seq 1 50); do gh api repos/o/r/pulls/$i >/dev/null; done", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sleeps(), [])
+        # Its log read is the token's hour, once per job; the pace never read the hour for these calls.
+        self.assertEqual(len(self.probes.read_text().split()), 1)
+
+    def test_a_bulk_caller_is_paced_past_its_free_calls(self) -> None:
+        env = self.pool(3000, 600, free=3)
+        done = self.step("for i in 1 2 3 4; do gh api repos/o/r/pulls/$i >/dev/null; done", extra_env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.sleeps(), [120])
+        # The count is the job's own and survives across steps: the next step's call is paced too.
+        done = self.step("gh api repos/o/r/pulls/5 >/dev/null", extra_env=env)
+        mark = next((self.temp / "api-call-log").glob("pace-*"))
+        self.assertEqual(mark.read_text().split()[-1], "5")
 
     def test_the_line_is_github_token_pace_line(self) -> None:
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
