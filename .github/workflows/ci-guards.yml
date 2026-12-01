@@ -2428,6 +2428,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_accounts_nightly_transport.py
 
+      - name: Validate cmux sign-in walk probe (accounts flow=cmux-sign-in)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_accounts_cmux_signin_probe.py
+
       - name: Validate upload-artifact retention and large artifacts on R2
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_upload_artifact_retention.py

@@ -1512,7 +1512,7 @@ jobs:
       # the workspace's 562 dependencies first: 16 min at -j3 before the 2 selected crates, done at 25m06s, killed 6 s
       # past the 25-min bound with no compile error. Fewer than 200 fingerprints in the target the compile uses reads
       # as cold and adds 20 min.
-      # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it every 30 min on feat-cmux-next, for the
+      # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it on each feat-cmux-next push, one run at a time, for the
       # members the base fails to compile): a member the base already fails and this change does not touch is left out,
       # as the fleet clippy step does (scripts/ci/feat-parity-check.sh, trusted_base_reds()); every member the change
       # touches is still compiled. Without it a base red failed every PR's compile after its whole run: the
