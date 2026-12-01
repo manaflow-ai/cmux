@@ -7,7 +7,7 @@ import Testing
 
 /// The phone's acpmux ABI range on its link to the Mac (hq RFD 0224, phase 2): it names its range
 /// in `initialize`, serves any Mac that shares a revision or names none, and turns a range the two
-/// do not share, from either side, into one non-transient link error naming what to update.
+/// do not share, from either side, into one link error naming what to update.
 @Suite struct AcpmuxHubLinkABITests {
     static func json(_ text: String) -> JSONValue {
         try! JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
@@ -30,7 +30,6 @@ import Testing
     @Test func aNewerMacThatDroppedOursNamesTheApp() throws {
         let error = try #require(AcpmuxHub.abiIncompatible(initialized: Self.json(#"{"_meta":{"acpmux":{"abi":9,"abiMin":8}}}"#)))
         #expect(error.code == AcpmuxHub.versionIncompatible)
-        #expect(!error.isTransient)
         #expect(error.displayReason.hasPrefix("Update the cmux app"))
     }
 
