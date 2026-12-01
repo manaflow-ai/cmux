@@ -93,12 +93,21 @@ public final class CloudMovedChats {
         if let value = stored.value { defaults.set(Data(value.utf8), forKey: key) } else { defaults.removeObject(forKey: key) }
     }
 
+    /// The `entry` and `all` replies for the ledgers as last read: those two only read them, and menus ask per row on
+    /// main (RFD 0226: 12 of Leo's 293 busy main-thread samples), so the same ledgers answer without Rust.
+    private var reads: (moved: String?, starting: String?, replies: [String: Reply]) = (nil, nil, [:])
+
     @discardableResult
     private func ask(_ action: String, host: String = "", session: String = "", remoteChat: String? = nil, harness: String? = nil,
                      entry: Entry? = nil) -> Reply? {
-        let request = Request(moved: read(Self.defaultsKey), starting: read(Self.startingKey), action: action, host: host, session: session,
+        let (moved, starting) = (read(Self.defaultsKey), read(Self.startingKey))
+        if moved != reads.moved || starting != reads.starting || reads.replies.count >= 256 { reads = (moved, starting, [:]) }
+        let readKey = action == "entry" || action == "all" ? action + "\u{0}" + host + "\u{0}" + session : nil
+        if let readKey, let hit = reads.replies[readKey] { return hit }
+        let request = Request(moved: moved, starting: starting, action: action, host: host, session: session,
                               remoteChat: remoteChat, harness: harness, entry: entry)
         let reply = CloudMoveCore().call("moved_chats", request, as: Reply.self)
+        if let readKey, let reply { reads.replies[readKey] = reply }
         // Recorded first: a crash between these writes can replay a start's completion harmlessly.
         write(Self.defaultsKey, reply?.write?.moved)
         write(Self.startingKey, reply?.write?.starting)

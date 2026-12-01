@@ -138,9 +138,18 @@ public nonisolated struct SidebarBridgeRules: Sendable {
     /// capability level (`current`, `limited`, `incompatible`); `compatibilityDetail`: the detail names it.
     public func machineStatus(kind: SidebarMachine.Kind, connection: String, live: Bool, compatibility: String?,
                               startupUnavailable: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
-        header("machine_status", ["kind": .string(kind.rawValue), "connection": .string(connection), "live": .bool(live),
-                                  "compatibility": RuleJSON(compatibility), "startup_unavailable": .bool(startupUnavailable)])
+        // A pure rule asked per machine on every sidebar rebuild: one Rust call per distinct header (RFD 0226: 14 of Leo's
+        // 293 busy main-thread samples were this call).
+        Self.headers.reply(MachineHeader(kind: kind, connection: connection, live: live, compatibility: compatibility, startupUnavailable: startupUnavailable)) {
+            header("machine_status", ["kind": .string(kind.rawValue), "connection": .string(connection), "live": .bool(live),
+                                      "compatibility": RuleJSON(compatibility), "startup_unavailable": .bool(startupUnavailable)])
+        }
     }
+
+    private struct MachineHeader: Hashable, Sendable {
+        var kind: SidebarMachine.Kind, connection: String, live: Bool, compatibility: String?, startupUnavailable: Bool
+    }
+    private static let headers = RustReplyCache<MachineHeader, (status: SidebarMachine.Status, compatibilityDetail: Bool)>()
 
     /// An SSH header: its link's status, except a connected machine offered an update says Update Available.
     public func sshStatus(link: SidebarMachine.Status, updateOffered: Bool, compatibilityKnown: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
