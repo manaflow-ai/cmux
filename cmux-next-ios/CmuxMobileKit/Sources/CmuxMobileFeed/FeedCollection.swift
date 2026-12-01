@@ -1983,7 +1983,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                         stored.append(layout)
                     }
                     // The rows about to scroll in: a shape none has drawn yet is drawn once at rest
-                    // (the warm-up), not in the frame the row first shows.
+                    // (the warm-up), not in the frame the row first shows; their web bodies are measured now.
                     if !stored.isEmpty { self.scheduleWarmUp(stored.map(\.key.item.id)) }
                     self.measureAhead(stored)
                 }
