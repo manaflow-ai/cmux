@@ -116,7 +116,7 @@ struct Newest {
 /// The newest still a key's folder holds (names sort by their millisecond stamp) and its GIF.
 fn newest(names: &[String]) -> Option<Newest> {
     let still = names.iter().filter(|name| name.ends_with(STILL_SUFFIX)).max()?.clone();
-    let stamp = still[..still.len() - STILL_SUFFIX.len()].to_owned();
+    let stamp = still.strip_suffix(STILL_SUFFIX)?.to_owned();
     let gif = format!("{stamp}.gif");
     let gif = names.contains(&gif).then_some(gif);
     Some(Newest { still, stamp, gif })
