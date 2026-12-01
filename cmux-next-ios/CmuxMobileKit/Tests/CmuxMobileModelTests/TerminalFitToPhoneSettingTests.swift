@@ -18,4 +18,18 @@ import Testing
         defaults.set(false, forKey: "cmuxMobile.settings.terminalFitToPhone")
         #expect(!SettingsStore(defaults: defaults).terminalFitToPhone)
     }
+
+    /// A phone that stored Off before the restore (Settings showed Off until #70514) opens on the
+    /// literal mirror once: Leo, 2026-11-30: "we can just put beack all the beahviour that wee switched".
+    @Test func aProjectionEraOffIsForgottenOnceAndTheNextOffStays() throws {
+        let suite = "cmuxMobile.tests.fit-to-phone-restore.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        defaults.set(false, forKey: "cmuxMobile.settings.terminalFitToPhone")
+        let store = SettingsStore(defaults: defaults)
+        #expect(store.terminalFitToPhone)
+        store.terminalFitToPhone = false
+        #expect(!SettingsStore(defaults: defaults).terminalFitToPhone)
+    }
 }

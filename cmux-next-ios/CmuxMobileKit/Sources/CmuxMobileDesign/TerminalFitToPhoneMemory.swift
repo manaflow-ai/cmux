@@ -23,11 +23,14 @@ public struct TerminalFitToPhoneMemory {
     /// Whether `program`'s terminal resizes the Mac to the phone (true) or the phone
     /// projects it (false): its own choice when it has one, else the global setting.
     public func fitToPhone(for program: String) -> Bool {
-        defaults.object(forKey: Self.key(program)) as? Bool ?? CmuxMobilePreferences.terminalFitToPhone(defaults)
+        TerminalFitDefault.restoreLiteralMirrorOnce(defaults)
+        return defaults.object(forKey: Self.key(program)) as? Bool ?? CmuxMobilePreferences.terminalFitToPhone(defaults)
     }
 
     /// Remembers `program`'s choice; it wins over the global setting from now on.
     public func set(_ fitToPhone: Bool, for program: String) {
+        // The one-time restore runs before the first write, so it never forgets this choice.
+        TerminalFitDefault.restoreLiteralMirrorOnce(defaults)
         defaults.set(fitToPhone, forKey: Self.key(program))
     }
 

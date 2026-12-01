@@ -299,6 +299,8 @@ struct DemoDriver {
         case "ws-terminal-fit":
             if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-reset-fit") {
                 UserDefaults.standard.removeObject(forKey: TerminalFitToPhoneMemory.keyPrefix + "zsh")
+                // The one-time restore runs first, so this Off stays (it shows the projection).
+                TerminalFitDefault.restoreLiteralMirrorOnce()
                 UserDefaults.standard.set(false, forKey: CmuxMobilePreferences.Key.terminalFitToPhone)
             }
             // Feed a simulated Mac through the production session choice and title

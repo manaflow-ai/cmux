@@ -192,7 +192,8 @@ public enum CmuxMobilePreferences {
     /// the phone re-wraps it at its own width (off;
     /// `TerminalProjectingSession`). Read when a terminal page opens.
     public static func terminalFitToPhone(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: Key.terminalFitToPhone) == nil
+        TerminalFitDefault.restoreLiteralMirrorOnce(defaults)
+        return defaults.object(forKey: Key.terminalFitToPhone) == nil
             ? defaultTerminalFitToPhone : defaults.bool(forKey: Key.terminalFitToPhone)
     }
 

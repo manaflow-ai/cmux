@@ -51,3 +51,23 @@ import Testing
         #expect(TerminalFitToPhoneMemory(defaults: defaults).fitToPhone(for: "htop"))
     }
 }
+
+/// The readers run the one-time restore: a projection-era Off no longer keeps a phone off the
+/// literal mirror (ask-9fbf2faf9a, ask-c53af4b8cb); the keys are the ones the restore clears.
+@Suite struct TerminalFitToPhoneRestoreTests {
+    @Test func readersForgetAProjectionEraOffOnce() {
+        let name = "TerminalFitToPhoneRestoreTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        #expect(TerminalFitDefault.globalKey == CmuxMobilePreferences.Key.terminalFitToPhone)
+        #expect(TerminalFitDefault.programKeyPrefix == TerminalFitToPhoneMemory.keyPrefix)
+        defaults.set(false, forKey: CmuxMobilePreferences.Key.terminalFitToPhone)
+        defaults.set(false, forKey: TerminalFitToPhoneMemory.keyPrefix + "zsh")
+        let memory = TerminalFitToPhoneMemory(defaults: defaults)
+        #expect(memory.fitToPhone(for: "zsh"))
+        #expect(CmuxMobilePreferences.terminalFitToPhone(defaults))
+        // "Keep the Mac's Size" afterwards is kept.
+        memory.set(false, for: "zsh")
+        #expect(!memory.fitToPhone(for: "zsh"))
+    }
+}
