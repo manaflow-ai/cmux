@@ -1283,6 +1283,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
         }
     }
     send(tx, &json!({"v": 1, "t": "head", "id": id, "status": status, "headers": headers})).await;
+    let refusal = refusal_note(status, response.headers());
     let mut body = response.bytes_stream();
     loop {
         let chunk = match tokio::time::timeout(UPSTREAM_IDLE_TIMEOUT, body.next()).await {
@@ -1332,7 +1333,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
     }
     let timing =
         CallTiming { total_ms: started.elapsed().as_millis(), head_ms, first_ms, taken_at };
-    log(&call_line(&machine, &call.method, &path, status, &timing));
+    log(&format!("{}{refusal}", call_line(&machine, &call.method, &path, status, &timing)));
     send(tx, &json!({"v": 1, "t": "end", "id": id})).await;
 }
 
@@ -1370,6 +1371,30 @@ fn call_line(machine: &str, method: &str, path: &str, status: u16, timing: &Call
         "{machine} {} {path} -> {status} ({total_ms} ms, head {head_ms} ms, first data {first}, at {taken_at})",
         printable(method)
     )
+}
+
+/// A refused answer's (4xx, 5xx) reasons, as the provider sent them, for the end of its call line: the Retry-After
+/// the machine's agent will wait out before it sends again (unbounded for a 429), and the subrouter's
+/// `x-subrouter-reason` and `x-subrouter-queue-eta`. A Cloud chat's first reply waited 60 s per fast 429 with none
+/// of these on its line (probe rows 2026-11-30T17:49Z, 2026-12-01T05:54Z). Empty for any other answer. It goes after
+/// the line's closing paren so the `-> STATUS (TOTAL ms` readers are unchanged, and each value is cut short (8, a
+/// reason 14: `pool_exhausted`) so a vm_ machine's line stays within the 200 characters the Cloud probe keeps.
+fn refusal_note(status: u16, headers: &reqwest::header::HeaderMap) -> String {
+    if status < 400 {
+        return String::new();
+    }
+    let mut note = String::new();
+    for (name, label, most) in [
+        ("retry-after", "retry-after", 8),
+        ("x-subrouter-reason", "reason", 14),
+        ("x-subrouter-queue-eta", "eta", 8),
+    ] {
+        if let Some(v) = headers.get(name).and_then(|v| v.to_str().ok()) {
+            let v: String = printable(v).chars().take(most).collect();
+            note.push_str(&format!(" {label} {v}"));
+        }
+    }
+    note
 }
 
 /// The login this gateway holds, and how a call reaches the provider with it.

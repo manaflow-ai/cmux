@@ -827,6 +827,37 @@ fn call_line_splits_head_from_stream() {
     assert!(format!("cmux inference gateway: {longest}").len() <= 200, "{}", longest.len());
 }
 
+/// A refused answer's line ends with the Retry-After and subrouter reasons the agent will act on; an answered one
+/// and a refusal with none of them end as before, and the longest stays within a log line.
+#[test]
+fn a_refused_call_line_names_its_retry_after_and_reason() {
+    use reqwest::header::{HeaderMap, HeaderValue};
+    let mut held = HeaderMap::new();
+    held.insert("retry-after", HeaderValue::from_static("60"));
+    held.insert("x-subrouter-reason", HeaderValue::from_static("budget"));
+    held.insert("x-subrouter-queue-eta", HeaderValue::from_static("45"));
+    assert_eq!(refusal_note(429, &held), " retry-after 60 reason budget eta 45");
+    assert_eq!(refusal_note(200, &held), "");
+    assert_eq!(refusal_note(429, &HeaderMap::new()), "");
+    let mut long = HeaderMap::new();
+    for name in ["retry-after", "x-subrouter-reason", "x-subrouter-queue-eta"] {
+        long.insert(name, HeaderValue::from_str(&"9".repeat(80)).unwrap());
+    }
+    // A vm_ machine id is 23 characters; taken_at is unix ms (13 digits).
+    let timing = CallTiming {
+        total_ms: 600_000,
+        head_ms: 600_000,
+        first_ms: Some(600_000),
+        taken_at: 1_795_900_000_123,
+    };
+    let line = format!(
+        "{}{}",
+        call_line("vm_3007199124fc8f3cbf97", "POST", "/v1/messages", 529, &timing),
+        refusal_note(529, &long)
+    );
+    assert!(format!("cmux inference gateway: {line}").len() <= 200, "{}", line.len());
+}
+
 /// A Codex login sends its access token only as ChatGPT's bearer and its account only as `chatgpt-account-id`;
 /// the refresh and id tokens stay on the gateway (the access token is fresh), and so does the backend's machine id.
 #[tokio::test]
