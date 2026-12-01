@@ -3341,3 +3341,61 @@ class CompileRustLandTier(unittest.TestCase):
         # Another gate's red stays red.
         self.assertEqual(self.verdict("failure", "skipped", "skipped", deferred="true"), "failure")
         self.assertEqual(self.verdict("success", "skipped", "skipped", ts="failure", deferred="true"), "failure")
+
+
+class SwiftReadersHoldNoRunner(unittest.TestCase):
+    """Goal ci-min-per-pr-14 (Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period"): the
+    Swift fleet readers were 9,293 runner min in 24 h to 2026-12-01 04:35Z, a runner sleeping on the build fleet's
+    answer. A push submits and ends; the landing dispatch still reads the verdict and fails without one."""
+
+    def setUp(self) -> None:
+        self.jobs = workflow()["jobs"]
+        self.app = step_named(self.jobs["compile-swift"]["steps"], "The build fleet's Debug compile of the app at the head")
+        self.tests = next(s for s in self.jobs["compile-swift-tests"]["steps"] if s.get("id") == "read")
+
+    @staticmethod
+    def _arm(body: str, start: str) -> str:
+        return body[body.index(start) + 1:body.index("\nesac")] + "\n"
+
+    def _run(self, body: str, start: str, **env: str) -> subprocess.CompletedProcess:
+        script = 'set -uo pipefail\ncase "$word" in\n' + self._arm(body, start) + "esac"
+        return subprocess.run(["bash", "-c", script], env={**os.environ, **env}, capture_output=True, text=True)
+
+    def test_the_app_read_defers_on_compile_rusts_land_tier_rule(self):
+        defer = self.app["env"]["DEFER"]
+        rust = SwiftReadersHoldNoRunner._rust_rule(self.jobs["compile-rust"]["if"])
+        self.assertEqual(defer, "${{ " + rust.replace("CI_COMPILE_RUST_LAND_TIER", "CI_SWIFT_APP_LAND_TIER") + " }}")
+        self.assertIn('[[ "${DEFER:-false}" == true ]] && wait=90', self.app["run"])
+        self.assertIn('--wait "$wait"', self.app["run"])
+
+    @staticmethod
+    def _rust_rule(expr: str) -> str:
+        found = re.search(r"\((github\.event_name == 'pull_request' && github\.event\.pull_request\.base\.ref == "
+                          r"'feat-cmux-next'.*?CI_COMPILE_RUST_LAND_TIER\) != '0')\)", expr)
+        assert found, expr
+        return found.group(1)
+
+    def test_a_deferred_push_ends_green_and_the_dispatch_still_needs_a_verdict(self):
+        body = self.app["run"]
+        for event, defer, word, code in (("pull_request", "true", "pending", 0), ("pull_request", "true", "none", 0),
+                                         ("pull_request", "true", "down", 0), ("pull_request", "false", "none", 0),
+                                         ("workflow_dispatch", "false", "pending", 1),
+                                         ("workflow_dispatch", "false", "none", 1)):
+            got = self._run(body, "\n  *)\n", word=word, DEFER=defer, HEAD_SHA="4" * 40, GITHUB_EVENT_NAME=event)
+            self.assertEqual(got.returncode, code, (event, defer, word, got.stdout))
+            self.assertEqual("land tier" in got.stdout, defer == "true" and word != "down", (event, defer, word))
+        # A red compile is red on a deferred push too.
+        got = self._run(body, "\n  fail)\n", word="fail", DEFER="true", HEAD_SHA="4" * 40,
+                        GITHUB_EVENT_NAME="pull_request", GITHUB_STEP_SUMMARY=os.devnull)
+        self.assertEqual(got.returncode, 1)
+
+    def test_the_test_compile_push_hands_off_and_the_dispatch_waits(self):
+        body = self.tests["run"]
+        self.assertIn('handoff=""; [[ "$GITHUB_EVENT_NAME" == pull_request ]] && handoff=--handoff', body)
+        self.assertIn("--no-record 600 $handoff ", body)
+        got = self._run(body, "\n  handed_off)", word="handed_off", HEAD_SHA="a" * 40, PACKAGES="CmuxNext")
+        self.assertEqual(got.returncode, 0, got.stdout)
+        self.assertIn("cmux-next/test-compile", got.stdout)
+        reader = (Path(__file__).resolve().parents[1] / "scripts/ci/fleet_compile_result.py").read_text()
+        self.assertIn('"--handoff"', reader)
+        self.assertIn("handed_off", reader)
