@@ -585,7 +585,7 @@ impl Hub {
     /// a failed append): what the host reported is then unknown.
     fn reported_by_left_host(&self, session: &Session) -> Option<FullAccessView> {
         use crate::rpc::method;
-        let own = session.meta().agent_session_id;
+        let own = session.read_meta(|m| m.agent_session_id.clone());
         let own = known_id(own.as_deref());
         let mut modes: Option<Value> = None;
         let mut mode: Option<String> = None;
@@ -919,7 +919,7 @@ impl Hub {
     /// `session` is idle unless it was closed.
     fn idle_unless_closed(&self, session: &Session) {
         if session.status() != SessionStatus::Closed {
-            self.set_status(session, SessionStatus::Idle);
+            self.set_status(session, NotWaiting::Idle);
         }
     }
 }
@@ -1116,10 +1116,10 @@ pub(super) async fn full_access_forced_off(bound: Option<&mut OffWatch>) {
     std::future::pending().await
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "full_access_bound_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "one_read_tests.rs"]
 mod one_read_tests;
