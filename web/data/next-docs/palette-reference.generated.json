@@ -1,7 +1,7 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1535,
+    "entries": 1538,
     "shortcuts": 210
   },
   "sections": [
@@ -2330,6 +2330,12 @@
           "title": "Move Pane to New Workspace",
           "shortcut": null,
           "command": "cmux pane move-to-new-workspace"
+        },
+        {
+          "id": "pane.moveToWorkspace",
+          "title": "Move Pane to Workspace…",
+          "shortcut": null,
+          "command": "cmux pane move-to-workspace"
         },
         {
           "id": "new.agentChat.up",
@@ -7186,6 +7192,12 @@
           "command": null
         },
         {
+          "id": "agentPane.toggleSessionRecap",
+          "title": "Session Recap",
+          "shortcut": null,
+          "command": "cmux agent toggle-session-recap"
+        },
+        {
           "id": "agentPane.setEffort",
           "title": "Set Agent Chat Effort…",
           "shortcut": null,
@@ -7538,6 +7550,12 @@
           "title": "Create Cloud Firewall Rule",
           "shortcut": null,
           "command": "cmux cloud firewall-create"
+        },
+        {
+          "id": "accounts.createTeam",
+          "title": "Create Team…",
+          "shortcut": null,
+          "command": "cmux accounts create-team"
         },
         {
           "id": "cloudFirewallDelete",
