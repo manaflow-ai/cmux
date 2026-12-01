@@ -1,3 +1,4 @@
+public import AppKit
 import CmuxNextCodeRouter
 public import CmuxNextDesign
 public import SwiftUI
@@ -65,3 +66,13 @@ private struct AccountsHeader: View {
         }
     }
 }
+
+#if DEBUG
+extension AccountsSectionView {
+    /// DEBUG ONLY: the section in an AppKit view, `inset` all round and `width` wide, for ``AccountsUiScene``
+    /// (its SwiftUI stays in this file, which the no-SwiftUI allowlist already holds).
+    public static func hostingView(model: AccountsModel, palette: AccountsPalette, inset: CGFloat, width: CGFloat) -> NSView {
+        NSHostingView(rootView: AccountsSectionView(model: model, palette: palette).padding(inset).frame(width: width))
+    }
+}
+#endif
