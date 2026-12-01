@@ -66,8 +66,7 @@ const openWorked: Play = async (ctx) => {
 
 /// One replied turn whose Worked fold knows only what `meta` gives it. With no time and no count (history
 /// paged in mid-turn) it once drew a bare chevron with an empty label (Leo, 2026-11-29: "your response
-/// here had no worked for just bare chevron"); its toggle is the themed button ("well like it just needs
-/// to be the themed interactable thing").
+/// here had no worked for just bare chevron").
 function lone(meta: { durationMs?: number; toolCount?: number }, tools: boolean): AgentPaneVariant["snapshot"] {
   const rows: AcpmuxRow[] = [
     user("Check whether the build is green", 6),
@@ -98,7 +97,7 @@ export default agentPaneEntry({
     claude: variant("The same wakes in a Claude chat.", "claude"),
     open: variant("Opened: each wake's own Worked for and its command, all closing together.", "codex", openWorked),
     "no-time": {
-      note: 'A replied turn with no time and no count: "Worked ›" on the themed toggle.',
+      note: 'A replied turn with no time and no count: "Worked ›".',
       snapshot: lone({}, false),
     },
     "time-only": { note: 'Time alone: "Worked for 12s ›".', snapshot: lone({ durationMs: 12_000 }, false) },

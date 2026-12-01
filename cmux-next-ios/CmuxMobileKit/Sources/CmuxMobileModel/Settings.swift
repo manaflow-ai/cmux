@@ -336,6 +336,9 @@ public final class SettingsStore {
         self.defaults = defaults
         func string(_ key: String) -> String? { defaults.string(forKey: "cmuxMobile.settings.\(key)") }
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: "cmuxMobile.settings.\(key)") as? Bool ?? fallback }
+        // Before any read below or a terminal page's: a Fit to Phone "off" from the projection
+        // era no longer keeps a terminal projected (the original terminal, Leo 2026-11-30).
+        TerminalFitDefault.forgetProjectionEraChoices(defaults)
         // A saved choice stays; an install that never chose gets WireGuard
         // (it used to get WebRTC; verify/hybrid-link.md).
         transport = string("transport").flatMap(TransportKind.init(rawValue:)) ?? .fallback
@@ -363,7 +366,8 @@ public final class SettingsStore {
         predictiveEcho = bool("predictiveEcho", true)
         predictiveEchoFullScreen = defaults.object(forKey: "cmuxMobile.settings.predictiveEchoFullScreen") == nil
             ? false : defaults.bool(forKey: "cmuxMobile.settings.predictiveEchoFullScreen")
-        terminalFitToPhone = bool("terminalFitToPhone", false)
+        // The terminal's own default (`TerminalFitDefault`): the toggle shows what a page opening now does.
+        terminalFitToPhone = bool("terminalFitToPhone", TerminalFitDefault.fitToPhone)
         browserOpenDefault = string("browserOpenDefault").flatMap(BrowserOpenDefault.init(rawValue:)) ?? BrowserOpenDefault.fallback
         cloudAutoMode = bool("cloudAutoMode", false)
         // The earlier "Ultra mode on cellular" switch: on reads as Always.
