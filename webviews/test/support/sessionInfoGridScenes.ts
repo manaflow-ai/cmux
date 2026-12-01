@@ -61,7 +61,15 @@ export const sessionInfoGridScenes: GridScene[] = [
     // No trail line for the fold chevron: #32817 moved it one grid gap after the title and hides it
     // at rest (cmux#32765), so it is not on the trailing column. SessionInfo.gallery.tsx
     // (chevronOnHoverAfterTitle) checks where it sits and that it shows on hover.
-    lead("context rows", `${p}-context__swatch`),
+    // Context's swatches start on the icon column's start, on the ink of the title "Context" above
+    // them, not centred in it (#53132; Lucas, 2026-11-23: "they should be aligned with Context";
+    // ContextSection.css --acpmux-context-ink).
+    line(
+      "context rows: lead x",
+      `${p}-context__swatch`,
+      "left",
+      `calc(${token("sidebar-lead")} + ${GUTTER} + var(--acpmux-context-ink, 0.5px))`,
+    ),
     text("context rows", `${section("context")} ${p}-row__name`),
     lead("subagents", ".acpmux-lineage__icon"),
     text("subagents", ".acpmux-summary-agent__name"),
