@@ -1954,9 +1954,7 @@ impl Hub {
         // in the window's minute).
         let window = self.cached_window(session, recent, None);
         let (processes, older, cutoff) = match since {
-            Some(since) if since < window.2 => {
-                self.table_recent(session, recent, Some(since))
-            }
+            Some(since) if since < window.2 => self.table_recent(session, recent, Some(since)),
             _ => (*window).clone(),
         };
         recent_values(processes, older, cutoff, recent, PROCESS_PAGE_BUDGET, output_len)
