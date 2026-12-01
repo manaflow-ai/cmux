@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46565006225",
+  "recorded_at": "2026-12-01T03:15:12Z",
+  "reason": "cmux-tui a1c431a8b083 changes the image's cmux-tui (pinned d312589f7655)",
+  "dry_run": false,
+  "cmux_tui": "a1c431a8b083d479cdace5a8bef7d70d8ba9c78d",
+  "fixes": [
+    {
+      "sha": "9af5fd43296ea5279cd4f738d6735f098a6b5856",
+      "mergedAt": "2026-11-30T17:55:07-08:00",
+      "subject": "fix(acpmux): drop the context ring right after /compact (#70666)"
+    },
+    {
+      "sha": "3f23ff0a03ce8c8acacf5618159b2094fe3923c4",
+      "mergedAt": "2026-12-01T01:53:50Z",
+      "subject": "cmux-layout-reducer: incremental split tree, drag tick O(depth + k) (RFD 0199 area 4) (#69519)"
+    },
+    {
+      "sha": "5a7a1eaeef1928f6e14119dfac9d2d83b5cc58e9",
+      "mergedAt": "2026-12-01T01:51:45Z",
+      "subject": "acpmux bench: measure reconnect on the allocator the packages ship (#69562)"
+    },
+    {
+      "sha": "985e5b8d599b436f00b588aeb5ad7bdf0f099cb0",
+      "mergedAt": "2026-12-01T01:51:06Z",
+      "subject": "acpmux: a pushed health reading carries the daemon's build (space as +) (#70349)"
+    },
+    {
+      "sha": "8d8eeb19a89841180cdeefe381bdea539649a556",
+      "mergedAt": "2026-11-30T17:50:30-08:00",
+      "subject": "cmux-wg: phone links get the 10 minute link timeout, so a parked phone keeps its link (#70609)"
+    },
+    {
+      "sha": "a6d23227e9c89387bea054a366c8291be24bdc05",
+      "mergedAt": "2026-11-30T17:45:12-08:00",
+      "subject": "feat(acpmux): antigravity invoke_subagent calls are subagents (#70732)"
+    },
+    {
+      "sha": "e8228ce2fe56e85e9fbd881352ed3db8e87aa6de",
+      "mergedAt": "2026-12-01T01:42:42Z",
+      "subject": "auto session: a chat sent to the Cloud that is not registered says why (#69580)"
+    },
+    {
+      "sha": "fcda35c80f0823fa35fbf15f33fc86bcc488bf36",
+      "mergedAt": "2026-12-01T01:38:04Z",
+      "subject": "acpmux: say a refused or timed-out inbound circuit at info (#70273)"
+    },
+    {
+      "sha": "85b949e71c21867b80e190528c69edee60bffa26",
+      "mergedAt": "2026-12-01T01:32:02Z",
+      "subject": "acpmux: a missing model list's background probe waits for the first read too (#69569)"
+    },
+    {
+      "sha": "fce35674c0758cf5cce360e7baedc476218b00cb",
+      "mergedAt": "2026-12-01T01:30:29Z",
+      "subject": "fix(acpmux): find every harness CLI in its installer's own dir (OpenCode unavailable) (#69772)"
+    },
+    {
+      "sha": "7d253f60926d0f50571a4195f15a90dc113c4ccf",
+      "mergedAt": "2026-12-01T01:22:26Z",
+      "subject": "acpmux: fix Antigravity reasoning levels not pickable (thinking_level option) (#70049)"
+    },
+    {
+      "sha": "5de46d731d97881a5fe11d2edb7ae3020cdc5cd6",
+      "mergedAt": "2026-12-01T01:21:01Z",
+      "subject": "acpmux: closed chats get a restore point at their first load (#70381)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T03:15:12Z",
+    "snapshot_id": "sh-535adb36d6d846158b31085f4bf9e8e3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46565006225): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4b334b4eee59435bd4b63ba5988914431b226331",
+    "image": "cloud-native-auto-a1c431a8-46565006225-1",
+    "revision": "ci-46565006225-1",
+    "at": "2026-12-01T03:15:12Z"
+  },
+  "rolled_back": false
+}
