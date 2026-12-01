@@ -1,4 +1,4 @@
-import CmuxNextDaemon
+public import CmuxNextDaemon
 import Foundation
 
 /// A composer Cloud start's copied folder, trusted on its machine by the agent's prewarm itself
@@ -28,6 +28,104 @@ public struct CloudStartTrustBeside {
     /// folder, then prewarms, as before.
     public static func applies(trusted: Bool, cwd: String?, prewarm: Bool, supports: (String) -> Bool) -> Bool {
         trusted && prewarm && cwd?.hasPrefix("/") == true && supports(AgentSessionAttachClient.prewarmTrustCapability)
+    }
+
+    /// Whether a start can fire `agent-session-prewarm` before the workspace and tab exist (``AgentSessionAttachClient/prewarmEarlyCapability``),
+    /// overlapping folder trust and agent boot with workspace/tab creation.
+    public static func appliesEarly(cwd: String?, prewarm: Bool, supports: (String) -> Bool) -> Bool {
+        prewarm && cwd?.hasPrefix("/") == true && supports(AgentSessionAttachClient.prewarmEarlyCapability)
+    }
+
+    /// Work begun beside workspace and tab creation: either a full early prewarm (and folder trust when `trusted`) on a daemon that serves
+    /// ``AgentSessionAttachClient/prewarmEarlyCapability``, or an ``EarlyCredential`` prefetch for older daemons.
+    @MainActor
+    public final class EarlyStart {
+        fileprivate let prewarmTask: Task<(accepted: Bool, trusted: Bool), Never>?
+        fileprivate let credential: EarlyCredential?
+        private var detached = false
+
+        fileprivate init(prewarmTask: Task<(accepted: Bool, trusted: Bool), Never>) {
+            self.prewarmTask = prewarmTask
+            self.credential = nil
+        }
+
+        fileprivate init(credential: EarlyCredential) {
+            self.prewarmTask = nil
+            self.credential = credential
+        }
+
+        func detach() { detached = true }
+
+        public func cancel() {
+            guard !detached else { return }
+            prewarmTask?.cancel()
+            credential?.cancel()
+        }
+    }
+
+    /// Starts early prewarm (or credential prefetch on older daemons) beside workspace/tab creation.
+    @MainActor public static func begin(_ prewarm: CloudAgentPrewarm?, workspaceKey: String, trusted: Bool, supports: (String) -> Bool,
+                                        endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
+                                        permissionMode: String?, sameAccount: @escaping @MainActor @Sendable () -> Bool = { true },
+                                        read: @escaping @MainActor @Sendable () async throws -> CloudAgentPrewarm.Credential?,
+                                        log: @escaping @Sendable (String) -> Void) -> EarlyStart? {
+        if let prewarm, !workspaceKey.isEmpty, appliesEarly(cwd: prewarm.cwd, prewarm: true, supports: supports) {
+            let trustCopied = trusted && supports(AgentSessionAttachClient.prewarmTrustCapability)
+            // task-owner: the EarlyStart that made it; cancelled when open exits unless awaited or detached in finish
+            let task = Task<(accepted: Bool, trusted: Bool), Never> { @MainActor in
+                guard !Task.isCancelled, sameAccount() else { return (false, false) }
+                let credential: CloudAgentPrewarm.Credential?
+                do {
+                    credential = try await read()
+                } catch {
+                    log("credential unavailable, early")
+                    return (false, false)
+                }
+                guard !Task.isCancelled, sameAccount() else { return (false, false) }
+                let began = ContinuousClock.now
+                let answer = await prewarm.sendEarly(workspaceKey: workspaceKey, sourceTrusted: trustCopied, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: credential)
+                log("\(answer.outcome) in \(CloudStartSteps.milliseconds(began.duration(to: .now))) ms, early")
+                return (answer.accepted, answer.trusted)
+            }
+            return EarlyStart(prewarmTask: task)
+        }
+        return early(prewarm, trusted: trusted, supports: supports, read: read).map(EarlyStart.init(credential:))
+    }
+
+    /// Finishes the work started by ``begin(_:workspaceKey:trusted:supports:endpoint:ownerLink:permissionMode:sameAccount:read:log:)`` once the tab exists.
+    @MainActor public static func finish(_ earlyStart: EarlyStart?, prewarm: CloudAgentPrewarm?, cwd: String?, trusted: Bool, surface: UInt64,
+                                         endpoint: @escaping AgentSessionAttachClient.EndpointProvider, ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
+                                         permissionMode: String?, sameAccount: @escaping @MainActor @Sendable () -> Bool = { true },
+                                         read: @escaping @MainActor @Sendable () async throws -> CloudAgentPrewarm.Credential?,
+                                         log: @escaping @Sendable (String) -> Void) async {
+        if let earlyStart, let task = earlyStart.prewarmTask {
+            if !trusted {
+                // No folder trust to wait on: detach so hand-off isn't delayed, and still fall back to a surface prewarm if the early hint wasn't accepted.
+                earlyStart.detach()
+                guard let prewarm else { return }
+                // task-owner: detached background watcher for one best-effort fallback prewarm; ends as soon as the early task settles
+                Task { @MainActor in
+                    let answer = await task.value
+                    guard !answer.accepted, sameAccount() else { return }
+                    let began = ContinuousClock.now
+                    prewarm.begin(surface: surface, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: read) {
+                        log("\($0) in \(CloudStartSteps.milliseconds(began.duration(to: .now))) ms")
+                    }
+                }
+                return
+            }
+            let answer = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+            if answer.trusted { return }
+            await AgentSessionAttachClient.trustCopiedFolder(cwd, sourceTrusted: trusted, surface: surface, ownerLink: ownerLink, endpoint: endpoint)
+            guard !answer.accepted, let prewarm else { return }
+            let began = ContinuousClock.now
+            prewarm.begin(surface: surface, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: read) {
+                log("\($0) in \(CloudStartSteps.milliseconds(began.duration(to: .now))) ms")
+            }
+            return
+        }
+        await trustAndPrewarm(prewarm, early: earlyStart?.credential, cwd: cwd, trusted: trusted, surface: surface, endpoint: endpoint, ownerLink: ownerLink,
+                              permissionMode: permissionMode, sameAccount: sameAccount, read: read, log: log)
     }
 
     /// The credential read begun now for a start ``applies(trusted:cwd:prewarm:supports:)`` holds for; nil otherwise.

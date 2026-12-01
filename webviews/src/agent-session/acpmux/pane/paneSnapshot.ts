@@ -175,6 +175,7 @@ import {
   lostRetryStep,
   reconnectRefusalStarts,
   RETRY_FIRST_MS,
+  retryWaitsForShow,
 } from "../hostRetry";
 import {
   acpmuxSendsReady,
@@ -1149,6 +1150,9 @@ export function paneSnapshotEffect({
     setLinkDown(false);
     setHostErrorShown(false);
   };
+  /// Nobody sees the pane (hostRetry.ts `retryWaitsForShow`): it rests as a paused machine's chat
+  /// does, with no timer and nothing said, and its next show asks (`wake`, `visibilitychange`).
+  const restUntilShown = () => restAsleep();
   /// Retry asked during an in-flight attempt; run a full one when it ends.
   let retryPending = false;
   // A seeded first prompt (onboarding's first task). Swift hands it out once, so keep it until a
@@ -1561,6 +1565,9 @@ export function paneSnapshotEffect({
           }
           stopped = step.kind === "retry" && step.slow === true;
           if (step.kind === "stop") return;
+          // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
+          const hidden = document.visibilityState === "hidden";
+          if (retryWaitsForShow(step, hidden, sendsHeldForHost.get())) return restUntilShown();
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = lost.next;
         },
@@ -3261,7 +3268,10 @@ export function paneSnapshotEffect({
         stopped = step.kind === "retry" && step.slow === true;
         // A paused Cloud machine's chat rests (cmux#57136): no timer, nothing said.
         if (step.kind === "rest") restAsleep();
-        if (step.kind === "retry" && restartGate.mayAsk()) {
+        // Out of sight: no timer; the next show asks (hostRetry.ts `retryWaitsForShow`).
+        else if (retryWaitsForShow(step, document.visibilityState === "hidden", sendsHeldForHost.get()))
+          restUntilShown();
+        else if (step.kind === "retry" && restartGate.mayAsk()) {
           retryTimer = window.setTimeout(() => void connectHost(), jitteredDelay(step.waitMs));
           retryDelay = nextRetryDelay(
             retryDelay,
@@ -3326,6 +3336,14 @@ export function paneSnapshotEffect({
   };
   for (const name of HOST_WAKE_EVENTS.document) document.addEventListener(name, wake);
   for (const name of HOST_WAKE_EVENTS.window) window.addEventListener(name, wake);
+  // A send held for the link asks now, also in a pane resting out of sight (`restUntilShown`).
+  const unsubscribeHeldSends = sendsHeldForHost.subscribe(() => {
+    if (!sendsHeldForHost.get() || cancelled || connecting || !stopped || directClient.current) return;
+    if (cloudAsleep.current === true || !restartGate.mayAsk()) return;
+    if (retryTimer !== undefined) window.clearTimeout(retryTimer);
+    retryTimer = undefined;
+    void connectHost();
+  });
   void connectHost();
   return () => {
     cancelled = true;
@@ -3337,6 +3355,7 @@ export function paneSnapshotEffect({
     unregisterViewBridge?.();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
+    unsubscribeHeldSends();
     window.removeEventListener(NEW_TAB_CLOSE_EVENT, discardUnsent);
     harnessSwitch.disconnect();
     setStartModeSource(undefined);
