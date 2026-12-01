@@ -138,6 +138,8 @@ public final class SidebarModel {
     /// Where each workspace sits in `sections`; rebuilt on the first patch after a set.
     @ObservationIgnored var rowIndex: SidebarRowIndex?
     /// `workspaceOrder` and the `sectionsRevision` it was built at.
+    /// `allWorkspaces` and `selectableWorkspaces` and the `contentRevision` they were made at (`SidebarModel+RowLists`).
+    @ObservationIgnored var rowListCache: (revision: UInt64, all: [SidebarWorkspace], selectable: [SidebarWorkspace])?
     @ObservationIgnored private var workspaceOrderCache: (revision: UInt64, order: SidebarWorkspaceOrder)?
     /// The order this window lists its workspaces in, with each one's position and neighbours in O(1)
     /// (``SidebarWorkspaceOrder``). Built once per structural change of the rows (a move, a group change, a create
@@ -460,8 +462,10 @@ public final class SidebarModel {
 
     /// Selected ids in visual order.
     /// A pinned workspace drawn only as a tile is no section node: such ones come first, in drawn order (#27701).
+    /// The listed ones sort by their place in `workspaceOrder` (O(k log k) for k selected), not by a walk of every row.
     public var orderedSelection: [WorkspaceID] {
-        let listed = SidebarEdits.treeOrder(selection, in: sections)
+        let order = workspaceOrder
+        let listed = selection.compactMap { id in order.position(of: id).map { ($0, id) } }.sorted { $0.0 < $1.0 }.map(\.1)
         // Every selected row listed: no drawn-order read and no Rust call (the rule's own first answer).
         guard listed.count < selection.count else { return listed }
         return RustSidebarModel.orderedSelection(selection, listed: listed, drawn: drawnSelectionOrder()) ?? listed

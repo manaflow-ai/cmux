@@ -483,7 +483,8 @@ impl Hub {
             let shown_source = v.get("modelSource").and_then(Value::as_str);
             match new_tab {
                 Some(m)
-                    if shown == Some(m.value.as_str()) && shown_source == Some(m.source.as_str()) => {}
+                    if shown == Some(m.value.as_str())
+                        && shown_source == Some(m.source.as_str()) => {}
                 Some(m) => {
                     v.set("newTab", json!({"model": m.value, "modelSource": m.source.as_str()}));
                 }
