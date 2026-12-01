@@ -361,6 +361,7 @@ pub mod placement;
 pub mod care_machine;
 pub mod cell_report;
 pub(crate) mod host_drain;
+pub(crate) mod host_drain_hold;
 pub mod plan_build_records;
 #[cfg(not(unix))]
 mod platform;
