@@ -790,6 +790,45 @@ struct Store {
     /// What every copy costs itself (`Kept::own`).
     own: u64,
     dropped: Arc<StdMutex<Dropped>>,
+    /// The copies a bound took before they were written, told in one line per
+    /// [`BOUND_WARN_EVERY`] ([`BoundWarns`]).
+    bound_warns: BoundWarns,
+}
+
+/// The least time between two lines telling of copies a bound took before they were written.
+/// One line per copy came to 2,300 of a daemon's last 3,000 lines, 500 to 800 a minute across 5
+/// peers, and buried every other line of its log (Leo's Mac, 2026-11-30).
+const BOUND_WARN_EVERY: Duration = Duration::from_secs(60);
+
+/// Copies a bound took before they were written ([`Store::trim_kept`], [`Store::trim_memory`]):
+/// the first is told at once, the rest in one line per [`BOUND_WARN_EVERY`] with their count and
+/// peers; every one is counted in the `peerNotices.snapshotBoundEvictions` gauge.
+#[derive(Default)]
+struct BoundWarns {
+    last: Option<Instant>,
+    /// Since the last line: by bound (`kept`, `memory`), then by peer, how many went.
+    held: BTreeMap<(&'static str, String), u64>,
+}
+
+impl BoundWarns {
+    fn note(&mut self, bound: &'static str, key: &Key) {
+        crate::gauges::peer_notices().snapshot_bound_evictions.fetch_add(1, Ordering::Relaxed);
+        let now = Instant::now();
+        if self.last.is_some_and(|at| now.duration_since(at) < BOUND_WARN_EVERY) {
+            *self.held.entry((bound, key.0.clone())).or_default() += 1;
+            return;
+        }
+        let held = std::mem::take(&mut self.held);
+        let before: u64 = held.values().sum();
+        self.last = Some(now);
+        if before == 0 {
+            tracing::warn!(peer = %key.0, session = %key.1, bound, "peer snapshot: unwritten copies past their bound; this one goes (more are told once a minute)");
+            return;
+        }
+        let peers =
+            held.iter().map(|((b, p), n)| format!("{p} {n} ({b})")).collect::<Vec<_>>().join(", ");
+        tracing::warn!(peer = %key.0, session = %key.1, bound, before, "peer snapshot: unwritten copies past their bound; this one goes, and {before} more in the last minute: {peers}");
+    }
 }
 
 /// Which work `Store::write_due` does.
@@ -837,6 +876,7 @@ impl Store {
             own: 0,
             dropped,
             written,
+            bound_warns: BoundWarns::default(),
         }
     }
 
@@ -1436,7 +1476,7 @@ impl Store {
                 continue;
             }
             let Some((_, key)) = loaded.map(lru).min() else { break };
-            tracing::warn!(peer = %key.0, session = %key.1, "peer snapshot: unwritten copies past their memory bound; this one goes");
+            self.bound_warns.note("memory", &key);
             self.remove(&key);
         }
     }
@@ -1454,7 +1494,7 @@ impl Store {
                 break;
             };
             if unwritten {
-                tracing::warn!(peer = %key.0, session = %key.1, "peer snapshot: unwritten copies past their bound; this one goes");
+                self.bound_warns.note("kept", &key);
             }
             self.evict(&key);
         }
