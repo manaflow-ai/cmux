@@ -230,6 +230,25 @@ fi
 BOOT
 }
 
+# shot_pull REMOTE OUT: the shot over host_sh, in 190000-byte parts (host.sh shot-part). The lane-gh broker relay a lane
+# VM reaches the slot Macs through carries no stdin, so `rsync -e reach` is refused there, and it keeps 262144 bytes of
+# stdout, so one part is 190000 bytes (253336 in base64). A fleet origin's reach takes rsync and never gets here.
+shot_pull() {
+  local remote="$1" out="$2" tmp="$2.part" off=0 size=-1 got part b64
+  : >"$tmp" || return 1
+  while (( size < 0 || off < size )); do
+    part="$(host_sh shot-part "$remote" "$off")" || { rm -f "$tmp"; return 1; }
+    b64="$(sed -n 1p <<<"$part")"; size="$(sed -n 2p <<<"$part")"
+    [[ "$size" =~ ^[0-9]+$ && -n "$b64" ]] || { rm -f "$tmp"; return 1; }
+    printf %s "$b64" | perl -MMIME::Base64 -0777 -ne 'print decode_base64($_)' >>"$tmp" || { rm -f "$tmp"; return 1; }
+    got="$(wc -c <"$tmp" | tr -d ' ')"
+    (( got > off )) || { rm -f "$tmp"; return 1; }
+    off="$got"
+  done
+  (( off == size )) || { rm -f "$tmp"; return 1; }
+  mv "$tmp" "$out"
+}
+
 # host_sh [--patch FILE] ARGS...: one round trip, a command of at most $cmd_max bytes. The host runs host.sh at
 # $host_ref with ARGS; a patch rides in the command, base64'd. reach does not always pass the remote exit status
 # back (the hop through cmux-lawrence answers 0), so the host prints it as the last line.
@@ -367,7 +386,9 @@ case "$cmd" in
     [[ -z "$slot" ]] || remote_shot="ios-live/slots/$slot/shot.png"
     [[ -z "$person" ]] || remote_shot="ios-live/people/$person/shot.png"
     host_sh shot "$remote_shot" >/dev/null
-    rsync -q -e reach "$host:$remote_shot" "$out" 2> >(quiet)
+    if ! rsync -q -e reach "$host:$remote_shot" "$out" 2> >(quiet) || [[ ! -s "$out" ]]; then
+      shot_pull "$remote_shot" "$out" || die "could not copy $host:$remote_shot here (rsync and the base64 pull both failed)"
+    fi
     echo "$out" ;;
   slots) die "slots are off: IOS_LIVE_HOST is set and IOS_LIVE_HOSTS is not" ;;
   lease)
