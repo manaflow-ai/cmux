@@ -215,8 +215,14 @@ impl FrameLink for GroupLink {
     fn maximum_frame_bytes(&self) -> usize {
         self.inner.maximum_frame_bytes()
     }
+    fn closed_by(&self) -> Option<String> {
+        self.inner.closed_by()
+    }
     fn terminal_control_drain_active(&self) -> bool {
         self.inner.terminal_control_drain_active()
+    }
+    fn frame_version(&self) -> u8 {
+        self.inner.frame_version()
     }
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         tokio::select! {
@@ -284,7 +290,17 @@ pub(super) struct CarrierRoutes {
     /// A reconnect connected a route of this session ([`Self::connect`]): from then on the session's carrier is
     /// what the reconnect set, never the first dial's ([`Self::first_route`]). Held while `current` is set.
     moved: Mutex<bool>,
+    /// Told each failed [`ReconnectGroupSource::next_group`]: the connection
+    /// drops that error and resumes on the carrier it had, so this is the only
+    /// place it is seen ([`Self::reporting_discovery`]).
+    discovery: Option<DiscoveryReport>,
 }
+
+/// How often [`CarrierRoutes::ssh_ready`] looks at the ssh route's key.
+const SSH_READY_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// What [`CarrierRoutes`] tells of a next route it could not find.
+pub(super) type DiscoveryReport = Arc<dyn Fn(&ProviderError) + Send + Sync>;
 
 impl CarrierRoutes {
     /// The routes of a session that connected route `selected` on `group`,
@@ -311,7 +327,14 @@ impl CarrierRoutes {
             next: AtomicUsize::new(selected.saturating_add(1)),
             current,
             moved: Mutex::new(false),
+            discovery: None,
         }
+    }
+
+    /// These routes, telling `report` of every next route they could not find.
+    pub(super) fn reporting_discovery(mut self, report: DiscoveryReport) -> Self {
+        self.discovery = Some(report);
+        self
     }
 
     /// The first dial's route `name`, once its session opened: the session's carrier, unless a reconnect already
@@ -360,6 +383,36 @@ impl CarrierRoutes {
         indexes.len()
     }
 
+    /// Waits until this session's ssh route could take over at once: its
+    /// carrier key authorized (the pre-warm's work, [`super::ssh::SshRoute::prewarm`]),
+    /// checked every [`SSH_READY_POLL`] until `by`. A session with no ssh route
+    /// is ready. The fault drill waits on this before its turn, so the kill
+    /// times the failover, not the platform admitting a fresh VM to the mesh.
+    pub(super) async fn ssh_ready(&self, by: tokio::time::Instant) -> Result<(), String> {
+        let Some(ssh) = self.dialers.iter().find_map(|dialer| match dialer {
+            RouteDialer::Ssh(ssh) => Some(ssh.clone()),
+            RouteDialer::Relay(_) => None,
+        }) else {
+            return Ok(());
+        };
+        let started = tokio::time::Instant::now();
+        loop {
+            if ssh.is_authorized() {
+                return Ok(());
+            }
+            if let Some(reason) = ssh.refused() {
+                return Err(format!("the platform refused the ssh route's carrier key: {reason}"));
+            }
+            if tokio::time::Instant::now() >= by {
+                return Err(format!(
+                    "the ssh route's carrier key was not authorized within {} ms",
+                    by.saturating_duration_since(started).as_millis()
+                ));
+            }
+            tokio::time::sleep_until(by.min(tokio::time::Instant::now() + SSH_READY_POLL)).await;
+        }
+    }
+
     fn was_killed(&self, index: usize) -> bool {
         let killed = self.killed.lock().unwrap_or_else(PoisonError::into_inner);
         killed.get(index).copied().unwrap_or(false)
@@ -369,15 +422,20 @@ impl CarrierRoutes {
 #[async_trait]
 impl ReconnectGroupSource for CarrierRoutes {
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
-        next_reconnect_route(
+        let next = next_reconnect_route(
             &self.next,
             &self.routes,
+            None,
             self.session,
             CARRIER_LANES,
             CARRIER_AUTH,
             self,
         )
-        .await
+        .await;
+        if let (Err(error), Some(report)) = (&next, &self.discovery) {
+            report(error);
+        }
+        next
     }
 }
 

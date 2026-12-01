@@ -20,24 +20,23 @@ enum WindowProfiles {
     /// `workspaceID` qualified by the session that owns it.
     static func qualified(_ workspaceID: String, machines: MachineRegistry) -> RoomMembership.Workspace? {
         guard let (workspace, daemon) = machines.workspace(id: workspaceID), let session = daemon.store.registryID else { return nil }
-        return RoomMembership.Workspace(session: session, key: workspace.key?.rawValue ?? workspace.id)
+        return RoomMembership.Workspace(workspace, session: session)
     }
 
-    static func shows(_ workspaceID: String, profile: ProfileID, machines: MachineRegistry,
-                      membership: RoomMembership?) -> Bool {
-        guard let membership, let workspace = qualified(workspaceID, machines: machines) else { return true }
+    static func shows(_ id: String, profile: ProfileID, machines: MachineRegistry, membership: RoomMembership?) -> Bool {
+        guard let membership, let workspace = qualified(id, machines: machines) else { return true }
         return membership.contains(workspace, in: profile)
     }
 
     static func visible(_ members: [String], profile: ProfileID, machines: MachineRegistry) -> [String] {
         // No rooms, or none pinning or following anything while `default` shows: every member shows, none is read.
         guard let membership = membership(machines), profile != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return members }
-        return members.filter { shows($0, profile: profile, machines: machines, membership: membership) }
+        return membership.visible(members, in: profile, local: machines.local.store) { machines.remoteDaemons.map(\.store) }
     }
 
-    /// `visible` without the workspaces whose close is under way (`ClosingWorkspaces`), unless none would be left.
-    static func shown(_ members: [String], profile: ProfileID, machines: MachineRegistry) -> [String] {
-        ClosingWorkspaces.shared.survivors(visible(members, profile: profile, machines: machines))
+    /// `visible` without the workspaces whose close is under way (`ClosingWorkspaces`), unless none would be left; plus `keeping`, a member just sent here whose pin has not landed (notify-banner-click).
+    static func shown(_ members: [String], profile: ProfileID, machines: MachineRegistry, keeping: String? = nil) -> [String] {
+        ClosingWorkspaces.shared.survivors((visible(members, profile: profile, machines: machines) + (keeping.flatMap { members.contains($0) ? [$0] : nil } ?? [])).reduce(into: []) { if !$0.contains($1) { $0.append($1) } })
     }
 
     /// The room a workspace is in for "select it and switch the window":
@@ -64,6 +63,6 @@ enum WindowProfiles {
     static func workspaces(of daemon: DaemonService, in room: ProfileID, machines: MachineRegistry) -> [WorkspaceModel] {
         // No rooms, or none pinning or following anything while `default` shows: no workspace's session or key is read.
         guard let membership = membership(machines), room != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return daemon.store.workspaces }
-        return daemon.store.workspaces.filter { shows($0.id, profile: room, machines: machines, membership: membership) }
+        return membership.listed(daemon.store, in: room)
     }
 }

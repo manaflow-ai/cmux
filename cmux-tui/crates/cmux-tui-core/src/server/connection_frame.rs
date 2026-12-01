@@ -2,6 +2,7 @@
 //! dispatch with its cancellation, and the VT-state command reply. Moved out of
 //! server.rs unchanged (cx-6so.3).
 
+use crate::server::remote_relay::MuxRemoteRelayExt;
 mod command_names;
 #[cfg(test)]
 mod command_stats_tests;
@@ -64,7 +65,7 @@ fn handle_frame(
     // The slow request log's record of this line, from here to its reply written
     // (diagnostics/request_log.rs). It ends on this thread, or travels with the queued request.
     let _slow_log = mux.connection_stats().request_log().map(|log| {
-        let (name, declared) = mux.control_clients.log_labels(client);
+        let (name, declared) = mux.control_clients().log_labels(client);
         // The connection of the session's journal plugin has the kind word `plugin`, also when
         // it declared nothing: one load of the connection's kind for each line.
         let plugin = writer.kind.get() == ClientKind::Plugin;
@@ -80,6 +81,12 @@ fn handle_frame(
     // byte (carrier_role.rs).
     #[cfg(unix)]
     if let Some(keep_open) = carrier_role::try_handle(mux, client, &line, writer) {
+        return keep_open;
+    }
+    // The phone the Cloud link's owner check admitted, stamped before the stream declares the
+    // phone's capability (owner_phone.rs).
+    #[cfg(unix)]
+    if let Some(keep_open) = owner_phone::try_handle(mux, client, &line, writer) {
         return keep_open;
     }
     // A phone's channel reaches only what hostd's Cloud ACP adapter sends (phone_carrier.rs).
@@ -110,6 +117,11 @@ fn handle_frame(
     let message: &str = &upgraded;
     // A remote device never names an incognito workspace's objects (#31210).
     if let Some(keep_open) = incognito_remote::refuse_line(mux, client, message, writer) {
+        return keep_open;
+    }
+    // Settings > Agents > Agents Can Change cmux on Read Only: an agent's app-changing line is
+    // refused before any owner sees it (server/agent_app_control.rs).
+    if let Some(keep_open) = agent_app_control::refuse_line(mux, client, message, writer) {
         return keep_open;
     }
     // A host proxy's link for a teammate reaches the shared chat's verbs and nothing else the
@@ -293,6 +305,11 @@ pub(super) fn handle_request_with_cancellation(
     writer: &MessageWriter,
     cancellation: Option<&ConnectionCancellation>,
 ) -> bool {
+    // Freed memory goes back to the system once requests stop (malloc_quiet_trim.rs). The app's
+    // liveness ask (`identify`, `ping`) is no activity: it would wake the trim on every ask.
+    if !request.cmd.answers_before_queue() {
+        cmux_tui_platform::malloc_quiet_trim::note_activity();
+    }
     let commands = mux.connection_stats().commands();
     // What the client says it is, for the counters only (never a trust decision), before its
     // reply: the client's next line already counts under it.
@@ -354,8 +371,10 @@ fn handle_request_uncounted(
     };
     let shutdown_daemon = matches!(&cmd, Command::ShutdownDaemon { .. });
     let (mut reason, mut retryable, mut details) = (None, None, None);
-    let result = if matches!(cmd, Command::ListWorkspaces { known: None, limit: None })
-        && reads_the_built_tree(mux, client)
+    let result = if matches!(
+        cmd,
+        Command::ListWorkspaces { known: None, limit: None, after: None, since: None }
+    ) && reads_the_built_tree(mux, client)
     {
         // The readers of one build share its tree's text (tree_reply_text.rs). A `known` or
         // `limit` request answers from its own reply (cmd_workspaces::list_workspaces).
@@ -384,7 +403,8 @@ fn handle_request_uncounted(
                 .or_else(|| cloud_conversations::error_reason(&error));
             retryable = cloud_conversations::error_retryable(&error);
             details = renderer_grant::error_details(&error)
-                .or_else(|| conversations::error_details(&error));
+                .or_else(|| conversations::error_details(&error))
+                .or_else(|| stop_if_idle::error_details(&error));
             let error_code = response_error_code(&error);
             let error_delivery =
                 error.downcast_ref::<DeliveryClassifiedError>().map(|error| error.delivery);
