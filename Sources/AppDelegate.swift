@@ -15503,8 +15503,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 return false
             }
         }
-        // After the composition check, so a find-window binding without Command (such as
-        // Control-F) leaves the key to an input method that is composing.
         if routeFindTmuxWindowShortcut(event: event, targetWindow: commandPaletteTargetWindow ?? event.window ?? shortcutRoutingActiveWindow) { return true }
 
         let globalSearchShortcut = globalSearchShortcutForRouting()

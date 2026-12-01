@@ -9,7 +9,9 @@ extension Notification.Name {
 
 extension AppDelegate {
     /// Opens find-window for its shortcut while any mirrored tmux pane exists.
-    /// Returns whether the event was used.
+    /// Returns whether the event was used. The shortcut router calls this after its
+    /// marked-text check, so a find-window binding without Command (such as Control-F)
+    /// leaves the key to an input method that is composing.
     func routeFindTmuxWindowShortcut(event: NSEvent, targetWindow: NSWindow?) -> Bool {
         guard hasRemoteTmuxFindWindowCandidates,
               matchConfiguredShortcut(event: event, action: .findTmuxWindow) else { return false }
