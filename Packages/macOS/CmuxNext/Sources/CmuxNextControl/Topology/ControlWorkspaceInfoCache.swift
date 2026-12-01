@@ -55,6 +55,9 @@ public final class ControlWorkspaceInfoCache {
     private var nextGeneration: UInt64 = 0
     /// Generations whose tracking fired; written inside the mutation.
     private nonisolated let stale = Mutex<Set<UInt64>>([])
+    /// One hop to `onStale` for every entry, list and memo that fires before it runs (``StaleHop``):
+    /// a source every workspace reads fired one hop, and with a CLI read waiting one publish, each.
+    private nonisolated let hop = StaleHop()
     /// Runs after an entry went stale: cached entries are not re-read by the
     /// publisher's own tracking, so their changes must schedule the publish.
     public var onStale: @MainActor () -> Void = {}
@@ -68,6 +71,8 @@ public final class ControlWorkspaceInfoCache {
     public var tabCount: Int { lists.values.reduce(0) { $0 + $1.tabCount } }
     /// Memo values built (not reused) since the cache was made (tests read the per-publish delta).
     private(set) var memoBuilds = 0
+    /// Hops to `onStale` queued since the cache was made (tests read the delta).
+    var staleHops: Int { hop.queued }
 
     public init() {}
 
@@ -109,9 +114,8 @@ public final class ControlWorkspaceInfoCache {
     /// inside the mutation that fired the tracking.
     private nonisolated func fired(_ generation: UInt64) {
         stale.withLock { _ = $0.insert(generation) }
-        // Runs synchronously inside the mutation; publish after it lands.
-        // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-        Task { @MainActor [weak self] in self?.onStale() }
+        // Runs synchronously inside the mutation; publish after it lands, once for every fire before it.
+        hop.request { [weak self] in self?.onStale() }
     }
 
     private func forgetEntry(_ entry: Entry) {
@@ -324,8 +328,7 @@ public final class ControlWorkspaceInfoCache {
                 state.stale.insert(generation)
                 return true
             }
-            // task-owner: none needed; a one-shot hop that holds the cache weakly and ends after one publish.
-            if live { Task { @MainActor [weak self] in self?.onStale() } }
+            if live { self.hop.request { [weak self] in self?.onStale() } }
         }
         memos[slot] = Memo(key: key, value: value, generation: generation)
         return value
