@@ -377,10 +377,12 @@ jobs:
           root="$HOME/cmux-mobile-builds"
           [ "$HOSTED_FALLBACK" != true ] || root="$RUNNER_TEMP/cmux-mobile-builds"
           export CMUX_MOBILE_BUILDS_ROOT="$root"
-          # Hosted fallback jobs use a disposable build root. Keep Swift package clones under the
-          # runner's home so repeated INTERNAL archives do not fetch the same pins from GitHub.
+          # Hosted fallback jobs use a disposable build root. Keep Swift package clones and the local
+          # compilation cache under the runner's home so repeated INTERNAL archives do not fetch the same
+          # pins from GitHub or recompile cold: a CAS under $RUNNER_TEMP is wiped after every job.
           if [ "$HOSTED_FALLBACK" = true ]; then
             export CMUX_MOBILE_SPM_CACHE="$HOME/Library/Caches/cmux-mobile-internal/spm"
+            export CMUX_MOBILE_COMPILATION_CACHE_DIR="$HOME/Library/Caches/cmux-mobile-internal/compilation-cache"
           fi
           cmux-next-ios/scripts/testflight-build.sh --ref "$SHA" --unsigned --no-asc \
             --marketing-version "$MARKETING" --build-number "$BUILD_NUMBER"
