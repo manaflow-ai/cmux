@@ -3,8 +3,8 @@
 //!
 //! Before, a move into a folder that already held anything made a fresh repository beside it,
 //! `NAME.moved.XXXXXX`, each time: a whole checkout and every object again, never removed. A
-//! chat that moved back and forth between two machines left one per trip (18 copies of a
-//! 2.9 GB checkout on one machine). Now, in order:
+//! chat that moved back and forth between two machines left one per trip, each a full checkout.
+//! Now, in order:
 //!
 //! 1. The folder missing or empty: the repository is made in it, as before.
 //! 2. The folder is already this checkout at the commit, on the branch, clean, and no chat on

@@ -1,5 +1,5 @@
 //! `session move` of a checkout with no origin into a folder that already exists makes no new
-//! copy each time (one machine held 18 copies of a 2.9 GB checkout, `NAME.moved.XXXXXX`).
+//! full copy beside it (`NAME.moved.XXXXXX`) each time.
 
 use super::*;
 
