@@ -613,6 +613,11 @@ type PromptIndexRead = {
   cancel?: () => void;
   tries: number;
   retryAt: number;
+  /// Pages read so far, newest first: the open reads one (`readPromptIndex` `whole` false).
+  pages?: PromptHead[][];
+  /// Where the next older page starts while the index is read only in part: the rail's ask
+  /// (`loadPromptIndex`) reads the rest; the open never does.
+  olderCursor?: number;
 };
 /// Prompt index read deadline; a peer's is 30 s (`peer_forward.rs`).
 /// `handoffAhead` ask expiry: its send follows at once, so older ones never came.
@@ -1158,6 +1163,23 @@ export const nextFrame = (run: () => void): (() => void) => {
 /** Non-visible work after a visible frame, never while hidden.
  * A task after rAF lets paint go first; close cancels.
  */
+/// A read's promise and its one-shot settle (a second settle is a no-op).
+function settler(): { read: Promise<boolean>; settle: (value: boolean) => void } {
+  let finish!: (value: boolean) => void;
+  const read = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  let settled = false;
+  return {
+    read,
+    settle: (value) => {
+      if (settled) return;
+      settled = true;
+      finish(value);
+    },
+  };
+}
+
 function afterPaint(run: () => void): () => void {
   let frame: number | undefined;
   let task: ReturnType<typeof setTimeout> | undefined;
@@ -6819,7 +6841,8 @@ export class AcpmuxDirectClient {
       result = await this.wholeEndedTurn(sessionId, result);
       if (!current()) return [];
     }
-    const page = forward ? records(result?.events) : firstTurnOnward(records(result?.events), result?.hasMore === true);
+    const openRecords = records(result?.events);
+    const page = forward ? openRecords : firstTurnOnward(openRecords, result?.hasMore === true);
     const oldest = page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
     // A forward page continues held rows only if read as one, same session, log still past them.
     // Recreated (`createdAt` differs) or truncated (`lastSeq` below cursor): attach newest again.
@@ -7119,7 +7142,9 @@ export class AcpmuxDirectClient {
     }
     this.emit("attached");
     // A reconnect's laid forward page adds to held rows: no first page to backfill.
-    if (!forward?.laid && firstPageCut(page)) this.backfillOpen(sessionId, generation);
+    // A page trimmed to its first whole turn left records to the backfill whatever its size.
+    if (!forward?.laid && (page.length < openRecords.length || firstPageCut(page)))
+      this.backfillOpen(sessionId, generation);
     return page;
   }
 
@@ -16710,7 +16735,13 @@ export class AcpmuxDirectClient {
     const sessionId = this.selectedSessionId;
     if (!sessionId || !this.seqHistoryLeft()) return undefined;
     const index = this.promptIndex;
-    if (index?.heads && !index.failed && index.sessionId === sessionId && index.generation === this.selectionGeneration)
+    if (
+      index?.heads &&
+      !index.failed &&
+      index.olderCursor === undefined &&
+      index.sessionId === sessionId &&
+      index.generation === this.selectionGeneration
+    )
       return undefined;
     const summary = this.summary?.sessionId === sessionId ? this.summary : undefined;
     const count = Number(summary?.turnCount ?? 0);
@@ -16728,26 +16759,23 @@ export class AcpmuxDirectClient {
     if (!index || index.sessionId !== sessionId || index.generation !== this.selectionGeneration)
       return this.readPromptIndex(sessionId, this.firstSeq);
     if (index.read) return index.read;
-    if (!index.failed) return Promise.resolve(index.heads !== undefined);
+    if (!index.failed && index.olderCursor === undefined) return Promise.resolve(index.heads !== undefined);
     if (Date.now() < index.retryAt) return Promise.resolve(false);
+    if (!index.failed && index.olderCursor !== undefined) return this.readPromptIndexRest(index);
     return this.readPromptIndex(sessionId, this.firstSeq, index.tries);
   }
 
+  /// The open's read of the prompt index: its newest page only. A 12,500-turn chat's whole index was 25-50 reads
+  /// of up to 256 KiB, each scanning up to 4 MiB of log for reply heads, on every open of the chat (and every
+  /// hidden rebuild); the rail's full height comes from the summary (`promptCountAwaited`) meanwhile, and the rail's
+  /// ask for an older tick reads the rest (`readPromptIndexRest`).
   private readPromptIndex(sessionId: string, before: number, tries = 0): Promise<boolean> {
     const generation = this.selectionGeneration;
     this.promptIndex?.cancel?.();
-    const entry: PromptIndexRead = { sessionId, generation, tries: tries + 1, retryAt: 0 };
+    const entry: PromptIndexRead = { sessionId, generation, tries: tries + 1, retryAt: 0, pages: [] };
     this.promptIndex = entry;
-    let finish!: (value: boolean) => void;
-    entry.read = new Promise<boolean>((resolve) => {
-      finish = resolve;
-    });
-    let settled = false;
-    const settle = (value: boolean) => {
-      if (settled) return;
-      settled = true;
-      finish(value);
-    };
+    const { read, settle } = settler();
+    entry.read = read;
     // The first snapshot needs only the bounded tail; promptCount (summary `turnCount`) keeps the
     // rail's final geometry while prompt-index pages arrive. Even a local daemon's instant reply
     // must not precede that paint.
@@ -16757,79 +16785,113 @@ export class AcpmuxDirectClient {
         settle(false);
         return;
       }
-      // Each page's heads, newest page first; the columns (promptHeads.ts) are built once, oldest
-      // first, after the last page. Columns because a 100k-row chat's index was 50k rows, about 15 MB
-      // of renderer heap a chat (bench/chat-100k-flat.bench.ts).
-      const pages: PromptHead[][] = [];
-      const readPage = (cursor: number): void => {
-        void this.typed(
-          "_acpmux/events",
-          {
-            sessionId,
-            beforeSeq: cursor,
-            promptIndex: true,
-            kinds: ["user_message"],
-            limit: 5000,
-            maxBytes: PROMPT_INDEX_BYTES,
-          },
-          PROMPT_INDEX_DEADLINE_MS,
-        )
-          .then((result: any) => {
-            if (this.closed || this.promptIndex !== entry) {
-              settle(false);
-              return;
-            }
-            const pageEvents = records(result?.events);
-            const page: PromptHead[] = [];
-            for (const event of pageEvents) {
-              if (!startsTurn(event)) continue;
-              const promptId = typeof event.msg?.promptId === "string" ? event.msg.promptId : undefined;
-              page.push({
-                seq: event.seq,
-                at: event.at,
-                text: String(event.msg?.text ?? "").slice(0, 240),
-                ...(promptId ? { promptId } : {}),
-                // Untyped: paging.rs `prompt_index_msg`
-                ...(event.msg?.others === true ? { others: true as const } : {}),
-                // Reply head (`prompt_index`, RFD 0199 §1).
-                ...(typeof event.msg?.reply === "string" && event.msg.reply
-                  ? { reply: event.msg.reply.slice(0, REPLY_HEAD_CHARS) }
-                  : {}),
-              });
-            }
-            if (page.length > 0) pages.push(page);
-            // Oldest-first pages: the cursor is the first raw event (maybe a steer
-            // startsTurn omits), so prompt rows may have gaps.
-            const next = pageEvents[0]?.seq;
-            if (result?.hasMore === true && next !== undefined && next < cursor) {
-              readPage(next);
-              return;
-            }
-            entry.read = undefined;
-            entry.heads = PromptHeads.of(pages.length === 1 ? pages[0] : pages.reverse().flat());
-            this.emit();
-            settle(true);
-          })
-          .catch(() => {
-            // No index: keep promptCountAwaited while paging; retry past back-off (loadPromptIndex).
-            if (this.promptIndex !== entry) {
-              settle(false);
-              return;
-            }
-            entry.read = undefined;
-            entry.heads = PromptHeads.EMPTY;
-            entry.failed = true;
-            entry.retryAt = Date.now() + Math.min(PROMPT_INDEX_RETRY_CAP_MS, PROMPT_INDEX_RETRY_MS * entry.tries);
-            settle(false);
-          });
-      };
-      readPage(before);
+      this.readPromptIndexPages(entry, before, false, settle);
     });
     entry.cancel = () => {
       cancelPaint();
       settle(false);
     };
-    return entry.read;
+    return read;
+  }
+
+  /// The rail's ask past the open's page: reads every older page from `olderCursor`. A failed read keeps the
+  /// pages read and the cursor, and is asked again past its back-off.
+  private readPromptIndexRest(entry: PromptIndexRead): Promise<boolean> {
+    const cursor = entry.olderCursor!;
+    const { read, settle } = settler();
+    entry.read = read;
+    entry.cancel = () => settle(false);
+    this.readPromptIndexPages(entry, cursor, true, settle);
+    return read;
+  }
+
+  /// Reads prompt-index pages from `cursor` into `entry`: one (`whole` false, `olderCursor` kept when more are
+  /// left) or until `hasMore` ends. Pages arrive newest page first, oldest first within.
+  private readPromptIndexPages(
+    entry: PromptIndexRead,
+    cursor: number,
+    whole: boolean,
+    settle: (value: boolean) => void,
+  ): void {
+    // Each page's heads, newest page first; the columns (promptHeads.ts) are built from them after each
+    // stop, oldest first. Columns because a 100k-row chat's index was 50k rows, about 15 MB of renderer
+    // heap a chat (bench/chat-100k-flat.bench.ts).
+    const pages = (entry.pages ??= []);
+    const partial = entry.olderCursor !== undefined;
+    const readPage = (at: number): void => {
+      void this.typed(
+        "_acpmux/events",
+        {
+          sessionId: entry.sessionId,
+          beforeSeq: at,
+          promptIndex: true,
+          kinds: ["user_message"],
+          limit: 5000,
+          maxBytes: PROMPT_INDEX_BYTES,
+        },
+        PROMPT_INDEX_DEADLINE_MS,
+      )
+        .then((result: any) => {
+          if (this.closed || this.promptIndex !== entry) {
+            settle(false);
+            return;
+          }
+          const pageEvents = records(result?.events);
+          const page: PromptHead[] = [];
+          for (const event of pageEvents) {
+            if (!startsTurn(event)) continue;
+            const promptId = typeof event.msg?.promptId === "string" ? event.msg.promptId : undefined;
+            page.push({
+              seq: event.seq,
+              at: event.at,
+              text: String(event.msg?.text ?? "").slice(0, 240),
+              ...(promptId ? { promptId } : {}),
+              // Untyped: paging.rs `prompt_index_msg`
+              ...(event.msg?.others === true ? { others: true as const } : {}),
+              // Reply head (`prompt_index`, RFD 0199 §1).
+              ...(typeof event.msg?.reply === "string" && event.msg.reply
+                ? { reply: event.msg.reply.slice(0, REPLY_HEAD_CHARS) }
+                : {}),
+            });
+          }
+          if (page.length > 0) pages.push(page);
+          // Oldest-first pages: the cursor is the first raw event (maybe a steer
+          // startsTurn omits), so prompt rows may have gaps.
+          const next = pageEvents[0]?.seq;
+          const more = result?.hasMore === true && next !== undefined && next < at;
+          if (more && whole) {
+            readPage(next);
+            return;
+          }
+          entry.olderCursor = more ? next : undefined;
+          entry.read = undefined;
+          entry.cancel = undefined;
+          entry.heads = PromptHeads.of(pages.length === 1 ? pages[0]! : [...pages].reverse().flat());
+          this.emit();
+          settle(true);
+        })
+        .catch(() => {
+          if (this.promptIndex !== entry) {
+            settle(false);
+            return;
+          }
+          entry.read = undefined;
+          entry.cancel = undefined;
+          entry.retryAt = Date.now() + Math.min(PROMPT_INDEX_RETRY_CAP_MS, PROMPT_INDEX_RETRY_MS * entry.tries);
+          // Past the open's page, the pages read stay shown and the rail asks for the rest again.
+          if (partial) {
+            entry.tries += 1;
+            settle(false);
+            return;
+          }
+          // No index: keep promptCountAwaited while paging; retry past back-off (loadPromptIndex).
+          entry.heads = PromptHeads.EMPTY;
+          entry.pages = [];
+          entry.failed = true;
+          settle(false);
+        });
+    };
+    readPage(cursor);
   }
 
   /// Seeks an indexed prompt's page in one read (`_acpmux/events` takes both cursors);

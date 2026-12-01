@@ -116,6 +116,15 @@ class WebLintPrePushTests(unittest.TestCase):
         # The hook's queue is host-wide (/tmp), independent of HOME. Fixture pushes must not wait behind
         # another suite or a real push, nor inherit a parent's claim that it already holds a slot.
         self.env["CMUX_PREPUSH_QUEUE_DIR"] = str(self.root)
+        # Same for the heavy-check pool (heavy_pool_slot(): flock'd slots under /tmp keyed by the cgroup memory
+        # limit). On a CI host every runner sits under one limited slice, so a fixture's stand-in tsgolint waited
+        # for another job's real one and ran after the light checks, not beside them (#70726's linux jobs
+        # 142388351277 and 142398296728, two hosts). In-process lint.main() calls read os.environ, so set both.
+        pool = str(self.root / "heavy-pool")
+        self.env["CMUX_HEAVY_POOL_DIR"] = pool
+        environ = mock.patch.dict(os.environ, {"CMUX_HEAVY_POOL_DIR": pool})
+        environ.start()
+        self.addCleanup(environ.stop)
         git_fixture_env.without_auto_maintenance(self.env)
         self.stub_lint_tools()
 

@@ -24,9 +24,20 @@ class Test(unittest.TestCase):
         names = lambda ch: [g[0] for g in mod.selected(ch)]
         self.assertEqual(names(["README.md", "docs/x.md"]), [])
         self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
-        self.assertEqual(len(names(["Packages/macOS/CmuxNext/Sources/A.swift"])), len(mod.GUARDS))
+        swift = names(["Packages/macOS/CmuxNext/Sources/A.swift"])
+        self.assertEqual(sorted(swift), sorted(n for n, _, _ in mod.GUARDS
+                                               if n not in ("XCStrings structure", "Localization parity")))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
+
+    def test_catalog_checks_route_on_any_catalog(self):
+        # cmux#55708 (2026-11-27) dropped a catalog's "version" key under webviews/ and no pull request check saw it.
+        catalog = "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/turn.timeline.total.xcstrings"
+        self.assertIn("XCStrings structure", [g[0] for g in mod.selected([catalog])])
+        self.assertIn("Localization parity", [g[0] for g in mod.selected(["Resources/Localizable.xcstrings"])])
+        self.assertIn("Workspace Swift package groups",
+                      [g[0] for g in mod.selected(["cmux.xcworkspace/contents.xcworkspacedata"])])
+        self.assertNotIn("XCStrings structure", [g[0] for g in mod.selected(["webviews/src/x.tsx"])])
 
     def test_only_a_new_red_fails(self):
         merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
@@ -53,6 +64,22 @@ class Test(unittest.TestCase):
         self.assertEqual(mod.added_findings("x.rs has 13 process-scan line(s), baseline 10\n", base_out),
                          ["x.rs has 13 process-scan line(s), baseline 10"])
         self.assertEqual(mod.added_findings("x.rs has 11 process-scan line(s), baseline 10\n", base_out), [])
+
+    def test_a_tally_is_no_finding(self):
+        # 2026-12-01 cmux#70085: a pull request adding one complete string table failed on check-l10n's tally line.
+        base_out = ("x.xcstrings: key missing de\n4677 tables, 14660 keys, 21 languages: 160 errors\n"
+                    "needs_review (machine translated): ar=8260\n")
+        merge_out = ("x.xcstrings: key missing de\n4678 tables, 14672 keys, 21 languages: 160 errors\n"
+                     "needs_review (machine translated): ar=8265\n")
+        self.assertEqual(mod.added_findings(merge_out, base_out), [])
+        self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
+                         ["y.xcstrings: key missing fr"])
+
+    def test_info_matches_the_prepush_gates(self):
+        spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
+        prepush = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepush)
+        self.assertEqual(mod._INFO.pattern, prepush.INFO.pattern)
 
     def test_roots_and_durations_are_masked(self):
         merge = "/home/r/work/cmux/Packages/A.swift: bad (took 3.2s)\n"

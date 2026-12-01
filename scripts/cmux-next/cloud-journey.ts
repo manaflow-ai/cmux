@@ -6438,13 +6438,29 @@ export async function freshAccountSignUp(stackName: StackName, identity = freshA
  * 56 to 70 min after its sign-in); the resume matrix signs in again past this age, before a sample starts. */
 export const RESIGN_AFTER_MS = 30 * 60_000;
 
-/** The Stack password sign-in the journey uses: the agent test account's access token. */
-export async function passwordSignIn(stack: (typeof STACK)[StackName], email: string, password: string): Promise<{ access: string; refresh: string }> {
-  const r = await http("POST", `${STACK_API}/api/v1/auth/password/sign-in`, { email, password }, {
-    "x-stack-access-type": "client",
-    "x-stack-project-id": stack.project,
-    ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
-  });
+/**
+ * How long a sign-in Stack answered 429 waits before the next attempt (`attempt` counts from 1): its Retry-After when it
+ * sends seconds, else 2 s, 4 s, 8 s, ..., at most 30 s. The agent test account is signed in by many CI jobs at once, and
+ * the Forum two-owner run's cleanup got four 429s in a row (job 142442882203, 2026-12-01), so its machines leaked.
+ */
+export function signInRetryDelayMs(attempt: number, retryAfter: string | null | undefined): number {
+  const seconds = Number(retryAfter);
+  if (retryAfter && Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds, 30) * 1000;
+  return Math.min(2 ** attempt, 30) * 1000;
+}
+
+/** The Stack password sign-in the journey uses: the agent test account's access token. A 429 waits and asks again. */
+export async function passwordSignIn(stack: (typeof STACK)[StackName], email: string, password: string, attempts = 5): Promise<{ access: string; refresh: string }> {
+  let r: Answer;
+  for (let attempt = 1; ; attempt++) {
+    r = await http("POST", `${STACK_API}/api/v1/auth/password/sign-in`, { email, password }, {
+      "x-stack-access-type": "client",
+      "x-stack-project-id": stack.project,
+      ...(stack.clientKey ? { "x-stack-publishable-client-key": stack.clientKey } : {}),
+    });
+    if (r.status !== 429 || attempt >= attempts) break;
+    await new Promise((resolve) => setTimeout(resolve, signInRetryDelayMs(attempt, r.headers?.get("retry-after"))));
+  }
   if (r.status !== 200 || typeof r.body.access_token !== "string") {
     const code = String(r.body.code ?? "");
     // A pair from another Stack project (the repository's dev pair against prod) fails this way (cmux#35703).

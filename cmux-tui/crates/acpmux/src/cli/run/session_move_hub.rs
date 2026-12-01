@@ -180,9 +180,17 @@ where
     }
 }
 
+/// `sender`: the machine that asked, as the hub stamped it (`{daemonId, host}`), when it asked for
+/// the chat to move to itself (`to: "local"`, [`ask_holder`]). That target is taken as stamped, not
+/// looked up in this daemon's copy of the hub's machine list: the list is read on its own schedule,
+/// and a cold or stale one refused the asker that was talking to it ("this daemon has not read the
+/// team hub's machine list since it started", waiting up to 30 s first, or "... is not one of your
+/// machines the team hub lists"). On 2026-11-30 a move-ring benchmark's hub moves into one lane
+/// host were refused that way for hours, by that host's own key.
 pub(crate) async fn move_out(
     hub: &std::sync::Arc<crate::hub::Hub>,
     request: crate::mesh_control::MoveOutParams,
+    sender: Option<Value>,
 ) -> Result<Value> {
     let args = MoveArgs {
         sessions: vec![],
@@ -209,7 +217,10 @@ pub(crate) async fn move_out(
         let session = hub.resolve(&request.session_id)?;
         let src = Client::in_process(hub.clone()).await?;
         let home = dirs::home_dir().context("this machine has no home folder")?;
-        let machine = resolve(&src, &args.host).await?;
+        let machine = match sender {
+            Some(machine) => machine,
+            None => resolve(&src, &args.host).await?,
+        };
         Ok(one(&src, &session.id, &args, &home, &machine).await)
     }
     .await;

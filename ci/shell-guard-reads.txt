@@ -122,6 +122,7 @@ scripts/ci/cargo_target_strip.py
 scripts/ci/check-browser-data-import-absent.sh
 scripts/ci/check-password-import-readers.sh
 scripts/ci/check_no_hosted_runs_on.py
+scripts/ci/check_runs_on_pools.py
 scripts/ci/classify_failures.py
 scripts/ci/cmux-machine-channel-point.sh
 scripts/ci/cmux-machine-channel.py
