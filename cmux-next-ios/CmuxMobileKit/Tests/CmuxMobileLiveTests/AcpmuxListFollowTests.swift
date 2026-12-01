@@ -18,6 +18,9 @@ import Testing
         private let lock = NSLock()
         var epoch = "run-1"
         var follows = true
+        /// `_acpmux/sessions` pages answered before the Mac stops answering them (the link
+        /// drops mid-read); nil answers every page.
+        var pagesBeforeDrop: Int?
         private var head: UInt64 = 0
         /// Each row's JSON and its last position, newest first by `updatedAt`.
         private var rows: [String: (json: [String: Any], at: UInt64, updated: Int)] = [:]
@@ -54,6 +57,15 @@ import Testing
         }
 
         var position: UInt64 { lock.withLock { head } }
+
+        /// Whether a later page is answered (``pagesBeforeDrop``), counting it.
+        func answersPage() -> Bool {
+            lock.withLock {
+                guard let left = pagesBeforeDrop else { return true }
+                pagesBeforeDrop = left - 1
+                return left > 0
+            }
+        }
         func forget() { lock.withLock { asked = [] } }
         var methods: [String] { lock.withLock { asked.map(\.method) } }
         var rowsRead: Int { lock.withLock { asked.map(\.rows).reduce(0, +) } }
@@ -124,6 +136,8 @@ import Testing
         func send(_ data: Data) async throws {
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let method = object["method"] as? String, let id = object["id"] else { return }
+            // The link drops mid-read: this page never comes back.
+            if method == "_acpmux/sessions", !mac.answersPage() { return }
             let result = mac.answer(method, object["params"] as? [String: Any] ?? [:])
             continuation.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8))
         }
@@ -184,5 +198,41 @@ import Testing
             #expect(read.refresh == ["_acpmux/watch"], "a refresh follows, the list is not read again")
             #expect(read.refreshRows == 3)
         }
+    }
+
+    /// A reconnect that comes while the list's later pages are still being read goes on from the
+    /// page it stopped at, with the rows changed since: before, it read the Mac's whole list again
+    /// (51 to 55 pages for 10,000 chats, on each of a reconnect minute's several rebinds).
+    @Test func aReconnectMidReadReadsOnlyTheRestAndTheChanges() async throws {
+        let chats = 5_000
+        let mac = Mac(chats: chats)
+        mac.pagesBeforeDrop = 3
+        let hub = AcpmuxHub()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        _ = await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock())
+        // Three pages of 500 arrive, then the fourth never does: the link dropped.
+        let read = AcpmuxHub.firstPageRows + 3 * AcpmuxHub.laterPageRows
+        let deadline = ContinuousClock.now + Self.wait
+        while hub.sessions.count < read, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(!hub.listWhole)
+        #expect(hub.unreadPages != nil)
+        // Away: two chats change, one of them in the pages not read yet.
+        mac.change("s1")
+        mac.change("s100")
+        mac.pagesBeforeDrop = nil
+        mac.forget()
+        await hub.bind(Channel(mac))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        await hub.restOfList?.value
+        #expect(hub.listWhole)
+        #expect(hub.unreadPages == nil)
+        #expect(hub.sessions.count == chats)
+        #expect(hub.sessions["s1"]?.status == "running")
+        #expect(hub.sessions["s100"]?.status == "running")
+        // The changes and the rows not read before; never the ones read already.
+        let unread = chats - read
+        #expect(mac.rowsRead <= unread + 2, "read \(mac.rowsRead) rows, the rest is \(unread)")
     }
 }

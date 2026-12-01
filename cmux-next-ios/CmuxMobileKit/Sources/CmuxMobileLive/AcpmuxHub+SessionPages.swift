@@ -73,6 +73,8 @@ extension AcpmuxHub {
         var pages = 0
         let previous = sessions
         while let page = next {
+            // Where a reconnect would go on from, should this connection end before the next page.
+            unreadPages = page
             guard let reply = await laterPage(page, on: connection, timeout: timeout) else {
                 await restStopped(on: connection, listed: listed, firstPage: firstPage, after: pages, timeout: timeout)
                 return
@@ -105,6 +107,7 @@ extension AcpmuxHub {
             sessions = sessions.filter { listed.contains($0.key) || toldSinceWatch.contains($0.key) }
         }
         listWhole = true
+        unreadPages = nil
         log.info("acpmux list whole, \(self.sessions.count, privacy: .public) sessions in \(pages + 1, privacy: .public) pages")
         ConnectivityTelemetry.shared.record(.hub, "list_whole", outcome: .success, fields: [
             "sessions": .number(Double(sessions.count)), "pages": .number(Double(pages + 1)),
@@ -121,6 +124,8 @@ extension AcpmuxHub {
     /// nothing go: its rows stay for the next connection's first page.
     private func restStopped(on connection: AcpmuxConnection, listed: Set<String>, firstPage: Set<String>, after pages: Int, timeout: Duration) async {
         guard !Task.isCancelled, !(await connection.isClosed), self.connection === connection else { return }
+        // Refused on a live connection: the next one reads the list from its first page.
+        unreadPages = nil
         log.error("acpmux list rest stopped after \(pages, privacy: .public) pages")
         let previous = sessions
         sessions = sessions.filter { listed.contains($0.key) || toldSinceWatch.contains($0.key) }

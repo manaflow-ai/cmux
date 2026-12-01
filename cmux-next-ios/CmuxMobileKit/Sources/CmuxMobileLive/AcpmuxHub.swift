@@ -116,6 +116,12 @@ public final class AcpmuxHub {
     /// Every chat of the Mac is in `sessions` (the whole list was read on this connection). A
     /// chat not in `sessions` before then may be one of the older ones still being read.
     public internal(set) var listWhole = false
+    /// Where an unfinished read of the list's later pages stopped (the next page's cursor), of
+    /// the list position its first page was current to: the next connection follows from that
+    /// position (the rows changed since) and reads on from this cursor, instead of the Mac's whole
+    /// list again. Nil once the list is whole, and whenever no cursor is held. A Mac with 10,000
+    /// chats sent its whole list (51 to 55 pages) on each reconnect that came mid-read.
+    @ObservationIgnored var unreadPages: String?
     /// The list position the hub's rows are current to, across its connections
     /// (`AcpmuxHub+ListFollow.swift`): a reconnect with the whole list held reads only the rows
     /// changed since it.
@@ -237,8 +243,11 @@ public final class AcpmuxHub {
         pumpTask?.cancel()
         restOfList?.cancel()
         restOfList = nil
-        // The whole list held at a cursor: the next watch follows from it.
-        let following = listWhole ? listCursor.position : nil
+        // The whole list held at a cursor: the next watch follows from it. So does a list whose
+        // later pages stopped part way (`unreadPages`): the follow brings the rows changed since
+        // its position, and the read goes on from where it stopped.
+        let resumePages = listWhole ? nil : unreadPages
+        let following = listWhole || resumePages != nil ? listCursor.position : nil
         toldSinceWatch = []
         purgedSinceWatch = []
         droppedSinceWatch = false
@@ -313,9 +322,11 @@ public final class AcpmuxHub {
             let page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
             if let follow = AcpmuxListFollow(page) {
                 guard !(await connection.isClosed), self.connection === connection else { return }
-                try await followed(follow, on: connection, requestTimeout: requestTimeout)
+                try await followed(follow, on: connection, requestTimeout: requestTimeout, resumePages: resumePages)
                 return
             }
+            // A first page (no cursor held, or acpmux answered `reset`): the read starts over.
+            unreadPages = nil
             let first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
             guard !(await connection.isClosed), self.connection === connection else { return }
             let firstPage = applyFirstPage(first.rows, whole: first.cursor == nil)
@@ -388,7 +399,8 @@ public final class AcpmuxHub {
     /// The watch followed the cursor (``bind(_:requestTimeout:until:)``): the hub held the whole list
     /// at it, so it lays the changed rows over it and is ready, whole, with no page read. Asks are
     /// seeded only in the chats that changed: the others' are known already (seeded or notified).
-    private func followed(_ follow: AcpmuxListFollow, on connection: AcpmuxConnection, requestTimeout: Duration) async throws {
+    private func followed(_ follow: AcpmuxListFollow, on connection: AcpmuxConnection, requestTimeout: Duration,
+                          resumePages: String? = nil) async throws {
         var changed = AcpmuxFollowed()
         lay(follow, into: &changed)
         var more = follow.more
@@ -402,7 +414,9 @@ public final class AcpmuxHub {
             more = next.more
         }
         // Cut short, the list is not known whole: the next connection reads it from its first page.
-        listWhole = !more
+        // A follow that resumes an unfinished read is not whole until its later pages are read.
+        listWhole = !more && resumePages == nil
+        if more { unreadPages = nil }
         isReady = true
         lastError = nil
         let waiters = readyWaiters
@@ -417,6 +431,14 @@ public final class AcpmuxHub {
         ], detail: capabilities.sorted().joined(separator: ","))
         for source in liveSources { source.linkUp() }
         onWatchEvent?(.sessionsChanged(changed))
+        if !more, let cursor = resumePages {
+            // The follow brought every row changed since; the older pages go on from where the
+            // last connection's read stopped (pages are ordered by update time, newest first).
+            let held = Set(sessions.keys)
+            restOfList = Task { [weak self] in
+                await self?.readRest(after: cursor, on: connection, firstPage: held, timeout: requestTimeout)
+            }
+        }
         await seedPending(connection, requestTimeout: requestTimeout, among: Set(changed.changed.keys))
         try Task.checkCancellation()
     }
