@@ -166,3 +166,24 @@ fn the_machines_own_browser_tools_run_over_mcp() {
     assert!(super::mcp_missing("workspace_rename").is_some());
     assert!(super::mcp_missing("browser_repl_eval").is_none());
 }
+
+#[test]
+fn the_browser_host_repl_tools_run_on_a_cloud_machine() {
+    // From #72168: every `browser.repl.*` operation of the browser host's catalog is an MCP tool
+    // the Cloud scope lets through, so a new one cannot be refused by omission.
+    let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/browser-host-operations.json"
+    )))
+    .expect("the checked-in catalog");
+    let ops = catalog["operations"].as_object().expect("operations");
+    let names: Vec<String> = ops
+        .keys()
+        .filter(|name| name.starts_with("browser.repl."))
+        .map(|name| name.replace('.', "_"))
+        .collect();
+    assert!(names.iter().any(|n| n == "browser_repl_eval"), "{names:?}");
+    for name in names {
+        assert!(super::mcp_allows(&name), "{name} runs on a Cloud machine");
+    }
+}

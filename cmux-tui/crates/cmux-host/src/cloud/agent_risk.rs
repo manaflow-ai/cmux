@@ -68,6 +68,20 @@ pub const ACTIONS: &[Action] = &[
         class: Class::Free,
         what: "Open a preview link for you",
     },
+    // The machine's own browser and desktop run inside it: nothing billed, nothing of the
+    // person's reached.
+    Action {
+        id: "browser",
+        verb: Some("browser"),
+        class: Class::Free,
+        what: "Use the machine's browser",
+    },
+    Action {
+        id: "computer-use",
+        verb: Some("computer-use"),
+        class: Class::Free,
+        what: "Use the machine's desktop",
+    },
     Action {
         id: "message-own-agents",
         verb: Some("message-agent"),
