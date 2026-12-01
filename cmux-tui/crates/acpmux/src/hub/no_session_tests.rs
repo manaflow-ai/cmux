@@ -110,6 +110,10 @@ fn a_chat_named_by_its_id_names_the_register_step() {
     let hint = "if interim-coord is a Claude desktop or terminal chat acpmux did not start, it gets that name when the chat runs `acpmux register interim-coord` in its own shell on b (`acpmux register --help`)";
     assert!(text.ends_with(hint), "{text}");
     assert_eq!(data["registerHint"], hint);
+    // A subagent's path is never a chat's own name: no line.
+    let (text, data) = hub.no_session_text("b/review/chil");
+    assert!(!text.contains("register"), "{text}");
+    assert!(data.get("registerHint").is_none());
     // An id-like name already names the register step: no second line.
     let (text, data) = hub.no_session_text("b/6e0bad7d");
     assert!(!text.contains("register --help"), "{text}");

@@ -188,7 +188,9 @@ fn register_help_uses_the_invoking_cli_for_examples_and_inline_commands() {
         // The flow, in order: the one step, the name, then the code only a script needs.
         let at = |text: &str| help.find(text).unwrap_or_else(|| panic!("{text}: {help}"));
         assert!(at("One step") < at("Two steps"), "{help}");
-        assert!(at("Examples:") < at(&format!("{program} register NAME --code CODE")), "{help}");
+        // The code line is the last example: only a register a script ran needs it.
+        assert!(help.ends_with(&format!("{program} register NAME --code CODE")), "{help}");
+        assert!(at("Examples:") < at(&format!("{program} register --list")), "{help}");
         assert_eq!(help.contains("`acpmux send"), !front_door, "{help}");
     }
 }

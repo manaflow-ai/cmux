@@ -43,7 +43,8 @@ impl Hub {
         }
         // Any name may be a chat acpmux did not start that never registered, or whose
         // registration went with a restart: the refusal says how it gets the name.
-        let hint = chat.is_none().then(|| register_hint("acpmux", &host, name));
+        let hint =
+            (chat.is_none() && registers(name)).then(|| register_hint("acpmux", &host, name));
         if let Some(hint) = &hint {
             text.push_str(&format!("; {hint}"));
         }
@@ -208,6 +209,12 @@ pub fn register_hint(program: &str, host: &str, name: &str) -> String {
     format!(
         "if {name} is a Claude desktop or terminal chat {program} did not start, it gets that name when the chat runs `{program} register {name}` in its own shell on {host} (`{program} register --help`)"
     )
+}
+
+/// Whether `name` is one a chat could register: a valid session name with no path in it (a
+/// subagent's `lane/child` is never a chat's own name).
+pub fn registers(name: &str) -> bool {
+    !name.contains('/') && crate::session_name::validate(name).is_ok()
 }
 
 /// [`Hub::unregistered_chat`]'s answer: the refusal's clause and its `data.unregisteredChat`.
