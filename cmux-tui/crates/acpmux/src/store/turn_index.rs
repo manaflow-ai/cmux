@@ -454,6 +454,44 @@ impl LocalStore {
         hint_for_seq(&entries, covered, stamp.len, before)
     }
 
+    /// Forward seek offset in `file` for `after + 1`, narrowed by the turn index when warm/present.
+    pub(super) fn forward_seek_offset(
+        &self,
+        id: &str,
+        segment: u32,
+        file: &mut super::cold_segments::SegmentFile,
+        after: u64,
+    ) -> Result<u64> {
+        let target = after.saturating_add(1);
+        let hint = Stamp::of_segment(file)
+            .ok()
+            .and_then(|stamp| self.forward_seek_hint(id, segment, &stamp, target));
+        match hint {
+            Some(SeekHint::Exact(off)) => Ok(off),
+            Some(SeekHint::Range(lo, hi)) => log_line::start_of_seq_between(file, target, lo, hi),
+            None => log_line::start_of_seq(file, target),
+        }
+    }
+
+    /// Backward seek end offset in `file` for `before`, narrowed by the turn index when warm/present.
+    pub(super) fn seek_back<F: Read + Seek + ?Sized>(
+        &self,
+        id: &str,
+        segment: u32,
+        stamp: Option<Stamp>,
+        file: &mut F,
+        before: u64,
+    ) -> Result<u64> {
+        let hint = (before != u64::MAX)
+            .then(|| stamp.and_then(|s| self.backward_seek_hint(id, segment, &s, before)))
+            .flatten();
+        match hint {
+            Some(SeekHint::Exact(off)) => Ok(off),
+            Some(SeekHint::Range(lo, hi)) => log_line::offset_of_seq_between(file, before, lo, hi),
+            None => log_line::offset_of_seq(file, before),
+        }
+    }
+
     /// [`Store::turn_offsets_before`]: up to `max_turns` newest turn-opening prompts with
     /// `seq < before`, oldest first. Walks segments newest-first using `segment_starts` and each
     /// segment's `.tidx`, stopping as soon as `max_turns` are found.
@@ -611,6 +649,48 @@ impl LocalStore {
             }
         }
         Ok(())
+    }
+}
+
+/// Default [`Store::turn_offsets_before`] fallback for stores without a byte-offset log.
+pub(super) fn default_turn_offsets_before<S: Store + ?Sized>(
+    store: &S,
+    id: &str,
+    before: u64,
+    max_turns: usize,
+) -> Result<Vec<TurnOffset>> {
+    if max_turns == 0 {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    let skip = |dir: &[u8], kind: &[u8]| dir != b"mux" || kind != b"user_message";
+    store.scan_back_indexed(id, 0, before, &skip, &mut |rec| {
+        if rec.seq >= before || rec.dir != "mux" || rec.kind != "user_message" {
+            return true;
+        }
+        if rec.msg.get("steer") == Some(&Value::Bool(true)) {
+            return true;
+        }
+        out.push(TurnOffset { seq: rec.seq, segment: 0, offset: 0 });
+        out.len() < max_turns
+    })?;
+    out.reverse();
+    Ok(out)
+}
+
+/// Default [`Store::scan_from_offset`] fallback for stores without direct segment seeking.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn default_scan_from_offset<S: Store + ?Sized>(
+    store: &S,
+    id: &str,
+    after: u64,
+    before: u64,
+    may_match: Option<&dyn Fn(&[u8]) -> bool>,
+    visit: &mut dyn FnMut(EventRecord) -> bool,
+) -> Result<()> {
+    match may_match {
+        Some(f) => store.scan_matching(id, after, f, &mut |rec| rec.seq < before && visit(rec)),
+        None => store.scan(id, after, &mut |rec| rec.seq < before && visit(rec)),
     }
 }
 

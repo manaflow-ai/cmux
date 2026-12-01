@@ -716,22 +716,7 @@ impl LocalStore {
                         super::cold_segments::SegmentFile::Cold(cold) => {
                             cold.offset_of_seq(before)?
                         }
-                        local => {
-                            let hint = (before != u64::MAX)
-                                .then(|| {
-                                    stamp
-                                        .as_ref()
-                                        .and_then(|s| self.backward_seek_hint(id, index, s, before))
-                                })
-                                .flatten();
-                            match hint {
-                                Some(super::turn_index::SeekHint::Exact(off)) => off,
-                                Some(super::turn_index::SeekHint::Range(lo, hi)) => {
-                                    super::log_line::offset_of_seq_between(local, before, lo, hi)?
-                                }
-                                None => offset_of_seq(local, before)?,
-                            }
-                        }
+                        local => self.seek_back(id, index, stamp, local, before)?,
                     };
                     // Read from its end: every line is seen, unless the page ends first.
                     let whole = stamp.filter(|stamp| end >= stamp.len);
