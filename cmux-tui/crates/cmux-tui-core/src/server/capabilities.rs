@@ -2,6 +2,10 @@
 //! always serves, plus the ones a binary installs at startup.
 
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::agent_transfer::agent_update::MuxAgentUpdateExt;
+use crate::server::page_listener::MuxPageListenerExt;
 
 /// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
 /// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
