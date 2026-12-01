@@ -121,8 +121,6 @@ CACHE_CLAUDE_LOGIN = args.cache_claude_login and claude_chat(args.agent)
 # --model-stub: a made-up login (no real credential exists); the stub checks it reached the agent process.
 CLAUDE_TOKEN = ((proof_model_stub.claude_login() if args.model_stub else claude_login_cache.token_from(os.environ))
                 if CACHE_CLAUDE_LOGIN else "")
-if args.model_stub and args.empty_folder:
-    parser.error("--model-stub plays the browser and folder-read turn; --empty-folder's this_folder turn is not scripted")
 if CACHE_CLAUDE_LOGIN and not claude_login_cache.valid(CLAUDE_TOKEN):
     parser.error(f"--cache-claude-login needs {claude_login_cache.TOKEN_ENV} set to a `claude setup-token` login")
 if args.empty_folder and args.from_folder:
@@ -834,16 +832,60 @@ def launch_diagnostics(bundle: str, launcher, since: float) -> dict:
             out[f"app_{stream}"] = {"unavailable": clean(str(error), 200)}
     out["crash_reports"] = crash_reports(executable, since - 5)
     started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since - 5))
-    out["app_log"] = app_link_log(started, keep=120, predicate=APP_LOG_PREDICATE)
+    pids = out.get("app_pids") or []
+    # A shared GUI runner logs other jobs' cmux processes under the same subsystem: run 46320900345's 120 kept lines
+    # were all a swiftpm-testing-helper's, none the hung app's. Read only the launched app's own pids when it runs.
+    predicate = APP_LOG_PREDICATE
+    if pids:
+        predicate = f"({APP_LOG_PREDICATE}) AND processID IN {{{', '.join(str(pid) for pid in pids)}}}"
+    out["app_log"] = app_link_log(started, keep=120, predicate=predicate)
+    if pids:
+        # Running, socket present, yet `app identify` never answered (run 46320900345, 240 s): say where it waits.
+        out["main_thread_sample"] = main_thread_sample(pids[0])
     return out
+
+
+SAMPLE_TOOL = os.environ.get("CMUX_PROOF_SAMPLE_TOOL", "/usr/bin/sample")
+SAMPLE_THREAD = re.compile(r"^    \d+ Thread_")
+
+
+def main_thread_sample(pid: int, seconds: int = 2, keep: int = 60) -> dict:
+    """The first `keep` lines of the main thread's call graph from a short `sample` of a running, unanswering app."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp, "sample.txt")
+        try:
+            done = subprocess.run([SAMPLE_TOOL, str(pid), str(seconds), "-mayDie", "-file", str(path)],
+                                  capture_output=True, text=True, timeout=seconds + 60)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return {"unavailable": clean(f"{type(error).__name__}: {error}", 200)}
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            return {"unavailable": clean(f"sample exit {done.returncode}: {done.stderr}", 300)}
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith("Call graph:")), None)
+    if start is None:
+        return {"exit": done.returncode, "lines": []}
+    graph = []
+    for line in lines[start + 1:]:
+        if not line.strip():
+            break
+        # Each thread's tree opens at a four-space "N Thread_..." line; the second one ends the main thread's.
+        if graph and SAMPLE_THREAD.match(line):
+            break
+        graph.append(clean(line.rstrip(), 300))
+    return {"exit": done.returncode, "line_count": len(graph), "lines": graph[:keep]}
 
 
 def wait_for(name: str, words: tuple[str, ...], ready, timeout: int = 240, on_fail=None) -> dict:
     """Bounded wait for app launch or authentication; record only safe status fields."""
     started = time.monotonic()
     deadline = started + timeout
+    probes = unanswered = 0
     while True:
+        probes += 1
         code, out, err = cmux(*words, timeout=min(30, max(1, int(deadline - time.monotonic()))))
+        unanswered += code == 124
         value = parsed(out) if code == 0 else {}
         satisfied = code == 0 and ready(value)
         if satisfied or time.monotonic() >= deadline:
@@ -857,7 +899,10 @@ def wait_for(name: str, words: tuple[str, ...], ready, timeout: int = 240, on_fa
     if value.get("last_error"):
         safe["last_error"] = clean(str(value["last_error"]), 500)
     why = err
-    if not satisfied and code == 0 and not (err or "").strip():
+    if not satisfied and unanswered:
+        # The last probe only had what was left of the wait: run 46320900345 read "timed out after 1s" for 245 s.
+        why = f"no answer in {timeout}s: {unanswered} of {probes} probes timed out (the last: {err})"
+    elif not satisfied and code == 0 and not (err or "").strip():
         # The command answered but never satisfied the wait: say what it last saw, or the step reads as a bare exit 1.
         why = "last answer: " + json.dumps(safe, sort_keys=True)
     if not satisfied and on_fail is not None:
@@ -1296,8 +1341,10 @@ if args.model_stub:
     if not running:
         kill_titled(stub_machine, args.tag)
         finish("fail: the model stub's machine never reached running")
-    turn_script = proof_model_stub.script(BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
-                                          FOLDER_PROOF_FILE if FOLDER_PROOF_DIR else None)
+    turn_script = proof_model_stub.script(
+        BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
+        FOLDER_PROOF_FILE if FOLDER_PROOF_DIR and not args.empty_folder else None,
+        EMPTY_PROOF_FILE if args.empty_folder and FOLDER_PROOF_DIR else None, EMPTY_PROOF_WORD)
     install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script)
     code, out_text, err = poll(120, 10, lambda: (lambda r: r if r[0] == 0 and "stub-ready" in parsed(r[1]).get("stdout", "") else None)(
         cmux("cloud", "exec", "--target", f"machine:{stub_machine}", "--command", install, "--json", timeout=120))) \

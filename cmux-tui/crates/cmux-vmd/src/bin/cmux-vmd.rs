@@ -3,7 +3,7 @@
 //! ```text
 //! cmux-vmd --listen 127.0.0.1:7070 --token-file /etc/cmux-vmd/token \
 //!          [--root /var/lib/cmux-vmd] [--firecracker /usr/local/bin/firecracker] \
-//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--raw-guest-io]
+//!          [--image default] [--vcpus 2] [--mem-mib 1024] [--dns 1.1.1.1] [--warm-slots 8] [--max-mem-mib N] [--idle-pause-seconds N (2)] [--disk-pause-seconds N (120)] [--no-pause-on-model-wait] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--raw-guest-io] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16]
 //!          [--forward-auth-config JSON] [--ingress-listen ADDR]
 //!          [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM]
 //!          [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N]
@@ -31,6 +31,10 @@ async fn main() -> Result<()> {
     let mut cfg = Config::default();
     let mut listen = "127.0.0.1:7070".to_owned();
     let mut token_file: Option<PathBuf> = None;
+    // The cold tier: an env file with the object store's endpoint and write key; none, no tier.
+    let mut r2_env = PathBuf::from("/etc/cmux-vmd/r2.env");
+    let mut ttl = cmux_vmd::tier::Ttl::default();
+    let mut concurrency = 16usize;
     let mut forward_auth_config: Option<PathBuf> = None;
     let mut ingress_listen: Option<String> = None;
     let mut ingress_tls_listen: Option<String> = None;
@@ -51,6 +55,11 @@ async fn main() -> Result<()> {
             cfg.pause_to_disk = true;
             continue;
         }
+        // Keep a guest running while it waits on a model call (no P2 pause through the proxy).
+        if flag == "--no-pause-on-model-wait" {
+            cfg.pause_on_model_wait = false;
+            continue;
+        }
         // A full host refuses creates instead of writing its longest-paused machines to disk.
         // Serve edge rules: a proxy that adds a rule's headers to a VM's calls to its domains.
         if flag == "--edge" {
@@ -59,6 +68,11 @@ async fn main() -> Result<()> {
         }
         if flag == "--no-evict-paused" {
             cfg.evict_paused = false;
+            continue;
+        }
+        // A second pause to disk writes the whole memory, not only the pages dirtied since the first.
+        if flag == "--no-diff-pause" {
+            cfg.diff_pause = false;
             continue;
         }
         // Drop guests' outbound tcp/25 (direct mail) and count the attempts.
@@ -78,7 +92,7 @@ async fn main() -> Result<()> {
         }
         if flag == "-h" || flag == "--help" {
             println!(
-                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io] [--boot-from-base]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
+                "usage: cmux-vmd --listen ADDR --token-file PATH [--root DIR] [--firecracker PATH] [--image NAME] [--vcpus N] [--mem-mib N] [--dns IP] [--warm-slots N] [--max-mem-mib N] [--idle-pause-seconds N (2)] [--disk-pause-seconds N (120)] [--no-pause-on-model-wait] [--disk-reserve-mib N] [--jailer PATH [--jail-uid-base N] [--vm-cgroup-parent PATH] [--vm-mem-overhead-mib N]] [--no-ipv6] [--pause-to-disk] [--no-evict-paused] [--lease-grace-secs N] [--edge] [--credproxy-rules PATH] [--credproxy-port N] [--forward-auth-config JSON] [--ingress-listen ADDR] [--ingress-tls-listen ADDR --ingress-tls-cert PEM --ingress-tls-key PEM] [--block-smtp] [--conn-rate N] [--egress-mbit N] [--disk-mbps N] [--disk-iops N] [--egress-pool IP,IP] [--quarantine-smtp N] [--quarantine-rate N] [--forward-bind IP] [--raw-guest-io] [--boot-from-base] [--no-diff-pause] [--snapshot-ttl-secs N] [--disk-budget-gib N] [--r2-env PATH] [--r2-ttl-days 14] [--r2-lifecycle-days 30] [--r2-concurrency 16]\n       cmux-vmd fleet fill|place VxG ... (cmux-vmd fleet --help)"
             );
             return Ok(());
         }
@@ -102,6 +116,19 @@ async fn main() -> Result<()> {
             "--warm-slots" => cfg.warm_slots = value.parse()?,
             "--max-mem-mib" => cfg.max_mem_mib = value.parse()?,
             "--idle-pause-seconds" => cfg.idle_pause_seconds = value.parse()?,
+            // Snapshots no fork read for this long are deleted (unless a template names one).
+            "--snapshot-ttl-secs" => {
+                cfg.snapshot_ttl = Some(std::time::Duration::from_secs(value.parse()?));
+            }
+            // Past this much on disk, unheld snapshots go least recently used first.
+            "--disk-budget-gib" => cfg.disk_budget_bytes = value.parse::<u64>()? << 30,
+            "--r2-env" => r2_env = value.into(),
+            // A pushed snapshot or machine stays restorable at least this long after its push.
+            "--r2-ttl-days" => ttl.ttl_days = value.parse()?,
+            // The bucket's age rule on the prefix; a push rewrites chunks older than this less the TTL.
+            "--r2-lifecycle-days" => ttl.lifecycle_days = value.parse()?,
+            "--r2-concurrency" => concurrency = value.parse::<usize>()?.max(1),
+            "--disk-pause-seconds" => cfg.disk_pause_seconds = value.parse()?,
             "--jailer" => cfg.jail = Some(cmux_vmd::jail::Jail::new(value.into())),
             "--jail-uid-base" => jail_opt(&mut cfg, "--jail-uid-base")?.uid_base = value.parse()?,
             "--vm-cgroup-parent" => {
@@ -141,6 +168,13 @@ async fn main() -> Result<()> {
     if token.len() < 16 {
         bail!("the token in {} is shorter than 16 characters", token_file.display());
     }
+    if ttl.ttl_days == 0 || ttl.ttl_days >= ttl.lifecycle_days {
+        bail!("--r2-ttl-days must be above 0 and below --r2-lifecycle-days");
+    }
+    cfg.cold = cmux_vmd::host::cold::Cold::open(&r2_env, ttl, concurrency)?;
+    if let Some(c) = &cfg.cold {
+        eprintln!("cmux-vmd: cold tier {c:?}");
+    }
     let tls_cert = match (&ingress_tls_listen, ingress_tls_cert, ingress_tls_key) {
         (None, None, None) => None,
         (Some(_), Some(cert), Some(key)) => {
@@ -163,6 +197,8 @@ async fn main() -> Result<()> {
     let scope = cmux_scope::Scope::new("cmux-vmd credproxy");
     if let Some(path) = credproxy_rules {
         let proxy = cmux_vmd::credproxy::Proxy::new(cmux_vmd::credproxy::Rules::load(&path)?)?;
+        // P2: the host pauses a guest through each of its model waits (host.rs model_wait_begin).
+        let proxy = proxy.with_hook(std::sync::Arc::clone(&host) as _);
         let addr = std::net::SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 0], credproxy_port));
         let l =
             tokio::net::TcpListener::bind(addr).await.with_context(|| format!("bind {addr}"))?;

@@ -715,8 +715,30 @@ jobs:
           [ "${jobs_here:-0}" -ge 1 ] 2>/dev/null || jobs_here=1
           cpus=$(( $(nproc) / jobs_here ))
           [ "$cpus" -ge 2 ] || cpus=2
+          # A cgroup CPU quota below that share (a fleet host's runner slot sees every host core) is the real count.
+          if read -r quota period 2>/dev/null < /sys/fs/cgroup/cpu.max && [ "$quota" != max ] && [ "${period:-0}" -gt 0 ]; then
+            q=$(( (quota + period - 1) / period ))
+            [ "$q" -ge 1 ] && [ "$q" -lt "$cpus" ] && cpus=$q
+          fi
           workers=$(( cpus > 8 ? cpus * 3 / 4 : cpus ))
-          echo "gallery render: $jobs_here job(s) on this host, $cpus CPUs for this one, $workers workers"
+          # Memory caps the workers too: each holds a Chromium renderer. Sized by cores alone, shards on the shared
+          # fleet hosts (ovh-2-6, ovh-3-6: many runner slots, every host core in nproc, no memory.max) were SIGKILLed
+          # mid-render with no health.json, 4 of the 11 batch reds in run 46408258276 and again in run 46442974296
+          # (2026-11-30, group:gallery-health-reds). The budget is the lower of memory.max and MemAvailable, less
+          # GALLERY_RESERVE_MIB for the browser process and bun, at GALLERY_WORKER_MIB a worker.
+          # MemAvailable is the host's, shared like nproc: this job's share is it over jobs_here.
+          avail_mib=$(awk -v n="$jobs_here" '$1 == "MemAvailable:" { print int($2 / 1024 / n); exit }' /proc/meminfo 2>/dev/null || true)
+          cap=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+          if [ "$cap" != max ] && [ -n "$cap" ]; then
+            cap_mib=$(( cap / 1048576 ))
+            if [ -z "$avail_mib" ] || [ "$cap_mib" -lt "$avail_mib" ]; then avail_mib=$cap_mib; fi
+          fi
+          if [ -n "$avail_mib" ]; then
+            by_mem=$(( (avail_mib - ${GALLERY_RESERVE_MIB:-2048}) / ${GALLERY_WORKER_MIB:-768} ))
+            [ "$by_mem" -ge 1 ] || by_mem=1
+            [ "$by_mem" -lt "$workers" ] && workers=$by_mem
+          fi
+          echo "gallery render: $jobs_here job(s) on this host, $cpus CPUs for this one, memory budget ${avail_mib:-?} MiB: $workers workers"
           bun health.ts --manifest "$RUNNER_TEMP/manifest.json" --gallery-dir "$RUNNER_TEMP/gallery" \
             --output-dir "$RUNNER_TEMP/health" --shard-count "$SHARDS" --shard-index "$SHARD" --concurrency "$workers"
 

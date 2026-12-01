@@ -4,8 +4,9 @@
 // picks its forms, so a mode pick never shortens or moves the model chip (cmux#53226).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { rowStep } from "../src/agent-session/acpmux/composerRowFit";
-import { shortModelName } from "../src/agent-session/acpmux/composerPickerModel";
+import { importWithDom } from "./support/importWithDom";
+const { rowStep } = await importWithDom(() => import("../src/agent-session/acpmux/composerRowFit"));
+const { shortModelName } = await importWithDom(() => import("../src/agent-session/acpmux/composerPickerModel"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "HTMLElement", "Element", "getComputedStyle"] as const;

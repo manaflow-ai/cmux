@@ -62,6 +62,13 @@ impl Host {
                     }
                 }
             }
+            if !m.on_disk {
+                // Firecracker restarts its dirty-page log at every snapshot, so a diff from here
+                // would miss what the guest wrote before this one: the next write-out is full.
+                if let Some(mm) = self.lock_state().machines.get_mut(id) {
+                    mm.dirty_base = false;
+                }
+            }
             let snapshot_ms = ms(t);
             let t = Instant::now();
             copy_disk(&mdir.join("rootfs.ext4"), &sdir.join("rootfs.ext4")).await?;
@@ -93,6 +100,7 @@ impl Host {
             mem_mib: m.mem_mib,
             egress: m.egress,
             created_unix_ms: now_ms(),
+            last_used_unix_ms: 0,
         };
         write_json(&sdir.join("meta.json"), &meta).await?;
         self.lock_state().snapshots.insert(sid, meta.clone());
@@ -110,8 +118,17 @@ impl Host {
         sid: &str,
         req: CreateRequest,
     ) -> Result<(MachineMeta, serde_json::Value)> {
-        let snap =
-            self.lock_state().snapshots.get(sid).cloned().ok_or(VmdError::SnapshotNotFound)?;
+        self.ensure_snapshot_local(sid).await?;
+        let snap = {
+            let mut st = self.lock_state();
+            let snap = st.snapshots.get_mut(sid).ok_or(VmdError::SnapshotNotFound)?;
+            snap.last_used_unix_ms = now_ms();
+            let snap = snap.clone();
+            *st.snap_readers.entry(sid.to_owned()).or_default() += 1;
+            snap
+        };
+        let _reading = SnapReader { host: self, sid };
+        let _ = write_json(&self.snapshot_dir(sid).join("meta.json"), &snap).await;
         let egress = req.egress.clone().unwrap_or_else(|| snap.egress.clone());
         egress.validate().map_err(|e| VmdError::InvalidInput(format!("{e:#}")))?;
         let _held = self.reserve_evicting(snap.mem_mib).await?;
@@ -202,6 +219,8 @@ impl Host {
             on_disk: false,
             state_since_ms: now_ms(),
             lost: None,
+            dirty_base: false,
+            own_mem: false,
         };
         write_json(&self.meta_path(&id), &meta).await?;
         self.lock_state().machines.insert(id, meta.clone());

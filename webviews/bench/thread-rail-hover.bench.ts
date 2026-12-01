@@ -14,6 +14,9 @@
 // Chromium page does, so the card's see-through blur (ui/glass/seeThroughBlur.ts) filters the transcript.
 // PROFILE=1 also takes a CPU profile of each sweep and prints the top self-time functions (it builds the
 // pane unminified so the names read, unless MINIFY=1). KEEP_TRACES=1 keeps the traces and profiles.
+// ARMS may add `load`: the chat's last turn is running and the stand-in acpmux streams LOAD_RATE records a
+// second into it (reply chunks, with a tool call and its update every tenth) for the whole sweep, as a busy
+// agent does (Leo 2026-11-30: "we should be abel to get a buttry 120hz even when shit's going terribly").
 // FAST_CHECKS_OUT, when set (cmux-ci), receives the last round's trace and profile of each arm.
 /// <reference types="bun" />
 import fs from "node:fs";
@@ -31,6 +34,7 @@ const STEP_PX = Number(process.env.STEP_PX ?? 2);
 const STEP_MS = Number(process.env.STEP_MS ?? 8);
 const PROFILE = process.env.PROFILE === "1";
 const MINIFY = process.env.MINIFY ? process.env.MINIFY === "1" : !PROFILE;
+const LOAD_RATE = Number(process.env.LOAD_RATE ?? 60);
 const KEEP_TRACES = process.env.KEEP_TRACES === "1";
 const OUT = process.env.FAST_CHECKS_OUT;
 const ROW_PITCH = 10;
@@ -51,8 +55,12 @@ async function buildPane(): Promise<string> {
   return out;
 }
 
-const { events, session } = papercutEvents({ turns: TURNS, running: false });
-const answer = (method: string): unknown => {
+const idle = papercutEvents({ turns: TURNS, running: false });
+const busyChat = papercutEvents({ turns: TURNS, running: true });
+type Socket = { send(text: string): unknown };
+type Conn = { load: boolean };
+const answer = (method: string, conn: Conn): unknown => {
+  const { events, session } = conn.load ? busyChat : idle;
   switch (method) {
     case "initialize":
       return {
@@ -70,9 +78,47 @@ const answer = (method: string): unknown => {
   }
 };
 let url = "";
+const loadSockets = new Set<Socket>();
+let loadSeq = busyChat.events.length;
+let loadTimer: ReturnType<typeof setInterval> | undefined;
+/// Streams LOAD_RATE records a second into the running turn of every `load` page's chat.
+function startLoad() {
+  if (loadTimer || LOAD_RATE <= 0) return;
+  let n = 0;
+  const send = (kind: string, msg: Record<string, unknown>) => {
+    const line = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "_acpmux/event",
+      params: { sessionId: PAPERCUT_CHAT, seq: ++loadSeq, at: Date.now(), dir: "in", kind, msg },
+    });
+    for (const ws of loadSockets) ws.send(line);
+  };
+  const update = (u: Record<string, unknown>) =>
+    send("session_update", { method: "session/update", params: { sessionId: "agent-1", update: u } });
+  const tick = () => {
+    n++;
+    if (n % 10 === 0) {
+      const id = `load-${n}`;
+      update({ sessionUpdate: "tool_call", toolCallId: id, title: `rg pattern ${n}`, kind: "execute", status: "in_progress", rawInput: { command: `rg pattern ${n}` } }); // prettier-ignore
+      update({ sessionUpdate: "tool_call_update", toolCallId: id, status: "completed", content: [{ type: "content", content: { type: "text", text: `match ${n}\n`.repeat(8) } }] }); // prettier-ignore
+    } else update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `word${n} ` } });
+  };
+  // Timers clamp near 4 ms; send a batch per 16 ms tick to hold the rate.
+  const perTick = LOAD_RATE / 60;
+  let owed = 0;
+  loadTimer = setInterval(() => {
+    owed += perTick;
+    for (; owed >= 1; owed--) tick();
+  }, 1000 / 60);
+}
+function stopLoad() {
+  if (loadTimer) clearInterval(loadTimer);
+  loadTimer = undefined;
+}
 
 async function open(browser: Browser, arm: string): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  const target = arm === "load" ? url.replace(`${encodeURIComponent("/")}&token`, `${encodeURIComponent("/load")}&token`) : url; // prettier-ignore
   await page.addInitScript((seeThrough) => {
     localStorage.setItem("cmux.experiments", JSON.stringify({ "thread-minimap-layout": "compact" }));
     if (seeThrough) document.documentElement.setAttribute("data-cmux-see-through", "");
@@ -80,7 +126,7 @@ async function open(browser: Browser, arm: string): Promise<Page> {
   const said: string[] = [];
   page.on("console", (m) => void ((m.type() === "error" || m.type() === "warning") && said.push(`${m.type()}: ${m.text()}`))); // prettier-ignore
   page.on("pageerror", (error) => said.push(`page error: ${error.message}`));
-  await page.goto(url);
+  await page.goto(target);
   try {
     await page.getByText(`Answer ${TURNS}:`, { exact: false }).waitFor({ timeout: 180_000 });
     await page.locator(".acpmux-minimap__tick").first().waitFor({ timeout: 30_000 });
@@ -345,17 +391,24 @@ try {
     port: 0,
     hostname: "127.0.0.1",
     fetch(request, server) {
-      return server.upgrade(request, { data: undefined }) ? undefined : new Response("acpmux", { status: 426 });
+      const load = new URL(request.url).pathname === "/load";
+      return server.upgrade(request, { data: { load } }) ? undefined : new Response("acpmux", { status: 426 });
     },
     websocket: {
+      open(ws) {
+        if ((ws.data as Conn).load) loadSockets.add(ws);
+      },
+      close(ws) {
+        loadSockets.delete(ws);
+      },
       message(ws, raw) {
         const message = JSON.parse(String(raw)) as { id?: number; method: string };
         if (message.id !== undefined)
-          ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answer(message.method) }));
+          ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: answer(message.method, ws.data as Conn) }));
       },
     },
   });
-  releases.push(["stand-in acpmux", () => daemon.stop(true)]);
+  releases.push(["stand-in acpmux", () => (stopLoad(), daemon.stop(true))]);
   prodDir = await buildPane();
   if (!PROD_DIR) releases.push(["pane build", () => fs.rmSync(prodDir, { recursive: true, force: true })]);
   const statics = Bun.serve({
@@ -388,7 +441,9 @@ try {
         await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
         await cdp.send("Profiler.start");
       }
+      if (arm === "load") startLoad();
       const latency = await sweep(page);
+      stopLoad();
       if (cdp) {
         const { profile } = await cdp.send("Profiler.stop");
         const out = path.join(tmp, `${arm}-${round}.cpuprofile`);
@@ -417,7 +472,7 @@ try {
 const median = (v: number[]) => pct(v, 50);
 const fmt = (n: number) => n.toFixed(2).padStart(7);
 console.log(
-  `turns=${TURNS} rounds=${ROUNDS} seconds=${SECONDS} sweep ${STEP_PX}px/${STEP_MS}ms minify=${MINIFY} (medians of rounds)`,
+  `load=${LOAD_RATE}/s turns=${TURNS} rounds=${ROUNDS} seconds=${SECONDS} sweep ${STEP_PX}px/${STEP_MS}ms minify=${MINIFY} (medians of rounds)`,
 );
 console.log(
   "arm         busy p50 busy p95 busy max scr p95 rnd p95 frame p95 frames >16ms long | forced(n/ms) layout ms style ms paint ms styleEls p95/max",

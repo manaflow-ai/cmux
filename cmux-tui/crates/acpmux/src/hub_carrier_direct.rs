@@ -170,7 +170,18 @@ async fn resolve_v4(name: &str, port: u16) -> Option<SocketAddr> {
     tokio::time::timeout(RESOLVE_BOUND, lookup).await.ok()?.ok()?.ok().and_then(first_direct)
 }
 
+/// The resolver's lookup kept to IPv4 (Windows: no libc `getaddrinfo`, and no musl quirk).
+#[cfg(not(unix))]
+fn lookup_v4(name: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    use std::net::ToSocketAddrs;
+    if name.contains('\0') {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok((name, port).to_socket_addrs()?.filter(SocketAddr::is_ipv4).collect())
+}
+
 /// `getaddrinfo(name, port)` asking for IPv4 stream addresses only.
+#[cfg(unix)]
 fn lookup_v4(name: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
     use std::ffi::CString;
     let host = CString::new(name).map_err(|_| std::io::ErrorKind::InvalidInput)?;

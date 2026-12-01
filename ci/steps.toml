@@ -50,7 +50,7 @@ fi
 bash scripts/ci/venv-with-packages.sh "$CI_TOOLS" PyYAML==6.0.3
 '''
 # The iOS job's toolchain: the Xcode pr-pipeline.yml's "Select Xcode" step chose, its Swift, and
-# the iOS simulator runtimes the runner has (the steps pick an iOS 26 iPhone from them).
+# the iOS simulator runtimes the runner has (scripts/ci/ios_sim_udid.py picks an iPhone: the pinned runtime, else the newest).
 ios = '''
 echo "DEVELOPER_DIR=${DEVELOPER_DIR:-unset}"
 xcrun swift --version
@@ -2128,6 +2128,7 @@ if want tt-deferred-terminate; then python3 tests/test_cmux_next_deferred_termin
 if want tt-check-paths; then python3 tests/test_check_paths.py || status=1; fi
 if want tt-toast-targets; then python3 tests/test_check_toast_targets.py || status=1; fi
 if want tt-crash-class-fast-gate; then python3 tests/test_crash_class_fast_gate.py || status=1; fi
+if want tt-crash-gate-no-socket; then python3 tests/test_crash_gate_no_socket.py || status=1; fi
 if want tt-localization-catalog; then python3 tests/test_localization_catalog.py || status=1; fi
 if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
 if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
@@ -5018,7 +5019,7 @@ alone = true
 # 60 min, plus up to 20 for the fleet pool's verdict before a Mac fallback (vars.CMUX_IOS_SIM_LINUX=on).
 timeout = 4800
 title = "CmuxMobileKit tests (iOS simulator)"
-about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iOS 26 iPhone simulator; the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
+about = "takes CmuxMobileLinkFFI.xcframework from the build fleet (whose build checks the checked-in bindings match), then runs the kit's tests on an iPhone simulator (scripts/ci/ios_sim_udid.py); the macOS swift test is ios-kit-macos, in the `ios macos` job beside it"
 # The kit and every local package it links (scripts/ci/ios_app_package_paths.py --check keeps the list exact), and
 # its toolchain. A change to only notes or cmux-next-ios/verify/ evidence builds nothing new (cmux#43251 took a
 # simulator Mac for SECURITY.md and verify/parity-mac.md). A note under a package's Resources/ ships in the bundle,
@@ -5239,7 +5240,7 @@ job = "ios"
 alone = true
 timeout = 2700
 title = "iOS matrix: phone cells (iOS simulator)"
-about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iOS 26 iPhone simulator, then the matrix report for the ios suite"
+about = "the matrix's ios cells (ConnectivityMatrixTests, link recovery, pairing retry, cached lists, the terminal projection's resize harness) on an iPhone simulator (scripts/ci/ios_sim_udid.py), then the matrix report for the ios suite"
 needs = ["rust"]
 inputs = [
   "cmux-next-ios/rust/**",
@@ -5551,6 +5552,7 @@ inputs = [
   "cmux-tui/crates/cmux-mobile-core/**",
   "cmux-tui/crates/cmux-output-paint/**",
   "cmux-tui/crates/cmux-phone-page/**",
+  "cmux-tui/crates/cmux-process/**",
   "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-engine/**",
@@ -5560,6 +5562,7 @@ inputs = [
   "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-tab-snapshots/**",
+  "cmux-tui/crates/cmux-tailnet-local/**",
   "cmux-tui/crates/cmux-terminal-projection/**",
   "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",

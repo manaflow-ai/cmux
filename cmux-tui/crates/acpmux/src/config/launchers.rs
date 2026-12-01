@@ -296,7 +296,7 @@ pub(crate) fn which_in(path: &std::ffi::OsStr, bin: &str) -> Option<String> {
     None
 }
 
-/// Claude Code's and Codex's own installers put `claude` and `codex` in `~/.local/bin`, which a login
+/// Claude Code's, Codex's and Antigravity's own installers put `claude`, `codex` and `agy` in `~/.local/bin`, which a login
 /// PATH may not list (the installers only ask the person to add it), and a daemon read that PATH when
 /// it started: so one installed there (`acpmux harness install`, the Harnesses page's Install on a Mac
 /// with no npm) is found on the next look. Without it a fresh Mac's Codex install ended in "cmux can't
@@ -307,7 +307,7 @@ fn native_install(bin: &str) -> Option<String> {
 
 /// [`native_install`] under `home`.
 fn native_install_in(home: &std::path::Path, bin: &str) -> Option<String> {
-    if !matches!(bin, "claude" | "codex") {
+    if !matches!(bin, "claude" | "codex" | "agy") {
         return None;
     }
     let candidate = home.join(".local/bin").join(bin);

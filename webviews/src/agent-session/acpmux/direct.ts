@@ -125,10 +125,12 @@ import {
   SETTLED_ATTACH_CAPABILITY,
   USAGE_KIND,
   attachedDetail,
+  OPEN_PAGE_BYTES,
   forwardAttachRefused,
   plainAttach,
   settledAttachFailed,
 } from "./attachParams";
+import { initializeParams } from "./initializeParams";
 export { SETTLED_ATTACH_CAPABILITY, attachedDetail, settledAttachFailed } from "./attachParams";
 import { ChatSource, HOLD_ATTACH_CAPABILITY } from "./rows/chatSource";
 import { holdAttach, holdAttachRefused, holdReads } from "./rows/holdKinds";
@@ -468,31 +470,7 @@ export type { TrustRefusal, TrustRoute, HarnessBlock } from "./direct/refusals";
 export { normalizeFolderProfiles, catalogModel, normalizeCatalog } from "./direct/catalog";
 export { backgroundTask } from "./direct/sessionUpdates";
 
-/// `initialize` params; `schemas/agent-pane/initialize-params.json` ties them to the relay's
-/// `knownParams` (AcpmuxPaneMethods+Params.swift); an unknown key refuses all connections.
-/// `compression`: only the page's remote socket (`frameCompression`); the bridge's relay refuses it.
-export function initializeParams(options: { compression?: boolean } = {}) {
-  return {
-    protocolVersion: 1,
-    clientInfo: { name: "cmux-react-agent-pane", version: "1" },
-    clientCapabilities: {},
-    // Older acpmux ignores each key. Peer list: `_acpmux/peer_rows_changed`
-    // (`SessionPager.peerRowsChanged`). `chunkDeltas`/`sessionChangedDelta`: later ones as
-    // `_acpmux/chunk`/`_acpmux/session_patch`, expanded by `receive` (chatDeltas.ts).
-    // `compression`: messages >= 16 KiB as a zlib Binary frame (frame_compress.rs).
-    _meta: {
-      acpmux: {
-        peerRowBatches: true,
-        chunkDeltas: true,
-        sessionChangedDelta: true,
-        ...(options.compression ? { compression: [FRAME_CODEC] } : {}),
-      },
-    },
-  };
-}
-
-/// RFC 1950 (frame_compress.rs); DecompressionStream's "deflate".
-export const FRAME_CODEC = "zlib";
+export { initializeParams, FRAME_CODEC } from "./initializeParams";
 
 /// Cap above acpmux's largest message (31 MiB).
 const MAX_INFLATED_BYTES = 64 << 20;
@@ -688,9 +666,8 @@ const sentByChief = (msg: { promptId?: unknown }) =>
 /// `rebuildHeld`'s rows after a rail jump.
 const NO_ROWS: ReadonlyMap<string, AcpmuxRow> = new Map();
 
-/// acpmux maxBytes caps; 400-record pages were slow (Leo, 2026-11-10: "the infinite scrolling does kind
+/// acpmux maxBytes caps (`OPEN_PAGE_BYTES`, attachParams.ts); 400-record pages were slow (Leo, 2026-11-10: "the infinite scrolling does kind
 /// of work, but it's too slow. It needs to do more. It needs to do a lot").
-const OPEN_PAGE_BYTES = 128 * 1024;
 /// First paint: about a screenful, newest kept, so open cost is fixed at any chat size (refolding
 /// 400 records/73 KiB was most of attach_to_latest, goal chat-attach-p95). The rest comes back via
 /// `backfillOpen`; a reconnect's forward page still asks OPEN_PAGE_BYTES to get every missed record.

@@ -39,6 +39,13 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || fromJSON(vars.RUNNER_POOLS).macos_26) }}
     timeout-minutes: 75
     steps:
+      # A reused self-hosted workspace can hold an earlier job's read-only Go module cache, and actions/checkout
+      # then fails to clean or recreate it (EACCES unlink .build/go-path/pkg/mod/golang.org/toolchain@.../LICENSE,
+      # run 46468739474 on cmux26-glaeda-4). Make it writable before the checkout touches it.
+      - name: Make a kept workspace's Go caches removable
+        shell: bash
+        run: chmod -R u+w "$GITHUB_WORKSPACE/.build/go-path" 2>/dev/null || true
+
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
