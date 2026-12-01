@@ -17,6 +17,29 @@ test("corrects a 5–8px measured growth instead of leaving the reader short of 
 
 const row = (id: string, text: string): AcpmuxRow => ({ id, kind: "assistant", text, version: 1, at: 1 });
 
+test("leaves a trackpad's stretch past the end to spring back; a grown end still lands", () => {
+  // WebKit reports the stretch in scrollTop: 8219 against an end of 8210 (cmux#68906's WKWebView run).
+  let writes = 0;
+  let top = 8219;
+  const node = {
+    get scrollTop() {
+      return top;
+    },
+    set scrollTop(value: number) {
+      writes++;
+      top = value;
+    },
+    scrollHeight: 8970,
+    clientHeight: 760,
+  };
+  expect(settleFollowBottom(node)).toBe(false);
+  expect({ writes, top }).toEqual({ writes: 0, top: 8219 });
+  // The end grew past the stretch (a reply streamed on): the write still follows it down.
+  node.scrollHeight = 9000;
+  expect(settleFollowBottom(node)).toBe(true);
+  expect({ writes, top }).toEqual({ writes: 1, top: 8240 });
+});
+
 test("keeps the visible row fixed when a row above grows", () => {
   const oldRows = [row("above", "short"), row("anchor", "the row in view"), row("below", "tail")];
   const newRows = [{ ...oldRows[0], text: `${oldRows[0].text}\n${"more text ".repeat(90)}` }, ...oldRows.slice(1)];
