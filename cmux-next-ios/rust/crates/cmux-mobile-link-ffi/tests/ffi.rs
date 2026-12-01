@@ -20,7 +20,7 @@ impl LinkObserver for Recorder {
 }
 
 /// `body`, or a panic naming `what` once `limit` passes.
-async fn within<F: std::future::Future<Output = ()>>(limit: Duration, what: &str, body: F) {
+async fn within<F: Future<Output = ()>>(limit: Duration, what: &str, body: F) {
     if tokio::time::timeout(limit, body).await.is_err() {
         panic!("{what} still running after {limit:?}: a stalled link or socket");
     }
@@ -246,7 +246,7 @@ async fn wireguard_forced_relay_rides_the_services_relay() {
         let server = FakeSignaling::start(FakeOptions::default()).await;
         let mac_id = uuid::Uuid::new_v4().to_string();
         let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
-        let relay = cmux_mobile_link::dial::relay::RelayEndpoint::with_token(
+        let relay = dial::relay::RelayEndpoint::with_token(
             server.base_url.clone(),
             None,
             mac_id.clone(),
@@ -848,7 +848,7 @@ fn forget_hub(instance: String, mac_id: String) {
     cmux_mobile_link_ffi::local_link::local_link_pair(mac_id, None);
 }
 
-async fn echo_once(handle: &std::sync::Arc<cmux_mobile_link_ffi::LinkHandle>) {
+async fn echo_once(handle: &Arc<cmux_mobile_link_ffi::LinkHandle>) {
     let channel = handle.open_channel("echo".into(), String::new()).await.expect("open channel");
     channel.send(b"nearby".to_vec()).await.expect("send");
     let echoed = tokio::time::timeout(Duration::from_secs(5), channel.recv()).await.expect("echo in time");

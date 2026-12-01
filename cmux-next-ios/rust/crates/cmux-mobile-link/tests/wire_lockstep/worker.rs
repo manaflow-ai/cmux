@@ -75,7 +75,7 @@ async fn accept_worker(stream: TcpStream, tap: &Tap) -> WebSocketStream<TcpStrea
 }
 
 fn observe_object(tap: &Tap, old: &OldPeer, dir: Dir, value: &Value) {
-    let mut names = std::collections::BTreeSet::new();
+    let mut names = BTreeSet::new();
     super::signals::collect(value, "", &mut names);
     if value["type"] == "signal" {
         names.insert(format!("control:worker-forward/{}", value["payload"]["kind"].as_str().unwrap()));

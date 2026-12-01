@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use cmux_mobile_host::paint_latency::Report;
 use cmux_mobile_host::phone_frames::Pan;
-use cmux_mobile_host::services::{LINK_PROTOCOL, version_reply};
+use cmux_mobile_host::services::{version_reply, LINK_PROTOCOL};
 use cmux_mobile_link::frame::FrameType;
 use cmux_mobile_link::key_echo;
 use cmux_mobile_link::link::{self, CloseInfo, OpenRequest};
@@ -11,9 +11,9 @@ use cmux_mobile_link::link_stat::{self, HopStats, LinkStat, Reason, RttSummary};
 use cmux_mobile_link::names::{self, HostService};
 use cmux_mobile_link::outbox_wait::OutboxWaitSummary;
 use cmux_mobile_link::{build_space, dial, signaling};
-use cmux_wire_lockstep::{Manifest, OldPeer, assert_manifest_current, base_manifest};
-use serde::Serialize;
+use cmux_wire_lockstep::{assert_manifest_current, base_manifest, Manifest, OldPeer};
 use serde::de::{DeserializeOwned, Deserializer, Error, Visitor};
+use serde::Serialize;
 use serde_json::Value;
 
 fn path() -> PathBuf {
@@ -137,7 +137,7 @@ pub(super) fn manifest() -> Manifest {
         ["event:reach", "field:reach#t", "field:reach#from", "field:reach#via"].map(str::to_owned).into(),
     );
     manifest.capabilities.insert(
-        format!("wg-version={}", cmux_mobile_link::dial::wireguard::multipath::MULTIPATH_VERSION),
+        format!("wg-version={}", dial::wireguard::multipath::MULTIPATH_VERSION),
         ["event:metered", "field:metered#t", "field:metered#addresses"].map(str::to_owned).into(),
     );
     manifest.versions.insert("hostd-link".into(), LINK_PROTOCOL);
@@ -145,14 +145,13 @@ pub(super) fn manifest() -> Manifest {
     manifest.versions.insert("wireguard".into(), signaling::WG_VERSION);
     manifest.accepts.insert(
         "wireguard".into(),
-        [0, signaling::WG_REACH_VERSION, cmux_mobile_link::dial::wireguard::multipath::MULTIPATH_VERSION]
-            .into(),
+        [0, signaling::WG_REACH_VERSION, dial::wireguard::multipath::MULTIPATH_VERSION].into(),
     );
 
     let mut vocabulary = super::signals::names();
     vocabulary.extend(super::worker::control_names());
     // These two controls were added after phone-frames-v1 without a new capability.
-    use cmux_mobile_host::paint_latency::{Line, clock_answer, kind_of};
+    use cmux_mobile_host::paint_latency::{clock_answer, kind_of, Line};
     let clock: Value = serde_json::from_slice(&clock_answer(1.0, 2.0)).unwrap();
     let paint = serde_json::json!({"kind":"paint","samples":[]});
     for line in [clock, paint] {

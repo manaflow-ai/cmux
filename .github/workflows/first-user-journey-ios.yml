@@ -166,7 +166,7 @@ jobs:
           workspaces: cmux-next-ios/rust
           # The lockfile and toolchain name the entry: with the environment hash off, a bare key never changed, so the
           # first save was restored forever and its stale third-party crates rebuilt on every run (2026-11-24).
-          key: first-user-journey-ios-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
+          key: first-user-journey-ios-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
       - name: Build CmuxMobileLinkFFI.xcframework
         if: steps.ffi.outputs.cache-hit != 'true'
         env:

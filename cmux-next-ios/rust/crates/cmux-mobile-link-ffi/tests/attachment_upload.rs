@@ -234,7 +234,7 @@ async fn cancel_mid_upload_returns_at_once_and_wakes_the_waiter() {
     let answer =
         tokio::time::timeout(Duration::from_secs(2), waiter).await.expect("the waiter woke").unwrap();
     match answer {
-        Err(cmux_mobile_link_ffi::CmuxMobileError::Refused { code, .. }) => assert_eq!(code, "cancelled"),
+        Err(CmuxMobileError::Refused { code, .. }) => assert_eq!(code, "cancelled"),
         other => panic!("expected cancelled, got {other:?}"),
     }
     let progress = uploads.progress(id.clone()).unwrap();

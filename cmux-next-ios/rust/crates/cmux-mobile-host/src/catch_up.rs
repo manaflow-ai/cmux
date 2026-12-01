@@ -525,7 +525,7 @@ async fn acpmux(config: &ServiceConfig, peer: &Peer, request: &Request) -> Acpmu
         let relay = &relay;
         async move {
             let mut side = None;
-            let mut known = crate::services::CanonicalIds::default();
+            let mut known = services::CanonicalIds::default();
             relay.upstream(&mut side, &mut known, &message.to_string()).await
         }
     }));

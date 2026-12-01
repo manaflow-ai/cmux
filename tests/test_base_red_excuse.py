@@ -7387,18 +7387,25 @@ KIT_TEST = ("✘ Test silentDropDetectionBenchmark() recorded an issue at LinkRe
 KIT_CRATES = ("cmux-mobile-link", "cmux-wg", "cmux-transport")
 KIT_LOCK = "\n".join(f'[[package]]\nname = "{name}"\nversion = "0.1.0"\n' for name in KIT_CRATES) + (
     '[[package]]\nname = "tokio"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
+PHONE_CRATES = ("cmux-mobile-api", "cmux-mobile-auto", "cmux-mobile-host", "cmux-mobile-link", "cmux-mobile-link-ffi",
+                "cmux-mobile-tailnet", "cmux-region-pick")
+# The joined layout (RFD 0240): the phone's crates are members of cmux-tui's workspace and name it as theirs; one lock.
 KIT_FILES = {
     "cmux-next-ios/CmuxMobileKit/Package.swift": '.package(path: "../../Packages/Shared/CmuxGhosttyKit"),\n'
                                                  '.package(path: "../../vendor/stack-auth-swift-sdk-prerelease"),',
     "Packages/Shared/CmuxGhosttyKit/Package.swift": '.package(name: "CmuxTabsKit", path: "../../iOS/CmuxTabsKit")',
     "Packages/iOS/CmuxTabsKit/Package.swift": "",
     "vendor/stack-auth-swift-sdk-prerelease/Package.swift": "",
-    "cmux-next-ios/rust/Cargo.lock": KIT_LOCK,
-    "cmux-next-ios/rust/Cargo.toml": '[workspace]\nmembers = ["crates/cmux-mobile-link"]\n'
-                                     '[workspace.dependencies]\ncmux-wg = { path = "../../cmux-tui/crates/cmux-wg" }\n',
+    "cmux-tui/Cargo.lock": KIT_LOCK,
+    "cmux-next-ios/rust/Cargo.toml": '[package]\nname = "cmux-phone-workspace"\nworkspace = "../../cmux-tui"\n',
+    **{f"cmux-next-ios/rust/crates/{name}/Cargo.toml": f'[package]\nname = "{name}"\nworkspace = "../../../../cmux-tui"\n'
+       for name in PHONE_CRATES},
     "cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml": '[package]\nname = "cmux-mobile-link"\n'
+                                                             'workspace = "../../../../cmux-tui"\n'
                                                              '[dependencies]\ncmux-wg.workspace = true\n',
-    "cmux-tui/Cargo.toml": '[workspace]\nmembers = ["crates/cmux-wg"]\n[workspace.dependencies]\ntokio = "1"\n'
+    "cmux-tui/Cargo.toml": '[workspace]\nmembers = ["crates/cmux-wg", "../cmux-next-ios/rust", '
+                           + ", ".join(f'"../cmux-next-ios/rust/crates/{name}"' for name in PHONE_CRATES) + ']\n'
+                           '[workspace.dependencies]\ntokio = "1"\ncmux-wg = { path = "crates/cmux-wg" }\n'
                            'cmux-transport = { path = "crates/cmux-transport" }\n',
     "cmux-tui/crates/cmux-wg/Cargo.toml": '[package]\nname = "cmux-wg"\n[dependencies]\ntokio.workspace = true\n'
                                           'cmux-transport.workspace = true\n',
@@ -7543,14 +7550,28 @@ class PackageFixedOnBase(unittest.TestCase):
             self.judge(KitFixedOnBaseGitHub(files=files))
 
     def test_a_locked_path_crate_no_manifest_reaches_is_refused(self):
+        # A whole-workspace walk (no roots) still holds every locked path crate to a manifest that reaches it.
         files = dict(KIT_FILES)
-        files["cmux-next-ios/rust/Cargo.lock"] = KIT_LOCK + '[[package]]\nname = "cmux-agent-pane-policy"\n'
+        files["cmux-tui/Cargo.lock"] = KIT_LOCK + '[[package]]\nname = "cmux-agent-pane-policy"\n'
         with self.assertRaisesRegex(excuse.Refused, "path crates its manifests do not reach: cmux-agent-pane-policy"):
-            self.judge(KitFixedOnBaseGitHub(files=files))
+            excuse.cargo_crates(REPO, HEAD, "cmux-tui/Cargo.lock", KitFixedOnBaseGitHub(files=files))
+
+    def test_the_phone_roots_reach_only_the_crates_they_build(self):
+        # RFD 0240: in cmux-tui's workspace the walk starts at the phone's crates, so a desktop-only member is not
+        # one of the kit job's crates, and the workspace dependency they name resolves in cmux-tui.
+        files = dict(KIT_FILES)
+        files["cmux-tui/Cargo.toml"] = files["cmux-tui/Cargo.toml"].replace(
+            '"crates/cmux-wg", ', '"crates/cmux-wg", "crates/cmux-desktop-only", ')
+        files["cmux-tui/crates/cmux-desktop-only/Cargo.toml"] = '[package]\nname = "cmux-desktop-only"\n'
+        package = excuse.PACKAGE_JOBS[KIT]
+        crates = excuse.cargo_crates(REPO, HEAD, package["cargo_lock"], KitFixedOnBaseGitHub(files=files),
+                                     package["cargo_roots"])
+        self.assertEqual(sorted(crates.values()), sorted(PHONE_CRATES + ("cmux-phone-workspace", "cmux-wg",
+                                                                         "cmux-transport")))
 
     def test_a_glob_member_is_refused(self):
         files = dict(KIT_FILES)
-        files["cmux-next-ios/rust/Cargo.toml"] = '[workspace]\nmembers = ["crates/*"]\n'
+        files["cmux-tui/Cargo.toml"] = '[workspace]\nmembers = ["crates/*"]\n'
         with self.assertRaisesRegex(excuse.Refused, "names its members by a glob"):
             self.judge(KitFixedOnBaseGitHub(files=files))
 
@@ -7602,7 +7623,7 @@ class PackageFixedOnBase(unittest.TestCase):
             self.judge(github)
 
     def test_an_unreadable_manifest_is_refused(self):
-        for path in ("cmux-next-ios/rust/Cargo.lock", "Packages/iOS/CmuxTabsKit/Package.swift",
+        for path in ("cmux-next-ios/rust/crates/cmux-region-pick/Cargo.toml", "Packages/iOS/CmuxTabsKit/Package.swift",
                      "cmux-tui/crates/cmux-wg/Cargo.toml"):
             files = {key: value for key, value in KIT_FILES.items() if key != path}
             with self.subTest(path=path), self.assertRaisesRegex(excuse.Refused, f"{path} could not be read"):
@@ -7643,7 +7664,7 @@ class PackageFixedOnBase(unittest.TestCase):
         tree = git_tree.GitTree(ROOT)
         self.addCleanup(tree.close)
         github.blob = tree_blob(tree)
-        crates = sorted(excuse.cargo_crates(REPO, HEAD, package["cargo_lock"], github))
+        crates = sorted(excuse.cargo_crates(REPO, HEAD, package["cargo_lock"], github, package["cargo_roots"]))
         self.assertIn("cmux-tui/crates/cmux-wg", crates)
         # cmux-build-space (the dev build's cloud space) reads its bundle rule from cmux-agent-pane-policy (#43648)
         self.assertIn("cmux-tui/crates/cmux-agent-pane-policy", crates)

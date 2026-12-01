@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Puts back the checked-in Cargo.lock that a killed build-xcframework.sh left patched.
+# Puts back the checked-in cmux-tui/Cargo.lock that a killed build-xcframework.sh left patched.
 #
 # build-xcframework.sh builds the iOS slices with nix patched by path, which rewrites
 # Cargo.lock; it saves the lock to target/ios-patches/Cargo.lock.orig first and puts it
@@ -13,7 +13,8 @@
 # a lock with uncommitted edits is never overwritten.
 set -euo pipefail
 
-rust_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The phone crates are members of the cmux-tui workspace (RFD 0240): the lock and target/ are its.
+rust_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../cmux-tui" && pwd)"
 saved="$rust_dir/target/ios-patches/Cargo.lock.orig"
 lock="$rust_dir/Cargo.lock"
 [[ -f "$saved" ]] || exit 0

@@ -82,7 +82,7 @@ fn pin(cpus: &[usize]) {
         for &cpu in cpus {
             libc::CPU_SET(cpu, &mut set);
         }
-        let rc = libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set);
+        let rc = libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &set);
         assert_eq!(rc, 0, "sched_setaffinity({cpus:?})");
     }
     #[cfg(not(target_os = "linux"))]

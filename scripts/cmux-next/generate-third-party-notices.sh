@@ -35,7 +35,7 @@
 #   rust-cmux-cloud         bin/cmux-cloud                   first-party-apps/cloud/server
 #   rust-cmux-diff-sidecar  bin/cmux-diff-sidecar            Native/DiffSidecar/Cargo.lock (this tree)
 #   rust-optchat-chief      bin/optchat-chief (nightly-next) Native/OptChat/optchat-chief/Cargo.lock (this tree)
-#   rust-mobile-host          bin/cmux-mobile-host                    cmux-next-ios/rust/Cargo.lock (this tree)
+#   rust-mobile-host          bin/cmux-mobile-host                    cmux-tui/Cargo.lock (this tree)
 #   rust-cmux-remote-browser-host  Helpers/cmux-remote-browser-host.app
 #                           cmux-tui/crates/cmux-remote-browser-host/Cargo.lock at the
 #                           pinned binary's source_commit (remote-browser-host.pin.json)
@@ -182,7 +182,6 @@ python3 "$NOTICES/fetch_crates.py" --cache "$CACHE" \
   --lock "$asd_src/Cargo.lock" \
   --lock "$ROOT/Native/DiffSidecar/Cargo.lock" \
   --lock "$ROOT/Native/OptChat/optchat-chief/Cargo.lock" \
-  --lock "$ROOT/cmux-next-ios/rust/Cargo.lock" \
   --lock "$rbh_src/$rbh_crate/Cargo.lock"
 
 work="$(mktemp -d)"
@@ -235,7 +234,7 @@ section rust-optchat-chief "Rust crates: Home Chief brain host (bin/optchat-chie
   --root optchat-chief --workspace "$ROOT/Native/OptChat/optchat-chief" --workspace "$ROOT/Native/OptChat/optchat-core" --workspace "$ROOT/Native/OptChat/optchat-host" --workspace "$ROOT/cmux-tui" --repo-root "$ROOT" \
   --first-party 'Native/OptChat/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*'
 section rust-mobile-host "Rust crates: iPhone connection host (bin/cmux-mobile-host)" \
-  --lock "$ROOT/cmux-next-ios/rust/Cargo.lock" --lock-label "cmux-next-ios/rust/Cargo.lock" \
+  --lock "$ROOT/cmux-tui/Cargo.lock" --lock-label "cmux-tui/Cargo.lock" \
   --root cmux-mobile-host --workspace "$ROOT/cmux-next-ios/rust" --workspace "$ROOT/cmux-tui" --repo-root "$ROOT" \
   --first-party 'cmux-next-ios/rust/crates/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*'
 section rust-cmux-remote-browser-host "Rust crates: remote browser host (Helpers/cmux-remote-browser-host.app)" \
@@ -261,7 +260,7 @@ compose=(python3 "$ROOT/scripts/cmux-next/notices/compose_notices.py"
 review=(python3 "$NOTICES/review_list.py" --cache "$CACHE"
   --lock "$tui_src/cmux-tui/Cargo.lock" --lock "$tui_src/first-party-apps/cloud/server/Cargo.lock" --lock "$asd_src/Cargo.lock"
   --lock "$ROOT/Native/DiffSidecar/Cargo.lock" --lock "$ROOT/Native/OptChat/optchat-chief/Cargo.lock"
-  --lock "$ROOT/cmux-next-ios/rust/Cargo.lock" --lock "$rbh_src/$rbh_crate/Cargo.lock")
+  --lock "$rbh_src/$rbh_crate/Cargo.lock")
 if [[ "$TUI_SOURCE" == tree ]]; then
   "${compose[@]}"
   echo "wrote $OUT_FILE for this tree (${ref:0:11}; $(wc -c < "$OUT_FILE" | tr -d ' ') bytes)"

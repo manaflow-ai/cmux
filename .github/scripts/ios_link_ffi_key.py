@@ -36,6 +36,8 @@ PATH_DEP = re.compile(r"""(?m)^[^#\n]*?\bpath\s*=\s*["']([^"']+)["']""")
 # A dependency inherited from the workspace: `name.workspace = true` or
 # `name = { workspace = true, ... }`.
 INHERITED = re.compile(r"""(?m)^\s*([A-Za-z0-9_-]+)\s*(?:\.\s*workspace\s*=\s*true|=\s*\{[^}\n]*\bworkspace\s*=\s*true)""")
+# `workspace = "../../../cmux-tui"` in [package]: the crate is a member of the workspace in that directory.
+PACKAGE_WORKSPACE = re.compile(r"""(?m)^workspace\s*=\s*["']([^"']+)["']""")
 ANCESTOR_FILES =("Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml")
 
 
@@ -55,7 +57,16 @@ def manifests_under(repo: str, rev: str, directory: str) -> list[str]:
 
 
 def workspace_root(repo: str, rev: str, manifest: str) -> tuple[str, str] | None:
-    """The nearest manifest at or above `manifest` that declares [workspace], with its text."""
+    """The workspace manifest of `manifest`, with its text: the one its [package] names with
+    `workspace = "DIR"` (the phone crates name cmux-tui's, RFD 0240), else the nearest one at or
+    above it that declares [workspace]."""
+    own = object_id(repo, rev, manifest)
+    if own is not None:
+        named = PACKAGE_WORKSPACE.search(git(repo, "show", f"{rev}:{manifest}"))
+        if named:
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(manifest), named.group(1), "Cargo.toml"))
+            if object_id(repo, rev, path) is not None:
+                return path, git(repo, "show", f"{rev}:{path}")
     directory = posixpath.dirname(manifest)
     while True:
         path = posixpath.join(directory, "Cargo.toml") if directory else "Cargo.toml"
@@ -143,7 +154,18 @@ def ancestor_files(repo: str, rev: str, dirs: list[str]) -> list[str]:
 def key(repo: str, rev: str, workspace: str, extra: list[str]) -> tuple[str, list[str]]:
     dirs = crate_dirs(repo, rev, workspace)
     lines = [f"tree {d} {object_id(repo, rev, d)}" for d in dirs]
-    lines += [f"file {f} {object_id(repo, rev, f)}" for f in ancestor_files(repo, rev, dirs)]
+    files = set(ancestor_files(repo, rev, dirs))
+    # The workspace a crate names is not above it (cmux-tui for the phone crates): its manifest and
+    # lock are inputs too.
+    for directory in dirs:
+        for manifest in manifests_under(repo, rev, directory):
+            root = workspace_root(repo, rev, manifest)
+            if root is not None:
+                files.add(root[0])
+                lock = posixpath.join(posixpath.dirname(root[0]), "Cargo.lock")
+                if object_id(repo, rev, lock) is not None:
+                    files.add(lock)
+    lines += [f"file {f} {object_id(repo, rev, f)}" for f in sorted(files)]
     lines += [f"extra {e}" for e in extra]
     return hashlib.sha256("\n".join(lines).encode()).hexdigest(), lines
 

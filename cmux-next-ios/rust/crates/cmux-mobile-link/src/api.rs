@@ -74,7 +74,7 @@ pub struct IceConfig {
     pub ttl: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceRegistration {
     pub device_id: String,

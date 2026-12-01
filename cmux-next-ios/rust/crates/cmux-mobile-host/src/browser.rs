@@ -934,7 +934,7 @@ pub struct BrowserBroker {
     what: &'static str,
     next: std::sync::atomic::AtomicU64,
     pending: std::sync::Mutex<HashMap<u64, oneshot::Sender<BrowserAnswer>>>,
-    alive: std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    alive: std::sync::Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 impl BrowserBroker {
@@ -991,7 +991,7 @@ impl BrowserBroker {
     pub fn gone(&self, tab: &str) {
         let flag = self.alive.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(tab);
         if let Some(flag) = flag {
-            flag.store(false, std::sync::atomic::Ordering::SeqCst);
+            flag.store(false, Ordering::SeqCst);
         }
     }
 
@@ -1005,7 +1005,7 @@ impl BrowserBroker {
     }
 
     async fn launch(self: Arc<Self>, request: LaunchRequest) -> Result<RunningHost, String> {
-        let id = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id, tx);
         (self.emit)(&(self.need)(id, request.clone()));
@@ -1021,7 +1021,7 @@ impl BrowserBroker {
             .ok()
             .filter(|a| a.ip().is_loopback())
             .ok_or_else(|| format!("the app's {} host is not on loopback", self.what))?;
-        let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let alive = Arc::new(AtomicBool::new(true));
         self.alive
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1036,19 +1036,19 @@ impl BrowserBroker {
 
 struct SuppliedGuard {
     tab: String,
-    alive: Arc<std::sync::atomic::AtomicBool>,
+    alive: Arc<AtomicBool>,
     broker: Arc<BrowserBroker>,
 }
 
 impl HostGuard for SuppliedGuard {
     fn alive(&mut self) -> bool {
-        self.alive.load(std::sync::atomic::Ordering::SeqCst)
+        self.alive.load(Ordering::SeqCst)
     }
 }
 
 impl Drop for SuppliedGuard {
     fn drop(&mut self) {
-        if self.alive.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        if self.alive.swap(false, Ordering::SeqCst) {
             {
                 let mut alive = self.broker.alive.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if alive.get(&self.tab).is_some_and(|flag| Arc::ptr_eq(flag, &self.alive)) {
@@ -1268,7 +1268,7 @@ mod tests {
         let shown = config.claim("s1", "about:blank").await.unwrap();
         let mut hidden = config.claim("s2", "about:blank").await.unwrap();
         // s2 opened last (it was used more recently), but the phone hides it.
-        hidden.visible.store(false, std::sync::atomic::Ordering::SeqCst);
+        hidden.visible.store(false, Ordering::SeqCst);
         let _third = config.claim("s3", "about:blank").await.unwrap();
         assert_eq!(config.running_tabs().await, vec!["s1".to_owned(), "s3".to_owned()]);
         assert_eq!(hidden.stopped.try_recv(), Ok(Stop::Evicted));
