@@ -30,32 +30,71 @@ export const EDGE_TOKEN_URL = "https://platform.cmux.internal/v1/cloud/machine-i
 export const REAP_BUDGET_MS = 15 * 60_000;
 
 /**
- * The shell run inside the machine: take its own token from the edge, print the token answer's non-secret fields and
- * the JWT's claims (payload only, no signature), then one POST per target machine. Each answer prints as
- * `<label>_status=` and `<label>_body=`; the token itself is never echoed.
+ * Runs inside the machine (as root: /var/lib/cmux is 0700 root). Takes the machine's own token as cmux-host's
+ * CloudClient.token does: the platform edge when it answers (EDGE_TOKEN_URL), else the install key's challenge
+ * (/var/lib/cmux/bound.json names user, install and api_origin; /var/lib/cmux/install/key.json holds the P-256 key,
+ * which signs the server's prefix + nonce, raw r||s, base64url). Prints the token answer's non-secret fields and its
+ * JWT claims (payload only), then one POST per target. The token and key never leave the machine.
  */
+export const IN_VM_PY = String.raw`
+import base64, json, os, subprocess, sys, tempfile, urllib.request, urllib.error
+platform, targets = sys.argv[1], json.loads(sys.argv[2])
+def say(k, v): print(k + "=" + (v if isinstance(v, str) else json.dumps(v, separators=(",", ":"))), flush=True)
+def post(url, body, bearer=None, timeout=60):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={"content-type": "application/json", **({"authorization": "Bearer " + bearer} if bearer else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r: return r.status, r.read().decode()
+    except urllib.error.HTTPError as e: return e.code, e.read().decode()
+    except Exception as e: return 0, repr(e)[:300]
+def b64u(b): return base64.urlsafe_b64encode(b).decode().rstrip("=")
+def unb64u(t): return base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
+def redact(text):
+    try: d = json.loads(text)
+    except Exception: return text[:300]
+    if isinstance(d, dict) and "access_token" in d: d["access_token"] = "[redacted]"
+    return d
+tok, via = None, None
+st, body = post("${EDGE_TOKEN_URL}", {}, timeout=20)
+say("edge_status", str(st)); say("edge_body", redact(body) if st else body)
+if st == 200: tok, via = json.loads(body).get("access_token"), "edge"
+if not tok:
+    bound = json.load(open("/var/lib/cmux/bound.json"))
+    say("bound", {k: bound.get(k) for k in ("machine", "team", "install", "user", "grant", "env", "api_origin")})
+    key = json.load(open("/var/lib/cmux/install/key.json"))
+    api, ids = bound["api_origin"].rstrip("/"), {"user": bound["user"], "install": bound["install"]}
+    st, ch = post(api + "/v1/auth/challenge", ids)
+    say("challenge_status", str(st))
+    ch = json.loads(ch)
+    d = tempfile.mkdtemp()
+    open(d + "/k.der", "wb").write(unb64u(key["pkcs8"]))
+    subprocess.run(["openssl", "pkey", "-inform", "DER", "-in", d + "/k.der", "-out", d + "/k.pem"], check=True)
+    der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", d + "/k.pem"], input=(ch["message_prefix"] + ch["nonce"]).encode(), capture_output=True, check=True).stdout
+    for f in ("k.der", "k.pem"): os.remove(d + "/" + f)
+    os.rmdir(d)
+    i = 2  # a P-256 signature is under 128 bytes: short-form length
+    def intat(i):
+        n = der[i + 1]; v = der[i + 2:i + 2 + n]; return v.lstrip(b"\0").rjust(32, b"\0"), i + 2 + n
+    r, i = intat(i); s_, _ = intat(i)
+    st, body = post(api + "/v1/auth/token", {**ids, "nonce": ch["nonce"], "signature": b64u(r + s_)})
+    if st == 200: tok, via = json.loads(body).get("access_token"), "install-key"
+say("token_status", str(st)); say("token_via", str(via)); say("token_fields", redact(body))
+if not tok: sys.exit(0)
+say("token_claims", json.loads(unb64u(tok.split(".")[1])))
+for t in targets:
+    st, body = post(platform + "/v1/machines/" + t["machine"] + "/fork", {"clientKey": t["clientKey"]}, tok, 180)
+    say(t["label"] + "_status", str(st)); say(t["label"] + "_body", body.replace("\n", ""))
+`;
+
 export function selfForkCommand(platform: string, targets: { label: string; machine: string; clientKey: string }[]): string {
-  const lines = [
-    "set +e",
-    `echo "edge_resolve=$(getent hosts platform.cmux.internal | head -n1 | tr -s ' ' ' ')"`,
-    `ans=$(curl -sS -m 30 -X POST -H 'content-type: application/json' -d '{}' -w '\\n%{http_code}' ${EDGE_TOKEN_URL} 2>/tmp/sf-curl.err)`,
-    `echo "token_curl_err=$(tr -d '\\n' < /tmp/sf-curl.err | cut -c1-300)"`,
-    `echo "token_status=$(printf '%s' "$ans" | tail -n1)"`,
-    `body=$(printf '%s' "$ans" | sed '$d')`,
-    `tok=$(printf '%s' "$body" | sed -n 's/.*"access_token" *: *"\\([^"]*\\)".*/\\1/p')`,
-    `echo "token_fields=$(printf '%s' "$body" | sed 's/"access_token" *: *"[^"]*"/"access_token":"[redacted]"/')"`,
-    `p=$(printf '%s' "$tok" | cut -d. -f2 | tr '_-' '/+'); while [ $(( \${#p} % 4 )) -ne 0 ]; do p="$p="; done`,
-    `echo "token_claims=$(printf '%s' "$p" | base64 -d 2>/dev/null | tr -d '\\n')"`,
-    `[ -n "$tok" ] || { echo no_token=1; exit 0; }`,
-  ];
-  for (const t of targets) {
-    lines.push(
-      `r=$(curl -sS -m 180 -X POST -H "authorization: Bearer $tok" -H 'content-type: application/json' -d '{"clientKey":"${t.clientKey}"}' -w '\\n%{http_code}' ${platform}/v1/machines/${t.machine}/fork)`,
-      `echo "${t.label}_status=$(printf '%s' "$r" | tail -n1)"`,
-      `echo "${t.label}_body=$(printf '%s' "$r" | sed '$d' | tr -d '\\n')"`,
-    );
-  }
-  return lines.join("\n");
+  const py = Buffer.from(IN_VM_PY).toString("base64");
+  const args = JSON.stringify(targets).replace(/'/g, "");
+  return [
+    `echo "whoami=$(id -un)"`,
+    `S=""; [ "$(id -u)" = 0 ] || S="sudo -n"`,
+    `echo '${py}' | base64 -d > /tmp/sf-receipt.py`,
+    `$S python3 /tmp/sf-receipt.py '${platform}' '${args}' 2>&1 | sed 's/^Traceback/py_error=Traceback/'`,
+    `rm -f /tmp/sf-receipt.py`,
+  ].join("\n");
 }
 
 export function facts(stdout: string): Record<string, string> {
@@ -134,11 +173,19 @@ async function main(): Promise<number> {
     for (let t0 = Date.now(); ; ) {
       const r = await exec(selfForkCommand(platform, targets), 300_000);
       f = facts(scrub(r.stdout, secrets));
-      say({ exec_code: r.code, edge_resolve: f.edge_resolve ?? null, token_status: f.token_status ?? null, token_curl_err: f.token_curl_err ?? null, stderr: scrub(String(r.stderr ?? ""), secrets).slice(0, 300) });
+      say({ exec_code: r.code, whoami: f.whoami ?? null, edge_status: f.edge_status ?? null, edge_body: f.edge_body ?? null, bound: json(f.bound), challenge_status: f.challenge_status ?? null, token_status: f.token_status ?? null, token_via: f.token_via ?? null, py_error: f.py_error ?? null, tail: scrub(r.stdout, secrets).slice(-600), stderr: scrub(String(r.stderr ?? ""), secrets).slice(0, 300) });
       if (f.own_status !== "404" || Date.now() - t0 > 60_000) break;
       await sleep(5000);
     }
-    out.token = { request: `POST ${EDGE_TOKEN_URL} {} (inside ${P}, no bearer: the edge names the machine)`, status: Number(f.token_status), curl_error: f.token_curl_err || null, edge_resolve: f.edge_resolve || null, answer: json(f.token_fields), claims: json(f.token_claims) };
+    out.token = {
+      request: f.token_via === "edge" ? `POST ${EDGE_TOKEN_URL} {} inside ${P}` : `inside ${P}: POST {api}/v1/auth/challenge then /v1/auth/token signed with ${P}'s install key (/var/lib/cmux/install/key.json), as cmux-host does with no edge`,
+      edge: { status: Number(f.edge_status), answer: json(f.edge_body) },
+      bound: json(f.bound),
+      via: f.token_via ?? null,
+      status: Number(f.token_status),
+      answer: json(f.token_fields),
+      claims: json(f.token_claims),
+    };
     say({ token: out.token });
     const ownBody = json(f.own_body);
     if (ownBody?.id) C = String(ownBody.id);
