@@ -414,7 +414,7 @@ fn browser_capture_starts_only_with_the_apps_consent_for_that_capture() {
     app.send(&expired.line(&expired.token(&key)));
     assert_eq!(error_code(&app.answer()), "consent_refused");
     let mut forever = Ask::synthetic(5);
-    forever.not_after_ms = now_ms() + 10 * 60_000;
+    forever.not_after_ms = now_ms() + 61_000;
     app.send(&forever.line(&forever.token(&key)));
     assert_eq!(error_code(&app.answer()), "consent_refused");
 

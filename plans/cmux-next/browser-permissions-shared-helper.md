@@ -165,7 +165,7 @@ spawns the worker (`SignedHelperLaunch`, the same staging and disclaim) and hand
   through which cmux's prompt bar, or cmux's own site store answering for the person, grants a Chromium capture
   request. `token = HMAC-SHA256(key, "cmux-capture-v1\n{kind}\n{source}\n{grant id}\n{browser id}\n{origin}\n{not_after_ms}")`
   (newline-separated; `source` is the display or window the person picked, so a token for one window cannot capture
-  the whole screen), `not_after` = now + 60 s (the worker refuses more than 120 s), `grant id` 128 random bits as
+  the whole screen), `not_after` = now + 60 s (the worker refuses a token that claims more), `grant id` 128 random bits as
   32 lowercase hex digits. Kept in the shim, keyed by browser and kind.
 - **Bound to the request.** Display capture: the grant id becomes the device id Chromium opens
   (`cmux-external:<grant id>`, fork change in `libcef/browser/media_access_query.cc:206-218`), so the device

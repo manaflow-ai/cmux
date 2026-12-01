@@ -21,7 +21,7 @@
 //!   each `start` carries `token = HMAC-SHA256(key, "cmux-capture-v1\n{kind}\n{source}\n{grant}\n
 //!   {browser}\n{origin}\n{not_after_ms}")`, minted by the app only when the person allowed that
 //!   page to capture that source (or cmux's site setting answered for them). The worker refuses a
-//!   start whose token does not verify, has expired, lives longer than [`MAX_LIFETIME_MS`] or
+//!   start whose token does not verify, has expired, lives longer than [`MAX_LIFETIME_MS`] (60 s) or
 //!   names a grant already used.
 //! - Capture ends on `stop`, when the app's channel closes (the app ended), when the person stops
 //!   it from the menu bar, or when its window closes.
@@ -58,8 +58,9 @@ use std::thread::JoinHandle;
 pub const MODE: &str = "__browser-capture";
 /// The protocol version `hello` and `ready` carry.
 pub const VERSION: u32 = 1;
-/// The longest a token may stay valid; the app mints them for 60 s.
-pub const MAX_LIFETIME_MS: u64 = 120_000;
+/// The longest a token may stay valid: the app mints them for exactly this long (60 s, the
+/// lifetime the design on cmux#13742 gives), so a token claiming more was not the app's.
+pub const MAX_LIFETIME_MS: u64 = 60_000;
 /// The longest control line taken.
 const MAX_LINE: usize = 64 * 1024;
 /// Captures running at once (a page asks for one; a few tabs may share at once).
