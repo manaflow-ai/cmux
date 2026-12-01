@@ -1,4 +1,5 @@
 import CmuxNextControl
+import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextSettings
@@ -60,6 +61,9 @@ enum DebugLayoutCounters {
             "pane_count_changes": .array(paneCountChanges.map { JSONValue($0) }),
             "sources": .object(sources.mapValues { JSONValue($0) }),
         ]
+        // The daemon reader pool's counters (cumulative; `reset` leaves them: a reader diffs two snapshots).
+        guard case .object(var fields) = report else { return report }
+        for (key, value) in DaemonReaderStats.snapshot() { fields[key] = JSONValue(value) }
         if params["reset"]?.boolValue == true {
             paneSnapshots = 0
             workspaceApplies = 0
@@ -72,6 +76,6 @@ enum DebugLayoutCounters {
             paneCountChanges.removeAll()
             sources.removeAll()
         }
-        return report
+        return .object(fields)
     }
 }

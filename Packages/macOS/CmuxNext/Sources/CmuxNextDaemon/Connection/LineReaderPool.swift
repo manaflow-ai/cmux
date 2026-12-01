@@ -50,6 +50,39 @@ final class LineReaderPool: Sendable {
 
     /// Threads the pool started so far: at most one per loop (tests, diagnostics).
     var threadCount: Int { loops.filter(\.started).count }
+
+    /// Reads, bytes and time spent routing them since launch, summed over the loops (`cmux app perf doctor`).
+    var counters: ReaderCounters {
+        loops.reduce(into: ReaderCounters()) { sum, loop in
+            let one = loop.counters
+            sum.reads &+= one.reads
+            sum.bytes &+= one.bytes
+            sum.routeNanoseconds &+= one.routeNanoseconds
+        }
+    }
+}
+
+/// Cumulative reader work: a reader of two snapshots divides the difference.
+struct ReaderCounters: Sendable, Equatable {
+    var reads: UInt64 = 0
+    var bytes: UInt64 = 0
+    /// Splitting, decoding and routing what was read (the decode cost per line lives here).
+    var routeNanoseconds: UInt64 = 0
+}
+
+/// The app's daemon reader pool, for the perf probes: threads, sockets and what reading cost.
+public enum DaemonReaderStats {
+    public static func snapshot() -> [String: Int] {
+        let pool = LineReaderPool.shared
+        let counters = pool.counters
+        return [
+            "daemon_reader_threads": pool.threadCount,
+            "daemon_reader_sockets": pool.socketCounts.reduce(0, +),
+            "daemon_reader_reads": Int(truncatingIfNeeded: counters.reads),
+            "daemon_reader_bytes": Int(truncatingIfNeeded: counters.bytes),
+            "daemon_reader_route_us": Int(truncatingIfNeeded: counters.routeNanoseconds / 1000),
+        ]
+    }
 }
 
 /// One socket's place in a pool: pause and resume its reading from any thread.
@@ -112,6 +145,8 @@ private final class ReaderLoop: Sendable {
     private let index: Int
     private let kq: Int32
     private let shared = Mutex(Shared())
+    /// Written by the loop thread once per read; read by the perf probes.
+    private let tally = Mutex(ReaderCounters())
 
     init(index: Int) {
         self.index = index
@@ -122,6 +157,7 @@ private final class ReaderLoop: Sendable {
 
     var socketCount: Int { shared.withLock { $0.socketCount } }
     var started: Bool { shared.withLock { $0.started } }
+    var counters: ReaderCounters { tally.withLock { $0 } }
 
     func add(fd: Int32, _ makeReader: (LineReaderHandle) -> any PooledSocketReader) -> LineReaderHandle {
         let token = shared.withLock { shared -> UInt64 in
@@ -230,8 +266,15 @@ private final class ReaderLoop: Sendable {
             if code == EINTR || code == EAGAIN { return }
             return finish(&owned, token, detail: "read: \(String(cString: strerror(code)))")
         }
+        let began = DispatchTime.now().uptimeNanoseconds
         let kept = owned.buffer.withUnsafeBytes { raw in
             entry.reader.consume(UnsafeRawBufferPointer(rebasing: raw.prefix(count)))
+        }
+        let spent = DispatchTime.now().uptimeNanoseconds &- began
+        tally.withLock { tally in
+            tally.reads &+= 1
+            tally.bytes &+= UInt64(truncatingIfNeeded: count)
+            tally.routeNanoseconds &+= spent
         }
         if !kept { finish(&owned, token, detail: nil) }
     }
