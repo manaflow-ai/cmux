@@ -72,10 +72,12 @@ bash "$SCRIPT" restore bun 8.8.9 | grep -q "no pin" || fail "an unpinned bun was
 TOOLCHAIN_R2_URL="http://127.0.0.1:1" bash "$SCRIPT" restore node 9.9.9 >/dev/null || fail "an unreachable bucket failed the step"
 TOOLCHAIN_R2_URL='' bash "$SCRIPT" restore node 9.9.9 | grep -q "no cache URL" || fail "an empty URL did not turn it off"
 
-# Not a Freestyle runner: nothing happens.
+# Neither a Freestyle nor a self-hosted runner (a GitHub-hosted one): nothing happens. The owned runners are
+# self-hosted and restore; RUNNER_ENVIRONMENT is set here, or the guard job's own (self-hosted) leaks in.
 rm -rf "$TMP/tool"
-RUNNER_NAME=cmux-linux-1 bash "$SCRIPT" restore node 9.9.9 | grep -q "not a Freestyle or self-hosted runner" || fail "an owned runner was touched"
-[[ ! -e "$TMP/tool" ]] || fail "an owned runner got a node"
+RUNNER_NAME="GitHub Actions 1" RUNNER_ENVIRONMENT=github-hosted TOOLCHAIN_R2_ALL='' bash "$SCRIPT" restore node 9.9.9 \
+  | grep -q "not a Freestyle or self-hosted runner" || fail "a GitHub-hosted runner was touched"
+[[ ! -e "$TMP/tool" ]] || fail "a GitHub-hosted runner got a node"
 
 # rust: the toolchain and its update hash go into RUSTUP_HOME and rustup arrives when none is installed.
 export RUSTUP_HOME="$TMP/rustup"
