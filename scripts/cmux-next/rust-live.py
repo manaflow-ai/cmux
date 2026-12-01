@@ -691,7 +691,7 @@ class Builder:
                 if archive.wait() != 0 or untar.returncode != 0:
                     raise RuntimeError(f"send {', '.join(known)} from HEAD to {self.host}: {untar.stderr.strip()}")
 
-    def live_identity(self) -> str:
+    def live_identity(self, head: str) -> str:
         """A fresh dirty build identity for this build (CMUX_TUI_BUILD_IDENTITY_LIVE).
 
         cmux-build-identity's build script otherwise walks the whole cmux-tui
@@ -699,21 +699,28 @@ class Builder:
         hands Cargo ~18k paths to stat: 1.5-4 s before the first rustc of each
         daemon rebuild. Every live build is a new source state, so a new
         HEAD-dirty.<40 hex> identity is as distinct as the hashed one."""
-        head = run(["git", "-C", str(self.tree), "rev-parse", "HEAD"]).stdout.strip() or "0" * 40
         stamp = hashlib.sha1(f"{self.tree}:{time.time_ns()}:{os.getpid()}".encode()).hexdigest()
         return f"{head}-dirty.{stamp}"
 
+    def live_head(self) -> str:
+        """HEAD (CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD): with it set, the per-build identity reaches only the
+        cmux-tui binary crate, so cmux-build-identity's build script and crate stay built until HEAD moves
+        (0.3 s before the binary's rustc on every edit, dev-loop-ceiling daemon_restart)."""
+        return run(["git", "-C", str(self.tree), "rev-parse", "HEAD"]).stdout.strip() or "0" * 40
+
     def build(self, daemons: list[str]) -> tuple[bool, str]:
         cargo = shlex.join(cargo_args(daemons, self.target))
-        identity = self.live_identity()
+        head = self.live_head()
+        identity = self.live_identity(head)
         if self.host:
             script = (f"cd {self.remote}/cmux-tui && export CARGO_TARGET_DIR=$HOME/{self.remote}/target; "
                       f"export CMUX_TUI_BUILD_IDENTITY_LIVE={shlex.quote(identity)}; "
+                      f"export CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD={shlex.quote(head)}; "
                       "[ -z \"$RUSTC_WRAPPER\" ] && command -v sccache >/dev/null && export RUSTC_WRAPPER=sccache; "
                       f"exec {cargo}")
             result = self.run_build(["ssh", *ssh_options(self.state), self.host, f"bash -lc {shlex.quote(script)}"])
         else:
-            env = dict(os.environ, CMUX_TUI_BUILD_IDENTITY_LIVE=identity)
+            env = dict(os.environ, CMUX_TUI_BUILD_IDENTITY_LIVE=identity, CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD=head)
             if not env.get("RUSTC_WRAPPER") and shutil.which("sccache"):
                 env["RUSTC_WRAPPER"] = "sccache"
             done = threading.Event()
