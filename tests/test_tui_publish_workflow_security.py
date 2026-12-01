@@ -769,7 +769,7 @@ def test_python_preflight_pins_the_interpreter_before_installing_tools() -> None
         job = workflow_job(preflight, name)
         setup = job.index(setup_action)
         install = job.index("python3 -m pip install")
-        assert 'python-version: "3.12.8"' in job
+        assert 'python-version: "3.15.2"' in job
         assert setup < install
 
 
