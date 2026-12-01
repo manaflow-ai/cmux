@@ -226,6 +226,8 @@ struct AgentPaneDocumentCoverTests {
         #expect(view.documentCover.cause == .renderFailed)
         try await Self.settle { !view.documentCover.isShown }
         #expect(!view.documentCover.isShown, "the render failure's cover stayed up with no reload coming")
+        let c = view.documentCover
+        #expect(Bool(false), "DIAG cause=\(String(describing: c.cause)) since=\(c.documentsSince) timer=\(c.uncommittedTimer.isScheduled) ends=\(c.uncommittedEnds) docs=\(c.documents) loadingIn=\(view.loadingView.superview === view) loaded=\(view.page?.loaded ?? false)")
         #expect(view.documentCover.uncommittedEnds == 1)
     }
 
@@ -261,6 +263,8 @@ struct AgentPaneDocumentCoverTests {
         #expect(view.documentCover.isShown)
         try await Self.settle { !view.documentCover.isShown }
         #expect(Self.shown(view) == .page, "the old document stayed hidden after its reload never committed")
+        let c = view.documentCover
+        #expect(Bool(false), "DIAG cause=\(String(describing: c.cause)) since=\(c.documentsSince) timer=\(c.uncommittedTimer.isScheduled) ends=\(c.uncommittedEnds) docs=\(c.documents) loadingIn=\(view.loadingView.superview === view) loaded=\(view.page?.loaded ?? false)")
         #expect(view.documentCover.uncommittedEnds == 1)
         #expect(view.documentCover.recoveries.isEmpty, "an uncommitted reload counted as a recovery")
     }
