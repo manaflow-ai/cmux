@@ -17228,6 +17228,85 @@ public func FfiConverterTypeTerminalFitDecision_lower(_ value: TerminalFitDecisi
 
 
 /**
+ * Where a full-screen app's grid sits while the keyboard clips it.
+ */
+public struct TerminalKeyboardPlacement: Equatable, Hashable {
+    /**
+     * How far the grid moves down (points).
+     */
+    public var lift: Double
+    /**
+     * The grid's first rows pinned at the top of the area (0: none).
+     */
+    public var headerRows: Int64
+    /**
+     * Points under the header rows that the header also covers (0: none).
+     */
+    public var headerCover: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * How far the grid moves down (points).
+         */lift: Double, 
+        /**
+         * The grid's first rows pinned at the top of the area (0: none).
+         */headerRows: Int64, 
+        /**
+         * Points under the header rows that the header also covers (0: none).
+         */headerCover: Double) {
+        self.lift = lift
+        self.headerRows = headerRows
+        self.headerCover = headerCover
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension TerminalKeyboardPlacement: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTerminalKeyboardPlacement: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TerminalKeyboardPlacement {
+        return
+            try TerminalKeyboardPlacement(
+                lift: FfiConverterDouble.read(from: &buf), 
+                headerRows: FfiConverterInt64.read(from: &buf), 
+                headerCover: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: TerminalKeyboardPlacement, into buf: inout [UInt8]) {
+        FfiConverterDouble.write(value.lift, into: &buf)
+        FfiConverterInt64.write(value.headerRows, into: &buf)
+        FfiConverterDouble.write(value.headerCover, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalKeyboardPlacement_lift(_ buf: RustBuffer) throws -> TerminalKeyboardPlacement {
+    return try FfiConverterTypeTerminalKeyboardPlacement.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTerminalKeyboardPlacement_lower(_ value: TerminalKeyboardPlacement) -> RustBuffer {
+    return FfiConverterTypeTerminalKeyboardPlacement.lower(value)
+}
+
+
+/**
  * A terminal page's states. Times are milliseconds since the state began,
  * on one monotonic clock Swift picks.
  */
@@ -28944,6 +29023,59 @@ public func terminalZoomToggle(grid: TerminalZoomGeometry, zoom: TerminalZoomSta
 })
 }
 /**
+ * The header rows the page pins by default.
+ */
+public func terminalDefaultHeaderRows() -> Int64  {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_default_header_rows($0
+    )
+})
+}
+/**
+ * How far a TUI's grid moves down, in whole rows, so the cursor's row stays
+ * visible above the keyboard.
+ */
+public func terminalKeyboardLift(cellHeight: Double, gridRows: Int64, visibleHeight: Double, cursorRow: Int64?) -> Double  {
+    return try!  FfiConverterDouble.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_keyboard_lift(
+        FfiConverterDouble.lower(cellHeight),
+        FfiConverterInt64.lower(gridRows),
+        FfiConverterDouble.lower(visibleHeight),
+        FfiConverterOptionInt64.lower(cursorRow),$0
+    )
+})
+}
+/**
+ * The top exception's placement: header rows pinned over a body that keeps
+ * the cursor's row in view. `area_rows`: the area's rows when the host grid
+ * is shorter and sits at its top.
+ */
+public func terminalKeyboardPlacement(cellHeight: Double, headerRows: Int64, gridRows: Int64, visibleHeight: Double, cursorRow: Int64?, areaRows: Int64?) -> TerminalKeyboardPlacement  {
+    return try!  FfiConverterTypeTerminalKeyboardPlacement_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_keyboard_placement(
+        FfiConverterDouble.lower(cellHeight),
+        FfiConverterInt64.lower(headerRows),
+        FfiConverterInt64.lower(gridRows),
+        FfiConverterDouble.lower(visibleHeight),
+        FfiConverterOptionInt64.lower(cursorRow),
+        FfiConverterOptionInt64.lower(areaRows),$0
+    )
+})
+}
+/**
+ * The rows for the PTY: the keyboard-down layout, toolbar bottom to the
+ * composer stack's resting top. At least one row.
+ */
+public func terminalPtyRows(cellHeight: Double, restingStackTop: Double, chromeTop: Double) -> Int64  {
+    return try!  FfiConverterInt64.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_terminal_pty_rows(
+        FfiConverterDouble.lower(cellHeight),
+        FfiConverterDouble.lower(restingStackTop),
+        FfiConverterDouble.lower(chromeTop),$0
+    )
+})
+}
+/**
  * The priority-order token of a device id.
  */
 public func hostSizeDeviceToken(deviceId: String) -> String  {
@@ -29906,6 +30038,18 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_zoom_toggle() != 6399) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_default_header_rows() != 52031) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_keyboard_lift() != 22156) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_keyboard_placement() != 48025) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_pty_rows() != 7646) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_host_size_device_token() != 24714) {
