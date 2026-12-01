@@ -992,7 +992,7 @@ jobs:
           found=""
           for attempt in 1 2 3 4 5 6; do
             rm -f "$check/CCmuxAppFFI.xcframework.zip"
-            if curl -fsSL -o "$check/CCmuxAppFFI.xcframework.zip" "$url" 2>"$check/read.err"; then
+            if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$check/CCmuxAppFFI.xcframework.zip" "$url" 2>"$check/read.err"; then
               found=1
               break
             fi
