@@ -14,6 +14,13 @@
 #   gap-ms=MS       between keys (default 1500: a key's paint may take seconds, and the next key waits for it)
 #   rate=R chunk=B  the live reply: R chunks a second of B bytes (default 20 and 200)
 #   quiet-s=S       seconds of streaming with no keys before typing, inside the measured window (default 20)
+#   head=SHA        one more arm: the cmux NEXT app built at SHA (a pull request's head; scripts/measure/app-at-commit.sh),
+#                   labelled head-<sha12>; with head= and no builds= it is the only source
+#   arm-env=E,E     each source runs once per E, E being K=V+K=V set in the app's environment (only the names
+#                   fresh_home_launch_smoke.ARM_ENV_ALLOWED lets through, CMUX_NEXT_LARGE_CHAT_RENDERERS today);
+#                   the arm's label gets .K_V
+#   small-chat=1    a second, small generated chat (small-events=N, default 2000) opens as a tab beside the long one;
+#                   the keys go into its composer while the long chat streams
 # Per arm the app starts from a fresh home whose ~/.acpmux/sessions is an APFS clone of the generated chat
 # (scripts/measure/beachball_long_chat.py), the chat opens as a tab and streams while keys are typed. Prints per arm
 # and round:
@@ -21,13 +28,15 @@
 #   BEACHBALL <arm> long_frames_per_min <n>    the chat page's long frames (agent-page-flicker.ndjson)
 #   BEACHBALL <arm> input_to_paint_ms n N p50 .. p95 ..   keypress to the glyph's first painted frame (ScreenCaptureKit)
 #   BEACHBALL <arm> app_cpu_pct / app_rss_mb / daemon_cpu_pct / daemon_rss_mb   median p95 max, ps once a second
+#   BEACHBALL <arm> renderer_cpu_pct / renderer_top_cpu_pct / renderer_count   the app's Chromium renderer helpers
+#                   (all summed, the busiest one, how many), ps once a second
 # then BEACHBALL-TABLE rows (build, metric, value, n runs). Exit 0 every arm measured, 1 one failed, 3 none could run.
 set -uo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$here"
 out="$here/.build/beachball-long-chat"
 rm -rf "$out"; mkdir -p "$out"
-builds="4650637388201,nightly" events=7000000 rounds=1 keys=20 gap_ms=1500 rate=20 chunk=200 quiet_s=20
+builds="" head="" arm_env="" small_chat=0 small_events=2000 events=7000000 rounds=1 keys=20 gap_ms=1500 rate=20 chunk=200 quiet_s=20
 for arg in "$@"; do
   case "$arg" in
     builds=*) builds="${arg#builds=}" ;;
@@ -38,21 +47,31 @@ for arg in "$@"; do
     rate=*) rate="${arg#rate=}" ;;
     chunk=*) chunk="${arg#chunk=}" ;;
     quiet-s=*) quiet_s="${arg#quiet-s=}" ;;
+    head=*) head="${arg#head=}" ;;
+    arm-env=*) arm_env="${arg#arm-env=}" ;;
+    small-chat=*) small_chat="${arg#small-chat=}" ;;
+    small-events=*) small_events="${arg#small-events=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
 [[ "$events" =~ ^[0-9]+$ ]] && (( events >= 1000 )) || { echo "events= must be a number >= 1000" >&2; exit 2; }
 [[ "$rounds" =~ ^[0-9]+$ ]] && (( rounds >= 1 && rounds <= 6 )) || { echo "rounds= must be 1 to 6" >&2; exit 2; }
 [[ "$keys" =~ ^[0-9]+$ ]] && (( keys >= 1 && keys <= 30 )) || { echo "keys= must be 1 to 30" >&2; exit 2; }
+[[ -z "$builds" && -z "$head" ]] && builds="4650637388201,nightly"
+[[ -z "$head" || "$head" =~ ^[0-9a-f]{7,40}$ ]] || { echo "head= must be a commit sha" >&2; exit 2; }
+[[ "$small_chat" == 0 || "$small_chat" == 1 ]] || { echo "small-chat= must be 0 or 1" >&2; exit 2; }
+[[ "$small_events" =~ ^[0-9]+$ ]] && (( small_events >= 100 )) || { echo "small-events= must be a number >= 100" >&2; exit 2; }
 [[ "$gap_ms" =~ ^[0-9]+$ ]] && (( gap_ms >= 30 && gap_ms <= 5000 )) || { echo "gap-ms= must be 30 to 5000" >&2; exit 2; }
 
+# shellcheck source=app-at-commit.sh
+. "$here/scripts/measure/app-at-commit.sh"
 trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
 work="$(mktemp -d "${TMPDIR:-/tmp}/beachball-long-chat.XXXXXX")"
 chmod 0755 "$work"
 mkdir -p "$work/bin" "$work/dl"
 cleanup() {
   local code=$?
-  rm -rf "$work"
+  measure_remove_scratch "$work"
   echo "BEACHBALL-LOG disk free after: $(df -h "$here" | awk 'NR==2 {print $4}')"
   exit "$code"
 }
@@ -77,14 +96,22 @@ started=$SECONDS
 sessions="$work/gen/acpmux-home/sessions"
 [ -d "$sessions" ] || { echo "BEACHBALL coord-sim gen made no sessions folder"; exit 3; }
 facts "BEACHBALL chat events $events bytes $(du -sk "$sessions" | cut -f1)K files $(find "$sessions" -type f | wc -l | tr -d ' ') gen_s $(( SECONDS - started ))"
+small_sessions="-"
+if [[ "$small_chat" == 1 ]]; then
+  "$sim" gen --out "$work/gen-small" --coordinators 1 --events "$small_events" --format acpmux --harness claude --seed 2 2>&1 | tail -n 5
+  small_sessions="$work/gen-small/acpmux-home/sessions"
+  [ -d "$small_sessions" ] || { echo "BEACHBALL coord-sim gen made no small sessions folder"; exit 3; }
+  facts "BEACHBALL small chat events $small_events bytes $(du -sk "$small_sessions" | cut -f1)K"
+fi
 
 source scripts/ci/lib/signing-runtime-guard.sh
 cmux_signing_runtime_guard || exit 3
 
 # Each arm's DMG once (a path is used as it is).
-IFS=',' read -r -a arms <<<"$builds"
+arms=()
+[[ -n "$builds" ]] && IFS=',' read -r -a arms <<<"$builds"
 sources=()
-for arm in "${arms[@]}"; do
+for arm in ${arms[@]+"${arms[@]}"}; do
   case "$arm" in
     /*) sources+=("$arm") ;;
     nightly|https://*|[0-9]*)
@@ -103,16 +130,38 @@ for arm in "${arms[@]}"; do
     *) echo "BEACHBALL unknown arm $arm" >&2; exit 2 ;;
   esac
 done
+if [[ -n "$head" ]]; then
+  git submodule update --init --depth 1 ghostty ghostty-next >/dev/null 2>&1 || true
+  # The release-optimized bench configuration, with the Chromium engine required: the chat pages are Chromium's.
+  head_app="$(CMUX_NEXT_REQUIRE_CEF=1 measure_app_at_commit "$head" benchhead "$work/at-head" --config bench)" \
+    && [[ -d "$head_app" ]] \
+    || { echo "BEACHBALL head $head did not build (log: $work/at-head.reload.log)"; tail -n 40 "$work/at-head.reload.log" 2>/dev/null; exit 3; }
+  facts "BEACHBALL arm head-${head:0:12} $head $head_app"
+  arms+=("head-${head:0:12}")
+  sources+=("$head_app")
+fi
+# arm-env= crosses every source with each environment.
+envs=()
+arm_names=() arm_sources=() arm_envs=()
+[[ -n "$arm_env" ]] && IFS=',' read -r -a envs <<<"$arm_env"
+(( ${#envs[@]} )) || envs=("-")
+for (( i = 0; i < ${#arms[@]}; i++ )); do
+  for e in ${envs[@]+"${envs[@]}"}; do
+    name="$(basename "${arms[$i]}" .dmg)"
+    [[ "$e" != - ]] && name="$name.${e//=/_}"
+    arm_names+=("$name"); arm_sources+=("${sources[$i]}"); arm_envs+=("$e")
+  done
+done
 
 failed=0 measured=0
 for (( round = 1; round <= rounds; round++ )); do
-  for (( i = 0; i < ${#arms[@]}; i++ )); do
-    j=$(( (i + round - 1) % ${#arms[@]} ))
-    label="$(basename "${arms[$j]}" .dmg | tr -c 'A-Za-z0-9._\n-' '_')-r$round"
-    echo "BEACHBALL-LOG round $round arm ${arms[$j]} ($label)"
+  for (( i = 0; i < ${#arm_names[@]}; i++ )); do
+    j=$(( (i + round - 1) % ${#arm_names[@]} ))
+    label="$(printf '%s' "${arm_names[$j]}" | tr -c 'A-Za-z0-9._-' '_')-r$round"
+    echo "BEACHBALL-LOG round $round arm ${arm_names[$j]} env ${arm_envs[$j]} ($label)"
     GITHUB_WORKSPACE="$here" scripts/ci/frame-pacing/console-session.sh python3 -I scripts/measure/beachball_long_chat.py \
-      "$here" "$out" "$work" "$work/bin/keylat" "$sessions" "$label" "${sources[$j]}" "$keys" "$gap_ms" "$rate" \
-      "$chunk" "$quiet_s" 2>&1 | tee -a "$out/run.log"
+      "$here" "$out" "$work" "$work/bin/keylat" "$sessions" "$label" "${arm_sources[$j]}" "$keys" "$gap_ms" "$rate" \
+      "$chunk" "$quiet_s" "${arm_envs[$j]}" "$small_sessions" 2>&1 | tee -a "$out/run.log"
     rc=${PIPESTATUS[0]}
     if [ -f "$out/$label.json" ]; then measured=$(( measured + 1 )); else failed=$(( failed + 1 )); fi
     echo "BEACHBALL-LOG $label driver exit $rc"
@@ -132,12 +181,14 @@ num = lambda v: float(v) if isinstance(v, (int, float)) else None
 rows = []
 for arm, arm_runs in by_arm.items():
     version = arm_runs[0].get("version")
-    for name in ("main_busy_pct", "main_stall_max_ms", "long_frames_per_min", "open_tab_ms"):
+    for name in ("main_busy_pct", "main_stall_max_ms", "long_frames_per_min", "long_frame_ms_total", "open_tab_ms",
+                 "small_open_tab_ms"):
         values = [num(r.get("metrics", {}).get(name)) for r in arm_runs]
         values = [v for v in values if v is not None]
         if values:
             rows.append((arm, version, name, round(statistics.median(values), 1), len(values)))
-    for name in ("input_to_paint_ms", "delete_to_paint_ms", "app_cpu_pct", "app_rss_mb", "daemon_cpu_pct", "daemon_rss_mb"):
+    for name in ("input_to_paint_ms", "delete_to_paint_ms", "long_frame_ms", "app_cpu_pct", "app_rss_mb",
+                 "daemon_cpu_pct", "daemon_rss_mb", "renderer_cpu_pct", "renderer_top_cpu_pct", "renderer_count"):
         for field in ("p50", "p95", "median", "max"):
             values = []
             for r in arm_runs:
