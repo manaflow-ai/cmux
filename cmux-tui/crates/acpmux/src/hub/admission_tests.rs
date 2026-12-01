@@ -164,6 +164,9 @@ async fn the_session_a_create_inserts_is_claimed_by_its_own_admission() {
         warning: None,
         placed: None,
         freed: None,
+        live: 0,
+        max: None,
+        over: None,
     };
     claim("outside");
     assert_eq!(made.made.get(), None, "a session inserted outside the create is not its");

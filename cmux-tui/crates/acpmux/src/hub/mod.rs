@@ -102,6 +102,7 @@ mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
+pub mod workaround_ledger;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -608,6 +609,8 @@ pub use peer_row::PeerRow;
 pub use person_hold::PromptTriager;
 pub(crate) use policy_mode::SetRequest;
 pub(crate) use pool::{SESSION_NEW_BUDGET, breaker_status_line};
+/// Whether a prompt block is acpmux's lead mark of its writer (`prompt_attribution.rs`).
+pub(crate) use prompt_attribution::is_lead as prompt_attribution_lead;
 pub use prompt_coach::CoachRewriter;
 pub use retention::RetentionRequest;
 pub(crate) use route_switch::is_chief;
@@ -615,10 +618,6 @@ pub use session_lifecycle::LifecycleRequest;
 pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
-/// Whether a prompt block is acpmux's lead mark of who wrote it (`prompt_attribution.rs`).
-pub fn prompt_attribution_lead(block: &Value) -> bool {
-    prompt_attribution::is_lead(block)
-}
 /// Adds acpmux's marks of who wrote a prompt to `params` (`prompt_attribution.rs`), for tests
 /// of the readers that pick its blocks.
 #[cfg(test)]

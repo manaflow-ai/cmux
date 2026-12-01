@@ -23,6 +23,9 @@ const EXTRA_KEYS: &[&str] = &[
     "family",
     "agentSessionId",
     "startedBy",
+    // Who launched it, and from which machine (`hub/created_by.rs`): a hub listing's remote row
+    // names its launcher fleet-wide (RFD 0220 B6's workaround ledger).
+    "createdBy",
     "createdMs",
     "preview",
     "subagentsRunning",
@@ -166,6 +169,10 @@ fn selected_extra(row: &Map<String, Value>, state: &str) -> Value {
         &["startedAt", "prompt", "notice", "activity", "stalledSince", "turnId"],
     );
     retain(values.get_mut("lastTurn"), &["status", "endedAt"]);
+    retain(
+        values.get_mut("createdBy"),
+        &["kind", "workspace", "session", "via", "process", "host", "lead"],
+    );
     retain(values.get_mut("pullRequest"), &["number", "title", "state", "reviewReady", "checks"]);
     retain(values.get_mut("coldArchive"), &["archivedAt", "messages"]);
     retain(

@@ -212,6 +212,7 @@ pub(super) async fn create(
     let worktree = super::super::new_worktree::ensure(conn.origin, meta, &mut cwd).await?;
     let workspace_id = crate::session_env::workspace_id(meta, &env)?;
     // Who creates it (`hub/created_by.rs`), from what this connection proved.
+    let launcher = if adopting { None } else { launcher_of(conn).await };
     let created_by = (!adopting).then(|| {
         hub.creator_of(crate::hub::created_by::Creator {
             person: person_asks(conn),
@@ -219,8 +220,19 @@ pub(super) async fn create(
             control: super::super::remote_guard::proven_control(conn.origin, conn.auth),
             meta,
             workspace: workspace_id.clone(),
+            launcher,
         })
     });
+    // A create that bypassed placement is the workaround ledger's (RFD 0220 B6).
+    let bypass = created_by.as_ref().and_then(|by| {
+        crate::hub::workaround_ledger::bypass(
+            by,
+            conn.origin == super::super::Origin::Local,
+            admitted.as_ref().and_then(|a| a.over),
+            &params,
+        )
+    });
+    let cap = admitted.as_ref().map(|a| (a.live, a.max));
     // The owner's own daemon starts this machine's own chat, not a remote chain
     // (`remote_guard::owner_control`, cmux#50026): no remote start rule, no asking-mode
     // settle, the mode it asks as this machine's own start. A VM-boundary start stays one.
@@ -278,6 +290,12 @@ pub(super) async fn create(
         Some(admitted) => heap(|| admitted.run(hub.new_session_with_id(req, fixed_id))).await?,
         None => heap(|| hub.new_session_with_id(req, fixed_id)).await?,
     };
+    if let (Some(reason), Some(by)) = (bypass, s.meta().created_by.as_ref()) {
+        let (live, max) = cap.unwrap_or_default();
+        crate::hub::workaround_ledger::record(&crate::hub::workaround_ledger::event(
+            reason, by, &s.id, live, max, &params,
+        ));
+    }
     // This connection's own new session: what its `_acpmux/side` may tag (the tour's task).
     conn.note_created(&s.id);
     hub.start_tags_and_roles(&s, meta, &start_roles);

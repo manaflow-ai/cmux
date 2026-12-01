@@ -223,6 +223,19 @@ async fn a_summary_keeps_the_chief_tags_its_readers_find_the_chief_by() {
     assert!(extra["tags"].get("lane").is_none());
 }
 
+#[test]
+fn a_remote_row_carries_who_launched_it_and_where() {
+    let by = serde_json::json!({
+        "kind": "script", "via": "ssh", "process": "lane-fanout", "host": "cherry-chi-1",
+    });
+    let row = crate::hub::PeerRow::from(serde_json::json!({
+        "sessionId": "s1", "name": "lane", "status": "idle", "updatedAt": 1, "createdBy": by,
+    }));
+    let summary = summary_from_remote("cherry-chi-1", &row).unwrap();
+    let extra: Value = serde_json::from_str(summary.extra.get()).unwrap();
+    assert_eq!(extra["createdBy"], by);
+}
+
 #[tokio::test]
 async fn a_summary_counts_held_messages_so_pending_fetches_only_their_rows() {
     let (hub, session) = fixture(false).await;

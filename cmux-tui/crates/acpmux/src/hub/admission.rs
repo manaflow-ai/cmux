@@ -418,6 +418,12 @@ pub(crate) struct Admitted<'a> {
     /// The filler session whose room this start takes, hibernated once the create goes ahead
     /// here (`admission_redirect::free_filler`), with why there was no room.
     pub freed: Option<(String, super::admission_redirect::Reason)>,
+    /// This host's live lanes when it was admitted, its counting create not among them.
+    pub live: usize,
+    /// This host's `max_lanes`; None: no cap.
+    pub max: Option<u64>,
+    /// Admitted at or past the cap: `(live, max)` (`hub/workaround_ledger.rs`).
+    pub over: Option<(usize, u64)>,
 }
 
 tokio::task_local! {
@@ -539,6 +545,9 @@ impl Hub {
             });
             let made = Arc::new(Making::for_lane(lane.as_ref().map(|l| l.id.clone())));
             admitting.push(made.clone());
+            let max =
+                registry.as_deref().zip(machine.as_deref()).and_then(|(r, m)| max_lanes(r, m));
+            let over = verdict.over.as_ref().map(|o| (o.live, o.max));
             (
                 verdict,
                 fillers,
@@ -548,6 +557,9 @@ impl Hub {
                     warning: None,
                     placed: None,
                     freed: None,
+                    live,
+                    max,
+                    over,
                 },
                 lane,
             )

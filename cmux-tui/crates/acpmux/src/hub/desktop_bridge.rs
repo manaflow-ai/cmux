@@ -211,6 +211,7 @@ impl Hub {
                 kind: crate::store::CreatorKind::Script,
                 workspace: None,
                 session: None,
+                ..Default::default()
             }),
             ..Default::default()
         };
