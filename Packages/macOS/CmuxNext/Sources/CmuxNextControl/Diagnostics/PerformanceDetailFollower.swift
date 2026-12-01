@@ -1,5 +1,4 @@
 import CmuxNextCompat
-import CmuxNextControl
 import CmuxNextSettings
 
 /// Follows Settings > Privacy and Security > Record Performance Detail (`diagnostics.performanceDetail`,
