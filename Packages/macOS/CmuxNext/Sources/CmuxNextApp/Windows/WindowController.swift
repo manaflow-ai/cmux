@@ -507,11 +507,10 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         // A live resize's step: its main-thread time by phase (`ResizeStepTimes`: `debug.layout_counters` `resize_steps`
         // in DEBUG and bench builds, the live-resize log in every build while someone streams it).
-        guard inLiveResize, let start = ResizeStepTimes.beginStep(.window, input: NSApp.currentEvent?.timestamp) else {
-            return super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag)
+        ResizeStepTimes.windowStep(live: inLiveResize, input: NSApp.currentEvent?.timestamp,
+                                   detail: " x=\(Int(frame.minX)) w=\(Int(frame.width)) h=\(Int(frame.height))") {
+            super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag)
         }
-        super.setFrame(WindowPlacement.containedOnTestScreen(frameRect), display: flag)
-        ResizeStepTimes.recordLive("set_frame", since: start, detail: " x=\(Int(frame.minX)) w=\(Int(frame.width)) h=\(Int(frame.height))")
     }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { WindowPlacement.constrainsToScreen ? super.constrainFrameRect(frameRect, to: screen) : frameRect }
 

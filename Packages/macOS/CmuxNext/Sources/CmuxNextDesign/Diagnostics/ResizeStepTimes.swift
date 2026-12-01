@@ -65,6 +65,21 @@ public struct ResizeStepTimes {
     /// host runs the message pump work CEF already asked for here (`CEFMessagePump.runIfDueAtStep`, lever 4e).
     public var stepWillLayOut: (@MainActor (StepKind) -> Void)?
 
+    /// Runs at the end of every window resize step's layout, once each page has its new size and before the step's
+    /// Core Animation commit (every build; nil: none). The CEF host runs the message pump work CEF already asked for
+    /// here (`CEFMessagePump.runIfDueAtStepEnd`, page-sync arm A).
+    public var stepDidLayOut: (@MainActor (StepKind) -> Void)?
+
+    /// A window's `setFrame` (`ShellWindow`): in a live resize, one step around AppKit's frame change and the layout
+    /// inside it (`set_frame`), then ``stepDidLayOut``; outside one, only the frame change.
+    public static func windowStep(live: Bool, input: @autoclosure () -> Double?, detail: @autoclosure () -> String,
+                                  _ setFrame: () -> Void) {
+        guard live else { return setFrame() }
+        let start = beginStep(.window, input: input())
+        setFrame()
+        recordLive("set_frame", since: start, detail: detail())
+    }
+
     /// Passes running now (``pass(_:_:)``), and the steps and timed phases that ran inside one: a pass's callbacks that
     /// reached cmux's views mid-step. Counted, logged, never hidden.
     var passDepth = 0

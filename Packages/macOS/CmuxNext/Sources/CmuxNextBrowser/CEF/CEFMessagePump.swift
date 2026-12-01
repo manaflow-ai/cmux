@@ -168,6 +168,16 @@ final class CEFMessagePump {
         return " ran=1" + (inFlight ? " in_flight=1" : "") + (held.map { String(format: " deferred_ms=%.1f", $0) } ?? "")
     }
 
+    /// Page-sync arm A, `CMUX_NEXT_CEF_PUMP_AT_STEP_END=1` (a bench arm until measured; a `CMUX_NEXT_` launch knob, so
+    /// the launch strip keeps it): the pump also runs at the end of each window step's layout
+    /// (``ResizeStepTimes/stepDidLayOut``).
+    nonisolated static let runsAtStepEnd = ProcessInfo.processInfo.environment["CMUX_NEXT_CEF_PUMP_AT_STEP_END"] == "1"
+
+    /// The end of a window resize step's layout, each page's new size sent, before the step's Core Animation commit.
+    func runIfDueAtStepEnd() -> String? {
+        nil
+    }
+
     private func timerFired() {
         guard isRunning else { return }
         // The steps-only form: in a live resize the pass waits for the next step's start (rearm() arms the rest of the
