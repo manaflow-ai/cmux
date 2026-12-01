@@ -32,6 +32,7 @@ pub mod chief_settings;
 pub mod cloud;
 pub mod compose;
 pub mod dock;
+pub mod hosted_chief;
 pub mod inbox;
 pub mod mapping;
 pub mod ops;

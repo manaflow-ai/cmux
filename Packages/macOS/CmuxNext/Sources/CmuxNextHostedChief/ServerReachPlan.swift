@@ -1,5 +1,6 @@
 public import CmuxNextRemote
 public import Foundation
+import CmuxNextHomeEngine
 
 /// One host of `team.hosts.list`, the fields the server reach reads.
 public nonisolated struct PairedServer: Sendable, Equatable, Codable {
@@ -73,8 +74,8 @@ public nonisolated struct ServerReachPlan: Sendable, Equatable {
         /// stops, so watching it notices a link that starts after a read.
         public var registrationFile: String? {
             guard let peersFile else { return nil }
-            let stateDir = URL(fileURLWithPath: peersFile).deletingLastPathComponent()
-            return stateDir.deletingLastPathComponent().appendingPathComponent("link.json").path
+            let reply: FileReply? = try? ChiefHomeRules.rule("hosted_chief.registrationFile", PeersFileRequest(peersFile: peersFile))
+            return reply?.file
         }
 
         /// The files whose change re-reads the link.
@@ -127,37 +128,29 @@ public nonisolated struct ServerReachPlan: Sendable, Equatable {
     /// not (a stopped link still names its pairing file and install), or nil
     /// when `show` is not an object.
     public static func linkPeers(show: Data, peers: Data?) -> LinkPeers? {
-        guard let object = (try? JSONSerialization.jsonObject(with: show)) as? [String: Any] else { return nil }
-        let install = (object["install"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        return LinkPeers(socket: parseLinkShow(show), installs: peers.map(parsePeerList) ?? [],
-                         peersFile: parseLinkPeersFile(show), install: install)
+        let request = LinkPeersRequest(show: String(decoding: show, as: UTF8.self), peers: peers.map { String(decoding: $0, as: UTF8.self) })
+        let reply: LinkPeersReply? = try? ChiefHomeRules.rule("hosted_chief.linkPeers", request)
+        return reply?.peers.map {
+            LinkPeers(socket: $0.socket, installs: Set($0.installs), peersFile: $0.peersFile, install: $0.install)
+        }
     }
 
-    /// The default link's config file (`cmux link init` writes it):
-    /// `<CMUX_TUI_STATE_DIR or ~/Library/Application Support/cmux-tui/sessions>/link/config.json`.
-    /// Its watch sits on the nearest existing directory until it appears.
     public static func defaultLinkSetupFile(environment: [String: String], home: String) -> String {
-        let state = environment["CMUX_TUI_STATE_DIR"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? home + "/Library/Application Support/cmux-tui/sessions"
-        return URL(fileURLWithPath: state).appendingPathComponent("link/config.json").path
+        let request = SetupRequest(stateDir: environment["CMUX_TUI_STATE_DIR"], home: home)
+        let reply: FileReply? = try? ChiefHomeRules.rule("hosted_chief.defaultLinkSetupFile", request)
+        return reply?.file ?? ""
     }
 
-    /// `cmux link show` JSON: the live link's socket, or nil when it is not running.
     public static func parseLinkShow(_ data: Data) -> String? {
-        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              object["running"] as? Bool == true, let socket = object["socket"] as? String, socket.hasPrefix("/") else { return nil }
-        return socket
+        let reply: SocketReply? = try? ChiefHomeRules.rule("hosted_chief.linkShow", TextRequest(text: String(decoding: data, as: UTF8.self)))
+        return reply?.socket
     }
 
-    /// `cmux link peer list` JSON: the paired installs.
     public static func parsePeerList(_ data: Data) -> Set<String> {
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        let peers = object?["peers"] as? [[String: Any]] ?? []
-        return Set(peers.compactMap { $0["install"] as? String })
+        let reply: InstallsReply? = try? ChiefHomeRules.rule("hosted_chief.peerList", TextRequest(text: String(decoding: data, as: UTF8.self)))
+        return Set(reply?.installs ?? [])
     }
 
-    /// Reuse a session only while its paired installation and route are unchanged.
-    /// A host reinstalled behind the same link socket is a replacement owner.
     public static func diff(shown: [ServerReach], desired: [ServerReach]) -> (add: [ServerReach], remove: [String], reroute: [ServerReach]) {
         var routes: [ServerReach.Route] = []
         func token(_ route: ServerReach.Route) -> ChiefRules.Route {
@@ -177,9 +170,8 @@ public nonisolated struct ServerReachPlan: Sendable, Equatable {
 
     /// `cmux link show` JSON: the link's pairing file, when the CLI names it.
     public static func parseLinkPeersFile(_ data: Data) -> String? {
-        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        guard let file = object?["peers_file"] as? String, file.hasPrefix("/") else { return nil }
-        return file
+        let reply: PeersFileReply? = try? ChiefHomeRules.rule("hosted_chief.peersFile", TextRequest(text: String(decoding: data, as: UTF8.self)))
+        return reply?.peersFile
     }
 
     public nonisolated enum ReadError: Error, Equatable {
@@ -197,11 +189,46 @@ public nonisolated struct ServerReachPlan: Sendable, Equatable {
     /// The hosts of one `team.hosts.list` page and its next cursor; throws
     /// on a reply without `hosts`.
     public static func parseHosts(_ value: Any?) throws -> (hosts: [PairedServer], next: String?) {
-        guard let value = value as? [String: Any], let rows = value["hosts"] as? [Any] else { throw ReadError.malformed("team.hosts.list") }
-        let hosts = rows.compactMap { row -> PairedServer? in
-            guard let row = row as? [String: Any], let id = row["id"] as? String, let name = row["name"] as? String else { return nil }
-            return PairedServer(host: id, name: name, kind: row["kind"] as? String)
+        guard let value, JSONSerialization.isValidJSONObject(["value": value]),
+              let body = try? JSONSerialization.data(withJSONObject: ["value": value]),
+              let reply: PageReply = try? ChiefHomeRules.rule("hosted_chief.hostsPage", json: String(decoding: body, as: UTF8.self)),
+              let page = reply.page
+        else { throw ReadError.malformed("team.hosts.list") }
+        return (page.hosts, page.next)
+    }
+}
+
+// MARK: Rust's `hosted_chief.*` wire
+
+extension ServerReachPlan {
+    nonisolated struct TextRequest: Encodable { var text: String }
+    nonisolated struct PeersFileRequest: Encodable { var peersFile: String }
+    nonisolated struct SetupRequest: Encodable {
+        var stateDir: String?
+        var home: String
+    }
+    nonisolated struct LinkPeersRequest: Encodable {
+        var show: String
+        var peers: String?
+    }
+    nonisolated struct FileReply: Decodable { var file: String }
+    nonisolated struct SocketReply: Decodable { var socket: String? }
+    nonisolated struct InstallsReply: Decodable { var installs: [String] }
+    nonisolated struct PeersFileReply: Decodable { var peersFile: String? }
+    nonisolated struct LinkPeersReply: Decodable {
+        nonisolated struct Peers: Decodable {
+            var socket: String?
+            var installs: [String]
+            var peersFile: String?
+            var install: String?
         }
-        return (hosts, value["next_cursor"] as? String)
+        var peers: Peers?
+    }
+    nonisolated struct PageReply: Decodable {
+        nonisolated struct Page: Decodable {
+            var hosts: [PairedServer]
+            var next: String?
+        }
+        var page: Page?
     }
 }

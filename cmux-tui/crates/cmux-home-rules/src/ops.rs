@@ -34,6 +34,7 @@ pub const AREAS: &[&str] = &[
     "dock",
     "welcome",
     "mapping",
+    "hosted_chief",
 ];
 
 /// Runs the op `op` (`AREA.NAME`) on `request`.
@@ -52,6 +53,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         "dock" => crate::dock::call(name, request),
         "welcome" => crate::welcome::call(name, request),
         "mapping" => crate::mapping::call(name, request),
+        "hosted_chief" => crate::hosted_chief::call(name, request),
         _ => Err(OpError::Unknown),
     }
 }
@@ -70,6 +72,7 @@ pub fn op_names() -> Vec<String> {
             "dock" => crate::dock::OPS.to_vec(),
             "welcome" => crate::welcome::OPS.to_vec(),
             "mapping" => crate::mapping::OPS.to_vec(),
+            "hosted_chief" => crate::hosted_chief::OPS.to_vec(),
             _ => Vec::new(),
         };
         own.sort_unstable();

@@ -48,16 +48,27 @@ public struct HomeChiefComputer: Equatable, Sendable {
                 && a.entitled == b.entitled && a.provisioning == b.provisioning && a.provisionError == b.provisionError
         }
 
-        /// The route's JSON (`{ok, value: {used, computer: {id, state} | null}}`); nil for anything else.
+        /// The route's JSON (`{ok, value: {used, computer: {id, state} | null}}`); nil for anything else, and without
+        /// the rules. Rust `chief_settings.computerStatusBody`.
         public init?(json data: Data) {
-            // main-actor-ok: the status route's fixed-shape object (a few flags, one id and state), no list or blob.
-            guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], root["ok"] as? Bool == true,
-                  let value = root["value"] as? [String: Any], let used = value["used"] as? Bool else { return nil }
-            let computer = value["computer"] as? [String: Any]
-            let id = computer?["id"] as? String
-            self.init(used: used, computer: id.map { ($0, computer?["state"] as? String ?? "unknown") }, acting: value["acting"] as? Bool ?? false,
-                      entitled: value["entitled"] as? Bool, provisioning: value["provisioning"] as? Bool ?? false,
-                      provisionError: value["provision_error"] as? String)
+            let wire: Wire?? = try? ChiefHomeRules.rule("chief_settings.computerStatusBody", json: String(decoding: data, as: UTF8.self))
+            guard let wire = wire ?? nil else { return nil }
+            self.init(used: wire.used, computer: wire.computer.map { ($0.id, $0.state) }, acting: wire.acting, entitled: wire.entitled,
+                      provisioning: wire.provisioning, provisionError: wire.provisionError)
+        }
+
+        private nonisolated struct Wire: Decodable {
+            nonisolated struct Computer: Decodable {
+                let id: String
+                let state: String
+            }
+
+            let used: Bool
+            let computer: Computer?
+            let acting: Bool
+            let entitled: Bool?
+            let provisioning: Bool
+            let provisionError: String?
         }
     }
 
@@ -81,21 +92,14 @@ public struct HomeChiefComputer: Equatable, Sendable {
     /// `cloud.plan.required` refusal stays the real gate.
     public static func planAllows(paysForCloud: Bool?) -> Bool { paysForCloud ?? true }
 
-    /// The plans whose owners get a Chief's own Cloud computer: every paid Cloud grant, classic and cmux NEXT (Plus
-    /// `go`/`next_plus`, Pro `pro`/`next_pro`, Founders, Team, Max `max`/`next_max`), the same set as the server's
-    /// `COMPUTER_PLANS` (backend chief-brain-cc/sandbox-plan.ts, read from cloud-vm-plan.ts's grant rank), with its
-    /// `stub_default`, the stub plan of development, staging and test. A NEXT Pro subscriber's plan reads `next_pro`
-    /// (cmux issue 66018).
-    public static let computerPlans: Set<String> = [
-        "go", "next_plus", "pro", "next_pro", "founders", "team", "max", "next_max", "stub_default",
-    ]
-
-    /// Whether plan `planId` allows a Chief's computer. An unknown plan (nil: the Mac has not read one) leaves it to
-    /// the server, whose `cloud.plan.required` refusal stays the real gate; a known plan outside
-    /// ``computerPlans`` (free, the NEXT entry plans) gets none.
+    /// Whether plan `planId` allows a Chief's computer: a paid Cloud grant, classic or cmux NEXT, the server's
+    /// `COMPUTER_PLANS` (backend chief-brain-cc/sandbox-plan.ts) with its `stub_default`. An unknown plan (nil: the
+    /// Mac has not read one) leaves it to the server, whose `cloud.plan.required` refusal stays the real gate; a known
+    /// plan outside them (free, the NEXT entry plans) gets none. Rust `chief_settings.computerPlanAllows`; without the
+    /// rules, the server decides.
     public static func planAllows(planId: String?) -> Bool {
-        guard let planId = planId?.lowercased(), !planId.isEmpty else { return true }
-        return computerPlans.contains(planId)
+        nonisolated struct Request: Encodable { let planId: String? }
+        return (try? ChiefHomeRules.rule("chief_settings.computerPlanAllows", Request(planId: planId))) ?? true
     }
 
     /// The section for `status` (nil hides it): a paid plan and a Chief with a computer now.
@@ -104,13 +108,15 @@ public struct HomeChiefComputer: Equatable, Sendable {
         self.init(machineID: computer.id, title: HomeEngineStrings.computerTitle(chief), state: Self.state(of: computer.state), acting: status.acting)
     }
 
-    /// Freestyle's VM states (`GET /v5/vms/ID`).
+    /// Freestyle's VM states (`GET /v5/vms/ID`): Rust `chief_settings.computerVmState`.
     static func state(of freestyle: String) -> State {
-        switch freestyle {
-        case "running": .live
-        case "paused", "suspended", "suspending", "stopped", "stopping": .asleep
-        case "starting", "resuming", "creating", "booting": .waking
-        default: .unavailable
+        nonisolated struct Request: Encodable { let freestyle: String }
+        let name: String? = try? ChiefHomeRules.rule("chief_settings.computerVmState", Request(freestyle: freestyle))
+        switch name {
+        case "live": return .live
+        case "asleep": return .asleep
+        case "waking": return .waking
+        default: return .unavailable
         }
     }
 }
