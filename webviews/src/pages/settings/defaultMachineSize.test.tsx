@@ -2,18 +2,20 @@
 // machine sizes. Sizes above the account's plan (Plus / Pro / Max) are disabled and labelled with
 // the required plan. Picking a size writes it; Automatic resets the key.
 import { afterAll, expect, test } from "bun:test";
+import { act } from "react";
 import { installDom } from "./testDom";
 import type { SchemaRow } from "./schema";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, changeValue, ops } = await import("./testing");
+const { renderCard, changeValue, ops, settle } = await import("./testing");
+const { SettingsContext } = await import("./context");
 const { DefaultMachineSizeEditor, DEFAULT_MACHINE_SIZE_KEY } = await import("./editors/DefaultMachineSizeEditor");
 const { defaultMachineSizeOptions } = await import("./editors/defaultMachineSize");
 
 const row = { key: DEFAULT_MACHINE_SIZE_KEY, kind: "choice", default: "auto" } as unknown as SchemaRow;
 
-test("Plus locks Large, XL, and 2XL; Pro unlocks Large and locks XL/2XL; Max unlocks all", () => {
+test("Plus locks Large, XL, and 2XL; Pro unlocks Large; NEXT Max unlocks XL; no NEXT plan makes 2XL", () => {
   const plus = defaultMachineSizeOptions("auto", {
     plan_id: "next_plus",
     max_cpu: 4,
@@ -23,7 +25,7 @@ test("Plus locks Large, XL, and 2XL; Pro unlocks Large and locks XL/2XL; Max unl
   expect(plus.options.filter((o) => o.locked).map((o) => [o.value, o.requiresPlan])).toEqual([
     ["lg", "Pro"],
     ["xl", "Max"],
-    ["2xl", "Max"],
+    ["2xl", undefined],
   ]);
 
   const pro = defaultMachineSizeOptions("lg", {
@@ -34,12 +36,22 @@ test("Plus locks Large, XL, and 2XL; Pro unlocks Large and locks XL/2XL; Max unl
   expect(pro.options.filter((o) => !o.locked).map((o) => o.value)).toEqual(["auto", "sm", "md", "lg"]);
   expect(pro.selectedLockedPlan).toBeUndefined();
 
+  // cmux-platform PAID_PLAN_LIMITS: NEXT Max is 16 vCPU / 64 GiB, so XL is its largest and 2XL stays locked with no plan
+  // to name; classic Max (32 vCPU) still makes 2XL.
   const max = defaultMachineSizeOptions("2xl", {
     plan_id: "next_max",
-    max_cpu: 32,
+    max_cpu: 16,
     memory_options_mb: [4096, 8192, 16384, 32768, 65536],
   });
-  expect(max.options.every((o) => !o.locked)).toBe(true);
+  expect(max.options.filter((o) => o.locked).map((o) => o.value)).toEqual(["2xl"]);
+  expect(max.options.find((o) => o.value === "2xl")?.label).toBe("2XL (32 vCPU · 64 GB) — Unavailable");
+  expect(max.selectedLockedPlan).toBeUndefined();
+  expect(max.selectedUnavailable).toBe(true);
+  // A host that sends no max_cpu: the plan id alone still caps NEXT Max at 16 vCPU.
+  expect(
+    defaultMachineSizeOptions("auto", { plan_id: "next_max" }).options.find((o) => o.value === "2xl")?.locked,
+  ).toBe(true);
+  expect(defaultMachineSizeOptions("auto", { plan_id: "max", max_cpu: 32 }).options.every((o) => !o.locked)).toBe(true);
 
   const downgraded = defaultMachineSizeOptions("xl", { plan_id: "next_pro", max_cpu: 8 });
   expect(downgraded.selected).toBe("xl");
@@ -52,6 +64,27 @@ test("no Cloud plan locks Cloud: every size but Automatic needs a plan, and the 
   expect(none.options.filter((o) => !o.locked).map((o) => o.value)).toEqual(["auto"]);
   expect(defaultMachineSizeOptions("auto", { plan_id: "next_plus", max_cpu: 4 }).cloudLocked).toBe(false);
   expect(defaultMachineSizeOptions("auto", null).cloudLocked).toBe(false);
+
+  const stubStore = {
+    cloudPlan: async () => ({ plan_id: "none" }),
+    set: async () => undefined,
+    reset: async () => undefined,
+  };
+  const page = await renderCard(
+    <SettingsContext.Provider value={{ store: stubStore as never, router: null as never }}>
+      <DefaultMachineSizeEditor row={row} value="auto" disabled={false} labelId="size" />
+    </SettingsContext.Provider>,
+  );
+  await act(async () => {
+    await settle();
+  });
+  const badge = page.container.querySelector<HTMLElement>('[data-default-machine-size-locked="Plus"]');
+  expect(badge).not.toBeNull();
+  expect(badge?.querySelector("svg")).not.toBeNull();
+  expect(badge?.textContent).toContain("Cloud needs cmux NEXT Plus");
+  const options = [...page.container.querySelectorAll<HTMLOptionElement>("option")];
+  expect(options.filter((o) => !o.disabled).map((o) => o.value)).toEqual(["auto"]);
+  page.unmount();
 });
 
 test("picking a concrete size writes the key and picking Automatic resets it", async () => {
