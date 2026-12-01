@@ -211,7 +211,7 @@ public final class RemoteLocalhostService {
     /// bound after a relaunch: with its machine gone or remote localhost off, its loopback page
     /// stays blank, never this Mac's localhost. A live tab is never unbound: past
     /// ``boundLimit`` only the bindings of closed tabs are dropped.
-    var boundTabs: [String: SignInBinding] = [:]
+    private(set) var boundTabs: [String: SignInBinding] = [:]
     private var boundOrder: [String] = []
     private let defaults: UserDefaults
     public static let boundDefaultsKey = "cmux.next.browser.chatMachineTabs"

@@ -229,7 +229,6 @@ final class LinkOpener {
     func openWeb(_ url: URL, from source: PaneController?, background: Bool, reusesTab: Bool = false, revealing: Bool = false,
                  adopting page: (any BrowserTab)? = nil, profile: String? = nil, prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
         let from = source ?? services?.windows.active?.focusedPane
-        if CloudFrontedChats.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, services: services) { return true }
         // The person's intent: an agent's open in flight (AgentBesidePlacement) yields to it.
         if !background { _ = from?.workspace?.beginFocusIntent() }
         // The same link clicked again (a chat's PR link or card): the pane on the right selects the
@@ -247,6 +246,7 @@ final class LinkOpener {
             pane.focusContent()
             return true
         }
+        if CloudFrontedChats.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }
         let split = page == nil && (!background || revealing) ? browserSplit(url, returningTo: from, keepsFocus: background) : nil
         return open(from: from, background: background, kind: .browser, split: split) { [weak self, weak from] pane, placed in
             guard prepare?() != false else { page?.close(); return false }

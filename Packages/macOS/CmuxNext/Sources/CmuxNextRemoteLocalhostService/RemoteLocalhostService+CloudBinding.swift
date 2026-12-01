@@ -15,7 +15,8 @@ extension RemoteLocalhostService {
 
     /// Configuration for a newly created page bound to `daemon` (before its tab exists): loopback URLs start directly
     /// on the machine's derived proxy store, while blank and non-loopback URLs start in the profile store guarded with
-    /// `.noLoopback` so any later localhost navigation routes through `daemon`. Nil if loopback proxy setup fails.
+    /// `.noLoopback` so any later localhost navigation routes through `daemon`. Nil if `daemon` cannot forward loopback
+    /// right now (remote localhost off or machine update needed) or proxy setup fails.
     public func boundConfiguration(for daemon: DaemonService, url: URL?, base: BrowserTabConfiguration) async -> BrowserTabConfiguration? {
         var configuration = base
         configuration.initialURL = url

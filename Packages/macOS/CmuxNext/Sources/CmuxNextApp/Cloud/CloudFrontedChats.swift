@@ -147,12 +147,12 @@ extension CloudFrontedChats {
         case .asLocal:
             return nil
         case .browserBeside:
-            guard let mac, openBrowser(machine: session.daemon, beside: mac, url: url, onOpened: onOpened, services: services) else { return nil }
+            guard let mac, openBrowser(machine: session.daemon, beside: mac, url: url, onOpened: onOpened, services: services) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true }
         case .terminalBeside:
             guard let mac, let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true }
             let run = { (target: PaneController, dir: SplitDirection?, placed: (@MainActor (SurfaceID) -> Void)?, done: (@MainActor (SurfaceID?) -> Void)?) -> Bool in
-                if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: target.pane, home: target.daemon, cwd: cwd, splitting: dir, typing: typing, placed: placed, finished: done) { services.registry.refuse(failure: failure); return false }
-                onOpened?(); return true
+                if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: target.pane, home: target.daemon, cwd: cwd, splitting: dir, typing: typing, placed: placed, finished: { surface in done?(surface); if surface != nil { onOpened?() } }) { services.registry.refuse(failure: failure); return false }
+                return true
             }
             _ = splitDown ? run(source, .down, nil, nil) : services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool, split: { run($0, $1, nil, $2) }) { run($0, nil, $1, nil) }
         }
@@ -201,8 +201,8 @@ extension CloudFrontedChats {
         }
         return true
     }
-    static func openWebLinkIfCloud(_ url: URL, from source: PaneController?, background: Bool, revealing: Bool, adopting page: (any BrowserTab)?, prepare: (@MainActor () -> Bool)?, profile: String?, services: AppServices?) -> Bool {
-        guard page == nil, prepare == nil, profile == nil, let source, let services, let cloud = cloudChat(shownBy: source.selectedTab, services: services), let session = services.machines.session(cloud.machine), CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
+    static func openWebLinkIfCloud(_ url: URL, from source: PaneController?, background: Bool, revealing: Bool, adopting page: (any BrowserTab)?, prepare: (@MainActor () -> Bool)?, profile: String?, shownHere: (@MainActor (SurfaceID) -> Void)? = nil, services: AppServices?) -> Bool {
+        guard page == nil, prepare == nil, profile == nil, shownHere == nil, let source, let services, let cloud = cloudChat(shownBy: source.selectedTab, services: services), let session = services.machines.session(cloud.machine), CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return true }
         let signIn = source.signInProfile(), localhost = services.remoteLocalhost, id = session.daemon.machineID
         makeBoundPage(for: session.daemon, url: url, profile: signIn.engine, services: services) { [weak source] made in
@@ -211,9 +211,10 @@ extension CloudFrontedChats {
         return true
     }
     static func handleBoundIntent(_ intent: BrowserTabIntent, openerKey: String, page: any BrowserTab, services: AppServices, place: @escaping @MainActor (URL, BrowserNewTabDisposition, any BrowserTab) -> Void) -> Bool {
-        guard let bound = services.remoteLocalhost.boundMachine(ofTab: openerKey), let cloud = services.machines.session(bound) else { return false }
+        guard let bound = services.remoteLocalhost.boundMachine(ofTab: openerKey) else { return false }
         if case .adoptTab(let child, _) = intent { services.remoteLocalhost.expectPage(child, machine: bound); return false }
         guard case .openURL(let url, let disposition) = intent, CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
+        guard let cloud = services.machines.session(bound) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true }
         makeBoundPage(for: cloud.daemon, url: url, profile: page.profileID, services: services) { child in services.remoteLocalhost.expectPage(child, machine: bound); place(url, disposition, child) }
         return true
     }
@@ -223,7 +224,14 @@ extension CloudFrontedChats {
     private static func makeBoundPage(for machine: DaemonService, url: URL?, profile: BrowserProfileID, services: AppServices, then: @escaping @MainActor (any BrowserTab) -> Void) {
         let localhost = services.remoteLocalhost, cache = services.cache
         // task-owner: one Cloud-bound CEF page built and handed to `then`; ends once handed over.
-        Task { guard let config = await localhost.boundConfiguration(for: machine, url: url, base: BrowserTabConfiguration(profile: profile, navigationGuard: .noLoopback)), let page = try? await cache.makeCEFTab(config) else { return }; then(page) }
+        Task {
+            guard let config = await localhost.boundConfiguration(for: machine, url: url, base: BrowserTabConfiguration(profile: profile, navigationGuard: .noLoopback)) else {
+                let route = localhost.route(daemon: machine, workspace: nil, engine: .cef)
+                if case .machine = route { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected) } else { services.registry.refuse(RemoteStrings.browserRunsOnThisMac(services.remoteTerminals.sessionName(of: machine), route: route)) }
+                return
+            }
+            do { then(try await cache.makeCEFTab(config)) } catch { services.registry.refuse(CloudStrings.errorText(error)) }
+        }
     }
     private static func placeBrowser(in source: PaneController, besideChat: Bool, split: SplitDirection?, focusing: FocusState.Target, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
         if besideChat { return services.linkOpener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: focusing, make) }

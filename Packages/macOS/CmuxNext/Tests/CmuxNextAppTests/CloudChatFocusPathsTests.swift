@@ -141,9 +141,9 @@ struct CloudChatFocusPathsTests {
         #expect(CloudFrontedChats.cloudChat(shownBy: termModel, services: f.services) == AgentTabKey(machine: f.session.machineID, key: ""))
     }
 
-    /// A native New Tab page opened from the Cloud chat counts as it: its palette rows' New Terminal and New Browser
-    /// (and the pane toolbar's while the page shows) open on the chat's machine; a page from no Cloud chat is unchanged.
-    @Test func aNativeNewTabPageFromTheChatOpensItsRowsOnTheChatsMachine() throws {
+    /// A native New Tab page opened from a Cloud chat records its page origin so `cloudChat(showingPage:)` resolves to
+    /// that chat for person-initiated opens; scripts, placed opens, and pages from no Cloud chat stay unchanged.
+    @Test func aNativeNewTabPageFromTheChatResolvesPageOriginToTheChatsMachine() throws {
         let f = try Fixture()
         let page = "local-page:nativeNewTab:\(UUID().uuidString)" // an app-only page, in no daemon's tree
         let chat = AgentTabKey(machine: f.session.machineID, key: "chat-1")
@@ -154,10 +154,13 @@ struct CloudChatFocusPathsTests {
         #expect(CloudFrontedChats.cloudChat(showingPage: page, namesPlace: true, services: f.services) == nil)
     }
 
-    /// A script's open (CLI, MCP) keeps its target; a pane showing this Mac's own chat opens here as before.
-    @Test func scriptsAndThisMacsChatsAreUnchanged() throws {
+    /// A script's open (CLI, MCP), an explicit WebKit browser request, and a pane showing this Mac's own chat stay local.
+    @Test func scriptsExplicitWebKitAndThisMacsChatsAreUnchanged() throws {
         let f = try Fixture()
         f.perform("newSurface", origin: .cli)
+        _ = f.services.registry.capturingRefusal {
+            _ = f.services.registry.perform("openBrowser", invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: f.pane.id), arguments: ["engine": .string("webkit")], origin: .user))
+        }
         #expect(f.opened.isEmpty)
         f.services.agentTabs.frontedChats.gone(AgentTabKey(machine: f.services.machines.local.machineID, key: "mac-1"))
         f.perform("newSurface")

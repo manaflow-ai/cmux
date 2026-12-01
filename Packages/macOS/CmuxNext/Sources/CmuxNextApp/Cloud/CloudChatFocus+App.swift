@@ -29,8 +29,22 @@ extension CloudFrontedChats {
         let shown = CloudChatFocus.Shown(machine: services.machines.local.machineID, key: page, fronts: origin.key.isEmpty ? nil : (origin.machine, origin.key), cloudMachine: origin.key.isEmpty ? origin.machine : nil, onCloud: false, isChat: false)
         return resolveTarget(CloudChatFocus.resolve(byPerson: byPerson, namesPlace: namesPlace, shown: shown))
     }
-    private static func resolveTarget(_ r: CloudChatFocus) -> AgentTabKey? { switch r { case .asBefore: nil; case .cloudChat(let m, let k): AgentTabKey(machine: m, key: k); case .cloudTab(let m): AgentTabKey(machine: m, key: "") } }
-    static func shownTab(of pane: PaneModel, services: AppServices) -> TabModel? { services.paneController(for: pane)?.selectedTab ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : nil) }
+    /// Converts a resolved ``CloudChatFocus`` into an ``AgentTabKey``; an empty `key` denotes a non-chat Cloud tab
+    /// (remote terminal or Cloud-bound browser) targeting `machine` directly.
+    private static func resolveTarget(_ r: CloudChatFocus) -> AgentTabKey? {
+        switch r {
+        case .asBefore: nil
+        case .cloudChat(let m, let k): AgentTabKey(machine: m, key: k)
+        case .cloudTab(let m): AgentTabKey(machine: m, key: "")
+        }
+    }
+
+    /// The tab `pane` currently shows: a shown pane's strip selection is authoritative (even when nil for an app-only page).
+    static func shownTab(of pane: PaneModel, services: AppServices) -> TabModel? {
+        if let controller = services.paneController(for: pane) { return controller.selectedTab }
+        return pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : nil
+    }
+
     static func openOnCloud(_ kind: RightColumnPlacement.Kind, pane: PaneModel, invocation: ActionInvocation, namesPlace: Bool = false, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, services: AppServices) -> Bool {
         let named = invocation.target?.kind == .tab ? pane.tabs.first { $0.id == invocation.target?.id } : nil
         let byPerson = invocation.origin == .user, placed = namesPlace || (invocation.besideCaller && !(kind == .browser && invocation.besideTakesFocus))
@@ -38,6 +52,8 @@ extension CloudFrontedChats {
         guard let target = cloudChat(shownBy: named ?? shownTab(of: pane, services: services), byPerson: byPerson, namesPlace: placed, services: services) ?? cloudChat(showingPage: page, byPerson: byPerson, namesPlace: placed, services: services) else { return false }
         return openOnCloud(kind, chat: target, in: controller, cwd: cwd, typing: typing, url: url, split: split, services: services)
     }
+
+    /// Opens `kind` on `chat`'s Cloud machine; returns false when the caller should keep the pane's own local route.
     static func openOnCloud(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, in source: PaneController? = nil, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, onOpened: (@MainActor () -> Void)? = nil, services: AppServices) -> Bool {
         if kind == .browser, !CloudChatFocus.routesBrowserScheme(url?.scheme) { return false }
         let folder = cwd ?? (chat.key.isEmpty ? nil : services.agentTabs.terminalFolder(of: chat.key, machine: chat.machine, on: services.machines.session(chat.machine)?.daemon))
@@ -46,7 +62,7 @@ extension CloudFrontedChats {
         guard let session = services.machines.session(chat.machine), let source else { return false }
         if kind == .browser { return openBrowser(machine: session.daemon, in: source, besideChat: false, split: split, url: url, onOpened: onOpened, services: services) }
         guard kind == .terminal else { return false }
-        if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: source.pane, home: source.daemon, cwd: folder, splitting: split, typing: typing) { services.registry.refuse(failure: failure) } else { onOpened?() }
+        if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: source.pane, home: source.daemon, cwd: folder, splitting: split, typing: typing, finished: { if $0 != nil { onOpened?() } }) { services.registry.refuse(failure: failure) }
         return true
     }
     static func applyBrowserBadge(for tab: TabModel, daemon: DaemonService, workspace: String?, engine: BrowserEngineKind, to item: inout TabItem, services: AppServices) {

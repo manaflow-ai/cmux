@@ -12,9 +12,8 @@ import Testing
 /// A Cloud chat's Terminal and Browser open on its Cloud machine, never on this Mac (cmux#55413).
 @MainActor @Suite(.serialized)
 struct CloudChatToolsTests {
-    /// A Cloud chat a Mac tab shows in place (CloudFrontedChats): its Terminal never falls back to a terminal on this
-    /// Mac (with no pane listing the Mac tab it says why); its Browser opens beside that tab, so with no pane it is the
-    /// pane's own; this Mac's chats keep the local route.
+    /// A Cloud chat a Mac tab shows in place (CloudFrontedChats): neither its Terminal nor its Browser falls back to
+    /// this Mac (with no pane listing the Mac tab both refuse and return true); this Mac's chats keep the local route.
     @Test func theHeaderToolsOfACloudChatTargetTheCloudMachine() {
         let services = MachineIconTests.services()
         AppActions.bind(services)
@@ -22,10 +21,11 @@ struct CloudChatToolsTests {
         let chat = AgentTabKey(machine: session.machineID, key: "chat-1"), local = services.machines.local.machineID
         services.agentTabs.frontedChats.front(AgentTabKey(machine: local, key: "mac-1"),
                                               with: CloudFrontedChats.Front(machine: session.machineID, key: chat.key, workspace: "ws-chat"))
-        var terminal: Bool?
-        #expect(CloudFrontedChats.openTool(.browser, chat: chat, cwd: nil, services: services) == nil)
-        _ = services.registry.capturingRefusal { terminal = CloudFrontedChats.openTool(.terminal, chat: chat, cwd: "/root/app", services: services) }
-        #expect(terminal == true, "the terminal opens on the machine, not as a split of this Mac's tab")
+        var browser: Bool?, terminal: Bool?
+        let browserRefusal = services.registry.capturingRefusal { browser = CloudFrontedChats.openTool(.browser, chat: chat, cwd: nil, services: services) }
+        let terminalRefusal = services.registry.capturingRefusal { terminal = CloudFrontedChats.openTool(.terminal, chat: chat, cwd: "/root/app", services: services) }
+        #expect(browser == true && browserRefusal == WorkspaceVerbStrings.machineNotConnected, "the browser keeps the Cloud route and refuses instead of falling back to this Mac")
+        #expect(terminal == true && terminalRefusal == WorkspaceVerbStrings.machineNotConnected, "the terminal opens on the machine, not as a split of this Mac's tab")
         #expect(CloudFrontedChats.openTool(.browser, chat: AgentTabKey(machine: local, key: "chat-2"), cwd: nil, services: services) == nil)
         #expect(CloudFrontedChats.openTool(.terminal, chat: AgentTabKey(machine: local, key: "chat-2"), cwd: "/tmp", services: services) == nil)
     }
