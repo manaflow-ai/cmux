@@ -217,7 +217,27 @@ final class ActiveLookGlassEffectView: NSGlassEffectView {
             self.countedWindow = nil
             countedScope = nil
         }
+        if newWindow !== window { stillGeometry.forget() }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// Whether this glass's graph hears a change of the window's geometry (``GlassHostGeometryGate``).
+    private var stillGeometry = GlassHostGeometryGate()
+
+    /// AppKit's walk of a window geometry change reaches the glass before its graph's host: a glass that kept its place,
+    /// size and scale keeps its graph from rendering again.
+    @objc(geometryInWindowDidChange)
+    func geometryInWindowDidChange() {
+        stillGeometry.windowGeometryChanged(self)
+        typealias Method = @convention(c) (NSView, Selector) -> Void
+        let selector = NSSelectorFromString("geometryInWindowDidChange") // crash-allow: AppKit private selector, called only when NSGlassEffectView responds to it (superImplementation)
+        guard let implementation = Self.superImplementation(selector) else { return }
+        unsafeBitCast(implementation, to: Method.self)(self, selector)
+    }
+
+    override func willRemoveSubview(_ subview: NSView) {
+        stillGeometry.willRemove(subview)
+        super.willRemoveSubview(subview)
     }
 
     override func viewDidMoveToWindow() { during { super.viewDidMoveToWindow() } }
