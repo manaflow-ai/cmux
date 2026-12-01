@@ -7159,12 +7159,17 @@ export class AcpmuxDirectClient {
     if (this.hostHidden && this.hiddenHole?.generation !== generation)
       this.hiddenHole = { sessionId, generation, afterSeq: hostLast ?? pageEnd ?? this.lastSeq };
     // Attached while hidden (`quietHidden`): acpmux omits `session/update` past this page until shown.
+    // Prefer `pageThrough` or `pageEnd` over `result.lastSeq` (which may already be past omitted records).
     if (
       this.shownToAcpmux?.sessionId === sessionId &&
       !this.shownToAcpmux.visible &&
       this.quietHiddenHole?.generation !== generation
     )
-      this.quietHiddenHole = { sessionId, generation, afterSeq: hostLast ?? pageEnd ?? this.lastSeq };
+      this.quietHiddenHole = {
+        sessionId,
+        generation,
+        afterSeq: typeof result?.pageThrough === "number" ? result.pageThrough : (pageEnd ?? this.lastSeq),
+      };
     // A lag marker before this reply (`resyncAfterLag`): read from where the page was read, so
     // events dropped after it come back.
     const lagOwed = this.lagOwed;

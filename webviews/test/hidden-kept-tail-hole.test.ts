@@ -361,3 +361,67 @@ test("carry() preserves hidden holes in gapSeqs so a replacement client does not
   expect(carried).toBeDefined();
   expect(carried!.gapSeqs).toContain(3);
 });
+
+test("attaching while hidden without pageThrough anchors quietHiddenHole at pageEnd, not log end", async () => {
+  const initialLog: RecordEntry[] = [
+    promptRecord(1, "why is this failing"),
+    turnStartedRecord(2, "why is this failing"),
+    toolCallRecord(3, "call-1", "ls -la"),
+  ];
+  const fullLog: RecordEntry[] = [
+    ...initialLog,
+    toolCallRecord(4, "call-2", "rg OAuth"),
+    replyChunkRecord(18, "### Why this happens\n\nReply past pageEnd must not be skipped."),
+    turnEndRecord(21),
+    turnResultRecord(22),
+  ];
+
+  // Daemon omits `pageThrough` and reports `lastSeq = 20` (already past the page's events 1..3).
+  class NoPageThroughDaemon extends LocalDaemon {
+    override send(raw: string): void {
+      const msg = JSON.parse(raw) as { id?: number; method: string; params?: Record<string, unknown> };
+      if (msg.method === "_acpmux/attach" && msg.id !== undefined) {
+        this.asked.push(msg);
+        return queueMicrotask(() =>
+          this.onmessage?.({
+            data: JSON.stringify({
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: {
+                session: this.summary(),
+                events: initialLog,
+                hasMore: false,
+                lastSeq: 20,
+              },
+            }),
+          }),
+        );
+      }
+      super.send(raw);
+    }
+  }
+
+  // Attach while the document is already hidden.
+  docHidden = true;
+  const daemon1 = new NoPageThroughDaemon(fullLog);
+  const first = await startClient(daemon1);
+  first.client.handOverCurrentTail();
+
+  // Turn boundaries arrive past the omitted range (4..20), advancing lastSeq to 22.
+  daemon1.notify("_acpmux/event", turnEndRecord(21));
+  daemon1.notify("_acpmux/event", turnResultRecord(22));
+  await flush();
+
+  first.client.close();
+  openClients.pop();
+
+  const savedTail = keptTail(SESSION);
+  expect(savedTail).toBeDefined();
+  expect(savedTail!.events.map((e) => e.seq)).toEqual([1, 2, 3]);
+  expect(savedTail!.historyExhausted).toBe(false);
+
+  docHidden = false;
+  const daemon2 = new LocalDaemon(fullLog);
+  const reopened = await startClient(daemon2);
+  expect(assistantTextOf(reopened.snapshot())).toContain("Reply past pageEnd must not be skipped.");
+});
