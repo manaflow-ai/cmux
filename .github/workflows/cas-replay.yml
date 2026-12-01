@@ -317,14 +317,45 @@ jobs:
       # re-push used to cancel that replay part way (about 117 runner-min in three hours on one
       # branch). Such a pull request runs the driver's unit test above and skips the replay. Push,
       # dispatch, and a pull request that changes an input still run it. A failed diff runs it too.
+      # A push replays only when main has a seed run B1 has not replayed yet. B1's input is main's
+      # published seeds, not this push: every webviews/ merge to feat-cmux-next used to replay the same
+      # two seeds for 40 to 70 min (ci_job_verdicts 2026-12-01: 817 of 818 B1 runner-min in 24 h judged
+      # waste, 0 caught; ask-2289d6af54). A failed lookup replays, as before.
+      - name: Newest main seed run
+        id: seed
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          run=$(curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$REPO/actions/workflows/seed-derived-data.yml/runs?branch=main&status=success&per_page=1" \
+            | python3 -c 'import json,sys; r=json.load(sys.stdin)["workflow_runs"]; print(r[0]["id"] if r else "")') || run=""
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "Newest successful main seed run: ${run:-unknown}"
+
+      - name: Has this seed run been replayed?
+        id: seen
+        if: github.event_name == 'push' && steps.seed.outputs.run != ''
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/b1-marker
+          key: cas-replay-b1-${{ steps.seed.outputs.run }}
+          lookup-only: true
+
       - name: Decide whether this run needs the seed replay
         id: scope
         env:
           EVENT: ${{ github.event_name }}
+          SEEN: ${{ steps.seen.outputs.cache-hit }}
         run: |
           set -uo pipefail
           replay=true
-          if [[ "$EVENT" == pull_request ]] && changed="$(git diff --name-only HEAD^1 HEAD 2>/dev/null)"; then
+          if [[ "$EVENT" == push && "${SEEN:-}" == true ]]; then
+            replay=false
+            echo "::notice::B1 seed replay skipped: main's newest seed run was already replayed (its row stands)"
+          elif [[ "$EVENT" == pull_request ]] && changed="$(git diff --name-only HEAD^1 HEAD 2>/dev/null)"; then
             replay=false
             while IFS= read -r path; do
               case "$path" in
@@ -369,6 +400,13 @@ jobs:
           set -euo pipefail
           python3 scripts/cas/derived_data_replay.py --cas-replay cmux-tui/target/release/cas-replay \
             --count "$COUNT" --work "$RUNNER_TEMP/cas-replay-b1" | tee "$RUNNER_TEMP/b1.json"
+
+      - name: Save the B1 marker
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.scope.outputs.replay == 'true' && steps.seed.outputs.run != ''
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/b1.json
+          key: cas-replay-b1-${{ steps.seed.outputs.run }}
 
       - name: Keep the rows
         if: always() && steps.scope.outputs.replay == 'true'
@@ -529,9 +567,30 @@ jobs:
           key: cas-replay-a1-${{ steps.newest.outputs.key }}
           lookup-only: true
 
+      # A pull request replays A1 only when it changes A1's inputs: A1 replays published builds, so any
+      # other pull request gets the same row as feat-cmux-next (ci_job_verdicts 2026-12-01: 260 of 260
+      # A1 runner-min in 24 h judged waste, 0 caught; ask-2289d6af54). It compares the PR head's tree
+      # for those paths with feat-cmux-next's; a failed fetch replays.
+      - name: Decide whether this pull request needs the A1 replay
+        id: prscope
+        if: github.event_name == 'pull_request'
+        env:
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          replay=true
+          if git fetch --no-recurse-submodules --no-tags --depth=1 origin "$SHA" 2>/dev/null \
+            && git diff --quiet HEAD FETCH_HEAD -- scripts/cas/acpmux_update_replay.py tests/test_cas_acpmux_update_replay.py \
+              cmux-tui/crates/cmux-cas .github/workflows/cas-replay.yml .github/actions/setup-cmux-tui-rust \
+              cmux-tui/rust-toolchain.toml cmux-tui/Cargo.lock; then
+            replay=false
+            echo "::notice::A1 replay skipped: this pull request changes none of its inputs (feat-cmux-next's row stands)"
+          fi
+          echo "replay=$replay" >> "$GITHUB_OUTPUT"
+
       # The PR's own copy of the driver and its test (the checkout above is feat-cmux-next's).
       - name: Use this commit's driver
-        if: steps.seen.outputs.cache-hit != 'true' && github.event_name == 'pull_request'
+        if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false' && github.event_name == 'pull_request'
         env:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -540,15 +599,15 @@ jobs:
           git checkout "$SHA" -- scripts/cas tests/test_cas_acpmux_update_replay.py cmux-tui/crates/cmux-cas
 
       - name: Test the replay driver
-        if: steps.seen.outputs.cache-hit != 'true'
+        if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         run: python3 tests/test_cas_acpmux_update_replay.py
 
       - name: Set up pinned Rust
-        if: steps.seen.outputs.cache-hit != 'true'
+        if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Cache cargo build
-        if: steps.seen.outputs.cache-hit != 'true'
+        if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
@@ -559,14 +618,14 @@ jobs:
           save-if: false
 
       - name: Build cas-replay
-        if: steps.seen.outputs.cache-hit != 'true'
+        if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         working-directory: cmux-tui
         run: |
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --release --locked -p cmux-cas --bin cas-replay
 
       - name: Replay the newest published acpmux builds (A1)
-        if: steps.seen.outputs.cache-hit != 'true'
+        if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         env:
           BUILDS: ${{ inputs.builds || '12' }}
         run: |
@@ -575,18 +634,18 @@ jobs:
             --rev HEAD --walk 1500 --count "$BUILDS" --work "$RUNNER_TEMP/cas-replay-a1" | tee "$RUNNER_TEMP/a1.json"
 
       - name: Mark this build replayed
-        if: github.event_name == 'push' && steps.seen.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         run: mkdir -p "$RUNNER_TEMP/a1-marker" && cp "$RUNNER_TEMP/a1.json" "$RUNNER_TEMP/a1-marker/"
 
       - name: Save the marker
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.seen.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/a1-marker
           key: cas-replay-a1-${{ steps.newest.outputs.key }}
 
       - name: Keep the rows
-        if: always() && steps.seen.outputs.cache-hit != 'true'
+        if: always() && steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cas-replay-a1
