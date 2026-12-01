@@ -34,10 +34,10 @@ use cmux_json::JsonSet as _;
 /// What a start here would lack of the env a move asks about (RFD 0181 B7).
 #[path = "transfer_env_ask.rs"]
 mod env_ask;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_retired_backup_tests.rs"]
 mod retired_backup_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_unmarked_backup_tests.rs"]
 mod unmarked_backup_tests;
 

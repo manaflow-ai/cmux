@@ -52,6 +52,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_scratch  # noqa: E402
+
 CHECKS = (
     "check:effect-cleanup",
     "check:browser-lanes",
@@ -236,7 +239,37 @@ def submit_order(checks: list[str] | tuple[str, ...]) -> list[str]:
     return [c for c in CRITICAL_CHECKS if c in checks] + [c for c in checks if c not in CRITICAL_CHECKS]
 
 
+def lint_module():
+    """scripts/web_lint_prepush.py: the shared heavy pool and the crash test (heavy_pool_slot(), tool_crashed())."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import web_lint_prepush  # noqa: PLC0415
+
+    return web_lint_prepush
+
+
 def run_check(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
+    """CHECK's exit and output. The critical checks (the type check's tsgolint, the bundle matrix's esbuild and Vite
+    builds) take a slot of the heavy pool web lint's weighty checks share first: the fast gates run both gates side
+    by side under one cgroup limit (web_lint_prepush.heavy_pool_slot())."""
+    if check not in CRITICAL_CHECKS:
+        return run_check_now(webviews, check, fixit)
+    with lint_module().heavy_pool_slot(f"webviews {check}"):
+        return run_check_now(webviews, check, fixit)
+
+
+def crash_retried(webviews: Path, check: str, code: int, output: str, fixit: bool = False) -> tuple[int, str, bool]:
+    """A red that is a killed tool (web_lint_prepush.tool_crashed()) runs once more, after the side-by-side checks
+    are done; (exit, output, still killed)."""
+    lint = lint_module()
+    if code == 0 or not lint.tool_crashed(output):
+        return code, output, False
+    print(f"::warning title=webviews {check} (crashed)::{check} was killed in {webviews.parent}; it runs again",
+          flush=True)
+    code, output = run_check(webviews, check, fixit)
+    return code, output, code != 0 and lint.tool_crashed(output)
+
+
+def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int, str]:
     argv = niced(["bun", "run", check], check)
     if not (fixit and check == "typecheck" and FIXIT_COMPILE.is_file()):
         result = subprocess.run(argv, cwd=webviews, capture_output=True, text=True)
@@ -408,14 +441,8 @@ HOLDER_PREFIX = "fast-gate-webviews-base-"
 
 
 def sweep_dead_holders(prefix: str) -> int:
-    """cmux_next_fast_gates.sweep_dead_holders (one sweep for every holder of this kind), with its worktree prune."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import cmux_next_fast_gates  # noqa: PLC0415  (scripts/ci/cmux_next_fast_gates.py)
-
-    removed = cmux_next_fast_gates.sweep_dead_holders(prefix)
-    if removed:
-        subprocess.run(["git", "worktree", "prune"], capture_output=True, check=False)
-    return removed
+    """ci_scratch.sweep (one sweep for every holder of this kind), with its worktree prune."""
+    return ci_scratch.sweep(prefix)
 
 
 class BaseTree:
@@ -428,9 +455,8 @@ class BaseTree:
 
     def webviews(self) -> Path | None:
         if self.path is None:
-            sweep_dead_holders(HOLDER_PREFIX)
-            holder = Path(tempfile.mkdtemp(prefix=HOLDER_PREFIX))
-            (holder / ".owner-pid").write_text(str(os.getpid()))
+            ci_scratch.sweep(HOLDER_PREFIX, self.repo)
+            holder = ci_scratch.make_holder(HOLDER_PREFIX, self.repo)
             made = subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "--quiet", "--detach",
                                    str(holder / "base"), self.base], capture_output=True, text=True)
             if made.returncode != 0:
@@ -483,6 +509,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     base = BaseTree(repo, args.base) if args.base else None
     failed = []
+    infra: list[str] = []  # killed twice (crash_retried()): infra reds, not findings
     shown: dict[str, list[str]] = {}  # a failed check's findings, for --advisory-out
     try:
         # The checks are independent reads of the one installed tree: run them side by side (the serial sum was
@@ -491,9 +518,22 @@ def main(argv: list[str] | None = None) -> int:
         jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(os.cpu_count() or 2, 6)))
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
         futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(checks)}
+        # A killed check runs again after the rest are done (crash_retried()), so its second run has the memory
+        # the others held; killed again, it is an infra red named as one, never compared as findings.
+        done = {check: futures[check].result() for check in checks}
+        pool.shutdown(wait=True)
         for check in checks:
-            code, output = futures[check].result()
+            code, output = done[check]
             print(output, end="", flush=True)
+            code, output, killed = crash_retried(webviews, check, code, output, True)
+            if code and output is not done[check][1]:
+                print(output, end="", flush=True)
+            if killed:
+                note = lint_module().crash_note(f"webviews {check} (on {'the merge' if base else 'this commit'})")
+                print(f"::error title=webviews {check} (infra)::{note}", flush=True)
+                infra.append(check)
+                failed.append(check)
+                continue
             if code == 0:
                 continue
             base_webviews = base.webviews() if base else None
@@ -513,6 +553,13 @@ def main(argv: list[str] | None = None) -> int:
                 print("webviews checks: check:refresh-exports is new; base has no command, so this transition is not charged", flush=True)
                 continue
             base_code, base_output = run_check(base_webviews, check)
+            base_code, base_output, base_killed = crash_retried(base_webviews, check, base_code, base_output)
+            if base_killed:
+                note = lint_module().crash_note(f"webviews {check} (on the base {args.base[:12]})")
+                print(f"::error title=webviews {check} (infra)::{note}", flush=True)
+                infra.append(check)
+                failed.append(check)
+                continue
             new, old = (compare(output, base_output, str(repo), str(base_webviews.parent)) if base_code != 0
                         else ([shown for _, shown in findings(output, str(repo))], []))
             if not new and not old:
@@ -546,7 +593,10 @@ def main(argv: list[str] | None = None) -> int:
     where = "the pull request merged with its base" if args.base else "this commit"
     advisory = ([c for c in failed if advisory_class(c, shown.get(c, []))] if args.advisory_out is not None else [])
     for check in failed:
-        if check in advisory:
+        if check in infra:
+            print(f"::error title=webviews {check} (infra)::{check} was killed twice on {where}; an infra error, "
+                  "not a finding of this change")
+        elif check in advisory:
             kind = "lint-class" if CHECK_CLASSES[check][0] == "lint" else "only in files the app never ships"
             print(f"::warning title=webviews {check} (fix forward)::{check} fails on {where}; {kind}, so it is "
                   "reported and never fails the nightly")

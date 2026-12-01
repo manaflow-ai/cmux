@@ -58,6 +58,7 @@ import {
   initialOf,
   leadRoute,
   menuSizeNames,
+  otherTabRoutes,
   runsOffers,
   searchGroups,
   symbolOf,
@@ -1195,7 +1196,8 @@ function Columns({
     (shown && !shown.starred ? shown : undefined) ??
     (query ? byId(families.current) : undefined);
   const ownerTab = owner ? tabs.find((entry) => entry.routes.some((route) => route.id === owner.id)) : undefined;
-  const routes = ownerTab ? ownerTab.routes : [];
+  const otherRoutes = otherTabRoutes(ownerTab, owner?.id);
+  const hasOtherRoutes = otherRoutes.length > 0;
   const onChatTab = owner?.id === families.current;
   const activeAccount = onChatTab
     ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
@@ -1208,7 +1210,7 @@ function Columns({
   const authNote = auth ? authText(auth.verdict, t) : undefined;
   // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
   const avatarShown = !!owner && !owner.setUp;
-  const routeFace: Face | undefined = routes.length > 1 && owner ? { id: owner.id, name: owner.name } : undefined;
+  const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
   const face: Face | undefined = signedOut
     ? undefined
     : onChatTab && activeAccount
@@ -1227,7 +1229,7 @@ function Columns({
     ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
     : onChatTab && activeAccount
       ? activeAccount.name
-      : (signIn ?? (routes.length > 1 && owner ? owner.name : login));
+      : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
@@ -1251,11 +1253,19 @@ function Columns({
   const addAccount = account?.accounts.add ?? appAccounts?.add;
   const addFamily = (onChatTab ? accounts.list?.family : undefined) ?? owner?.accountFamily;
   const canAdd = !!addAccount && !!addFamily;
-  const [adding, setAdding] = useState<{ family: string; apiKey: boolean }>();
+  const [adding, setAdding] = useState<{ family: string; apiKey: boolean; harness: string; name: string }>();
+  // The sign-ins the sheet runs: this Mac's (a chat elsewhere has none; its card signs in there).
+  const accountSignIn = account?.accounts.signIn ?? appAccounts?.signIn;
+  const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
   const openAdd = () => {
     if (!addFamily) return;
     close();
-    setAdding({ family: addFamily, apiKey: signedOut });
+    setAdding({
+      family: addFamily,
+      apiKey: signedOut && !accountLogIn,
+      harness: owner?.id ?? addFamily,
+      name: owner?.name ?? ownerName,
+    });
     setAddingAccount(true);
   };
   /// An account switches in place: the card folds back to the avatar and the menu stays.
@@ -1270,17 +1280,13 @@ function Columns({
   // The card lists only accounts the harness is not on: its other routes (transports, logins, launch setups), and on the chat's own harness the chat's other accounts, CLI login included.
   type Other = { key: string; face: Face; name: string; detail?: string; disabled?: boolean; pick(): void };
   const others: Other[] = [
-    ...(routes.length > 1
-      ? routes
-          .filter((route) => route.id !== owner?.id)
-          .map((route) => ({
-            key: `route:${route.id}`,
-            face: { id: route.id, name: route.name },
-            name: route.name,
-            ...(route.note ? { detail: route.note } : {}),
-            pick: () => showRoute(route),
-          }))
-      : []),
+    ...otherRoutes.map((route) => ({
+      key: `route:${route.id}`,
+      face: { id: route.id, name: route.name },
+      name: route.name,
+      ...(route.note ? { detail: route.note } : {}),
+      pick: () => showRoute(route),
+    })),
     // A signed-out or expired login still lists the chat's saved accounts: switching is the way out.
     ...(onChatTab && accounts.list
       ? [
@@ -1399,7 +1405,7 @@ function Columns({
                     <PlusIcon />
                   </span>
                   <span className="acpmux-cols-name">
-                    {t(signedOut ? "picker.useApiKey" : "picker.addAccountMore")}
+                    {t(signedOut && !accountLogIn ? "picker.useApiKey" : "picker.addAccountMore")}
                   </span>
                 </DrivenRow>
               )}
@@ -1732,35 +1738,6 @@ function Columns({
                   <hr className="acpmux-cols-sep" />
                 </>
               )}
-              {/* A picked model's harness being set up (harnessSetup.ts): installing, signing in or
-              starting, or why it could not, whatever tab or search shows. */}
-              {setup && (
-                <>
-                  <output className="acpmux-cols-setup" data-busy={setup.busy ? "" : undefined}>
-                    {setup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
-                    <span className="acpmux-cols-setup-text">
-                      <span>{setup.text}</span>
-                      {setup.detail && (
-                        // tooltip-allow: the installer's last line can run long; the strip shows one line
-                        <span className="acpmux-cols-setup-detail" title={setup.detail}>
-                          {setup.detail}
-                        </span>
-                      )}
-                    </span>
-                    {setup.actions.map((action) => (
-                      <button
-                        key={action.label}
-                        type="button"
-                        className="acpmux-cols-update-action"
-                        onClick={action.run}
-                      >
-                        {action.label}
-                      </button>
-                    ))}
-                  </output>
-                  <hr className="acpmux-cols-sep" />
-                </>
-              )}
             </div>
             <div className="acpmux-cols-lists">
               <DrivenList
@@ -1830,6 +1807,36 @@ function Columns({
                   </DrivenRow>
                 )}
               </DrivenList>
+
+              {/* A picked model's harness being set up (harnessSetup.ts): aligned with the models
+              column, never cutting across the left harness rail. */}
+              {setup && (
+                <div className="acpmux-cols-setup-wrap">
+                  <output className="acpmux-cols-setup" data-busy={setup.busy ? "" : undefined}>
+                    {setup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
+                    <span className="acpmux-cols-setup-text">
+                      <span>{setup.text}</span>
+                      {setup.detail && (
+                        // tooltip-allow: the installer's last line can run long; the strip shows one line
+                        <span className="acpmux-cols-setup-detail" title={setup.detail}>
+                          {setup.detail}
+                        </span>
+                      )}
+                    </span>
+                    {setup.actions.map((action) => (
+                      <button
+                        key={action.label}
+                        type="button"
+                        className="acpmux-cols-update-action"
+                        onClick={action.run}
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </output>
+                  <hr className="acpmux-cols-sep" />
+                </div>
+              )}
 
               <DrivenList
                 ref={holdModelsList}
@@ -2070,6 +2077,9 @@ function Columns({
         <AddAccountDialog
           add={addAccount}
           family={adding.family}
+          harnessName={adding.name}
+          {...(accountSignIn ? { signIn: accountSignIn } : {})}
+          {...(accountLogIn ? { logIn: () => accountLogIn(adding.harness) } : {})}
           existing={accounts.list?.ids ?? (accounts.list?.accounts ?? []).map((choice) => choice.id)}
           {...(adding.apiKey ? { kinds: ["direct-api-key" as const] } : {})}
           onClose={() => setAddingAccount(false)}
