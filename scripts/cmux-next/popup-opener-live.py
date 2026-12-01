@@ -259,6 +259,8 @@ def host_state(driver, exclude_pid=-1):
         if (w.get("pid") == exclude_pid or w.get("app_name") in SYSTEM_CHROME or not w.get("is_on_screen", True)
                 or not 0 <= w.get("layer", 0) < 20 or bw < 40 or bh < 40):
             continue
+        if w.get("app_name") == "Cua Driver" and not w.get("title"):
+            continue  # the recorder's own clear full-display overlay (one per driver process)
         if bx < HOST_AREA[2] and bx + bw > HOST_AREA[0] and by < HOST_AREA[3] and by + bh > HOST_AREA[1]:
             over.append({"app": w.get("app_name"), "title": w.get("title"), "pid": w.get("pid"), "bounds": [bx, by, bw, bh]})
     state = {"pressure_level": int(level) if level.isdigit() else level,
