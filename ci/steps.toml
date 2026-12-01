@@ -3650,6 +3650,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/person/*",
   "cmux-tui/crates/acpmux/src/hub/pool/*",
   "cmux-tui/crates/acpmux/src/hub/remote_sandbox/*",
+  "cmux-tui/crates/acpmux/src/hub/spawn/*",
   "cmux-tui/crates/acpmux/src/hub/start_gate/*",
   "cmux-tui/crates/acpmux/src/hub/turns/*",
   "cmux-tui/crates/acpmux/src/hub/v1_source/*",
