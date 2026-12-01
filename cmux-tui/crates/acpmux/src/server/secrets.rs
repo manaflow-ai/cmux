@@ -16,14 +16,10 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-/// The reply to a secret method, or None for any other method.
-pub(super) async fn dispatch(
-    hub: &Arc<Hub>,
-    conn: &Arc<Conn>,
-    m: &str,
-    params: &Value,
-) -> Option<Result<Value, RpcError>> {
-    if !matches!(
+/// Whether [`dispatch`] answers `m`: `server::chats::route` asks this first, so it builds and
+/// boxes this dispatcher's future only for its own methods.
+pub(super) fn owns(m: &str) -> bool {
+    matches!(
         m,
         method::MUX_SECRET_REQUEST
             | method::MUX_SECRET_SUBMIT
@@ -32,7 +28,17 @@ pub(super) async fn dispatch(
             | method::MUX_CHAT_SECRETS_SET
             | method::MUX_CHAT_SECRETS_CLEAR
             | method::MUX_CHAT_SECRETS_LIST
-    ) {
+    )
+}
+
+/// The reply to a secret method, or None for any other method.
+pub(super) async fn dispatch(
+    hub: &Arc<Hub>,
+    conn: &Arc<Conn>,
+    m: &str,
+    params: &Value,
+) -> Option<Result<Value, RpcError>> {
+    if !owns(m) {
         return None;
     }
     Some(handle(hub, conn, m, params).await)

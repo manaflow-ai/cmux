@@ -179,11 +179,15 @@ pub(super) async fn route(
         return reply;
     }
     // The secret methods check their own callers and never reach a peer (`secrets.rs`).
-    if let Some(reply) = heap(|| super::secrets::dispatch(hub, conn, m, &params)).await {
+    if super::secrets::owns(m)
+        && let Some(reply) = heap(|| super::secrets::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     // So do the MCP connect methods: the person answers the card (`mcp_connect.rs`).
-    if let Some(reply) = heap(|| super::mcp_connect::dispatch(hub, conn, m, &params)).await {
+    if super::mcp_connect::owns(m)
+        && let Some(reply) = heap(|| super::mcp_connect::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     // A one-shot completion runs a harness CLI with the user's own login:
@@ -200,14 +204,20 @@ pub(super) async fn route(
         return reply;
     }
     // So do the sub-session methods (`subsessions.rs`): this daemon's own sessions only.
-    if let Some(reply) = heap(|| super::subsessions::dispatch(hub, conn, m, &params)).await {
+    if super::subsessions::owns(m)
+        && let Some(reply) = heap(|| super::subsessions::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
-    if let Some(reply) = heap(|| super::races::dispatch(hub, conn, m, &params)).await {
+    if super::races::owns(m)
+        && let Some(reply) = heap(|| super::races::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     // So do the forum methods (`forum.rs`): this daemon's own log.
-    if let Some(reply) = heap(|| super::forum::dispatch(hub, conn, m, &params)).await {
+    if super::forum::owns(m)
+        && let Some(reply) = heap(|| super::forum::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     // So do the process methods (`processes.rs`).
@@ -221,13 +231,17 @@ pub(super) async fn route(
     if let Some(reply) = super::processes::dispatch(hub, conn, m, &params).await {
         return reply;
     }
-    if let Some(reply) = heap(|| super::bg_tasks::dispatch(hub, conn, m, &params)).await {
+    if super::bg_tasks::owns(m)
+        && let Some(reply) = heap(|| super::bg_tasks::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     if let Some(reply) = super::parked_waits::dispatch(hub, conn, m, &params) {
         return reply;
     }
-    if let Some(reply) = heap(|| super::run_elsewhere::dispatch(hub, conn, m, &params)).await {
+    if super::run_elsewhere::owns(m)
+        && let Some(reply) = heap(|| super::run_elsewhere::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     // The machine's GitHub poller (`github_prs.rs`, `pr_poller.rs`).
@@ -238,7 +252,9 @@ pub(super) async fn route(
     if let Some(reply) = super::github_write::dispatch(hub, conn, m, &params).await {
         return reply;
     }
-    if let Some(reply) = heap(|| super::surgery::dispatch(hub, conn, m, &params)).await {
+    if super::surgery::owns(m)
+        && let Some(reply) = heap(|| super::surgery::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     if let Some(reply) = super::goal::dispatch(hub, conn, m, &params) {
@@ -248,26 +264,39 @@ pub(super) async fn route(
         return reply;
     }
     // The plan approval card's builds (`plan_build.rs`): sub-sessions of this daemon.
-    if let Some(reply) = heap(|| super::plan_build::dispatch(hub, conn, m, &params)).await {
+    if super::plan_build::owns(m)
+        && let Some(reply) = heap(|| super::plan_build::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     if let Some(reply) = super::agent_home::dispatch(conn, m, &params).await {
         return reply;
     }
-    if let Some(reply) = heap(|| super::memory_inbox::dispatch(hub, conn, m, &params)).await {
-        return reply;
-    }
-    if let Some(reply) = heap(|| super::prompt_coach::dispatch(hub, conn, m, &params)).await {
-        return reply;
-    }
-    if let Some(reply) = heap(|| super::pull_request_actions::dispatch(hub, conn, m, &params)).await
+    if super::memory_inbox::owns(m)
+        && let Some(reply) = heap(|| super::memory_inbox::dispatch(hub, conn, m, &params)).await
     {
         return reply;
     }
-    if let Some(reply) = heap(|| super::workflow_runs::dispatch(hub, conn, m, &params)).await {
+    if super::prompt_coach::owns(m)
+        && let Some(reply) = heap(|| super::prompt_coach::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
-    if let Some(reply) = heap(|| super::workflow_activity::dispatch(hub, conn, m, &params)).await {
+    if super::pull_request_actions::owns(m)
+        && let Some(reply) =
+            heap(|| super::pull_request_actions::dispatch(hub, conn, m, &params)).await
+    {
+        return reply;
+    }
+    if super::workflow_runs::owns(m)
+        && let Some(reply) = heap(|| super::workflow_runs::dispatch(hub, conn, m, &params)).await
+    {
+        return reply;
+    }
+    if super::workflow_activity::owns(m)
+        && let Some(reply) =
+            heap(|| super::workflow_activity::dispatch(hub, conn, m, &params)).await
+    {
         return reply;
     }
     // Moving a chat to another daemon (`hub/transfer_out.rs`): a bundle holds the whole chat and
@@ -833,3 +862,7 @@ fn terminal_unverified() -> RpcError {
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "chats_prompt_suggestions_push_tests.rs"]
 mod prompt_suggestions_push_tests;
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "chats_route_boxing_tests.rs"]
+mod route_boxing_tests;

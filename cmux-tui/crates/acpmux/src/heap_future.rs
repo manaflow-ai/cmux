@@ -17,6 +17,10 @@
 //! the first poll, and moves it to the heap: the frame that awaits it keeps one pointer. Use it
 //! on the request path for a future of a few KiB or more (`-Zprint-type-sizes` gives the size).
 //! `tests/request_stack.rs` runs requests on a 2 MiB worker.
+//!
+//! A boxed future is an allocation of its whole size, made whether or not it does work: a
+//! dispatcher that answers `None` for every method but its own is boxed behind its own
+//! synchronous `owns(m)` check (`server::chats::route`), never speculatively.
 
 use std::future::Future;
 use std::pin::Pin;
