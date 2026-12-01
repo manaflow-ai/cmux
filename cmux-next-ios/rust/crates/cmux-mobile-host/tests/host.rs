@@ -531,6 +531,7 @@ async fn exercise_services_unbounded(fixture: &Fixture, kind: TransportKind, opt
             "bundle-v1",
             "zstd-stream-v1",
             "api-describe-v1",
+            "link-events-v1",
             "browser-stream-v1",
             "browser-video-track-v1",
             "surface-stream-v1",
