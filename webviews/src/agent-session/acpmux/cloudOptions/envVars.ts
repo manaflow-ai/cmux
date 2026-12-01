@@ -39,24 +39,36 @@ export async function readFolderEnv(post: Post, cwd: string): Promise<FolderEnvA
 export const folderRef = (file: string, name: string) => `folder:${file}#${name}`;
 export const dependencyRef = (environment: string) => `env:${environment}`;
 
+/// Mirrors cmux-platform `Secrets.ts` `keyShapedName`: credential-shaped names belong in a Saved Cloud
+/// Environment's Vault secrets (with host pins), never in plaintext on the VM's disk.
+const SECRET_ENV_NAME = /(^|_)(API_KEY|APIKEY|TOKEN|SECRET|SECRET_KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD)$/i;
+
+export function isSecretEnvName(name: string): boolean {
+  return SECRET_ENV_NAME.test(name.trim());
+}
+
+export function isFolderSecret(variable: Pick<FolderEnvVariable, "name" | "secret">): boolean {
+  return variable.secret || isSecretEnvName(variable.name);
+}
+
 /// Whether `name` is picked from the folder.
 export function folderPicked(vars: readonly CloudEnvVar[] | undefined, name: string): boolean {
   return !!vars?.some((v) => v.scope === "folder" && v.name === name);
 }
 
-/// `vars` with the folder's `variable` picked or not. A folder entry never carries a value.
+/// `vars` with the folder's `variable` picked or not. Secret-shaped folder variables are never attached to
+/// plaintext VM delivery (they belong in Saved Cloud Environment Vault secrets).
 export function withFolder(
   vars: readonly CloudEnvVar[] | undefined,
   variable: FolderEnvVariable,
   on: boolean,
 ): CloudEnvVar[] {
   const rest = (vars ?? []).filter((v) => !(v.scope === "folder" && v.name === variable.name));
-  return on
-    ? [...rest, { name: variable.name, scope: "folder", secretRef: folderRef(variable.file, variable.name) }]
-    : rest;
+  if (!on || isFolderSecret(variable)) return rest;
+  return [...rest, { name: variable.name, scope: "folder", secretRef: folderRef(variable.file, variable.name) }];
 }
 
-/// `vars` with every one of the folder's `variables` picked, or none of them.
+/// `vars` with every plain folder variable picked, or none of them.
 export function withAllFolder(
   vars: readonly CloudEnvVar[] | undefined,
   variables: readonly FolderEnvVariable[],
