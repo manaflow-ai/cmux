@@ -24,9 +24,20 @@ class Test(unittest.TestCase):
         names = lambda ch: [g[0] for g in mod.selected(ch)]
         self.assertEqual(names(["README.md", "docs/x.md"]), [])
         self.assertEqual(names(["cmux-tui/src/main.rs"]), ["No literal state roots (per-build isolation S7, cx-is1kf.8)"])
-        self.assertEqual(len(names(["Packages/macOS/CmuxNext/Sources/A.swift"])), len(mod.GUARDS))
+        swift = names(["Packages/macOS/CmuxNext/Sources/A.swift"])
+        self.assertEqual(sorted(swift), sorted(n for n, _, _ in mod.GUARDS
+                                               if n not in ("XCStrings structure", "Localization parity")))
         self.assertIn("Reduce Motion audit", names(["webviews/src/x.tsx"]))
         self.assertNotIn("Main-thread concurrency", names(["webviews/src/x.tsx"]))
+
+    def test_catalog_checks_route_on_any_catalog(self):
+        # cmux#55708 (2026-11-27) dropped a catalog's "version" key under webviews/ and no pull request check saw it.
+        catalog = "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/turn.timeline.total.xcstrings"
+        self.assertIn("XCStrings structure", [g[0] for g in mod.selected([catalog])])
+        self.assertIn("Localization parity", [g[0] for g in mod.selected(["Resources/Localizable.xcstrings"])])
+        self.assertIn("Workspace Swift package groups",
+                      [g[0] for g in mod.selected(["cmux.xcworkspace/contents.xcworkspacedata"])])
+        self.assertNotIn("XCStrings structure", [g[0] for g in mod.selected(["webviews/src/x.tsx"])])
 
     def test_only_a_new_red_fails(self):
         merge = {"a": (1, "", 0.0), "b": (1, "", 0.0), "c": (0, "", 0.0)}
