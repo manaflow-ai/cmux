@@ -259,7 +259,7 @@
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn[data-on="true"] {
-  background: color-mix(in srgb, var(--agent-text) 12%, transparent);
+  background: var(--ds-color-selection);
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn:focus-visible {
