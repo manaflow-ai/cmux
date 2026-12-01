@@ -1005,4 +1005,8 @@ test("a started chat still lists uninstalled and probe-failed harnesses grayed o
   expect(tabFor("OpenClaw")?.hasAttribute("data-off")).toBe(true);
   expect(tabFor("OpenCode")?.hasAttribute("data-off")).toBe(true);
   expect(tabFor("Antigravity")?.hasAttribute("data-off")).toBe(true);
+  // Clicking the probe-failed OpenClaw tab does not list stale models or hold a fork.
+  await showTab("OpenClaw");
+  expect(models()).toEqual([]);
+  expect(await heldHarness()).toBeUndefined();
 });

@@ -43,10 +43,10 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     { probeUrl: "https://antigravity.google" },
   ),
-  openclaw: withNetworkRetry(
-    // l10n-allow: a shell command Install runs, never shown as text
-    "npm install -g openclaw",
-    { probeUrl: "https://registry.npmjs.org" },
+  openclaw: npmOrNative(
+    "openclaw",
+    "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --runtime bun",
+    "https://openclaw.ai",
   ),
 };
 

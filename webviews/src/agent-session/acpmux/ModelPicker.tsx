@@ -1245,7 +1245,14 @@ export function ModelPicker(props: ModelPickerProps) {
   const carriedEffort = (model: ModelChoice) => carriedEffortForModel(props.effort, model);
   const selectModel = (model: ModelChoice) => {
     const owner = owners.get(model);
-    if (model.unavailable || model.defaultChoice || !owner?.pickable || cloudDisconnected(owner)) return;
+    if (
+      model.unavailable ||
+      model.defaultChoice ||
+      !owner?.pickable ||
+      cloudDisconnected(owner) ||
+      (staleHere(owner) && !owner.ids.includes(harness ?? ""))
+    )
+      return;
     // A typed effort/fast mode, or a model of another harness, lands as one combo. A plain pick of another
     // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
     // are independent; Codex resets its level on a switch).
@@ -1511,9 +1518,10 @@ export function ModelPicker(props: ModelPickerProps) {
   const pickQuick = (model: QuickModel): boolean => {
     const owner = harnesses.find((entry) => entry.id === model.family);
     if (!owner || model.disabled || !owner.pickable) return false;
+    const here = owner.ids.includes(harness ?? "");
+    if (staleHere(owner) && !here) return false;
     if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast);
     const harnessId = owner.acpmuxHarness ?? owner.id;
-    const here = owner.ids.includes(harness ?? "");
     if (onCombo && (model.effort || model.fast || !here)) {
       onCombo({ harness: harnessId, model: model.id, effort: model.effort, fast: model.fast });
       return false;
