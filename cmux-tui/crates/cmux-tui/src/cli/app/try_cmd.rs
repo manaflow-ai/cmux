@@ -153,31 +153,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
             .map(Command::Tip)
             .map_err(UsageError::new);
     }
-    // The copies: `cmux try` alone lists them, `stop` and `open` act on one (copies.rs).
-    match rest.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] | ["list"] => return Ok(Command::List),
-        ["stop"] => return Ok(Command::Stop { which: None }),
-        ["stop", which] if !which.starts_with('-') => {
-            return Ok(Command::Stop { which: Some((*which).to_owned()) });
-        }
-        ["open"] => return Ok(Command::Open { which: None }),
-        ["open", which] if !which.starts_with('-') => {
-            return Ok(Command::Open { which: Some((*which).to_owned()) });
-        }
-        _ => {}
-    }
-    if rest.iter().any(|word| word == "--share") {
-        let words: Vec<&String> = rest.iter().filter(|word| *word != "--share").collect();
-        return match words.as_slice() {
-            [target] if resolve::classify(target).is_some() => {
-                Ok(Command::Share { target: (*target).clone() })
-            }
-            [target] if !target.starts_with('-') => {
-                Err(UsageError::new(messages().not_found.replace("{target}", target)))
-            }
-            [extra, ..] => Err(unexpected(extra)),
-            [] => Err(UsageError::new(messages().usage)),
-        };
+    // `cmux try` alone, `stop`, `open` and `--share` (copies.rs).
+    if let Some(parsed) = copies::parse(rest) {
+        return parsed;
     }
     let mut dry_run = false;
     let mut app = None;
@@ -278,16 +256,6 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
     }
 }
 
-/// The line `cmux try <target> --share` prints: what the other person pastes. A PR, branch or commit of
-/// manaflow-ai/cmux needs no checkout on their side (copies.rs keeps one for them).
-pub(crate) fn share_line(target: &str) -> Option<String> {
-    Some(match resolve::classify(target)? {
-        resolve::Spec::Pull(number) => format!("cmux try {number}"),
-        resolve::Spec::Commit(sha) => format!("cmux try {sha}"),
-        resolve::Spec::Branch(branch) => format!("cmux try {}", copy::shell_word(&branch)),
-    })
-}
-
 /// Runs `command`.
 pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let messages = messages();
@@ -313,30 +281,8 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     if let Command::Tip(action) = command {
         return tip::run(global, action);
     }
-    match command {
-        Command::List => return copies::run_list(global),
-        Command::Stop { which } => return copies::run_stop(global, which.as_deref()),
-        Command::Open { which } => return copies::run_open(global, which.as_deref()),
-        Command::Share { target } => {
-            let Some(line) = share_line(target) else {
-                return failure(
-                    "try.not_found",
-                    &messages.not_found.replace("{target}", target),
-                    global.output,
-                );
-            };
-            if global.output == OutputMode::Human {
-                // The line alone on stdout (`cmux try N --share | pbcopy`), the words on stderr.
-                println!("{line}");
-                eprintln!("{}", messages.share_hint);
-                return 0;
-            }
-            return super::super::wire::print_local_success(
-                &json!({ "line": line }),
-                global.output,
-            );
-        }
-        _ => {}
+    if let Some(code) = copies::run(global, command) {
+        return code;
     }
     // `status` and `undo` read the store of the app this CLI belongs to.
     let (app, _) = find_app(global, None);

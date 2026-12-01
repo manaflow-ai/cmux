@@ -269,3 +269,7 @@ pub(super) fn read_live(commit: &str, base: &str) -> super::Live {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "resolve_tests.rs"]
+mod tests;
