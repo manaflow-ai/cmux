@@ -187,11 +187,7 @@ final class SettingsWindowService: InternalPageProvider {
             SettingsListRow.machine(id: session.machineID, title: session.host.label, subtitle: session.host.destination.description,
                                     icon: icon(session.machineID), symbol: "server.rack", isActive: Self.isConnected(session.daemon.store.connectionState))
         }
-        let cloud = machines.cloud.map { session in
-            SettingsListRow.machine(id: session.machineID, title: session.machine.title, icon: icon(session.machineID),
-                                    symbol: "cloud", isActive: Self.isConnected(session.daemon.store.connectionState))
-        }
-        return ssh + cloud
+        return ssh
     }
 
     private static func isConnected(_ state: DaemonConnectionState) -> Bool {

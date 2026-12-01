@@ -24,7 +24,7 @@ enum WatchdogReporting {
             hangs.noteHang(duration: hang.duration, addresses: hang.addresses, otherThreads: hang.otherThreads.map { ($0.name, $0.addresses) })
             collector?.noteHang(duration: hang.duration, addresses: hang.addresses)
         }
-        reporter.followTeamMembers(ObservationStream { [weak auth = services.cloud.auth] in auth.flatMap { auth in auth.user.flatMap {
+        reporter.followTeamMembers(ObservationStream { [weak auth = services.account.auth] in auth.flatMap { auth in auth.user.flatMap {
             CrashReportIdentity.member(userID: auth.isSignedIn ? $0.id : nil, name: $0.displayName, email: $0.primaryEmail, teamIDs: auth.teams.map(\.id)) } } })
         // ~/Library/Logs/<bundle id>/hangs, listed in Debug Settings > Hangs.
         watchdog.episodes = HangFileTunables.recorder(bundleID: Bundle.main.bundleIdentifier)

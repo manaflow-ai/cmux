@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentActivity
 import CmuxNextAgentPane
 import CmuxNextDaemonService
 import CmuxNextOnboarding
@@ -17,7 +16,7 @@ final class ExternalOpenController {
     unowned let services: AppServices
     let router: ExternalOpenRouter
     private(set) var pending: [ExternalOpenRoute] = []
-    /// The `ssh://` link question: acpmux peers and saved SSH machines are known hosts, and
+    /// The `ssh://` link question: saved SSH machines are known hosts, and
     /// "Always allow this host" writes `ssh.linkAllowedHosts` (Settings > Privacy and Security).
     private(set) lazy var sshGate = makeSSHGate()
     /// Files from another app into a chat's composer (``attachToChat(_:from:)``).
@@ -27,10 +26,7 @@ final class ExternalOpenController {
         let services = services
         return ExternalLinkGate(
             knownHosts: { @MainActor [weak services] in
-                let saved = services?.machines.ssh.map(\.host.destination.host) ?? []
-                guard let socket = AgentLaneStore.shared.socketPath,
-                      let peers = try? await AcpmuxPeerList(socketPath: socket).peers(deadline: .seconds(1)) else { return saved }
-                return saved + peers.map(\.name) + ExternalLinkGate.peerHosts(peers.compactMap(\.url))
+                services?.machines.ssh.map(\.host.destination.host) ?? []
             },
             allowedHosts: { @MainActor [weak services] in services?.settings.map { SSHLinkHostsSetting().hosts(in: $0.snapshot.root) } ?? [] },
             rememberHost: { @MainActor [weak services] host in
@@ -44,7 +40,7 @@ final class ExternalOpenController {
     init(services: AppServices) {
         self.services = services
         // Cloud auth's own matcher, so every callback form it accepts (host or path) reaches sign-in, never `link.open`.
-        let auth = services.cloud.auth
+        let auth = services.account.auth
         router = ExternalOpenRouter(linkScheme: services.linkScheme, isAuthCallback: { auth.isCallback($0) })
         chatAttach.retry = { [weak self] urls, claimed in self?.attachToChat(urls, from: claimed) } // files whose chat was not made go again
     }

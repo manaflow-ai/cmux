@@ -74,7 +74,7 @@ extension NotificationCenterService {
     /// The badge count now: the store's unread tabs and Home's unread conversations.
     func currentUnreadCount() -> Int {
         let home = services?.home.unreadConversations ?? []
-        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue)) + (services?.machines.cloud.reduce(0) { $0 + $1.daemon.store.unreadBadge() } ?? 0) // and each Cloud machine's (cmux#66086)
+        return Self.unreadCount(services?.daemon.store, homeUnread: home.map(\.rawValue))
     }
 
     /// Sets the Dock tile's unread count (``DockBadge``: written only when it changes, and again

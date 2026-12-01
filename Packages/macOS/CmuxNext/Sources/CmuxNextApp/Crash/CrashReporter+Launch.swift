@@ -1,5 +1,4 @@
 import CmuxNextActions
-import CmuxNextAgentPane
 import CmuxNextCrashReporting
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -40,9 +39,6 @@ struct AppCrashReporting: Sendable {
     let forwarder: SystemCrashForwarder?
     /// The app's cmux-tui owner's panic log (cx-urd.59); nil outside the app process.
     let ownerPanics: OwnerPanicForwarder?
-    /// The app's acpmux daemon's panic log (`$ACPMUX_HOME/panics.jsonl`); nil outside the app
-    /// process or with no acpmux.
-    let acpmuxPanics: OwnerPanicForwarder?
     /// This build's Chief host's panic log (`<mux home>/optchat/panics.jsonl`); nil outside the app process.
     let chiefPanics: OwnerPanicForwarder?
 
@@ -51,7 +47,6 @@ struct AppCrashReporting: Sendable {
         guard environment.marksRun else {
             forwarder = nil
             ownerPanics = nil
-            acpmuxPanics = nil
             chiefPanics = nil
             return
         }
@@ -66,12 +61,6 @@ struct AppCrashReporting: Sendable {
         ownerPanics = .started(log: OwnerPanicForwarder.log(stateRoot: Self.ownerStateRoot(stateDirectory: environment.daemonStateDirectory),
                                                             session: environment.daemonSession),
                                stateDirectory: state, stateName: "owner-panic-forwarder.json", sends: sends)
-        // A panic in a daemon request task ends only that task: before this log, the
-        // 2026-10-14 sort panic reached only daemon.log.
-        acpmuxPanics = Self.acpmuxHome(environment: environment).map {
-            .started(log: RustPanicSource.acpmuxLog(acpmuxHome: $0), stateDirectory: state,
-                     stateName: "acpmux-panic-forwarder.json", sends: sends, source: .acpmux)
-        }
         // The Chief host outlives the app; its panics wait in its log for the next launch.
         chiefPanics = .started(log: RustPanicSource.chiefLog(muxHome: HomeBrainHost.muxHome(tag: environment.tag)),
                                stateDirectory: state, stateName: "chief-panic-forwarder.json", sends: sends, source: .chief)
@@ -94,13 +83,6 @@ struct AppCrashReporting: Sendable {
                 extra: ["ancestry": report.ancestry.joined(separator: " < ")])
         }
         guardian.install()
-    }
-
-    /// The home of the acpmux daemon this app starts (the same rule as its agent panes).
-    static func acpmuxHome(environment: AppEnvironment) -> URL? {
-        let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-        return AcpmuxEnvironment.resolve(build: environment.build, bundledBinDirectory: bin,
-                                         environment: ProcessInfo.processInfo.environment)?.home
     }
 
     /// The owner's state root: the parent of its sessions directory, which

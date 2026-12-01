@@ -44,9 +44,6 @@ final class OnboardingService {
     /// the daemon for that destination. Nil connects through `SSHService`
     /// (tests stand in a daemon).
     var classicSSH: (@MainActor (String) throws -> DaemonService)?
-    /// What acpmux would do with a classic agent session (`_acpmux/chat_open`):
-    /// only `adopt` opens a chat. Nil asks this Mac's acpmux (tests answer).
-    var classicChatPlan: (@MainActor (AgentPaneAdopt, String?) async throws -> AcpmuxChatOpenPlan?)?
     /// The toast `workspace.importClassic` or the launch migration showed last.
     var classicImportNotice: String?
     /// Whether launch runs the classic migration; nil decides by build (shipping builds only).
@@ -67,9 +64,9 @@ final class OnboardingService {
     /// Computer Use Setup: the helper's grants for the palette action, Settings and the tool window.
     private(set) lazy var computerUseSetup = ComputerUseSetup.app(services: services)
 
-    /// The Agents step's sign-ins: Settings > Agents > Harnesses' reader over this Mac's acpmux.
-    private(set) lazy var signInHarnesses = SettingsHarnesses(environment: { [weak services] in services.flatMap(QuitAgents.environment) },
-        openTerminal: { [weak self] line in await self?.openSignIn(line) ?? false }, openSignInPage: { [weak self] url, hosts in self?.openSignInPage(url, hosts) })
+    /// The Agents step's sign-ins: none now (the harness reader over the agent daemon is gone),
+    /// so the step and the setup card list no agent CLIs.
+    var signInHarnesses: (any AgentSignInSource)? { nil }
     /// Settings > Agents' cmux Tools card: `agents.cmuxMcp` and `cmux setup mcp`'s report.
     private(set) lazy var agentTools = AgentToolsCLISource(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settings: { [weak services] in services?.settings })
     /// Make cmux Yours' choices over the settings owner (each pick one publish; the reload applies density's tokens); unset Opacity reads the window's.
@@ -178,14 +175,6 @@ final class OnboardingService {
             if let pane, byPerson { model.computerUse.allowOnceKnown(pane) }
         }
     }
-
-    /// A Sign In's login in a local terminal tab (false: none opened), or its provider's page in the front window beside this tool window, which slides off the page's pane and back once the sign-in ends (``WindowPlacement/sideBySide(_:besidePane:)``). A top page covers either, so it shows once the page is left.
-    private func openSignIn(_ line: String) async -> Bool { leaveTopPageForSignIn(); return await services.openLocalProviderLogin(line) }
-    private func openSignInPage(_ url: URL, _ hosts: [String]) -> @MainActor () -> Void {
-        leaveTopPageForSignIn(); var putBack: @MainActor () -> Void = {}
-        let back = services.linkOpener.openSignInPage(url, beside: nil, stillOn: hosts) { [weak self] pane in if let tool = self?.controller?.window { putBack = WindowPlacement.sideBySide(tool, besidePane: pane.view) } }; return { back(); putBack() }
-    }
-    private func leaveTopPageForSignIn() { if let window = services.windows.active, let page = window.shownTopPage, window.leaveTopPage() { pageLeftForSignIn = pageLeftForSignIn ?? page } }
 
     /// Home's Set Up cmux card (``FirstRunSetup``): what a first run offers, in place of the first-run windows.
     private(set) lazy var setup = FirstRunSetup(skipsOnboarding: services.environment.launchSteps == .none, cardHeld: { [weak self] in self?.chief.holdsWelcome == true })

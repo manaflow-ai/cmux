@@ -66,18 +66,12 @@ enum TopPages {
         registerFlagged(WebPageTab(.forum, symbol: SidebarBuiltIn.forum.symbol, icon: SidebarBuiltIn.forum.icon, title: SidebarBuiltIn.forum.title) { [weak services] in services.flatMap { s in
             PageWebView(descriptor: .forum, routes: [PageRoute(prefix: "cmux.forum.", provider: DaemonPageRelay(services: s))], route: nil).map { page -> PageWebView in PageConnectionWatch(page: page, store: s.machines.local.store).start(); return page } } }, action: "forum.show", services: services, reason: CmuxConfigSnapshot.forumHiddenReason) { $0.showsForum }
         registerFlagged(WebPageTab(.feed, symbol: SidebarBuiltIn.feed.symbol, title: SidebarBuiltIn.feed.title) { [weak services] in services.flatMap { PageFactory(services: $0).feedWebPage(route: "#/inbox") } }, action: "feed.show", services: services, reason: CmuxConfigSnapshot.feedHiddenReason) { $0.showsFeed }
-        // Automations (docs/automations-platonic-ideal.md section 8): this Mac's store through the bundled CLI, Cloud through cloud.automation.
-        let automations = AutomationsPageHost(bundled: services.bundledCLI, cloud: { [forward = CloudCLICall(cli: services.bundledCLI).automationRelay(signedIn: services.cloud.auth)] in
-            try AutomationsPageHost.cloudValue(await forward(Data(#"{"op":"automation.list","params":{"limit":100}}"#.utf8))) })
-        automations.openChat = { [weak services] session, title in // a prompt run's chat, found by its name
-            _ = services?.registry.perform("agent.openSessionWorkspace", invocation: .init(arguments: ["session": .string(session), "name": .string(title)], origin: .user))
-        }
-        // Signed out, the page's Cloud line offers the app's one cmux sign-in (msg 3790), saying what it signs in to.
-        automations.signIn = { [weak services] in services.map { app in CmuxSignInOffer(registry: app.registry, isSignedIn: { app.cloud.isSignedIn }).signIn() } }
-        automations.signInBackend = services.cloud.configuration.signInBackendLine
-        services.pages.register(WebPageTab(.automations, symbol: "clock.badge.checkmark", icon: .automation, title: SidebarBuiltIn.automations.title,
-                                           view: { [weak services] _ in let scope = services?.windows.active?.themeScope ?? .app; return automations.makeView(tokens: { [weak scope] in scope?.tokens ?? ThemeScope.app.tokens }) }))
-        _ = services.registry.bindEffect("automations.show", effect: { [weak services] i in _ = services.map { TopPages.show(.page(.automations), services: $0) }; automations.show(named: i.arguments["name"]?.stringValue); return .done })
+        // Automations ran on Cloud machines and are gone: its action refuses.
+        _ = services.registry.bind("automations.show", unavailable: { automationsGone }, run: { _ in throw ActionFailure(message: automationsGone) })
+    }
+
+    private static var automationsGone: String {
+        String(localized: "automations.unavailable", defaultValue: "Automations are not available.", table: "MiscHandlers", bundle: .module.inAppLanguage)
     }
 
     /// The bookmarks profile of a Bookmarks top page: the browser profile

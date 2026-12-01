@@ -35,7 +35,7 @@ enum CmuxAppLinks {
 
     /// An agent session link's web form (`https://cmux.com/deeplink/agent?harness=&session=…`, or
     /// `?host=&session=` with no harness) clicked in the app opens the chat here, with no question
-    /// since the person clicked it in cmux; only a chat acpmux does not list (not theirs) opens its
+    /// since the person clicked it in cmux; a chat no tab shows opens its
     /// web page, where `click` would have sent it (Cmd-click in the background, Shift-Cmd the other
     /// browser, beside its tab). A Cmd-click opens the chat without taking the keys. Nil for any other
     /// URL; false with agent links off.

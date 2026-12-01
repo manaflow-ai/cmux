@@ -58,7 +58,7 @@ final class HostPressureIndicatorView: NSView {
         self.notifications = notifications
         self.toasts = toasts
         self.windowVisible = windowVisible
-        self.makeService = service ?? { HostPressureService.shared(acpmux: QuitAgents.environment(services)) }
+        self.makeService = service ?? { HostPressureService.shared() }
         self.onVisibilityChange = onVisibilityChange
         super.init(frame: .zero)
         isHidden = true
@@ -288,7 +288,7 @@ final class HostPressureIndicatorView: NSView {
     private func stop(_ session: HostBudgetSession) {
         popover.close()
         guard let service else { return }
-        // task-owner: one stop request; it ends when acpmux answers (5 s deadline)
+        // task-owner: one stop request; it ends at once (no agent daemon answers now)
         Task { _ = await service.stopSession(session) }
     }
 

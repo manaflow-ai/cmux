@@ -7,8 +7,7 @@ import CmuxNextFeedClient
 /// trial, sign-ins and consent cards live only in this app's Feed, which the phone never reads.
 /// Each time the feed changes, the daemon's Needs you view (`feed.view.read {layout: needs_you}`)
 /// goes whole to `cmux-mobile-host`, which serves it to the phone's Feed and pushes each request
-/// once (`needs_you.rs` keeps every rule; this only forwards). Agent approvals are left out: the
-/// phone has those from acpmux already.
+/// once (`needs_you.rs` keeps every rule; this only forwards). Agent approvals are left out.
 ///
 /// Stop condition: the task ends when `NotificationCenterService.stop` cancels its tasks.
 @MainActor
@@ -16,7 +15,7 @@ enum FeedNeedsYouPhone {
     /// The open requests the Feed pins, as the phone gets them.
     static func requests(_ pinned: [FeedDaemonItem]) -> [MobileHostNeedsYouRequest] {
         pinned.compactMap { item in
-            // An agent's approval reaches the phone from acpmux (its own pinned ask).
+            // An agent's approval is left out.
             guard item.isOpenRequest, item.context?.acpSession == nil else { return nil }
             return MobileHostNeedsYouRequest(
                 id: item.id, title: item.github?.title ?? item.title ?? "", body: item.body ?? "", kind: item.kind ?? "",

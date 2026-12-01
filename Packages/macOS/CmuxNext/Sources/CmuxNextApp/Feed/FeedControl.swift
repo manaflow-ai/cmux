@@ -1,4 +1,3 @@
-import CmuxNextAgentPane
 import CmuxNextAccount
 import CmuxNextControl
 import CmuxNextSettings
@@ -18,15 +17,14 @@ import CmuxNextFeedClient
 /// - `debug.feed {match?}`: sign-in, connection, mirror counts; with `match`,
 ///   the visible items whose title contains it.
 /// - `feed.list {pending_only?}`, `feed.permission.reply {request_id, mode}`,
-///   `feed.question.reply {request_id, selections}`: the permission and
-///   question dialogs agents wait on in this app's acpmux (``AgentDialogDesk``),
-///   for `cmux agents dialog list|answer`, `agents wait` and `agents events`.
+///   `feed.question.reply {request_id, selections}`: the agent dialogs for
+///   `cmux agents dialog list|answer`. No agent daemon serves them now: the
+///   list is empty and a reply is refused.
 enum FeedControl {
     static let maxWait = 120
 
-    static func methods(services: AppServices, dialogs: AgentDialogDesk? = nil) -> [ControlMethod] {
-        let dialogs = dialogs ?? liveDialogs(services)
-        return [
+    static func methods(services: AppServices) -> [ControlMethod] {
+        [
             .async("feed.request") { [weak services] call in
                 let feed = await MainActor.run { services?.feed }
                 guard let feed else { throw ControlError(code: "unavailable", message: "feed is not available") }
@@ -37,15 +35,14 @@ enum FeedControl {
                 guard let feed else { throw ControlError(code: "unavailable", message: "feed is not available") }
                 return try await cancel(feed, call.params)
             }.withDeadline(.fixed(.seconds(20))),
-            .async("feed.list") { call in
-                let pendingOnly = call.params["pending_only"]?.boolValue ?? true
-                return await dialogs.list(pendingOnly: pendingOnly)
+            .async("feed.list") { _ in
+                .object(["items": .array([])])
             }.withDeadline(.fixed(.seconds(20))),
-            .async("feed.permission.reply") { call in
-                try await dialogs.replyPermission(call.params)
+            .async("feed.permission.reply") { _ in
+                throw ControlError(code: "unavailable", message: noAgentDaemon)
             }.withDeadline(.fixed(.seconds(20))),
-            .async("feed.question.reply") { call in
-                try await dialogs.replyQuestion(call.params)
+            .async("feed.question.reply") { _ in
+                throw ControlError(code: "unavailable", message: noAgentDaemon)
             }.withDeadline(.fixed(.seconds(20))),
             .async("debug.feed") { [weak services] call in
                 await debug(services, match: call.params["match"]?.stringValue)
@@ -53,16 +50,9 @@ enum FeedControl {
         ]
     }
 
-    /// The desk on this app's acpmux, with the chat tab that shows each session.
-    @MainActor
-    static func liveDialogs(_ services: AppServices) -> AgentDialogDesk {
-        AgentDialogDesk(open: { [weak services] in
-            guard let services, let environment = QuitAgents.environment(services) else { return nil }
-            return await AcpmuxPersonLine.open(environment)
-        }, tab: { [weak services] session in
-            guard let services else { return nil }
-            return services.daemon.store.tab(agentSession: session, host: services.agentTabs.localHost)?.id
-        }, asks: CloudAskDialogs(services: services))
+    /// The refusal of a dialog reply (the key the deleted dialog desk used).
+    private static var noAgentDaemon: String {
+        String(localized: "agentDialogs.noAcpmux", defaultValue: "No agent daemon answers in this app", table: "AgentDialogs", bundle: .module.inAppLanguage)
     }
 
     @MainActor

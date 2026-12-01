@@ -15,14 +15,11 @@ import CmuxNextCompat
 final class AccountsService: AccountsServices {
     unowned let services: AppServices
     private(set) lazy var model = AccountsModel(services: self)
-    private(set) lazy var github = GitHubConnections.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
+    private(set) lazy var github = GitHubConnections.live(auth: services.account.auth, ownerAPI: services.account.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
     /// The Chief's Gmail and Google Calendar connections (cmux issue 34263), on the same sign-in and owner API.
-    private(set) lazy var chiefConnections = ChiefConnections.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
-    private(set) lazy var agentKeys = TeamAgentKeys.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
-    private(set) lazy var modelsPolicy = TeamModelsPolicy.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
-    let cloudClaudeApproval = SettingsModels.CloudClaudeApproval()
-    /// `models.spreadUsage` mirrored into acpmux for the app's life (SettingsModels.mirrorSpread).
-    private var spreadMirror: Task<Void, Never>?
+    private(set) lazy var chiefConnections = ChiefConnections.live(auth: services.account.auth, ownerAPI: services.account.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
+    private(set) lazy var agentKeys = TeamAgentKeys.live(auth: services.account.auth, ownerAPI: services.account.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
+    private(set) lazy var modelsPolicy = TeamModelsPolicy.live(auth: services.account.auth, ownerAPI: services.account.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
     let keys: any ProviderKeyStoring
     /// The per-user salt behind every `acct_…` handle (Keychain, read once off the main actor).
     let labels: AccountLabelerStore
@@ -61,7 +58,6 @@ final class AccountsService: AccountsServices {
         activation = MainActorObservation(NSApplication.didBecomeActiveNotification) { [weak self] in
             self?.model.appDidBecomeActive()
         }
-        spreadMirror = SettingsModels.mirrorSpread(settings: { [weak services] in services?.settings }, environment: { [weak services] in services.flatMap(QuitAgents.environment) })
     }
 
     /// The detection inputs. The login env is captured once per launch
@@ -93,14 +89,14 @@ final class AccountsService: AccountsServices {
     }
 
     var client: CodeRouterClient? {
-        let cloud = services.cloud
-        let auth = cloud.auth, labels = labels
-        return CodeRouterClient(baseURL: cloud.configuration.apiBaseURL, account: auth,
+        let account = services.account
+        let auth = account.auth, labels = labels
+        return CodeRouterClient(baseURL: account.configuration.apiBaseURL, account: auth,
                                 labeler: { await labels.labeler() })
     }
 
     /// cmux.com's billing routes' client (``CodeRouterClient/billing(_:account:labeler:)``), on the web origin.
-    var billingClient: CodeRouterClient? { let labels = labels; return .billing(services.cloud.configuration, account: services.cloud.auth) { await labels.labeler() } }
+    var billingClient: CodeRouterClient? { let labels = labels; return .billing(services.account.configuration, account: services.account.auth) { await labels.labeler() } }
 
     // MARK: AccountsServices
 
@@ -111,16 +107,16 @@ final class AccountsService: AccountsServices {
         return await Task.detached { await ProviderDetector(environment: environment).detectAll() }.value
     }
 
-    var cmuxAccount: CmuxAccountState { showcaseMock?.cmuxAccount ?? CmuxAccountState(services.cloud.auth, backend: services.cloud.configuration.runtimeSelection?.developerBackendLabel, signInBackend: services.cloud.configuration.signInBackendLine) }
+    var cmuxAccount: CmuxAccountState { showcaseMock?.cmuxAccount ?? CmuxAccountState(services.account.auth, backend: services.account.configuration.runtimeSelection?.developerBackendLabel, signInBackend: services.account.configuration.signInBackendLine) }
 
     func runCmuxAccount(_ action: CmuxAccountAction) {
         if let showcaseMock { showcaseMock.runCmuxAccount(action); model.refresh(); return }
-        services.cloud.auth.run(action, signOut: { [services] in await services.cloud.signOut() }, refresh: { [weak self] in self?.model.refresh() })
+        services.account.auth.run(action, signOut: { [services] in await services.account.signOut() }, refresh: { [weak self] in self?.model.refresh() })
     }
 
-    var activeTeam: ActiveTeam? { showcaseMock != nil ? showcaseMock?.activeTeam : services.cloud.isSignedIn ? services.cloud.auth.activeTeam : nil }
+    var activeTeam: ActiveTeam? { showcaseMock != nil ? showcaseMock?.activeTeam : services.account.isSignedIn ? services.account.auth.activeTeam : nil }
 
-    var teamBackend: (any AccountsTeamBackend)? { showcaseMock.map { $0 as any AccountsTeamBackend } ?? services.cloud.auth }
+    var teamBackend: (any AccountsTeamBackend)? { showcaseMock.map { $0 as any AccountsTeamBackend } ?? services.account.auth }
 
     @discardableResult
     func reauthenticate(_ provider: AIProvider, plan: ReauthPlan) async -> Bool {

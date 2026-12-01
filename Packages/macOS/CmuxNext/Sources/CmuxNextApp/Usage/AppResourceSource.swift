@@ -16,7 +16,7 @@ import Foundation
 ///   `--renderer-client-id`). GPU, network, utility and extension
 ///   renderers are shared, never a tab's; so is a renderer that also hosts
 ///   another page's frames, for one tab's card.
-/// - WebKit tabs: the web view's WebContent process; agent chats also their agent (acpmux: `AcpmuxSessionResources`).
+/// - WebKit tabs and agent chats: the web view's WebContent process.
 /// - The app process is shared (chrome, Ghostty, Chromium's browser process).
 ///
 /// Resolution reads the main-actor model; process counters are read off
@@ -79,11 +79,6 @@ final class AppResourceSource: ResourceSampleSource {
 
         var samples = await ProcessSample.sampleLocal(Array(localPIDs))
 
-        let agents = await AcpmuxSessionResources.samples(of: resolved.agents, socketPath: resolved.agents.isEmpty ? nil
-            : QuitAgents.environment(services)?.socketPath, localInstallID: try? services.cloud.localDeviceID())
-        for (tabID, found) in agents { guard let index = tabIndex[tabID] else { continue }
-            for sample in found { samples[sample.key] = sample; tabs[index].processes.append(sample.key) }; tabs[index].available = true }
-
         // Terminals: one request per daemon.
         for query in resolved.daemons {
             let request = TerminalResourcesRequest(surfaces: query.terminals.map(\.surface))
@@ -114,7 +109,6 @@ final class AppResourceSource: ResourceSampleSource {
         var tabs: [TabResourceSources] = []
         var daemons: [DaemonQuery] = []
         var rendererClients: [String: [Int32]] = [:]
-        var agents: [AcpmuxSessionResources.Query] = []
         /// One tab's sample: the renderer clients of every other page (a renderer they share is not its own).
         var foreignRendererClients: [Int32] = []
         var includesAppShare = false
@@ -179,12 +173,11 @@ final class AppResourceSource: ResourceSampleSource {
                 }
                 resolved.tabs.append(sources)
             case .conversation where tab.agentSession != nil:
-                // An agent chat's page (its acpmux agent runs apart); none while it hibernates.
+                // An agent chat's page; none while it hibernates.
                 let view = services.madeAgentTabs.flatMap { $0.views[$0.tabKey(of: tab)] }
                 let pid = view.flatMap { WebContentProcess.identifier(of: $0.webView) }
                 resolved.tabs.append(TabResourceSources(tabID: tab.id, title: tab.displayTitle, kind: .webkit,
                                                         processes: pid.map { [ProcessKey(pid: $0)] } ?? [], available: pid != nil))
-                if let ref = tab.agentSession, let session = ref.session { resolved.agents.append(.init(tabID: tab.id, session: session, host: ref.host)) }
             case .remoteTerminal, .conversation, .other:
                 // A remote reference or a conversation's processes run on its own session.
                 resolved.tabs.append(TabResourceSources(tabID: tab.id, title: tab.displayTitle, kind: .other,

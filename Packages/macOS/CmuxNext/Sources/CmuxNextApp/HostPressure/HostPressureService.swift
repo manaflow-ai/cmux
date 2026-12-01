@@ -1,4 +1,3 @@
-import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextHostPressureTunables
@@ -8,7 +7,7 @@ import os
 
 /// The host's pressure for every window (cmuxterm-hq#2995; Leo: "warn a bit
 /// earlier", "just warn for now"): one `HostPressureMonitor` for the app, on
-/// acpmux's host budget, and the level the windows' top-row indicator shows.
+/// this Mac's own numbers, and the level the windows' top-row indicator shows.
 ///
 /// Stop condition: it runs while a window's indicator subscribes
 /// (`subscribe()`: the Debug toggle `hostPressure.enabled` is on and that window
@@ -21,9 +20,9 @@ final class HostPressureService {
     /// The app's one service, made by the first window's indicator.
     private static var current: HostPressureService?
 
-    static func shared(acpmux: @autoclosure () -> AcpmuxEnvironment?) -> HostPressureService {
+    static func shared() -> HostPressureService {
         if let current { return current }
-        let service = HostPressureService(acpmux: acpmux())
+        let service = HostPressureService()
         current = service
         return service
     }
@@ -42,7 +41,6 @@ final class HostPressureService {
     private var monitoredVerdict: HostBudgetVerdict?
     private var forced: HostPressureForce?
     @ObservationIgnored private let monitor: HostPressureMonitor
-    @ObservationIgnored private let acpmux: AcpmuxEnvironment?
     @ObservationIgnored private var forceObservation: Task<Void, Never>?
     @ObservationIgnored private var subscribers = 0
     @ObservationIgnored private var running = false
@@ -56,19 +54,10 @@ final class HostPressureService {
     /// The generation the monitor should run for, read by the monitor actor itself right before it
     /// builds its timer, so a stop issued while a start hop is in flight wins.
     @ObservationIgnored private let wanted = OSAllocatedUnfairLock(initialState: 0)
-    private static let log = Logger(subsystem: "com.cmuxterm.next", category: "host-pressure")
 
-    /// `acpmux`: the daemon whose verdict counts, nil without one (showcase, mock agent host).
-    init(acpmux: AcpmuxEnvironment?, store: TunableStore = .shared) {
-        self.acpmux = acpmux
-        var reader: (@Sendable () async -> HostBudgetVerdict?)?
-        if let acpmux {
-            reader = { @Sendable () async -> HostBudgetVerdict? in
-                guard let data = await acpmux.hostPressure() else { return nil }
-                return try? JSONDecoder().decode(HostBudgetVerdict.self, from: data)
-            }
-        }
-        monitor = HostPressureMonitor(source: LocalHostPressureSource(acpmux: reader))
+    /// No agent daemon adds its load term now: the monitor reads this Mac's own numbers only.
+    init(store: TunableStore = .shared) {
+        monitor = HostPressureMonitor(source: LocalHostPressureSource())
         // task-owner: the service (cancelled in stop()); event-driven (Observation of the tunable store)
         forceObservation = Task { [weak self] in
             for await force in ObservationStream({ HostPressureTunables.force.value(in: store) }) {
@@ -160,22 +149,8 @@ final class HostPressureService {
         lastLevel = level
     }
 
-    /// Stops one acpmux session's agent (resumable); false when acpmux refused or did not answer.
-    /// A forced level's sessions are samples, so their Stop asks acpmux nothing.
-    func stopSession(_ session: HostBudgetSession) async -> Bool {
-        guard forced == nil, let acpmux else { return false }
-        do {
-            try await acpmux.stopSession(id: session.sessionId)
-            if var verdict = monitoredVerdict {
-                verdict.top?.removeAll { $0.sessionId == session.sessionId }
-                monitoredVerdict = verdict
-            }
-            return true
-        } catch {
-            Self.log.error("stopping \(session.name, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-            return false
-        }
-    }
+    /// Stops one session's agent: no agent daemon answers now, so always false.
+    func stopSession(_ session: HostBudgetSession) async -> Bool { false }
 
     /// The forced level's numbers (`HostBudgetVerdict.sample`).
     static func sample(_ level: HostPressureLevel) -> HostBudgetVerdict { .sample(critical: level == .critical) }

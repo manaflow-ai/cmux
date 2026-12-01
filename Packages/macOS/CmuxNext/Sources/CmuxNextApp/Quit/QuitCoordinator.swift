@@ -189,7 +189,6 @@ final class QuitCoordinator {
         // 2026-10-20); an End quit arms it once its sessions ended. An update's relaunch is expected.
         if !choice.ends {
             deadline.arm(after: QuitDeadline.keepQuitLimit)
-            if services.updater.relaunchingForUpdate { await QuitAgents.environment(services)?.expectRelaunch() }
         } else { reply.hold() } // End's failure alert waits on the person
         // The quit is decided: an end before AppKit's reply (a bounded wait's SIGKILL, a slow Chromium shutdown) is still
         // a quit the user asked for, not a crash. Awaited (500 ms bound) so `quitting` is on disk first; written off main.
@@ -226,26 +225,22 @@ final class QuitCoordinator {
                     stopSavingWindows: { services.windows.stopSavingForTermination() },
                     sidebar: { await services.sidebarSnapshots.flush(); await KeptChatFacesFile.beside(folder: services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent())?.save(store: services.daemon.store, icons: services.harnessIcons.icons, on: services.work) },
                     homeCache: { await services.home.flushCacheForQuit() },
-                    cloud: { await services.cloud.prepareForTermination() }
+                    cloud: {} // no Cloud machine work remains at quit
                 ).run(steps)
             },
             endLocalSessions: { await services.daemon.endSessionsAndStop(choice) },
             confirmFailures: { [weak self] failures in await self?.confirm(failures) ?? .quitAnyway },
-            endLocalAgents: { [attempts = QuitAttempts()] in
-                // The incognito chats' purges reach acpmux before its agents end.
+            endLocalAgents: {
+                // The incognito chats' purges finish before the agents end.
                 await services.incognitoChats.drain()
                 // The Chief home's host ends with the sessions (home-state-ownership.md section 3),
                 // and Home does not start it again.
                 await services.home.brain.stop()
-                let acpmux = QuitAgents.environment(services)
-                // A Chief home whose acpmux is the attached daemon (`CMUX_NEXT_ACPMUX_ATTACH`) ends nothing there.
-                if acpmux?.isAttached(to: services.home.chief.home.acpmuxHome) != true {
-                    await ChiefHostStop.endChiefSessions(home: services.home.chief.home,
-                                                         bundledBin: Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true))
-                }
+                await ChiefHostStop.endChiefSessions(home: services.home.chief.home,
+                                                     bundledBin: Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true))
                 await services.home.chief.shutdownForEndSessions()
-                let keep = ChiefHostStop.appAcpmuxEndKeep(chiefUsesAppAcpmux: services.home.chief.home.usesAppAcpmux)
-                return await QuitAgents.end(acpmux, keep: keep, waitForShutdown: attempts.isRetry())
+                // No agent daemon runs now: there is nothing else to end, so nothing fails here.
+                return []
             },
             stopBrowserEngines: { [weak self] in
                 DebugTimings.markLaunch("quit.saved")

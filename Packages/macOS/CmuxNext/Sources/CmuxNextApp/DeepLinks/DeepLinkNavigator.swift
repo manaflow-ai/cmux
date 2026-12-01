@@ -19,8 +19,7 @@ import Foundation
 /// link names, reopened from Recently Closed under its own id
 /// (``DurableTabLink``), and a closed workspace a workspace link names,
 /// reopened from Recently Closed (``DurableWorkspaceLink``). An agent link (`agent/<harness>/<session>`)
-/// reveals a tab this app already shows that session in, else opens the acpmux chat it names as a
-/// session link does (``openAgentLink(_:bare:_:asking:notFound:)``).
+/// reveals a tab this app already shows that session in (``openAgentLink(_:bare:_:asking:notFound:)``).
 @MainActor
 struct DeepLinkNavigator {
     let services: AppServices
@@ -78,10 +77,9 @@ struct DeepLinkNavigator {
                 return
             }
             CloudGroupLink.open(id, workspace: workspace, intent: intent, services: services)
-        case .cloudSession(let team, let machine, let session, let kind):
-            // A team's Cloud chat or workspace: its record from cmux Cloud, then this Mac's tab or the
-            // shared relay's attach (CloudSessionLink).
-            services.cloudTeam.openLink(team: team, machine: machine, session: session, kind: kind, intent: intent)
+        case .cloudSession:
+            // A team's Cloud chat or workspace ran on a Cloud machine, which this app no longer reaches.
+            throw Self.gone
         case .legacyWorkspace(let key, let fallback):
             guard let workspace = legacyWorkspace(key, fallback: fallback) else { throw Self.gone }
             try reveal(workspace: workspace.id, intent)
@@ -118,7 +116,7 @@ struct DeepLinkNavigator {
     }
 
     /// Selects the tab that shows the session, else (after the person's Open, `SessionLinkGate`)
-    /// opens it in a new agent tab in the focused pane. A session acpmux does not have is refused
+    /// opens it in a new agent tab in the focused pane. A session with no live lane is refused
     /// with no question. Then the page scrolls to the turn, a page not loaded yet once its row renders.
     private func openSession(_ id: String, turn: String?, _ intent: WindowActivation.Intent, asking: Bool) throws {
         let tabs = services.agentTabs
@@ -146,12 +144,10 @@ struct DeepLinkNavigator {
 
     /// An agent link (`agent/<harness>/<session>`, or its cmux.com form clicked in the app) opens the
     /// chat inside the app (Leo, 2026-11-03: "we need to be able to link WITHIN THE APP"): a tab that
-    /// shows the session already (the chat that adopted it, else the terminal running it, hq#2555),
-    /// else the acpmux chat the link names (`_acpmux/resolve` reads the link; it lists only this
-    /// Mac's and its peers' chats, the reader's own), opened as a session link opens one. A link's
-    /// `message=<id>` then scrolls that message into view (schemas/deeplinks/agent-link.json).
-    /// `notFound` runs when acpmux lists no such chat (nil: the refusal shows, "not available to you" for an `aid-` id).
-    /// `bare`: a harness session id, or a footer's opaque `aid-` id, to resolve instead (a cmux.com link with no harness).
+    /// shows the session already (the chat that adopted it, else the terminal running it, hq#2555).
+    /// A link's `message=<id>` then scrolls that message into view (schemas/deeplinks/agent-link.json).
+    /// No chat index resolves other links now: `notFound` runs (nil: the refusal shows, "not
+    /// available to you" for an `aid-` id). `bare`: a harness session id, or a footer's opaque `aid-` id.
     func openAgentLink(_ link: DeepLink?, bare: String? = nil, _ intent: WindowActivation.Intent, asking: Bool,
                        notFound: (@MainActor () -> Void)? = nil) throws {
         guard AgentPaneTunables.agentLinks.value else { throw ActionFailure(message: RefusalStrings.agentLinksOff) }
@@ -163,12 +159,7 @@ struct DeepLinkNavigator {
         }
         let (hud, window) = (services.refusalHUD, services.windows.active?.window)
         let missing = notFound ?? { hud.show(bare.map(DeepLink.isAgentReference) == true ? RefusalStrings.agentReferenceUnavailable : Self.gone.message, in: window) }
-        guard let socket = AgentLaneStore.shared.socketPath, let query = link?.url(scheme: DeepLink.chiefScheme)?.absoluteString ?? bare else { return missing() }
-        // task-owner: one resolve, then one open.
-        Task { @MainActor in
-            guard let id = try? await AcpmuxSessionPage(socketPath: socket).linked(query) else { return missing() }
-            do { try openSession(id, turn: turn, intent, asking: asking) } catch { hud.show((error as? ActionFailure)?.message ?? Self.gone.message, in: window) }
-        }
+        missing()
     }
 
     /// Nightly's durable workspace UUID is `WorkspaceModel.id` (the

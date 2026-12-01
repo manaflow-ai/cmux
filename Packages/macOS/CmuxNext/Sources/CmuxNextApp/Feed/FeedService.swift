@@ -11,8 +11,7 @@ import CmuxNextFeedClient
 /// whose origin is ``apiBaseURL``), the GitHub poller and the reports mailbox; the Feed page draws
 /// them. This keeps only what the app alone knows: its active state as presence for the owner's
 /// push rule, the GitHub setting, the update cards it posts, and `call` for the native security
-/// callers that talk to the API Worker themselves. It also hears each Cloud approval hold the owner
-/// closes (answered on any device) for ``CloudApprovalHolds``.
+/// callers that talk to the API Worker themselves.
 @MainActor
 final class FeedService {
     let apiBaseURL: URL
@@ -23,7 +22,6 @@ final class FeedService {
     private let appActive: @MainActor () -> Bool
     private var observers: [MainActorObservation] = []
     private var tasks: [Task<Void, Never>] = []
-    private let approvalHolds: CloudApprovalHolds?
 
     /// The API Worker for this build: `CMUX_NEXT_FEED_API_URL`, else staging
     /// for development auth and production for production auth.
@@ -31,8 +29,8 @@ final class FeedService {
         auth.configuration.ownerAPIBaseURL(environment: environment)
     }
 
-    init(auth: CloudAuth, local: DaemonService?, approvalHolds: CloudApprovalHolds? = nil, appActive: @escaping @MainActor () -> Bool) {
-        (self.auth, self.approvalHolds, self.appActive) = (auth, approvalHolds, appActive)
+    init(auth: CloudAuth, local: DaemonService?, appActive: @escaping @MainActor () -> Bool) {
+        (self.auth, self.appActive) = (auth, appActive)
         apiBaseURL = Self.apiBaseURL(auth: auth)
         daemon = FeedDaemonClient(connection: { [weak local] in local?.connection })
         guard let local else { return }
@@ -55,13 +53,8 @@ final class FeedService {
                 daemon.setPresence(active: appActive())
                 daemon.restore() // a new daemon starts with the poller off and no update cards
                 daemon.deliver(FeedDaemonClient.Change(changed: nil))
-                self.readClosedHolds()
             }
         })
-        daemon.observe { [weak self] change in
-            guard let ids = change.changed, !ids.isEmpty else { return }
-            self?.readHolds(ids)
-        }
     }
 
     /// Presence for the owner's push rule: active while the app is active and
@@ -86,26 +79,6 @@ final class FeedService {
             on(workspace, NSWorkspace.screensDidWakeNotification, nil),
             on(workspace, NSWorkspace.sessionDidBecomeActiveNotification, nil),
         ]
-    }
-
-    /// The closed Cloud holds the owner already has (a launch, a reconnect).
-    private func readClosedHolds() {
-        guard let approvalHolds else { return }
-        // task-owner: one daemon read; it records what it read and ends.
-        Task { [daemon] in
-            guard let items = try? await daemon.list(state: "closed", home: "cloud") else { return }
-            approvalHolds.recordAnswered(items.lazy.filter(\.isClosed).compactMap(\.cloudHold))
-        }
-    }
-
-    /// The changed items' owner state: a Cloud hold the owner closed.
-    private func readHolds(_ ids: [String]) {
-        guard let approvalHolds else { return }
-        // task-owner: one daemon read; it records what it read and ends.
-        Task { [daemon] in
-            guard let items = try? await daemon.items(ids, confirmed: true) else { return }
-            approvalHolds.recordAnswered(items.lazy.filter(\.isClosed).compactMap(\.cloudHold))
-        }
     }
 
     var isSignedIn: Bool { auth.isSignedIn }

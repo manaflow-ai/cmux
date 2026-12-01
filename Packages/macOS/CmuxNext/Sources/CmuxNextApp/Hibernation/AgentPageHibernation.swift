@@ -43,7 +43,8 @@ final class AgentPageHibernation: HiddenChatPagesHost {
     /// The acpmux session of the tab's chat, whose turn, work and archive tag `turns` mirrors; injected by the App.
     var chat: (String) -> AgentSessionRef? = { _ in nil }
     var turns = AgentTurnStateStore.shared // the mirror of acpmux's facts (tests set their own)
-    /// The acpmux turn watch is up. While it is down no chat's turn is known, so every chat counts as busy.
+    /// Whether chat turns are known. The App's is always true now (no turn watch runs); a test that sets
+    /// false makes every chat count as busy.
     var turnsWatched: () -> Bool = { true }
     /// What the page holds that acpmux does not (attachments, shell text, scroll), kept with its
     /// tab when it lets go; nil when a connected page does not answer (tests set it: their page
@@ -97,8 +98,8 @@ final class AgentPageHibernation: HiddenChatPagesHost {
             record.session = tabs.existingView(scoped.key, machine: scoped.machine)?.model.sessionId ?? tabs.sessions[tabs.resolvedKey(scoped)] ?? record.session
             return record
         }
-        // A run without the watch (showcase, the mock pane) has no turns to wait for.
-        turnsWatched = { AgentTurnStateFeed.shared == nil || AgentTurnStateStore.shared.watching }
+        // No turn-state watch runs now (its agent daemon feed is gone): there are no turns to wait for.
+        turnsWatched = { true }
         displace = { [weak services] key in services?.cache.presenter(of: key)?.surfaceWasDisplaced(key) }
         let cache = services.cache
         isRendering = { [weak cache] key in cache?.isRendering(key) ?? true }

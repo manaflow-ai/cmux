@@ -8,7 +8,7 @@ extension AppServices {
     /// Release, `cmux-dev` in Debug, `cmux-dev-<tag>` in tagged builds
     /// (`CloudConfiguration.callbackScheme`). Copy Link writes it and
     /// `link.open` opens only it.
-    var linkScheme: String { cloud.configuration.callbackScheme }
+    var linkScheme: String { account.configuration.callbackScheme }
 
     /// `link` as text in this build's scheme; nil when an id does not fit
     /// its kind.
