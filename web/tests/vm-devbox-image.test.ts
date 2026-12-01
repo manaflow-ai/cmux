@@ -1123,8 +1123,8 @@ test "$daemon_pid" = fixture
   });
 
   test("agent config exports the platform CA to Node only when the file exists", async () => {
-    // Freestyle installs freestyle-tls.crt; an own host's cmux-vmd --edge
-    // writes cmux-vmd-edge.crt (#67740). Node trusts the first one present.
+    // Freestyle installs freestyle-tls.crt; other hosts install the second
+    // file. Node trusts the first one present.
     const caDir = "/usr/local/share/ca-certificates/";
     const freestyle = "freestyle-tls.crt";
     const ownHost = "cmux-vmd-edge.crt";
