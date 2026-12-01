@@ -411,6 +411,32 @@ public struct LiveAPI: Sendable {
         throw Failure(status: 401, code: "unauthorized", message: "token refresh failed")
     }
 
+    /// `method` on `path` with a JSON `body` already encoded (a Rust client's request): the status
+    /// and body whatever the status, for that client to judge. A rejected token is refreshed once,
+    /// as ``call(_:_:body:)``. Nil when the request got no answer.
+    func rawCall(_ method: String, _ path: String, body: String?) async -> (status: UInt16, body: String)? {
+        var request = URLRequest(url: baseURL.appending(path: path.hasPrefix("/") ? String(path.dropFirst()) : path))
+        request.httpMethod = method
+        request.timeoutInterval = 15
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(body.utf8)
+        }
+        do {
+            try buildSpace.apply(to: &request)
+            for forceRefresh in [false, true] {
+                request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
+                let (data, response) = try await send(request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 401, !forceRefresh { continue }
+                return (UInt16(clamping: status), String(decoding: data, as: UTF8.self))
+            }
+        } catch {
+            return nil
+        }
+        return nil
+    }
+
     static func failure(status: Int, data: Data, requestID: String? = nil) -> Failure {
         struct Envelope: Decodable {
             struct Body: Decodable { var code: String; var message: String }
