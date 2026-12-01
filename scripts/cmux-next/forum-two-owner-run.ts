@@ -38,7 +38,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, resolveBackend, scrub, STACK, STACK_API, waitRunning, type Exec } from "./cloud-journey.ts";
+import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, RESIGN_AFTER_MS, resolveBackend, scrub, STACK, STACK_API, waitRunning, type Exec } from "./cloud-journey.ts";
 import { createWithProviderRetry } from "./cloud-resume-matrix.ts";
 
 /** Each backend's cmux-platform origin (the forum's front) and the teams its FORUM_TEAMS lists (ids, not secrets). */
@@ -294,8 +294,19 @@ async function main(): Promise<number> {
   };
   const owners: Owner[] = [];
   const stack = STACK[backend.stack];
-  /** A fresh person bearer: Stack access tokens are short, and the walk outlives one. */
-  const bearer = async (o: Owner) => { const t = await passwordSignIn(stack, o.email, o.password); secrets.push(t.access, t.refresh); return t.access; };
+  /**
+   * A person bearer, signed in again only past RESIGN_AFTER_MS: Stack access tokens last about an hour and the walk can
+   * outlive one, but a sign-in per forum call (about ten for A in seconds) drew Stack 429s on every cleanup step of
+   * job 142442882203 (2026-12-01), which left both machines undeleted.
+   */
+  const signedIn = new Map<string, { access: string; at: number }>();
+  const bearer = async (o: Owner) => {
+    const held = signedIn.get(o.email);
+    if (held && Date.now() - held.at < RESIGN_AFTER_MS) return held.access;
+    const t = await passwordSignIn(stack, o.email, o.password); secrets.push(t.access, t.refresh);
+    signedIn.set(o.email, { access: t.access, at: Date.now() });
+    return t.access;
+  };
   const person = async (o: Owner, team: string, host: string | null, method: string, route: string, body?: unknown) =>
     http(method, `${forum.origin}/v1/forum${route}`, body, { authorization: `Bearer ${await bearer(o)}`, "x-cmux-team": team, ...(host && host !== team ? { "x-forum-host-team": host } : {}) }, 30_000);
   const want = (r: { status: number; body: any }, what: string, ...ok: number[]) => { if (!ok.includes(r.status)) throw new Error(`${what}: HTTP ${r.status} ${JSON.stringify(r.body ?? null).slice(0, 300)}`); return r.body; };

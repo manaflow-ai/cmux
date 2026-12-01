@@ -26,3 +26,16 @@ describe("wakeOnPaused", () => {
     await expect(exec("true")).rejects.toThrow("cloud.machine.paused");
   });
 });
+
+import { signInRetryDelayMs } from "./cloud-journey.ts";
+
+describe("signInRetryDelayMs (Stack sign-in 429, job 142442882203)", () => {
+  test("Retry-After seconds are honored, at most 30 s", () => {
+    expect(signInRetryDelayMs(1, "3")).toBe(3000);
+    expect(signInRetryDelayMs(1, "600")).toBe(30_000);
+  });
+  test("no Retry-After backs off 2, 4, 8 s up to 30 s", () => {
+    expect([1, 2, 3, 6].map((n) => signInRetryDelayMs(n, null))).toEqual([2000, 4000, 8000, 30_000]);
+    expect(signInRetryDelayMs(2, "Wed, 21 Oct 2015 07:28:00 GMT")).toBe(4000);
+  });
+});
