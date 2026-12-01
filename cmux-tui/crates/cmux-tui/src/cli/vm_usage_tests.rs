@@ -12,7 +12,10 @@ fn usage_answer() -> Value {
         "gaps": [],
         "payment_method": {"attached": false},
         "stripe_mode": "test",
-        "plan": {"included_minutes": 90000, "used_minutes": 1200, "left_minutes": 88800}
+        // The wire's whole CloudUsagePlan: a partial one does not decode, and the summary then refuses the answer.
+        "plan": {"plan_id": "next_team", "kind": "monthly", "included_minutes": 90000, "released_minutes": 90000,
+                 "next_release_at": null, "used_minutes": 1200, "remaining_minutes": 88800, "percent": 1.3,
+                 "overage_minutes": 0, "overage_usd": 0, "overage_vcpu_hour_usd": 0.05, "ends_at": null}
     })
 }
 
@@ -43,7 +46,7 @@ fn summary_keeps_the_meter_numbers_and_converts_units() {
     assert!((view.stored_gib_months - 10.0).abs() < 1e-9);
     // The server's dollars, untouched: no second price.
     assert_eq!(view.usd["total"], json!(3.06));
-    assert_eq!(view.plan.as_ref().unwrap()["left_minutes"], json!(88800));
+    assert_eq!(view.plan.as_ref().unwrap()["remaining_minutes"], json!(88800));
 }
 
 #[test]
