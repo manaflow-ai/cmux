@@ -1250,13 +1250,23 @@ def ci_helper_areas(
             role = referrer_role(referrer)
             if role in ("workflow", "documentation", "data"):
                 continue
+            if is_test_registry_path(referrer) and not _registry_paths_name(root, referrer, token):
+                # The execution registry runs only the tests its entries' `path`
+                # names; a `reason` string citing a helper runs nothing
+                # (tests/test-execution.d/ci.toml's tests/test_ci_why.py reason names
+                # base_red_excuse.py and made every helper that reaches it every area).
+                continue
             if role in ("script", "action") or referrer.startswith(".github/actions/"):
                 try:
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     return every_area(f"could not read {referrer}")
                 named = (
-                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES)
+                    # A routing table or test path list runs only what it imports: the
+                    # paths in its strings are inputs it reads (base_red_excuse.py's job
+                    # description cites app-store-shelf-check.sh, and made every helper
+                    # that script reaches every area).
+                    _python_names(text, token, imports_only=referrer in _TEST_PATH_LISTS)
                     if referrer.endswith(".py") else None
                 )
                 if named is False or (named is None and not _names(text, token)):
@@ -1442,6 +1452,20 @@ def _load_macos_job_test_references(root: Path) -> Optional[tuple[frozenset[str]
     except OSError:
         return None
     return frozenset(macos), frozenset(everywhere)
+
+
+def _registry_paths_name(root: Path, fragment: str, token: str) -> bool:
+    """Whether a registry file's entry `path`s name `token`. An unreadable or
+    invalid file counts as naming it (fails open)."""
+    try:
+        import tomllib
+
+        entries = tomllib.loads((root / fragment).read_text(encoding="utf-8")).get("test")
+    except (OSError, UnicodeDecodeError, ImportError, ValueError):
+        return True
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        return True
+    return any(_names(str(entry.get("path", "")), token) for entry in entries)
 
 
 def _registry_lane_is_inert(root: Path, test: str) -> bool:
