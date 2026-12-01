@@ -20,7 +20,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use crate::send_queue::{SendQueue, Signal};
 
 /// A Mac as the backend reports it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MacPresence {
     pub device_id: String,
@@ -168,12 +168,36 @@ pub enum SignalPayload {
         #[serde(rename = "mappedBy", default, skip_serializing_if = "Option::is_none")]
         mapped_by: Option<String>,
     },
+    /// A Tailscale-only dial (PROTOCOL.md "Tailscale-only links"): the
+    /// phone's one-session token (32 bytes, hex) that the Mac checks on the
+    /// TCP connection's hello. Older Macs ignore it (an unknown kind).
+    #[serde(rename = "tailnet-init")]
+    TailnetInit {
+        token: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lanes: Vec<String>,
+    },
+    /// The Mac's answer to `tailnet-init`: `ip:port` of the one-session TCP
+    /// listener on each of its tailnet addresses.
+    #[serde(rename = "tailnet-resp")]
+    TailnetResp {
+        endpoints: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lanes: Vec<String>,
+    },
     /// This side joined cmux's WebSocket relay for the session (PROTOCOL.md
     /// "WebSocket relay"): its datagrams no longer reach the peer any other
     /// way, so the peer joins too. Sent only to a peer that offered the
     /// relay (`relay` in its `wg-init` / `wg-resp`).
     #[serde(rename = "wg-relay")]
-    WgRelay {},
+    WgRelay {
+        /// The phone's early cue names the peer relay its dial picked (RFD 0142 T-d,
+        /// PROTOCOL.md "Peer relays"), by device id: the Mac joins that device's relay at the
+        /// URL in its own presence book, or the PoP's when it holds no such offer. Absent:
+        /// the PoP's, as before. Older Macs ignore it.
+        #[serde(rename = "peerRelay", default, skip_serializing_if = "Option::is_none")]
+        peer_relay: Option<String>,
+    },
     /// From the service, never from a peer: the dialer's own relay ticket
     /// (`relayTicket` on the envelope), sent back the moment the service
     /// forwards a `wg-init` that set `ticketEarly` (PROTOCOL.md "Early relay
@@ -449,6 +473,8 @@ struct Shared {
     peer_relay_sent: Mutex<Option<std::time::Instant>>,
     /// An older Worker refused `peer_relay`: none is sent on this socket again.
     peer_relay_refused: std::sync::atomic::AtomicBool,
+    /// The peer relay offers this socket heard in `hello` and `presence` (RFD 0142 T-d).
+    peer_relays: Mutex<crate::peer_relay::PeerRelayBook>,
     /// Whether a `wg-relay` for an unknown session opens one (relay first on this
     /// side): the phone's early cue to join the relay (PROTOCOL.md "Early join"). Else
     /// it is dropped, as a Mac before relay first drops it.
@@ -697,6 +723,7 @@ impl SignalingClient {
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
             peer_relay_sent: Mutex::new(None),
             peer_relay_refused: std::sync::atomic::AtomicBool::new(false),
+            peer_relays: Mutex::default(),
             early_relay_cue: std::sync::atomic::AtomicBool::new(false),
             local: std::sync::atomic::AtomicBool::new(false),
             hub_version: std::sync::atomic::AtomicU32::new(0),
@@ -977,6 +1004,11 @@ impl SignalingClient {
         self.shared.out.push_signal(Signal::Text(text)).map(|()| true)
     }
 
+    /// The peer relay offers this socket heard over hub presence (RFD 0142 T-d), as of now.
+    pub fn peer_relays(&self) -> crate::peer_relay::PeerRelayBook {
+        self.shared.peer_relays.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     /// Let a `wg-relay` that arrives for an unknown session open it (default off: it is
     /// dropped). The answer then joins the relay at once, with the Bearer token (and a
     /// relay ticket only if the service stamped one), and waits for the `wg-init`
@@ -1080,9 +1112,11 @@ impl Shared {
         match message {
             SignalMessage::Hello { you, macs, hub_version } => {
                 self.hub_version.store(hub_version, std::sync::atomic::Ordering::Relaxed);
+                self.peer_relays.lock().unwrap_or_else(PoisonError::into_inner).hello(&macs);
                 let _ = self.events.send(SignalingEvent::Hello { you, macs });
             }
             SignalMessage::Presence { mac } => {
+                self.peer_relays.lock().unwrap_or_else(PoisonError::into_inner).presence(&mac);
                 let _ = self.events.send(SignalingEvent::Presence(mac));
             }
             SignalMessage::Error { code, message, session_id } => {
@@ -1107,7 +1141,9 @@ impl Shared {
                 if !early_cue
                     && !matches!(
                         envelope.payload,
-                        SignalPayload::WebrtcOffer { .. } | SignalPayload::WgInit { .. }
+                        SignalPayload::WebrtcOffer { .. }
+                            | SignalPayload::WgInit { .. }
+                            | SignalPayload::TailnetInit { .. }
                     )
                 {
                     tracing::debug!(
@@ -1293,6 +1329,7 @@ mod tests {
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
             peer_relay_sent: Mutex::new(None),
             peer_relay_refused: std::sync::atomic::AtomicBool::new(false),
+            peer_relays: Mutex::default(),
             early_relay_cue: std::sync::atomic::AtomicBool::new(false),
         };
         (shared, rx)
