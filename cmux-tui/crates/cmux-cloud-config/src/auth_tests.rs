@@ -80,7 +80,7 @@ fn an_explicit_file_is_taken_as_given_unless_another_account_is_declared() {
 }
 
 fn session(access: Option<&str>, refresh: &str) -> Option<Session> {
-    Some(Session { access_token: access.map(str::to_owned), refresh_token: refresh.to_owned() })
+    Some(Session::new(access, refresh))
 }
 
 #[test]
@@ -152,11 +152,7 @@ fn a_session_is_refused_where_a_password_would_be() {
 #[test]
 fn the_launch_login_seeds_a_session_under_the_password_replace_rules() {
     let found = Decision { session: session(Some("a1"), "r1"), ..Decision::default() };
-    let seed = |replaces: bool| LaunchSession {
-        access_token: Some("a1".to_owned()),
-        refresh_token: "r1".to_owned(),
-        replaces_stored: replaces,
-    };
+    let seed = |replaces: bool| LaunchSession::new(Session::new(Some("a1"), "r1"), replaces);
     // Signed NEXT DEV with CMUX_DEV_AUTH_REPLACE_SESSION=1: replaces a stored session.
     let replacing = launch_login(&sign_in(false, true, true, false), Some(&found));
     assert_eq!(replacing.session, Some(seed(true)));

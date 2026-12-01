@@ -76,6 +76,15 @@ pub struct Session {
     pub refresh_token: String,
 }
 
+impl Session {
+    pub fn new(access_token: Option<&str>, refresh_token: &str) -> Self {
+        Self {
+            access_token: access_token.map(str::to_owned),
+            refresh_token: refresh_token.to_owned(),
+        }
+    }
+}
+
 /// Why a tagged build starts signed out (logged masked, never the secret).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -458,6 +467,16 @@ pub struct LaunchSession {
     pub replaces_stored: bool,
 }
 
+impl LaunchSession {
+    pub fn new(session: Session, replaces_stored: bool) -> Self {
+        Self {
+            access_token: session.access_token,
+            refresh_token: session.refresh_token,
+            replaces_stored,
+        }
+    }
+}
+
 /// What the launch's sign-in does with the account [`decide`] picked.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -499,11 +518,7 @@ pub fn launch_login(sign_in: &LaunchSignIn, decision: Option<&Decision>) -> Laun
     let session = decision
         .and_then(|d| d.session.clone())
         .filter(|_| sign_in.auto_login && credentials.is_none())
-        .map(|session| LaunchSession {
-            access_token: session.access_token,
-            refresh_token: session.refresh_token,
-            replaces_stored: sign_in.replaces_session,
-        });
+        .map(|session| LaunchSession::new(session, sign_in.replaces_session));
     LaunchLogin {
         session,
         replace_session: credentials.is_some() && sign_in.replaces_session,
