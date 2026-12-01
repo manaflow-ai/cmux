@@ -37,6 +37,6 @@ pub fn returns_on_this_thread() -> u64 {
     RETURNS.with(|n| n.get())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "heap_return_tests.rs"]
 mod tests;
