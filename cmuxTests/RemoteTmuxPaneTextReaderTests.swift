@@ -194,6 +194,31 @@ import Testing
         #expect(text.isTruncated == truncated)
     }
 
+    @Test(arguments: ["unanswered", "error", "empty", "malformed"])
+    func historyWhoseSizeCannotBeReadAgainMarksTheTextTruncated(reply: String) async throws {
+        // Without the history size after the oldest chunk, nothing says older rows were read.
+        let again: RemoteTmuxRawQueryOutcome = switch reply {
+        case "unanswered": .unanswered
+        case "error": .error(["can't find pane: %7"])
+        case "empty": .lines([])
+        default: .lines(["not a shape"])
+        }
+        var shapes: [RemoteTmuxRawQueryOutcome] = [.lines(["2500 200 0"]), again]
+        let script = ScriptedTmux(replies: [
+            "capture-pane -p -J -t": .lines(["$ prompt"]),
+            "capture-pane -p -J -S": .lines(["history"]),
+        ])
+        let reader = RemoteTmuxPaneTextReader(query: { command in
+            if command.hasPrefix("display-message") { return shapes.removeFirst() }
+            return await script.query(command)
+        })
+
+        let text = try #require(await reader.read(paneId: 7, budget: Self.unbounded))
+
+        #expect(text.lines == ["history", "history", "$ prompt"])
+        #expect(text.isTruncated)
+    }
+
     @Test func historyPastTheCapIsMarkedTruncated() async throws {
         let far = ScriptedTmux(replies: [
             "display-message": .lines(["900 80 0"]),
