@@ -1086,6 +1086,22 @@ async fn claude_auth_command(cli: &Cli, args: &[&str]) -> Result<std::process::O
     })
 }
 
+/// Every file an Antigravity sign-in can live in: the ACP token, and the `agy` CLI's token
+/// both in the store (`GEMINI_HOME` moved) and under the home's `.gemini`. Status reads them
+/// all and sign-out removes them all, so a sign-out leaves no token [`signed_in_at`] still
+/// reads (the lifecycle journey's moved-store step).
+fn antigravity_token_paths(cli: &Cli, store: &Path) -> Vec<PathBuf> {
+    let mut paths = vec![
+        store.join("antigravity-acp/acp_token.json"),
+        store.join("antigravity-cli/antigravity-oauth-token"),
+    ];
+    let home_token = cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token");
+    if !paths.contains(&home_token) {
+        paths.push(home_token);
+    }
+    paths
+}
+
 /// Google OAuth sign-in status for Gemini CLI or Antigravity on this machine.
 pub(crate) fn google_oauth_status(
     machine: &Machine,
@@ -1097,10 +1113,7 @@ pub(crate) fn google_oauth_status(
     let has_file =
         |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
     let signed_in = match agent {
-        Agent::Antigravity => {
-            has_file(store.join("antigravity-acp/acp_token.json"))
-                || has_file(cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"))
-        }
+        Agent::Antigravity => antigravity_token_paths(cli, &store).into_iter().any(has_file),
         Agent::Gemini => has_file(store.join("oauth_creds.json")),
         _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
     };
@@ -1124,10 +1137,7 @@ pub(crate) fn google_oauth_logout(
     machine.refuse_shared()?;
     let store = cli.store(agent);
     let paths: Vec<PathBuf> = match agent {
-        Agent::Antigravity => vec![
-            store.join("antigravity-acp/acp_token.json"),
-            cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"),
-        ],
+        Agent::Antigravity => antigravity_token_paths(cli, &store),
         Agent::Gemini => vec![store.join("oauth_creds.json")],
         _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
     };

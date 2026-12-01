@@ -7,7 +7,7 @@
 # Leo, 2026-11-30 02:12Z: "there's prob a lot more lifecycle flows we need to audit and just have down pat for
 # everybody". Flow page: docs/lifecycle/harness-lifecycle.md.
 #   cmux-ci run --class exclusive --label measure --label cua-driver-granted --display \
-#     --script scripts/measure/harness-lifecycle-walk.sh --ref <sha> [--arg=harnesses=claude,antigravity,codex] \
+#     --script scripts/cmux-next/harness-lifecycle-walk.sh --ref <sha> [--arg=harnesses=claude,antigravity,codex] \
 #     [--arg=dmg=URL] --artifact .build/harness-lifecycle-walk/report.tgz --timeout 2400
 # Prints `HLW profile=fresh|existing harness=ID step=STEP ok=0|1 ms=MS detail=...` per step, then `HLW exit=N`
 # (0: every step answered as the flow page says; 1: a step did not; 3: the walk could not run).
