@@ -1,17 +1,15 @@
-// The `cmux.home.*` page namespace served straight from the cmux instance's daemon over its
-// WebSocket (ws-conversations-v1): the local conversation owner's raw `conversation-*` commands and
-// `subscribe` events, projected into the page's shapes (types.ts). The same rules the app's Home
-// applies (CmuxHomeCore `ConversationSummary.kind` and `unreadCount`, HomeCoreMapping): no Swift in
-// the data path, so the page runs the same in a plain browser, the app's web view, Chromium and
-// GPUI. Cloud conversations come through the same daemon (cloudHome.ts, ws-cloud-conversations-v1)
-// and merge into the one inbox. In the app the local conversations may live on another daemon, this
-// build's Chief home's conversation owner (`owner` in `cmux.host.credential.load`): then the local
-// `conversation-*` commands and events go to that socket and the Cloud stays on the build daemon.
+// The `cmux.home.*` page namespace, served from the cmux daemon over WebSocket (ws-conversations-v1): the
+// local owner's raw `conversation-*` commands and `subscribe` events projected into the page's shapes
+// (types.ts), with the same rules as the app's Home (CmuxHomeCore `ConversationSummary.kind`/`unreadCount`,
+// HomeCoreMapping). No Swift in the data path, so it runs in a plain browser, web view, Chromium and GPUI.
+// Cloud conversations come through the same daemon (cloudHome.ts, ws-cloud-conversations-v1) into one inbox.
+// If the local conversations live on another daemon (Chief home's `owner` in `cmux.host.credential.load`),
+// local commands/events go to that socket and Cloud stays on the build daemon.
 // Slice 3 moves this projection into the daemon as `home.*` operations.
 import { pageError, type PageClient, type PageCallOptions, type PageHandler } from "../shared/pageClient";
 import { PAGE_CONNECTION } from "../shared/pageStreams";
 import type { DaemonError, DaemonSocket } from "../shared/daemonSocket";
-import { CloudHome, WS_CLOUD_CAPABILITY } from "./cloudHome";
+import { CloudHome, WS_CLOUD_CAPABILITY, cloudReason } from "./cloudHome";
 import { DaemonPeople } from "./daemonPeople";
 import {
   fixtureRank,
@@ -35,31 +33,41 @@ import {
   type HomeLiveSnapshot,
   type HomeMessage,
   type HomeParticipant,
+  type HomeLinkPreviewPart,
+  type HomeLocation,
+  type HomeWidgetPart,
   type HomePart,
+  type HomeQuestion,
+  type HomeQuestionItem,
+  type HomeQuestionOption,
+  type HomeQuestionState,
   type HomeReaction,
   type HomeResolvedLink,
   type HomeRun,
   type HomeRunStep,
   type HomeThreadObject,
   type HomeThreadStats,
+  type HomeScheduled,
 } from "./types";
 
 type Json = Record<string, unknown>;
 
 const LOCAL_USER = "user_local";
-/** `thread.update`, `Message.thread` and the thread object fields of the stats. */
+/** `thread.update`, `Message.thread` and the stats' thread object fields. */
 const THREAD_OBJECTS_CAPABILITY = "conversation-thread-objects-v1";
-/** My own pins and marks: `conversation-inbox-op`, the list fields, `conversation-inbox-changed`
- * and `cloud-inbox-op` (the Cloud owner's `inbox.pin` and `inbox.mark_unread`). */
+/** My own pins and marks: `conversation-inbox-op`, list fields, `conversation-inbox-changed`,
+ * `cloud-inbox-op` (Cloud `inbox.pin`, `inbox.mark_unread`). */
 const INBOX_STATE_CAPABILITY = "conversation-inbox-state-v1";
-/** `home-inbox`: the owner derives the list rows (kind, name, unread, preview, a Chief's state, my
- * pins and marks) once for every view; the page shows them instead of projecting summaries. */
+/** `home-inbox`: the owner derives list rows (kind, name, unread, preview, Chief state, my pins and
+ * marks) once for every view; the page shows them instead of projecting summaries. */
 const HOME_INBOX_CAPABILITY = "home-inbox-v1";
+/** Send Later on the local owner: `conversation-scheduled-list`, `-op`, `-changed` (my messages only). */
+const SCHEDULED_CAPABILITY = "conversation-scheduled-v1";
 /** Attachment uploads, reads and download links on this WebSocket (local conversations). */
 const WS_ATTACHMENTS_CAPABILITY = "ws-attachments-v1";
-/** The same three attachment commands for cloud conversations, through the daemon's lease. */
+/** The same attachment commands for cloud conversations, via the daemon's lease. */
 const CLOUD_ATTACHMENTS_CAPABILITY = "cloud-attachments-v1";
-/** The attachment steps the page may send (the owner checks every field). */
+/** Attachment steps the page may send (the owner checks every field). */
 const UPLOAD_STEPS = new Set(["begin", "chunk", "commit", "cancel"]);
 const CHIEF = {
   id: "agent_mux",
@@ -77,27 +85,24 @@ const TAPBACK_EMOJI: Record<string, string> = {
   question: "❓",
 };
 const MAX_PAGE = 200;
-/** Agent runs (`conversation-run*`, the `conversation-run-changed` event for a page that asks). */
+/** Agent runs (`conversation-run*`; `conversation-run-changed` event when asked). */
 const RUNS_CAPABILITY = "conversation-runs-v1";
 const RUN_ANSWERS_CAPABILITY = "conversation-run-answers-v1";
-/** A Cloud Chief's runs through the daemon (`cloud-conversation-run*`). */
+/** A Cloud Chief's runs via the daemon (`cloud-conversation-run*`). */
 const CLOUD_RUNS_CAPABILITY = "cloud-conversation-runs-v1";
-/** A Chief's live run frames (`conversation-live*`, the `conversation-live` event for a page that asks). */
+/** A Chief's live run frames (`conversation-live*`; `conversation-live` event when asked). */
 const LIVE_CAPABILITY = "chief-live-v1";
-/** A Cloud Chief's live frames through the daemon (`cloud-conversation-live`). */
+/** Cloud Chief live frames via the daemon (`cloud-conversation-live`). */
 const CLOUD_LIVE_CAPABILITY = "cloud-chief-live-v1";
-/** The daemon passes a cloud conversation's typing (`cloud-conversation-typing`) to a connection that
- *  echoes this. */
+/** The daemon passes `cloud-conversation-typing` to connections that echo this. */
 const CLOUD_TYPING_CAPABILITY = "cloud-conversation-typing-v1";
-/** `cloud-conversation-presence {conversation, viewing}`, and the `cloud-conversation-presence`
- *  event the daemon passes only to a connection that echoes this. */
+/** `cloud-conversation-presence {conversation, viewing}`; the event goes only to connections that echo this. */
 export const CLOUD_PRESENCE_CAPABILITY = "cloud-conversation-presence-v1";
-/** Participants' pictures (`participant.avatar.get`, `cloud-participant-avatar-get`, the
- * `participant-avatar-changed` event for a page that asks). */
+/** Participant pictures (`participant.avatar.get`, `cloud-participant-avatar-get`, `participant-avatar-changed` event when asked). */
 const AVATARS_CAPABILITY = "participant-avatars-v1";
-/** The local owner ranks palette rows (`palette.rank`, the shared palette ranker). */
+/** The local owner ranks palette rows (`palette.rank`, shared ranker). */
 const PALETTE_RANK_CAPABILITY = "palette-rank-v1";
-/** `palette.rank` with `typoPass`, `strictMatches` and caps that hold any title and name. */
+/** `palette.rank` with `typoPass`, `strictMatches` and caps fitting any title/name. */
 const PALETTE_RANK_V2_CAPABILITY = "palette-rank-v2";
 
 const time = (value: unknown): number => (typeof value === "string" ? Date.parse(value) || 0 : 0);
@@ -110,7 +115,7 @@ function participant(raw: Json): HomeParticipant {
   return {
     id: String(raw.id),
     kind: raw.kind === "agent" ? "agent" : "human",
-    // Several Chiefs keep their own names; one without a name is "Chief".
+    // Chiefs keep their own names; a nameless one is "Chief".
     name: String(raw.display_name || (chief ? "Chief" : raw.id)),
     chief,
   };
@@ -137,17 +142,131 @@ function part(raw: Json): HomePart {
       return {
         type: "work",
         title: String(raw.session ?? ""),
+        session: String(raw.session ?? ""),
         status: status as "running",
         preview: raw.preview as string | undefined,
       };
     }
     case "attachment":
       return attachmentPart(raw);
-    case "link_preview":
-      return { type: "other", text: String(raw.url ?? "") };
+    case "question":
+      // The owner's question part (spec/commands.md `Question`; Swift `AgentQuestion(conversationPart:)`).
+      return questionPart(raw) ?? { type: "other", text: "question" };
+    case "link_preview": {
+      const link: HomeLinkPreviewPart = { type: "link_preview", url: String(raw.url ?? "") };
+      if (typeof raw.title === "string" && raw.title) link.title = raw.title;
+      if (typeof raw.site === "string" && raw.site) link.site = raw.site;
+      const image = derivedImage(raw.image);
+      if (image) link.image = image;
+      return link;
+    }
+    case "location": {
+      if (typeof raw.latitude !== "number" || typeof raw.longitude !== "number")
+        return { type: "other", text: "location" };
+      const place: HomeLocation = { type: "location", latitude: raw.latitude, longitude: raw.longitude };
+      if (typeof raw.label === "string" && raw.label) place.label = raw.label;
+      return place;
+    }
+    case "widget":
+      return widgetPart(raw);
     default:
-      return { type: "other", text: String(raw.type ?? "") };
+      return { type: "other", text: unknownPartText(raw) };
   }
+}
+
+/** A stored `widget` part (Swift `HomeWireMapping`): text is its fallback, else its link. */
+export function widgetPart(raw: Json): HomePart {
+  const fallback = typeof raw.fallback === "string" ? raw.fallback : "";
+  const url = typeof raw.url === "string" && raw.url ? raw.url : undefined;
+  if (typeof raw.app !== "string" || !raw.app || !fallback) return { type: "other", text: fallback || url || "" };
+  const props = raw.props && typeof raw.props === "object" && !Array.isArray(raw.props) ? (raw.props as Json) : {};
+  const widget: HomeWidgetPart = {
+    type: "widget",
+    app: raw.app,
+    widget: typeof raw.widget === "string" && raw.widget ? raw.widget : "cmux.chat.widget/1",
+    props,
+    fallback,
+  };
+  if (url) widget.url = url;
+  return widget;
+}
+
+/** A part type this page doesn't draw, as native showed it (HomeCoreMapping): its link, else its type
+ * (ConversationPart.plainText). Widgets go to `widgetPart`. */
+export function unknownPartText(raw: Json): string {
+  if (typeof raw.url === "string" && raw.url) return raw.url;
+  return String(raw.type ?? "");
+}
+
+const HARNESSES = new Set(["claude", "codex", "acp", "chief"]);
+const PREVIEW_FORMATS = new Set(["monospace", "markdown", "html"]);
+
+/** A stored `question` part, or undefined if it isn't one (no session or readable item). */
+export function questionPart(raw: Json): HomeQuestion | undefined {
+  const session = optStr(raw.session);
+  if (session === undefined || !Array.isArray(raw.items)) return undefined;
+  const items: HomeQuestionItem[] = [];
+  for (const entry of raw.items as unknown[]) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Json;
+    const id = optStr(item.id);
+    const prompt = optStr(item.prompt);
+    if (id === undefined || prompt === undefined) continue;
+    const options: HomeQuestionOption[] = [];
+    for (const value of Array.isArray(item.options) ? (item.options as unknown[]) : []) {
+      if (!value || typeof value !== "object") continue;
+      const option = value as Json;
+      const optionId = optStr(option.id);
+      const label = optStr(option.label);
+      if (optionId === undefined || label === undefined) continue;
+      const out: HomeQuestionOption = { id: optionId, label };
+      if (optStr(option.detail) !== undefined) out.detail = String(option.detail);
+      const preview = option.preview as Json | undefined;
+      if (preview && typeof preview === "object" && typeof preview.text === "string") {
+        const format = PREVIEW_FORMATS.has(String(preview.format)) ? preview.format : "monospace";
+        out.preview = { text: preview.text, format: format as "monospace" };
+      }
+      options.push(out);
+    }
+    const shown: HomeQuestionItem = {
+      id,
+      prompt,
+      options,
+      multiSelect: item.multi_select === true,
+      allowsOther: item.allows_other !== false,
+    };
+    if (optStr(item.header) !== undefined) shown.header = String(item.header);
+    items.push(shown);
+  }
+  if (!items.length) return undefined;
+  const question: HomeQuestion = {
+    type: "question",
+    harness: (HARNESSES.has(String(raw.harness)) ? raw.harness : "chief") as HomeQuestion["harness"],
+    session,
+    items,
+    state: questionState(raw.state),
+  };
+  if (optStr(raw.permission) !== undefined) question.permission = String(raw.permission);
+  if (optStr(raw.agent) !== undefined) question.agent = String(raw.agent);
+  return question;
+}
+
+function questionState(raw: unknown): HomeQuestionState {
+  const state = raw && typeof raw === "object" ? (raw as Json) : {};
+  if (state.kind === "cancelled") return { kind: "cancelled" };
+  if (state.kind !== "answered") return { kind: "pending" };
+  const answer = state.answer && typeof state.answer === "object" ? (state.answer as Json) : {};
+  const selections: Record<string, { optionIds: string[]; other?: string }> = {};
+  const raws = answer.selections && typeof answer.selections === "object" ? (answer.selections as Json) : {};
+  for (const [item, value] of Object.entries(raws)) {
+    const selection = value && typeof value === "object" ? (value as Json) : {};
+    const ids = Array.isArray(selection.option_ids)
+      ? (selection.option_ids as unknown[]).filter((id) => typeof id === "string")
+      : [];
+    selections[item] = { optionIds: ids as string[] };
+    if (typeof selection.other === "string") selections[item].other = selection.other;
+  }
+  return { kind: "answered", selections };
 }
 
 function derivedImage(raw: unknown): HomeDerivedImage | undefined {
@@ -178,7 +297,7 @@ function attachmentPart(raw: Json): HomeAttachment {
   return part;
 }
 
-/** The owner's wire form of an attachment part the page sends. */
+/** The owner's wire form of an attachment part. */
 function wireAttachment(value: unknown): Json {
   if (!value || typeof value !== "object") throw pageError("cmux.page.invalid_params", "attachments");
   const part = value as HomeAttachment;
@@ -235,8 +354,8 @@ export function message(raw: Json): HomeMessage {
     result.thread = object;
   }
   if (replyTo) result.replyTo = { message: replyTo.message_id, partIndex: replyTo.part_index };
-  // The owner's root only: a reply without one is in the thread of the message it answers, which
-  // the window resolves (model `withThreadRoots`, `threadOf`); its target may be a thread reply.
+  // The owner's root only: a reply without one belongs to the thread of the message it answers, which the
+  // window resolves (`withThreadRoots`, `threadOf`); that target may be a thread reply.
   if (typeof raw.thread_root === "string") result.threadRoot = raw.thread_root;
   return result;
 }
@@ -459,6 +578,8 @@ export function conversation(raw: Json, me: string): HomeConversation {
   };
   if (result.pinned && typeof raw.pin_position === "number") result.pinPosition = raw.pin_position;
   if (raw.marked_unread === true) result.markedUnread = true;
+  const readers = Object.entries(cursors).filter(([id, seq]) => id !== me && typeof seq === "number" && seq > 0);
+  if (readers.length > 0) result.readCursors = Object.fromEntries(readers.map(([id, seq]) => [id, { seq }]));
   const text = plain(last);
   if (text !== undefined) result.lastText = text;
   // The last message's time orders the list even when it was deleted (a read never moves a row).
@@ -517,6 +638,27 @@ function chiefNames(params: Json): HomeChiefNames {
     return value;
   };
   return { name: text("name", 100), role: text("role", 200) };
+}
+
+/** The owner's scheduled message (`conversation-scheduled-v1`) as the page shows it. */
+function scheduledMessage(value: Json): HomeScheduled {
+  const op = (value.op ?? {}) as Json;
+  const parts = (op.parts as Json[] | undefined) ?? [];
+  const text = parts
+    .filter((part) => part.type === "text")
+    .map((part) => String(part.text ?? ""))
+    .join("\n");
+  const scheduled: HomeScheduled = {
+    id: String(value.id),
+    conversation: String(value.conversation),
+    text,
+    sendAt: num(value.send_at_ms),
+    state: value.state === "failed" ? "failed" : "waiting",
+    attachments: parts.filter((part) => part.type !== "text").length,
+  };
+  if (typeof value.failure === "string") scheduled.failure = value.failure;
+  if (typeof op.thread_root === "string") scheduled.threadRoot = op.thread_root;
+  return scheduled;
 }
 
 function str(params: Json, field: string, max = 256): string {
@@ -728,17 +870,28 @@ export class DaemonHomeClient implements PageClient {
         // The owner's rows for the local conversations (an older daemon: the page projects them).
         this.homeRows.clear();
         if (await this.capable(HOME_INBOX_CAPABILITY)) {
-          // A failed read leaves the page's own projection (never an empty list).
+          // A failed read keeps the page's own projection, never an empty list.
           const home = await this.local.request<{ me?: string; rows?: Json[] }>("home-inbox").catch(() => undefined);
           if (home && home.me === this.me) for (const row of home.rows ?? []) this.homeRows.set(String(row.id), row);
         }
-        // The person's Cloud inbox through the same daemon; a Cloud failure never hides the local one.
-        const cloud = await this.cloud.inbox(await this.cloudReady()).catch(() => []);
+        // The person's Cloud inbox through the same daemon; a Cloud failure never hides the local one,
+        // nor the last good Cloud rows: it is said with its reason (`cloudError`), never as signed out.
+        let cloud: HomeConversation[];
+        let cloudError: string | undefined;
+        try {
+          cloud = await this.cloud.inbox(await this.cloudReady());
+          cloudError = this.cloud.failure() ?? undefined;
+        } catch (error) {
+          cloud = this.cloud.rows();
+          cloudError = cloudReason(error);
+          console.warn(`[home-channels] Cloud inbox read failed: ${cloudError}`);
+        }
         return {
           me,
           conversations: [...summaries.map((entry) => this.localRow(entry)), ...cloud],
           rev: Math.max(0, ...summaries.map((entry) => num(entry.rev))),
           inboxState: await this.capable(INBOX_STATE_CAPABILITY),
+          ...(cloudError ? { cloudError } : {}),
         };
       }
       case HomeOps.page: {
@@ -780,7 +933,7 @@ export class DaemonHomeClient implements PageClient {
         };
       }
       case HomeOps.resolveLink: {
-        // Local conversations only; a Cloud conversation link is a later read (DESIGN.md G4).
+        // Local only; Cloud conversation links are a later read (DESIGN.md G4).
         const resolved = await this.local.request<Json>("conversation-link-resolve", {
           url: str(params, "url", 512),
         });
@@ -872,8 +1025,8 @@ export class DaemonHomeClient implements PageClient {
           message_id: str(params, "message"),
         });
       case HomeOps.updateThread: {
-        // conversation-thread-objects-v1: the same op on the local owner and, through the
-        // daemon's proxy, a Cloud owner. Empty title or owner clears it.
+        // conversation-thread-objects-v1: same op on the local owner and, via the daemon proxy, a Cloud owner.
+        // Empty title or owner clears it.
         const update: Json = { kind: "thread.update", root: str(params, "root") };
         if (typeof params.title === "string") update.title = params.title;
         if (params.status === "open" || params.status === "resolved") update.status = params.status;
@@ -1006,7 +1159,17 @@ export class DaemonHomeClient implements PageClient {
           invite: true,
           chiefs: await this.people.managesChiefs(),
           chiefWork: await this.capable("chief-work-v1"),
+          sendLater: await this.capable(SCHEDULED_CAPABILITY, this.local),
         };
+      case HomeOps.scheduled: {
+        const id = str(params, "conversation");
+        // Only the local owner keeps a Send Later queue; an older one has none.
+        if (this.cloud.owns(id) || !(await this.capable(SCHEDULED_CAPABILITY, this.local))) return { scheduled: [] };
+        const list = await this.local.request<Json>("conversation-scheduled-list", { conversation: id });
+        return { scheduled: ((list.scheduled as Json[] | undefined) ?? []).map(scheduledMessage) };
+      }
+      case HomeOps.schedule:
+        return this.scheduleOp(params, options);
       case HomeOps.chiefWork:
         // The owner resolves this Chief and scopes the inventory; the page never requests a
         // machine-wide session/process list. Unsupported owners fail rather than invent an empty list.
@@ -1114,6 +1277,63 @@ export class DaemonHomeClient implements PageClient {
 
   /** My own list state of one conversation, on its owner: the local owner keeps it beside the
    * conversation, a Cloud owner in my UserDO inbox (through the daemon). */
+  /** One change of my Send Later queue (`HomeScheduleChange`) on the local owner. */
+  private async scheduleOp(params: Json, options: PageCallOptions | undefined): Promise<unknown> {
+    if (!(await this.capable(SCHEDULED_CAPABILITY, this.local)))
+      throw pageError("cmux.page.unavailable", "this cmux instance has no Send Later");
+    const sendAt = (field: string): number => {
+      const value = params[field];
+      if (typeof value !== "number" || !Number.isFinite(value)) throw pageError("cmux.page.invalid_params", field);
+      return Math.round(value);
+    };
+    let op: Json;
+    switch (params.kind) {
+      case "create": {
+        const conversation = str(params, "conversation");
+        if (this.cloud.owns(conversation))
+          throw pageError("cmux.page.unavailable", "Send Later is for conversations on this Mac");
+        const text = String(params.text ?? "").trim();
+        const files = Array.isArray(params.attachments) ? params.attachments.map(wireAttachment) : [];
+        if (files.length > 10) throw pageError("cmux.page.invalid_params", "attachments");
+        if ((!text && files.length === 0) || text.length > 40_000) throw pageError("cmux.page.invalid_params", "text");
+        const send: Json = {
+          kind: "message.send",
+          client_msg_id: this.key(params, options),
+          parts: [...(text ? [{ type: "text", text }] : []), ...files],
+        };
+        if (typeof params.threadRoot === "string" && params.threadRoot) send.thread_root = params.threadRoot;
+        if (typeof params.replyTo === "string" && params.replyTo)
+          send.reply_to = { message_id: params.replyTo, part_index: 0 };
+        op = { kind: "scheduled.create", conversation, send_at_ms: sendAt("sendAt"), send };
+        break;
+      }
+      case "update": {
+        op = { kind: "scheduled.update", id: str(params, "id") };
+        if (params.sendAt !== undefined) op.send_at_ms = sendAt("sendAt");
+        if (typeof params.text === "string") {
+          const text = params.text.trim();
+          if (!text || text.length > 40_000) throw pageError("cmux.page.invalid_params", "text");
+          // New text replaces the text only: the message keeps its files.
+          const list = await this.local.request<Json>("conversation-scheduled-list", {});
+          const held = ((list.scheduled as Json[] | undefined) ?? []).find((entry) => entry.id === op.id);
+          const parts = ((held?.op as Json | undefined)?.parts as Json[] | undefined) ?? [];
+          op.parts = [{ type: "text", text }, ...parts.filter((part) => part.type !== "text")];
+        }
+        break;
+      }
+      case "cancel":
+        op = { kind: "scheduled.cancel", id: str(params, "id") };
+        break;
+      case "sendNow":
+        op = { kind: "scheduled.send_now", id: str(params, "id") };
+        break;
+      default:
+        throw pageError("cmux.page.invalid_params", "kind");
+    }
+    const reply = await this.local.request<Json>("conversation-scheduled-op", { op });
+    return reply.scheduled ? { scheduled: scheduledMessage(reply.scheduled as Json) } : {};
+  }
+
   private async inboxOp(conversationId: string, key: string, op: Json): Promise<unknown> {
     const owner = this.cloud.owns(conversationId) ? this.daemon : this.local;
     if (!(await this.capable(INBOX_STATE_CAPABILITY, owner)))
@@ -1208,7 +1428,7 @@ export class DaemonHomeClient implements PageClient {
   /** A Cloud conversation's runs: each Chief of it keeps its own (the Cloud brain's reads, by
    * agent), merged newest first. A daemon without the proxy answers nothing. */
   private async cloudRuns(id: string, params: Json): Promise<{ runs: HomeRun[]; hasMore: boolean }> {
-    // The brain lists newest first only: a read by reply keys has nothing more to find.
+    // The brain lists newest first only; a read by reply keys finds nothing more.
     if (
       !(await this.capable(CLOUD_RUNS_CAPABILITY, this.daemon)) ||
       Array.isArray(params.turns) ||
@@ -1288,7 +1508,7 @@ export class DaemonHomeClient implements PageClient {
 
   async subscribe<E>(stream: string, onEvent: (data: E, seq: number) => void): Promise<() => void> {
     if (stream === PAGE_CONNECTION) {
-      // The page's own link to its owners: these daemon connections (either one lost is offline).
+      // The page's link to its owners: these daemon connections (losing either is offline).
       queueMicrotask(() => onEvent({ connected: true } as E, 1));
       const offs = this.sockets.map((socket) => socket.onClose(() => onEvent({ connected: false } as E, 2)));
       return () => offs.forEach((off) => off());
@@ -1343,7 +1563,7 @@ export class DaemonHomeClient implements PageClient {
           }
           if (cloud.run) {
             const changed = run(cloud.run.run);
-            // A Cloud brain's run carries no update time: this event is its newest change.
+            // A Cloud brain's run has no update time; this event is its newest change.
             if (!changed.updatedAt) changed.updatedAt = Date.now();
             (batch.runs ??= []).push({ run: changed, steps: cloud.run.steps.map(runStep) });
           }
@@ -1355,7 +1575,7 @@ export class DaemonHomeClient implements PageClient {
         if ((change.kind === "message" || change.kind === "message-updated") && change.message) {
           deliver((batch) => {
             (batch.messages ??= []).push(message(change.message as Json));
-            // The summary (last seq, unread, preview) changed too: the page rereads the inbox.
+            // The summary (last seq, unread, preview) changed too: reread the inbox.
             batch.inboxStale = true;
           });
         } else if (change.kind === "conversation" && change.conversation) {
@@ -1367,6 +1587,9 @@ export class DaemonHomeClient implements PageClient {
         } else {
           deliver((batch) => (batch.inboxStale = true));
         }
+      } else if (event.event === "conversation-scheduled-changed") {
+        // My Send Later queue changed (daemon sends only mine): reread it.
+        deliver((batch) => (batch.scheduled ??= []).push(String(event.conversation)));
       } else if (event.event === "conversation-inbox-changed") {
         // My own pin or mark (the daemon sends only mine).
         deliver((batch) => {
@@ -1376,8 +1599,8 @@ export class DaemonHomeClient implements PageClient {
             markedUnread: event.marked_unread === true,
           };
           if (change.pinned && typeof event.pin_position === "number") change.pinPosition = event.pin_position;
-          // This page's own pin or mark keeps the cheap path; any other is the owner saying a row left
-          // my list (a deleted Chief's), or another view's change: read the rows again.
+          // This page's own pin/mark keeps the cheap path; any other means a row left my list (deleted Chief) or
+          // another view changed: reread the rows.
           const own = this.ownInboxOps.get(change.conversation) ?? 0;
           if (own > 1) this.ownInboxOps.set(change.conversation, own - 1);
           else this.ownInboxOps.delete(change.conversation);
@@ -1436,16 +1659,16 @@ export class DaemonHomeClient implements PageClient {
             run: run(event.run as Json),
             steps: ((event.steps as Json[] | undefined) ?? []).map(runStep),
           });
-          // A run that ended may end its Chief's "working" on the owner's row (a run that starts
-          // shows at once: the page's own runs make the Chief active).
+          // An ended run may end its Chief's "working" on the owner's row (a starting run shows at once via the
+          // page's own runs).
           if (this.homeRows.size > 0 && (event.run as Json).status !== "running") batch.inboxStale = true;
         });
       } else if (event.event === "conversation-live" && event.frame && typeof event.frame === "object") {
         const frame = liveFrame(event.frame as Json);
         if (frame) deliver((batch) => (batch.live ??= []).push(frame));
       } else if (event.event === "overflow") {
-        // The daemon ended the stream ("resubscribe to continue"): start it again, and refetch
-        // what the lost events changed (the inbox and every open window).
+        // The daemon ended the stream ("resubscribe to continue"): restart it and refetch what lost events
+        // changed (inbox, open windows).
         this.streamStarted.delete(socket);
         // The events of this page's own pins and marks may be lost: the inbox is read again anyway.
         this.ownInboxOps.clear();

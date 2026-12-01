@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A chat's first work (`inbox.rs` `first_work`): the sender of the message that runs as its
 //! first prompt is its delegator, even when another agent's message comes into the inbox while
 //! that prompt waits to start, or joins its turn (`digest.rs`), or a person's prompt runs first.

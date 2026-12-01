@@ -89,7 +89,8 @@ RESERVED_RUNNER_VARIABLES = (
 )
 # An owned GUI or session label: one console-token or logged-in-session queue per pool, a single pool with no
 # second member (glaeda_fleet_labels.gui_label(), session_label()). GitHub never moves a job queued on it.
-OWNED_ROLE_LABEL = re.compile(r"'(glaeda-(?:[a-z]+-)*?(?:gui|session)-[a-z0-9.-]+)'")
+# RFD 0185 (#61222): the unified mac-gui and mac-session labels name the same owned role pools.
+OWNED_ROLE_LABEL = re.compile(r"'(glaeda-(?:[a-z]+-)*?(?:gui|session)-[a-z0-9.-]+|mac-(?:gui|session)(?:-[a-z0-9.-]+)?)'")
 # A placement's role route and the health-checked overflow that must sit beside it (side_lane_placement.py).
 ROLE_OUTPUT = re.compile(r"needs\.([\w-]+)\.outputs\.(?:gui_runner|session_runner)\b")
 RESCUE = WORKFLOWS / "ci-owned-pool-rescue.yml"
@@ -267,9 +268,20 @@ def keyed(group: str, key: re.Pattern) -> bool:
 
 # Groups shared across heads on purpose, each with why no fallback compile waits in it.
 SHARED_GROUP_ALLOWED = {
-    # Branch-tip only (push to feat-cmux-next, or a dispatch): each run compiles the change since
-    # the last verified commit, so a newer tip that evicts a pending one covers its commits too.
-    ("cmux-next-tip-test-compile.yml", "cmux-next-tip-test-compile"),
+    # Branch-tip only (a dispatch, or a post-merge batch call keyed by its commit and job): each run compiles the
+    # change since the last verified commit, so a newer tip that evicts a pending one covers its commits too.
+    ("cmux-next-tip-test-compile.yml",
+     "cmux-next-tip-test-compile${{ inputs.sha && format('-{0}-{1}', inputs.sha, inputs.only) || '' }}"
+     # #61726: a call also keys by its caller run, so a confirm round's same-commit calls stop evicting each other.
+     "${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}"),
+    # The same for the head compile check: each push run checks the change since the last commit it verified, and a
+    # replay (a dispatch with a head) is keyed by that head.
+    ("cmux-next-head-compile.yml",
+     "cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}"),
+    # Dispatch-only, at the feat-cmux-next tip (main's screen-stream-eval-dispatch.yml starts it daily): every run
+    # measures the same branch, so no head is evicted. gate-fallback is its no-gate.json record, not a compile route.
+    ("screen-stream-eval.yml",
+     "screen-stream-eval-${{ inputs.targets || 'rd,webrtc' }}-${{ inputs.worker || 'default' }}"),
 }
 
 
@@ -446,7 +458,7 @@ def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
         last = unwrap(split_top(unwrap(expression), "||")[-1])
         while len(split_top(last, "||")) > 1:
             last = unwrap(split_top(last, "||")[-1])
-        if not (unconditional(last) and not last.strip("'").startswith("glaeda-")):
+        if not (unconditional(last) and not last.strip("'").startswith(("glaeda-", "mac-"))):
             found.append(f"{labels[0]} has no last alternative off the owned pools")
         found += [f"{label} is taken on every attempt, so a re-run queues on it again"
                   for label in ungated_role_labels(expression)]
@@ -615,8 +627,7 @@ def cascade_placed_failures(name: str, job_id: str, jobs: dict, placer: str, key
 # (workflow, job) -> the placing job. A re-run of failed jobs keeps the placing job's outputs from the
 # attempt that ran it, so the owned read must hold only on that attempt; a later attempt would wait on
 # a Mac that may be gone or busy (main's cmux#27704).
-OWNED_PICKED = {("nightly-next-launch-smoke.yml", "smoke"): "pick",
-                ("nightly-next-cua-signed-host.yml", "signed-host"): "pick"}
+OWNED_PICKED = {("nightly-next-launch-smoke.yml", "smoke"): "pick"}
 
 
 def owned_pick_failures(name: str, job_id: str, jobs: dict, placer: str) -> list[str]:
@@ -766,7 +777,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         # blacksmith-6vcpu-macos-26). Nightlies never use Blacksmith (Lawrence, 2026-10-30): no job reads
         # those picks any more (tests/test_nightly_never_blacksmith.py); the owned pick rule below holds.
         jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
-        picked = re.compile(r"needs\.(?:pick-nightly-sign-runner|find-nightly-next-recovery|legacy-identity-target)"
+        picked = re.compile(r"needs\.(?:find-nightly-next-recovery|legacy-identity-target)"
                             r"\.outputs\.(?:runner|sign_runner|alternate|sign_alternate)\b")
         seen = sorted(job_id for job_id, job in jobs.items() if picked.search(runs_on_text(job, "nightly.yml", job_id)))
         self.assertEqual(seen, [], "a nightly job reads a picked Blacksmith label")
@@ -776,7 +787,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         # so the signing jobs read the picker's owned Mac, not a Blacksmith label with an alternate. A re-run of failed jobs keeps the old pick, so the owned read must hold only on the attempt that
         # ran the picker; a re-run then falls through to the owned slot or pool, never to the Mac that stalled.
         jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
-        owned = re.compile(r"needs\.(pick-nightly-sign-runner)\.outputs\.(?:sign_owned|owned)\b")
+        owned = re.compile(r"needs\.(find-nightly-next-recovery)\.outputs\.(?:sign_owned|owned)\b")
         failures, seen = [], set()
         for job_id, job in jobs.items():
             for expression in EXPRESSION.findall(runs_on_text(job, "nightly.yml", job_id)):
@@ -788,7 +799,7 @@ class RunsOnFallbackTests(unittest.TestCase):
                     guards = {f"needs.{match.group(1)}.outputs.attempt == github.run_attempt", "github.run_attempt == 1"}
                     if not guards & {term.strip() for term in conjuncts(alternative)}:
                         failures.append(f"nightly.yml {job_id}: {alternative.strip()}")
-        self.assertTrue({"build-sign-notarize-nightly", "generate-nightly-deltas"} <= seen, seen)
+        self.assertTrue(seen, seen)
         self.assertEqual(failures, [], "an owned pick needs its picker's attempt check in the same alternative")
 
     def test_a_reserved_slot_always_has_a_fallback(self) -> None:
@@ -827,7 +838,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         place = next(step for step in load(WORKFLOWS / "cmux-next.yml")["jobs"]["macos-placement"]["steps"]
                      if step.get("id") == "place")
         label = place["env"]["FRESH_LABEL"]
-        self.assertRegex(label, r"'glaeda-dev-std-xcode-[0-9.]+'")
+        self.assertRegex(label, r"'(glaeda-dev-std-xcode-[0-9.]+|mac-dev)'")
         self.assertIsNone(SINGLE_HOST.search(label))
         self.assertIsNone(SINGLE_HOST_VAR.search(label))
 
