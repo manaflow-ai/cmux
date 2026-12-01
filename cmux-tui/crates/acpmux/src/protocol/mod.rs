@@ -851,9 +851,9 @@ pub(crate) fn merge_mux_meta(v: &mut Value, fields: Value) {
     if !mux.is_object() {
         *mux = json!({});
     }
-    if let (Some(dst), Some(src)) = (mux.as_object_mut(), fields.as_object()) {
-        for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
-        }
+    // Moved, not cloned: `fields` is ours, and a clone of each value (a record's subagent events) was
+    // 310 MB of a 1 GB chat's load-time churn (dhat, `annotate_live`), freed at once.
+    if let (Some(dst), Value::Object(src)) = (mux.as_object_mut(), fields) {
+        dst.extend(src);
     }
 }

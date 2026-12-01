@@ -6747,6 +6747,11 @@ a.cv-sha:focus-visible {
   height: 20px;
   border-radius: var(--ds-radius-control);
 }
+/* A user row's Edit or Fork before its turn ends (UserBubble.tsx ReservedAction): its box only. */
+.cv-iconbtn--reserved {
+  visibility: hidden;
+  pointer-events: none;
+}
 /* Continue on a stopped last turn (TurnRows.tsx): a quiet text button with the footer's icon-button
    hover pill, its label then an arrow. */
 .cv-turn-actions .cv-iconbtn.cv-turn-continue {
