@@ -761,6 +761,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_local_backend_mode.sh
 
+      - name: Validate reload.sh logs per account when another account's log is in the way
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_log_unwritable_fallback.sh
+
       - name: Validate per-run iOS E2E backend script contracts
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_e2e_backend_scripts.py

@@ -1625,9 +1625,20 @@ fi
 # Quiet logging: capture all noisy build output (xcodebuild, zig, codesign,
 # plistbuddy, etc.) to a single log file. On success we print only a one-line
 # summary plus the App/CLI paths. On failure we dump the log.
-RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.log"
+# CMUX_RELOAD_LOG picks the path (a caller that follows the log sets it, so both name one file). The default
+# /tmp/cmux-reload-<tag>.log can belong to another account on a shared Mac (/tmp is sticky), and truncating it
+# then failed with "Permission denied" before the build began (split-spring step d634d181, agent-conn-chaos step
+# 51d993383536): fall back to a per-account name instead.
+RELOAD_LOG="${CMUX_RELOAD_LOG:-/tmp/cmux-reload-${TAG_SLUG}.log}"
 RELOAD_START_TIME="$(date +%s)"
-: > "$RELOAD_LOG"
+if ! { : > "$RELOAD_LOG"; } 2>/dev/null; then
+  reload_log_fallback="/tmp/cmux-reload-${TAG_SLUG}-$(id -u).log"
+  echo "==> $RELOAD_LOG is not writable by $(id -un); logging to $reload_log_fallback" >&2
+  RELOAD_LOG="$reload_log_fallback"
+  : > "$RELOAD_LOG"
+fi
+# Not exported: a nested reload.sh of another tag must not write into this tag's log.
+unset CMUX_RELOAD_LOG
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
