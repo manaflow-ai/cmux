@@ -120,6 +120,26 @@ class GuardStepsReachedTest(unittest.TestCase):
                 with self.subTest(step=step.name):
                     self.assertNotIn(".github/workflows/**", step.inputs)
 
+    # A pull-request step that --pr-scope can never route, with why it stays so. Its runs are left to the post-merge
+    # batch, so a change to a file it reads merges untested: list one here only with the reason that is fine.
+    NEVER_ON_A_PULL_REQUEST = {
+        "swift-canary": "waits up to 25 min on the build fleet's Debug compile; swift-test-compile and the fleet's "
+                        "app-debug compile cover a Swift change on the pull request (follow-up: route it by name)",
+    }
+
+    def test_every_pull_request_step_can_route_under_pr_scope(self) -> None:
+        # #57511's --pr-scope routes a step only on its named inputs (no `**`). tooling-tests-1..5 (cmux-next-guards.yml
+        # tooling-tests' tests, a job a pull request skips), generated-drift and cdn-user-agent listed only `**`
+        # globs, so they ran on no pull request: a change to a file their tests read merged with them skipped
+        # (hosted#1651's class). Such a step sets pr_scope = false (or names its inputs) to run on the pull request.
+        t = ci_steps.load()
+        dead = sorted(step.name for step in t.steps.values()
+                      if step.job != "advisory" and step.tier != "push" and step.pr_scope and not step.nightly
+                      and not step.land_gate and not step.inputs_from and step.inputs
+                      and not any(ci_steps.named_input(glob) for glob in step.inputs))
+        self.assertEqual(dead, sorted(self.NEVER_ON_A_PULL_REQUEST))
+        self.assertIn("tooling-tests-1", ci_steps.route(t, ["art/manifest.json"], pr_scope=True, tier="pr")["linux"])
+
 
 class EgressScanGuardsTest(unittest.TestCase):
     """A product change that adds an outbound host or egress site runs the privacy and egress registry tests on its
