@@ -35,8 +35,9 @@ pub(crate) fn launch_prefix(program: &Path, args: &[String]) -> Option<Vec<Strin
         out.push(param.clone());
         rest = tail;
     }
-    // A wrapped launch always names the program after its parameters.
-    if rest.is_empty() {
+    // A wrapped launch always names the program after its parameters; a lone `-D` is a
+    // parameter flag missing its value, not a program.
+    if rest.is_empty() || rest == ["-D"] {
         return None;
     }
     Some(out)
