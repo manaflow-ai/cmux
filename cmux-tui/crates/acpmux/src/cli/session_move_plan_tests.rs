@@ -63,8 +63,11 @@ fn a_folder_outside_home_or_a_relative_target_home_is_refused() {
 fn a_detached_or_dirty_checkout_is_refused() {
     let home = Path::new("/Users/me");
     let cwd = Path::new("/Users/me/w");
-    let e = plan_folder(cwd, home, Some(&checkout("/Users/me/w", None, false)), "/h", false, None);
-    assert!(e.unwrap_err().contains("detached HEAD"));
+    // No origin and no branch: nothing carries the commit, so it is refused, saying why.
+    let mut bare = checkout("/Users/me/w", None, false);
+    bare.origin = None;
+    let e = plan_folder(cwd, home, Some(&bare), "/h", false, None).unwrap_err();
+    assert!(e.contains("detached HEAD") && e.contains("origin"), "{e}");
     let dirty = checkout("/Users/me/w", Some("b"), true);
     let e = plan_folder(cwd, home, Some(&dirty), "/h", false, None).unwrap_err();
     assert!(e.contains("uncommitted changes") && e.contains("--leave-dirty"), "{e}");
@@ -221,4 +224,29 @@ fn the_folder_is_the_chats_own_only_when_nothing_stays_behind() {
     assert!(same_folder(&plain, false, true, false), "its files went");
     assert!(!same_folder(&plain, false, false, false), "made empty there");
     assert!(!same_folder(&plain, true, true, false), "--cwd names a folder as it is there");
+}
+
+
+/// A chat that moved from `main` lands on a detached HEAD (the snapshot), so its way back starts
+/// from one: it moves as a snapshot too, never refused (move matrix 2026-12-01: a chat on main
+/// moved to the Cloud and could not come back, 3 of 3).
+#[test]
+fn a_detached_checkout_with_an_origin_moves_as_a_snapshot() {
+    let home = Path::new("/Users/me");
+    let cwd = Path::new("/Users/me/w/sub");
+    let c = checkout("/Users/me/w", None, false);
+    let f = plan_folder(cwd, home, Some(&c), "/h", false, None).unwrap();
+    match f {
+        Folder::Worktree { branch, snapshot, subdir, .. } => {
+            assert_eq!(branch, DETACHED);
+            assert!(snapshot, "a detached HEAD never pushes a branch");
+            assert_eq!(subdir, "sub");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Its uncommitted changes are refused or carried as any checkout's.
+    let dirty = checkout("/Users/me/w", None, true);
+    let e = plan_folder(cwd, home, Some(&dirty), "/h", false, None).unwrap_err();
+    assert!(e.contains("uncommitted changes"), "{e}");
+    assert!(plan_folder(cwd, home, Some(&dirty), "/h", true, None).is_ok());
 }

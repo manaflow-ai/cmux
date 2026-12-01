@@ -143,6 +143,19 @@ pub(super) async fn move_steps(
         }
         anyhow!(e)
     })?;
+    // A folder that is not a checkout goes as its pack, and one over the bound cannot go. It is
+    // refused here, where a dry run answers and before the chat is frozen: it was refused only
+    // at the pack, after the freeze (move matrix 2026-12-01, a 2 GB folder, 3 of 3).
+    if matches!(planned, Folder::Plain { .. }) && checkout.is_none() && target_cwd.is_none() && cwd != home
+    {
+        let (dir, ssh) = (cwd.to_path_buf(), source.ssh().map(str::to_owned));
+        let over =
+            tokio::task::spawn_blocking(move || files::over_bound(ssh.as_deref(), &dir)).await??;
+        if let Some(n) = over {
+            o.error_code = Some("folder_too_large");
+            bail!("{}", files::too_big(&cwd, n));
+        }
+    }
     // The target is asked what `transfer_receive` will ask, before anything is frozen or copied:
     // a refusal it can give without the bytes ends the move (and the dry run) here, in its words.
     let opened =
@@ -186,6 +199,15 @@ pub(super) async fn move_steps(
             Folder::Plain { cwd } => cwd.clone(),
             Folder::Worktree { repo, branch, subdir, snapshot: false, .. } => {
                 format!("a worktree of {repo} {branch}{}", sub_text(subdir))
+            }
+            Folder::Worktree { repo, branch, subdir, snapshot: true, .. }
+                if branch == plan::DETACHED =>
+            {
+                format!(
+                    "a detached checkout of {repo} at this checkout's HEAD{} (it is on no \
+                     branch here: the commit goes under {SNAPSHOT_REFS}, outside refs/heads)",
+                    sub_text(subdir)
+                )
             }
             Folder::Worktree { repo, branch, subdir, snapshot: true, .. } => format!(
                 "a detached checkout of {repo} at this {branch}'s HEAD{} ({branch} is shared: \
