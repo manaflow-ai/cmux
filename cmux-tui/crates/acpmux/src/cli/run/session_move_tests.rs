@@ -350,7 +350,9 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
         (true, false, false, Some("running_turn")),
         (false, false, false, Some("dirty_worktree")),
         (false, true, false, None),
-        (false, false, true, None),
+        // A detached HEAD is no refusal of its own: it moves as a snapshot
+        // (`session_move_plan.rs`), so its uncommitted work is asked about as a branch's is.
+        (false, false, true, Some("dirty_worktree")),
     ] {
         let repo = repo_with_branch();
         let file = repo.path().join("sub/a.txt");
@@ -441,13 +443,9 @@ async fn move_dry_run_reports_running_and_dirty_together_without_changing_the_ch
         assert_eq!(outcome.preflight.dirty, Some(true));
         assert!(!outcome.moved);
         assert_eq!(std::fs::read_to_string(file).unwrap(), "uncommitted work");
-        if detached {
-            assert!(outcome.error.unwrap().contains("detached HEAD"));
-        } else {
-            assert_eq!(outcome.error.is_some(), expected.is_some());
-        }
+        assert_eq!(outcome.error.is_some(), expected.is_some());
         server.await.unwrap();
-        if expected.is_none() && !detached {
+        if expected.is_none() {
             target_server.await.expect("the planned dry run asked the target");
         } else {
             // Refused before a plan: the target was never reached.
