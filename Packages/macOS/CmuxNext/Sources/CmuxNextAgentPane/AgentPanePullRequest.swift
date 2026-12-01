@@ -251,6 +251,22 @@ public nonisolated struct AgentPanePullRequest: Equatable, Sendable {
             .map(check(from:))
     }
 
+    /// The checks that count: each check's newest run, skipped runs dropped (pull_request.rs
+    /// `counted`).
+    static func counted(_ rollup: [[String: Any]]) -> [[String: Any]] {
+        kept("counted", rollup)
+    }
+
+    /// Each workflow's newest run only, superseded runs dropped (pull_request.rs `latest_runs`).
+    static func latestRuns(_ rollup: [[String: Any]]) -> [[String: Any]] {
+        kept("latest_runs", rollup)
+    }
+
+    private static func kept(_ kind: String, _ rollup: [[String: Any]]) -> [[String: Any]] {
+        (Self.rollup(kind, rollup)?["kept"] as? [NSNumber] ?? [])
+            .map(\.intValue).filter(rollup.indices.contains).map { rollup[$0] }
+    }
+
     /// The rollup summed: `failing`, `pending`, `passing` or `none`, with the failures the base
     /// branch's tip shares counted out (pull_request.rs `checks`).
     static func checks(_ rollup: [[String: Any]], failingOnBase: Set<String> = []) -> Checks {
