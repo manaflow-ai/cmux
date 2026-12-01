@@ -6,6 +6,7 @@ mod asks_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod bench;
 mod blocks;
+mod calls;
 mod cards;
 #[cfg(test)]
 mod cards_tests;
@@ -2009,14 +2010,12 @@ impl State {
         let mut row = if let Some(row) = self.tools.remove(key) {
             row
         } else {
-            let mut row = self.row(RowKind::Tool, out)?;
+            let mut row = calls::born(self.row(RowKind::Tool, out)?, &self.group, self.at_ms);
             if self.recent_calls.len() == 64 {
                 self.recent_calls.pop_front();
                 self.calls_overflowed = true;
             }
             self.recent_calls.push_back((prompt_hash(key), row.id));
-            row.group = self.group.as_ref().map(|g| g.id);
-            row.fields.insert("startedAt".into(), self.at_ms.to_string());
             let activity_at = *self.activity_start_ms.get_or_insert(self.at_ms);
             if activity_at != self.at_ms {
                 row.fields.insert("activityAt".into(), activity_at.to_string());
@@ -2034,7 +2033,6 @@ impl State {
         if ended {
             // The book may outline the bulk output. Keep its lookup key on that outline.
             row.field("callId", key);
-            row.fields.insert("endedAt".into(), self.at_ms.to_string());
         }
         let mut provenance = serde_json::Map::new();
         for &(key, value) in metadata {
@@ -2055,7 +2053,7 @@ impl State {
             out.body(row.id, *field, *append, raw);
         }
         if ended {
-            row.open = false;
+            calls::end(&mut row, self.at_ms);
             out.row(&row);
         } else {
             row.fields.retain(|field, _| field == "approved");

@@ -9,7 +9,7 @@ import { permissionFromMessage } from "../permissionMessage";
 import { mergeToolItem, textFromContent } from "../toolActivity";
 import { harnessModeName } from "../harnessModes";
 import { translate } from "../i18n";
-import type { AcpmuxRow, QueuedPrompt } from "../model";
+import type { AcpmuxRow, QueuedPrompt, AcpmuxActivity } from "../model";
 import { answeredBy } from "../multiplayer/participants";
 import { DECISION_TEXT, PERMISSION_RECORD, type PermissionDecision } from "../permissions/record";
 import type { IncomingContext } from "../conversation/incomingMessage";
@@ -150,10 +150,11 @@ export function adaptRow(
         },
       ];
     case "tool": {
-      const item = mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content));
+      const item = timed(
+        mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content)),
+        body,
+      );
       if (item.tool) {
-        item.tool.startedAt = body.startedAt;
-        item.tool.endedAt = body.endedAt;
         if (body.approved || row.approvedAfterSettle) item.tool.approved = true;
         if (body.provenance) item.tool.provenance = body.provenance;
       }
@@ -185,6 +186,21 @@ export function adaptRow(
   }
 }
 
+/// A tool call with its row's times: the daemon dated the call's start and end (acpmux-book
+/// translate/calls.rs), so the page works neither out.
+function timed(item: AcpmuxActivity, body: Record<string, unknown>): AcpmuxActivity {
+  const { startedAt, endedAt } = body;
+  if (!item.tool || (typeof startedAt !== "number" && typeof endedAt !== "number")) return item;
+  return {
+    ...item,
+    tool: {
+      ...item.tool,
+      ...(typeof startedAt === "number" ? { startedAt } : {}),
+      ...(typeof endedAt === "number" ? { endedAt } : {}),
+    },
+  };
+}
+
 /// The turn's start from its group row, the turn header (`startMs`, set when the daemon bore it).
 function turnStart(group?: ChatRow): { turnStartedAtMs?: number } {
   const start = (group?.body as { startMs?: unknown } | undefined)?.startMs;
@@ -212,6 +228,7 @@ function turnSummary(
     ...(body.continued ? { continued: true } : {}),
     error: typeof body.error === "string" ? body.error : undefined,
     ...(typeof body.errorCode === "string" && body.errorCode ? { errorCode: body.errorCode } : {}),
+    ...(typeof body.harness === "string" && body.harness ? { harness: body.harness } : {}),
     ...(body.checkpoint ? { checkpoint: body.checkpoint } : {}),
     ...(body.stopForced ? { stopForced: true as const } : {}),
   };

@@ -28,7 +28,12 @@ const SID = "rows.1";
 /// Differences that are by design, each with the corpus row that shows it (`<log>:<rowId>`). A
 /// `view: "same"` one is a difference of the rows only: the view's turn shaping (`turnView`) draws
 /// both the same, and the view comparison below fails if it does not.
-const NAMED: readonly { field: string; row: string; why: string; view: "same" | "differs" }[] = [
+const NAMED: readonly {
+  field: string;
+  row: string;
+  why: string;
+  view: "same" | "differs";
+}[] = [
   {
     field: "user.turnId",
     row: "r1-reply-1:1",
@@ -76,7 +81,7 @@ const VIEW_ONLY: readonly { field: string; row: string; why: string }[] = [
   {
     field: "worked.foldCalls",
     row: "seed-turn:worked",
-    why: "the worked fold's hidden calls carry the same run content as workedRuns, so their timing fields differ alike",
+    why: "the worked fold's hidden calls carry the same run content as workedRuns, so their provenance differs alike",
   },
 ];
 
@@ -95,7 +100,11 @@ const UNCOMPARED_KEYS = new Set(UNCOMPARED.map((entry) => entry.field));
 
 /// What the view makes from a field on `notYet.ts` or UNCOMPARED, so it differs while that one does.
 /// Each leaves with the field it is made from; one that no longer differs fails, as on the lists.
-const DRAWN_FROM: readonly { field: string; from: readonly string[]; why: string }[] = [
+const DRAWN_FROM: readonly {
+  field: string;
+  from: readonly string[];
+  why: string;
+}[] = [
   {
     field: "turnSummary.answerId",
     from: ["id"],
@@ -110,11 +119,6 @@ const DRAWN_FROM: readonly { field: string; from: readonly string[]; why: string
     field: "worked.workedRun",
     from: ["id"],
     why: "a reply-less turn's fold names the turns it joins by their fold keys, made from their prompts' ids",
-  },
-  {
-    field: "worked.foldedPrompt",
-    from: ["id"],
-    why: "a turn's fold carries the prompt row it folds whole (conversation/turns.ts), named by its id",
   },
 ];
 
@@ -190,7 +194,12 @@ function units(rows: readonly AcpmuxRow[]): Unit[] {
         streaming: row.streaming,
       });
       for (const item of items) {
-        if (item.tool) add(itemKey(item), "tool", { ...item.tool, text: item.text, at: row.at });
+        if (item.tool)
+          add(itemKey(item), "tool", {
+            ...item.tool,
+            text: item.text,
+            at: row.at,
+          });
         else add(itemKey(item), item.kind, { ...item, at: row.at });
       }
       continue;
@@ -385,12 +394,22 @@ test("an answered option and a mode are named from the ask row's request", async
   const answered = rows.find((row) => (row.body as { permissionId?: string }).permissionId === "perm1")!;
   const full = rows.find((row) => (row.body as { permissionId?: string }).permissionId === "perm2")!;
   // The row says the option's id and the mode's id; the page names both.
-  expect((answered.body as { decision: unknown }).decision).toEqual({ kind: "answered", option: "this" });
-  expect(askDecision(answered.body as Record<string, unknown>, { sessionId: SESSION })).toEqual({
+  expect((answered.body as { decision: unknown }).decision).toEqual({
+    kind: "answered",
+    option: "this",
+  });
+  expect(
+    askDecision(answered.body as Record<string, unknown>, {
+      sessionId: SESSION,
+    }),
+  ).toEqual({
     kind: "answered",
     option: "Allow for this chat",
   });
-  expect((full.body as { decision: unknown }).decision).toEqual({ kind: "fullAccess", mode: "full-access" });
+  expect((full.body as { decision: unknown }).decision).toEqual({
+    kind: "fullAccess",
+    mode: "full-access",
+  });
   expect(askDecision(full.body as Record<string, unknown>, { sessionId: SESSION })).toEqual({
     kind: "fullAccess",
     mode: harnessModeName(undefined, undefined, "full-access"),

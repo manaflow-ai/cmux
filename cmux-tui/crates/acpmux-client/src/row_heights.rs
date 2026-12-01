@@ -15,6 +15,19 @@ const MAX_SID_BYTES: usize = 128;
 const MAX_SIGNATURE_BYTES: usize = 512;
 const MAX_HEIGHT: f32 = 1_000_000.0;
 
+/// A read or write the cache turns away: an empty or overlong sid, an overlong signature, a batch
+/// past [`MAX_BATCH`], or a height that is not a finite size.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InvalidRequest;
+
+impl std::fmt::Display for InvalidRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid row height request")
+    }
+}
+
+impl std::error::Error for InvalidRequest {}
+
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct RowHeightKey {
     /// The edition supplied by the chat window that owns this row.
@@ -80,10 +93,10 @@ pub struct RowHeightCache {
 }
 
 impl RowHeightCache {
-    pub fn read(&self, request: ReadRequest) -> Result<ReadResponse, ()> {
+    pub fn read(&self, request: ReadRequest) -> Result<ReadResponse, InvalidRequest> {
         validate_sid(&request.sid)?;
         if request.rows.len() > MAX_BATCH {
-            return Err(());
+            return Err(InvalidRequest);
         }
         for key in &request.rows {
             validate_key(key)?;
@@ -102,15 +115,15 @@ impl RowHeightCache {
         Ok(ReadResponse { rows })
     }
 
-    pub fn write(&mut self, request: WriteRequest) -> Result<WriteResponse, ()> {
+    pub fn write(&mut self, request: WriteRequest) -> Result<WriteResponse, InvalidRequest> {
         validate_sid(&request.sid)?;
         if request.entries.len() > MAX_BATCH {
-            return Err(());
+            return Err(InvalidRequest);
         }
         for entry in &request.entries {
             validate_key(&entry.key)?;
             if !entry.height.is_finite() || !(0.0..=MAX_HEIGHT).contains(&entry.height) {
-                return Err(());
+                return Err(InvalidRequest);
             }
         }
         let mut stored = 0;
@@ -138,16 +151,16 @@ impl RowHeightCache {
     }
 }
 
-fn validate_sid(sid: &str) -> Result<(), ()> {
+fn validate_sid(sid: &str) -> Result<(), InvalidRequest> {
     if sid.is_empty() || sid.len() > MAX_SID_BYTES {
-        return Err(());
+        return Err(InvalidRequest);
     }
     Ok(())
 }
 
-fn validate_key(key: &RowHeightKey) -> Result<(), ()> {
+fn validate_key(key: &RowHeightKey) -> Result<(), InvalidRequest> {
     if key.signature.len() > MAX_SIGNATURE_BYTES {
-        return Err(());
+        return Err(InvalidRequest);
     }
     Ok(())
 }

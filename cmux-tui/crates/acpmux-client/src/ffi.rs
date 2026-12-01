@@ -758,7 +758,7 @@ pub unsafe extern "C" fn acpmux_client_row_heights_read(
         request.sid = cache_sid;
         let response = match client.row_heights.read(request) {
             Ok(response) => response,
-            Err(()) => return ACPMUX_CLIENT_ERR_INVALID,
+            Err(_) => return ACPMUX_CLIENT_ERR_INVALID,
         };
         let bytes = match serde_json::to_vec(&response) {
             Ok(bytes) => bytes,
@@ -809,7 +809,7 @@ pub unsafe extern "C" fn acpmux_client_row_heights_write(
         request.sid = cache_sid;
         let response = match client.row_heights.write(request) {
             Ok(response) => response,
-            Err(()) => return ACPMUX_CLIENT_ERR_INVALID,
+            Err(_) => return ACPMUX_CLIENT_ERR_INVALID,
         };
         let bytes = match serde_json::to_vec(&response) {
             Ok(bytes) => bytes,
