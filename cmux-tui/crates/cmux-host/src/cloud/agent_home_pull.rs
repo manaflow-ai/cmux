@@ -13,11 +13,19 @@
 //! A pull that exits 1 left files the person revoked in place (`memory.rs`): the reply says
 //! `refuse`, and the session host refuses the start. Any other failure (a timeout, the setting
 //! off, the platform out of reach) is only noted, and the chat starts with the home it has.
+//!
+//! The first pull runs when the machine binds, not when the first chat starts ([`Pulls`]): the
+//! bind names the person, so the pull is theirs, and its bearer mint and platform read (1.3 to
+//! 3.1 s in the prod journey, and the whole 7 s wait in 2 of 6 runs, 2026-12-01) leave the
+//! start's path. A start that finds that pull still running waits for it, never for a second
+//! one; a start that finds it done and good within [`PREFETCH_FRESH`] is answered at once, and a
+//! new pull then runs behind it, so a file revoked since the bind is cleared as it is today
+//! after a start's own pull.
 
 use std::io::Read;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -30,6 +38,8 @@ use super::github_minter::Stop;
 pub const REQUEST_KEY: &str = "agent_home_pull";
 /// How long one pull may run before it is stopped and the chat starts without it.
 pub const PULL_BOUND: Duration = Duration::from_secs(5);
+/// How long a bind's finished pull answers a start without one ahead of it.
+pub const PREFETCH_FRESH: Duration = Duration::from_secs(120);
 /// The image's `cmux` (the binary that carries `cmux link memory`).
 pub const CMUX_BIN: &str = "/opt/cmux/current/bin/cmux";
 /// The env var the pull reads its bearer from (never an argument, so `ps` never shows it).
@@ -230,9 +240,98 @@ pub fn note_for(outcome: &Outcome, ms: u64, tail: &str) -> String {
     )
 }
 
-/// Runs the pull on its own thread and writes its one reply line: the minter goes on with
-/// other asks meanwhile. As the minter's replies, none is written once `stop` is set.
-pub fn spawn(
+/// One finished pull.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ran {
+    pub outcome: Outcome,
+    pub ms: u64,
+    pub at: Instant,
+}
+
+#[derive(Debug, Default)]
+enum Slot {
+    #[default]
+    Idle,
+    Running,
+    Done(Ran),
+}
+
+/// One bind's pulls: at most one runs at a time. The minter starts one at the bind and one for
+/// each start that finds none running; a start that finds one running waits for it.
+#[derive(Debug, Default)]
+pub struct Pulls {
+    slot: Mutex<Slot>,
+    done: Condvar,
+}
+
+impl Pulls {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs `job` on its own thread unless a pull runs already; true when one runs after.
+    pub fn start(self: &Arc<Self>, job: Job, log: fn(&str)) -> bool {
+        self.start_with(job, log, run)
+    }
+
+    fn start_with(
+        self: &Arc<Self>,
+        job: Job,
+        log: fn(&str),
+        pull: fn(&Job) -> (Outcome, u64, String),
+    ) -> bool {
+        let mut slot = self.lock();
+        if matches!(*slot, Slot::Running) {
+            return true;
+        }
+        let before = std::mem::replace(&mut *slot, Slot::Running);
+        drop(slot);
+        let pulls = Arc::clone(self);
+        let started =
+            std::thread::Builder::new().name("cmux-host-agent-home".into()).spawn(move || {
+                let (outcome, ms, tail) = pull(&job);
+                log(&note_for(&outcome, ms, &tail));
+                *pulls.lock() = Slot::Done(Ran { outcome, ms, at: Instant::now() });
+                pulls.done.notify_all();
+            });
+        if started.is_err() {
+            log("agent_home_pull: could not start its thread");
+            *self.lock() = before;
+            return false;
+        }
+        true
+    }
+
+    /// A good pull that finished within `fresh`, taken (each answers one start), or None.
+    pub fn take_fresh(&self, fresh: Duration) -> Option<Ran> {
+        let mut slot = self.lock();
+        match &*slot {
+            Slot::Done(ran) if ran.outcome == Outcome::Exited(0) && ran.at.elapsed() <= fresh => {
+                let Slot::Done(ran) = std::mem::take(&mut *slot) else { return None };
+                Some(ran)
+            }
+            _ => None,
+        }
+    }
+
+    /// The running pull's end, waiting at most `wait`; the last one's when none runs.
+    pub fn wait(&self, wait: Duration) -> Option<Ran> {
+        let slot = self.lock();
+        let (slot, _) = self
+            .done
+            .wait_timeout_while(slot, wait, |s| matches!(s, Slot::Running))
+            .unwrap_or_else(PoisonError::into_inner);
+        match &*slot {
+            Slot::Done(ran) => Some(ran.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// One start's ask, answered from the bind's pulls: at once from a fresh good pull (a new pull
+/// then runs behind it), else when the running pull (or one started now) ends.
+pub fn answer(
+    pulls: &Arc<Pulls>,
     job: Job,
     waited: Waited,
     mut stream: UnixStream,
@@ -240,20 +339,54 @@ pub fn spawn(
     log: fn(&str),
     write: fn(&mut UnixStream, &Value) -> std::io::Result<()>,
 ) {
-    let started =
-        std::thread::Builder::new().name("cmux-host-agent-home".into()).spawn(move || {
-            let (outcome, ms, tail) = run(&job);
-            log(&note_for(&outcome, ms, &tail));
-            let stopped = stop.lock();
-            let reply = if *stopped {
-                github::refusal("vm.agent_stopping", "the Cloud agent is stopping")
-            } else {
-                waited.noted(reply_for(&outcome, ms))
-            };
-            let _ = write(&mut stream, &reply);
-            drop(stopped);
-        });
-    if started.is_err() {
-        log("agent_home_pull: could not start its thread");
+    let send = move |stream: &mut UnixStream, reply: Value| {
+        let stopped = stop.lock();
+        let reply = if *stopped {
+            github::refusal("vm.agent_stopping", "the Cloud agent is stopping")
+        } else {
+            reply
+        };
+        let _ = write(stream, &reply);
+        drop(stopped);
+    };
+    if let Some(ran) = pulls.take_fresh(PREFETCH_FRESH) {
+        let mut reply = waited.noted(reply_for(&ran.outcome, ran.ms));
+        if let Some(fields) = reply.as_object_mut() {
+            fields.insert("prefetched".into(), json!(true));
+            fields.insert("age_ms".into(), json!(elapsed_ms(ran.at)));
+        }
+        send(&mut stream, reply);
+        pulls.start(job, log);
+        return;
     }
+    let bound = job.bound;
+    if !pulls.start(job, log) {
+        return send(&mut stream, waited.noted(reply_for(&Outcome::NotStarted, 0)));
+    }
+    let pulls = Arc::clone(pulls);
+    let waiter =
+        std::thread::Builder::new().name("cmux-host-agent-home-wait".into()).spawn(move || {
+            // The pull's own bound, plus its reap: a pull never runs longer.
+            let reply = match pulls.wait(bound + Duration::from_secs(1)) {
+                Some(ran) => reply_for(&ran.outcome, ran.ms),
+                None => reply_for(&Outcome::TimedOut, elapsed_ms_of(bound)),
+            };
+            send(&mut stream, waited.noted(reply));
+        });
+    if waiter.is_err() {
+        log("agent_home_pull: could not start its wait");
+    }
+}
+
+fn elapsed_ms_of(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+pub(super) fn start_with_for_tests(
+    pulls: &Arc<Pulls>,
+    job: Job,
+    pull: fn(&Job) -> (Outcome, u64, String),
+) -> bool {
+    pulls.start_with(job, |_| {}, pull)
 }
