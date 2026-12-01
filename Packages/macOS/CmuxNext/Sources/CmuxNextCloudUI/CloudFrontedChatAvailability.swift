@@ -59,7 +59,8 @@ public struct CloudFrontedChatMachineSnapshot: Equatable, Sendable {
 
 /// Pure availability classification, notice rendering, and observation helpers for fronted Cloud chats.
 @MainActor
-public enum CloudFrontedChatAvailability {
+public struct CloudFrontedChatAvailability {
+    public init() {}
     /// Classifies why a fronted Cloud chat cannot be drawn right now.
     public static func state(
         machineName: String?,
