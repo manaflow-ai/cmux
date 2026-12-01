@@ -195,8 +195,9 @@ Where things are:
   on exit 0 (1 is frozen, 2 is unknown, which counts as frozen). Don't wait for, rerun or fix base reds in
   your PR; a red it causes keeps it out until you fix it. Don't merge with `gh-merge-green` here
   (`--revert` still works), and never with `--admin`.
-- **Into `main`, a PR needs a review SHIP at its exact head** (any reviewer, any model family; no one's
-  by-name approval, Leo, 2026-11-15: "why are you guys still asking me to approve things") and merges
+- **Into `main`, a PR merges on green CI of its own diff, with no review SHIP** (Leo, 2026-12-01: "we dont
+  need revies"; no one's by-name approval either, 2026-11-15: "why are you guys still asking me to approve
+  things"). Reviews run beside it; their findings are fixed in follow-up passes. It merges pinned
   through `gh-merge-green` and main's rulesets, which wait for the checks main requires (main is the
   nightly, which "NEVER AGAIN" guards; never get around them with `--override` or the API merge path).
   `gh-merge-green` refuses a PR that touches a path an open

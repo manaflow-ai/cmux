@@ -129,30 +129,15 @@ impl Hub {
         with_tools: bool,
         change_row: Option<u64>,
     ) -> Value {
-        // A row nothing kept (the clock's) is moved out; a kept one is copied, as before.
-        let row = self.live_row_shared(session, with_tools, change_row);
-        Arc::try_unwrap(row).unwrap_or_else(|kept| Value::clone(&kept))
-    }
-
-    /// [`Hub::live_row_value`] without its copy: the kept row itself, shared. A watcher's change
-    /// row is only read (`server::deliver` keeps it in the event's `SharedRow`), and each copy of
-    /// the kept row was a deep copy of a tree of up to 512 time spans, once per record, plus one
-    /// more of each row rendered to keep it: 2.6% of the daemon at 25 sessions (run 46318562748).
-    pub(crate) fn live_row_shared(
-        &self,
-        session: &Session,
-        with_tools: bool,
-        change_row: Option<u64>,
-    ) -> Arc<Value> {
         let inputs = self.row_inputs(session, with_tools, change_row);
         let kept = {
             let mut cache = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner());
             current(&mut cache.values, &session.id, with_tools, &inputs)
         };
         if let Some(row) = kept {
-            return row;
+            return Value::clone(&row);
         }
-        let row = Arc::new(render_row(&inputs));
+        let row = render_row(&inputs);
         // A row whose state reads the clock (a peer host past its grace) is never kept.
         if super::session_state::host_unreachable(&row) {
             return row;
@@ -161,7 +146,7 @@ impl Hub {
         // As `live_row_text`: recheck under the cache lock, so a row built while purge or close
         // was dropping the entry is not kept where nothing removes it again.
         if !session.purged.load(Ordering::SeqCst) && session.status() != SessionStatus::Closed {
-            store(&mut cache.values, &session.id, with_tools, inputs, row.clone());
+            store(&mut cache.values, &session.id, with_tools, inputs, Arc::new(row.clone()));
         }
         row
     }

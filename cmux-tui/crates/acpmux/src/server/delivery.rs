@@ -420,18 +420,17 @@ pub(super) fn deliver(hub: &Hub, conn: &Conn, ev: HubEvent) {
         } else {
             list_row
         };
-        // The hub's kept row itself where it is sent as kept; a lean one is a copy it trims.
-        let summary = row.get_or_share_for(ev.row.fanout.owed(), || {
+        let summary = row.get_or_build_for(ev.row.fanout.owed(), || {
             let s = hub.resolve(&ev.session_id).ok()?;
             hub.watcher_row_builds.fetch_add(1, Ordering::Relaxed);
-            Some(if lean {
+            Some(if full {
                 let mut summary = hub.session_change_summary(&s, rec.seq);
-                requests::without_time_breakdown(&mut summary);
-                Arc::new(summary)
-            } else if full {
-                hub.session_change_row(&s, rec.seq)
+                if lean {
+                    requests::without_time_breakdown(&mut summary);
+                }
+                summary
             } else {
-                hub.session_list_row(&s)
+                hub.session_list_summary(&s)
             })
         });
         if let Some(summary) = summary {

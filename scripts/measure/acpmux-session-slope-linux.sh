@@ -4,15 +4,12 @@
 # about 25 live sessions.
 #
 #   cmux-ci test --worktree --setup rust -- bash scripts/measure/acpmux-session-slope-linux.sh [ns=1,5,25] [seconds=90]
-#     [rate=1] [readers=4] [perf=1] [count=1] [acpmux_bin=PATH] [claude=MS]
+#     [rate=1] [readers=4] [perf=1] [acpmux_bin=PATH] [claude=MS]
 #
 # For each N: `coord-sim drive --coordinators N` against its own release acpmux daemon (coord-sim's drive: scratch
 # HOME, own socket), the daemon's own CPU read from /proc/PID/stat (not the reaped `acpmux send` children that
 # run.json's daemon_cpu_s also counts), per-thread CPU by thread name at the end, and with perf=1 a `perf record -g`
-# of the daemon whose top symbols are printed. count=1 also reads the daemon's user-space instructions and cycles
-# (`perf stat -e instructions:u,cycles:u`): wall CPU-s on a shared host swings about 5%, an instruction count much
-# less, so a 1-3% change shows. `ops` is the readers' answered requests, which also vary with host speed, so
-# `minstr_per_op` divides instructions by events plus ops. Prints one `SLOPE {json}` line per N and `SLOPE-FIT {json}` (CPU-s per
+# of the daemon whose top symbols are printed. Prints one `SLOPE {json}` line per N and `SLOPE-FIT {json}` (CPU-s per
 # session and per event). claude=MS runs stand-in Claude sessions (coord-sim claude: one tool call with its
 # PreToolUse/PostToolUse hook callbacks every MS) instead of the ACP stand-ins. Raw files go to $FAST_CHECKS_OUT/acpmux-slope when set.
 set -uo pipefail
@@ -21,7 +18,6 @@ seconds=90
 rate=1
 readers=4
 perf=1
-count=1
 acpmux_bin=""
 claude=0
 for arg in "$@"; do
@@ -31,7 +27,6 @@ for arg in "$@"; do
     rate=*) rate="${arg#rate=}" ;;
     readers=*) readers="${arg#readers=}" ;;
     perf=*) perf="${arg#perf=}" ;;
-    count=*) count="${arg#count=}" ;;
     acpmux_bin=*) acpmux_bin="${arg#acpmux_bin=}" ;;
     claude=*) claude="${arg#claude=}" ;;
     *) echo "acpmux-session-slope-linux.sh: unknown argument $arg" >&2; exit 2 ;;
@@ -66,16 +61,12 @@ fi
 mkdir -p "$out"
 shape="$crate/shapes/leo-peak.json"
 have_perf=0
-have_count=0
-if [[ "$perf" == 1 || "$count" == 1 ]]; then
+if [[ "$perf" == 1 ]]; then
   command -v perf >/dev/null || sudo apt-get install -y -qq linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 || true
   sudo sysctl -q kernel.perf_event_paranoid=-1 2>/dev/null || true
-  if command -v perf >/dev/null && perf --version >/dev/null 2>&1; then
-    [[ "$perf" == 1 ]] && have_perf=1
-    [[ "$count" == 1 ]] && have_count=1
-  fi
+  command -v perf >/dev/null && perf --version >/dev/null 2>&1 && have_perf=1
 fi
-echo "SLOPE-HOST nproc=$(nproc) commit=$(git rev-parse HEAD 2>/dev/null) perf=$have_perf count=$have_count acpmux=$acpmux_exe"
+echo "SLOPE-HOST nproc=$(nproc) commit=$(git rev-parse HEAD 2>/dev/null) perf=$have_perf acpmux=$acpmux_exe"
 hz="$(getconf CLK_TCK)"
 
 cpu_of() { # utime+stime ticks of PID
@@ -97,17 +88,13 @@ for n in "${nlist[@]}"; do
     kill -0 "$drive_pid" 2>/dev/null || break
     sleep 0.1
   done
-  perf_pid=""; stat_pid=""
+  perf_pid=""
   start_ticks=""; last_ticks=""; start_ts="$(date +%s.%N)"
   if [[ -n "$pid" ]]; then
     start_ticks="$(cpu_of "$pid")"
     if [[ "$have_perf" == 1 ]]; then
       sudo -n perf record -F 499 -g -p "$pid" -o "$run/perf.data" >/dev/null 2>&1 &
       perf_pid=$!
-    fi
-    if [[ "$have_count" == 1 ]]; then
-      sudo -n perf stat -x, -e instructions:u,cycles:u -p "$pid" -o "$run/perf-stat.csv" >/dev/null 2>&1 &
-      stat_pid=$!
     fi
     # Sample until the daemon exits; keep the last readable per-thread table.
     while kill -0 "$pid" 2>/dev/null; do
@@ -122,7 +109,6 @@ for n in "${nlist[@]}"; do
   fi
   wait "$drive_pid"; drc=$?
   [[ -n "$perf_pid" ]] && { sudo -n kill -INT "$perf_pid" 2>/dev/null; wait "$perf_pid" 2>/dev/null; }
-  [[ -n "$stat_pid" ]] && { sudo -n kill -INT "$stat_pid" 2>/dev/null; wait "$stat_pid" 2>/dev/null; }
   "$sim" report "$run/drive" >"$run/report.json" 2>"$run/report.log" || true
   python3 -I - "$n" "$run" "${start_ticks:-0}" "${last_ticks:-0}" "$hz" "$start_ts" "${end_ts:-$start_ts}" "$drc" <<'PY'
 import json, os, sys, collections
@@ -151,27 +137,6 @@ row = {"n": int(n), "daemon_cpu_s": round(cpu, 2), "wall_s": round(wall, 1), "me
        "threads_top": {k: round(v, 2) for k, v in threads.most_common(8)}}
 try: row["nthreads"] = int(open(os.path.join(run, "nthreads")).read())
 except Exception: pass
-# Readers' answered requests (list, open, scroll, search); coord-sim logs one line per op.
-ops = 0
-try:
-    for line in open(os.path.join(run, "drive", "ops.ndjson")):
-        try: d = json.loads(line)
-        except ValueError: continue
-        if d.get("reader") is not None and d.get("ok"): ops += 1
-except OSError: pass
-row["ops"] = ops
-# perf stat -x, lines: value,unit,event,... ("<not supported>" where the VM has no PMU).
-counts = {}
-try:
-    for line in open(os.path.join(run, "perf-stat.csv")):
-        f = line.strip().split(",")
-        if len(f) > 2 and f[0].isdigit(): counts[f[2].split(":")[0]] = int(f[0])
-except OSError: pass
-if "instructions" in counts:
-    row["instructions_u"] = counts["instructions"]
-    work = events + ops
-    if work: row["minstr_per_op"] = round(counts["instructions"] / work / 1e6, 4)
-if "cycles" in counts: row["cycles_u"] = counts["cycles"]
 print("SLOPE", json.dumps(row), flush=True)
 json.dump(row, open(os.path.join(run, "slope.json"), "w"))
 PY

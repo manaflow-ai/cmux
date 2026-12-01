@@ -2,6 +2,13 @@
 
 use super::*;
 
+#[path = "meta_cell.rs"]
+mod meta_cell;
+pub(super) use meta_cell::MetaCell;
+#[path = "short_text.rs"]
+mod short_text;
+pub(crate) use short_text::short_text;
+
 /// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
 #[derive(Default)]
 pub(super) struct SteerNow {
@@ -58,7 +65,7 @@ impl Drop for PreparationWait<'_> {
 
 pub struct Session {
     pub id: String,
-    pub(super) meta: StdMutex<SessionMeta>,
+    pub(super) meta: MetaCell,
     pub(super) child: Mutex<Option<Arc<ChildAgent>>>,
     /// Held while a child is spawned and initialized, so concurrent
     /// requests for a stopped session start one agent, not several.
@@ -869,32 +876,9 @@ impl Session {
     pub fn meta(&self) -> SessionMeta {
         self.meta.lock().unwrap().clone()
     }
-    /// [`Session::meta`] as its list row reads it (`Hub::row_inputs`): every field but the six
-    /// big ones no row reads, which stay empty in the copy. The meta itself keeps them: they are
-    /// moved out and back while the lock is held, so no reader sees them gone. Each list page
-    /// and change row copied them for every chat it built: its context inventory, both argvs,
-    /// the agent's info, capabilities and /context breakdown made most of the copy, 3.1% of the
-    /// daemon at 25 sessions (run 46318562748). `row_meta_tests` proves the row ignores them.
-    pub(crate) fn row_meta(&self) -> SessionMeta {
-        let mut m = self.meta.lock().unwrap_or_else(|e| e.into_inner());
-        let unread = (
-            m.cmux_context.take(),
-            m.spawn_argv.take(),
-            std::mem::take(&mut m.harness_argv),
-            m.agent_info.take(),
-            m.agent_capabilities.take(),
-            m.context_breakdown.take(),
-        );
-        let copy = m.clone();
-        (
-            m.cmux_context,
-            m.spawn_argv,
-            m.harness_argv,
-            m.agent_info,
-            m.agent_capabilities,
-            m.context_breakdown,
-        ) = unread;
-        copy
+    /// Its metadata as it is now, shared instead of copied (`meta_cell.rs`): what a row reads.
+    pub(crate) fn meta_shared(&self) -> Arc<SessionMeta> {
+        self.meta.shared()
     }
     /// Edits the metadata in place, as a test outside the crate sets up a saved state (an
     /// integration test sees no `pub(super)` field). No row change is told.
@@ -1270,69 +1254,6 @@ fn preview_head(s: &str, max: usize) -> &str {
         return s;
     }
     head
-}
-
-/// `s` with its whitespace runs folded to one space, cut to `max` characters (and "…"). It reads
-/// only as far as it keeps, so a long text costs no more than a short one.
-pub(crate) fn short_text(s: &str, max: usize) -> String {
-    if let Some(kept) = folded_already(s, max) {
-        return kept;
-    }
-    let mut out = String::new();
-    let mut count = 0usize;
-    for (i, word) in s.split_whitespace().enumerate() {
-        if i > 0 {
-            if count == max {
-                out.push('…');
-                return out;
-            }
-            out.push(' ');
-            count += 1;
-        }
-        for c in word.chars() {
-            if count == max {
-                out.push('…');
-                return out;
-            }
-            out.push(c);
-            count += 1;
-        }
-    }
-    out
-}
-
-/// [`short_text`] of `s` when `s` has nothing to fold (no whitespace but single spaces between
-/// words): its head copied at once, not pushed a character at a time. Every list read gathers
-/// each live row's preview (`Hub::row_inputs`), most of them already folded: 7% of a list read at
-/// 25 sessions (run 46318562748). None: a run, a tab or a newline, or a space at an end.
-fn folded_already(s: &str, max: usize) -> Option<String> {
-    let (mut chars, mut spaced, mut cut) = (0usize, true, None);
-    for (at, c) in s.char_indices() {
-        if c.is_whitespace() {
-            if c != ' ' || spaced {
-                return None;
-            }
-            spaced = true;
-        } else {
-            spaced = false;
-        }
-        if chars == max && cut.is_none() {
-            cut = Some(at);
-        }
-        chars += 1;
-    }
-    if spaced && !s.is_empty() {
-        return None;
-    }
-    Some(match cut {
-        None => s.to_owned(),
-        Some(at) => {
-            let mut out = String::with_capacity(at + '…'.len_utf8());
-            out.push_str(&s[..at]);
-            out.push('…');
-            out
-        }
-    })
 }
 
 /// The person's text of a prompt: its text blocks, without the hidden context acpmux added

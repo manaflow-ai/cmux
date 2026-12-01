@@ -547,17 +547,6 @@ impl Hub {
         self.summary_with_tools(session, true, Some(seq))
     }
 
-    /// [`Hub::session_change_summary`] as the kept row itself, for a reader that only reads it
-    /// (a watcher's `session_changed`, `server::deliver`): no copy of it.
-    pub(crate) fn session_change_row(&self, session: &Session, seq: u64) -> Arc<Value> {
-        self.live_row_shared(session, true, Some(seq))
-    }
-
-    /// [`Hub::session_list_summary`] as the kept row itself, as [`Hub::session_change_row`].
-    pub(crate) fn session_list_row(&self, session: &Session) -> Arc<Value> {
-        self.live_row_shared(session, false, None)
-    }
-
     /// Start restoring a chat's time breakdown off the request path, at most one at a time. Until
     /// it is done, Session Info and attach carry no breakdown; the next read after it does. It
     /// restores the saved copy (`time_breakdown::FILE`) and folds only the records past it; a
@@ -812,23 +801,13 @@ impl Hub {
         with_tools: bool,
         change_row: Option<u64>,
     ) -> RowInputs {
-        self.row_inputs_from(session, session.row_meta(), with_tools, change_row)
-    }
-
-    /// [`Hub::row_inputs`] from a given copy of the meta (`row_meta_tests` gathers from the whole
-    /// one too, to prove a row reads none of what [`Session::row_meta`] leaves out).
-    pub(crate) fn row_inputs_from(
-        &self,
-        session: &Session,
-        m: SessionMeta,
-        with_tools: bool,
-        change_row: Option<u64>,
-    ) -> RowInputs {
         use crate::protocol::session::{
             QueuedImage, QueuedPromptSummary, SessionSummary, TurnSummary,
         };
         #[cfg(test)]
         self.summaries_built.fetch_add(1, Ordering::SeqCst);
+        // Shared, not cloned: the clone was over a third of a row build (`meta_cell.rs`).
+        let m = session.meta_shared();
         let waiting = self.waiting_on(session);
         let turn = session.turn();
         // The running turn's prompt is acpmux's notice, not anyone's words (`prompt_line::is_notice`).
@@ -1216,7 +1195,7 @@ impl Hub {
         // Session Info/attach is the explicit opt-in for the journal-backed chart. It restores the
         // saved fold in the background, never reads the whole journal: this read answers without it.
         self.start_time_breakdown_seed(session);
-        let m = session.meta();
+        let m = session.meta_shared();
         let mut v = self.session_summary(session);
         // Its permission modes (`permission_modes.rs`): the phone's Mode picker reads them.
         v.set("modes", super::permission_modes::of_session(&m).unwrap_or(Value::Null));
@@ -1227,7 +1206,7 @@ impl Hub {
         v.set("usage", m.usage.clone().unwrap_or(Value::Null));
         v.set("goal", m.goal.as_ref().map(crate::goal::GoalState::to_value).unwrap_or(Value::Null));
         // What the context holds by category, as Claude Code's /context says after each turn.
-        v.set("contextBreakdown", m.context_breakdown.clone().unwrap_or(Value::Null));
+        v.set("contextBreakdown", m.context_breakdown.as_deref().cloned().unwrap_or(Value::Null));
         // The account's plan usage limits, as Claude Code's rate_limit_event last said them.
         v.set("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null));
         // The `/status` card's machine, sign-in, route and settings (`session_status.rs`): this
@@ -1341,7 +1320,7 @@ impl Hub {
         let stuck: Vec<Value> = sessions
             .iter()
             .filter_map(|s| {
-                let m = s.meta();
+                let m = s.meta_shared();
                 let (reason, since, error) = (m.status != SessionStatus::Closed)
                     .then(|| m.harness_failures.stuck())
                     .flatten()?;
@@ -1630,10 +1609,6 @@ mod forks_any_turn_tests {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_status_tests.rs"]
 mod status_tests;
-
-#[cfg(test)]
-#[path = "views_row_meta_tests.rs"]
-mod row_meta_tests;
 
 /// `true` when this daemon runs in the user's login session (its agents read the
 /// login keychain), `false` when it does not, `"unknown"` when its security session

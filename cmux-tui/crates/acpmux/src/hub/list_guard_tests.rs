@@ -164,15 +164,6 @@ fn cached_rows_equal_uncached(hub: &Hub) {
     super::super::session_pages::sort_session_summaries(&mut kept_list);
     super::super::session_pages::sort_session_summaries(&mut uncached_list);
     assert_eq!(kept_list, uncached_list);
-    // A watcher's shared row (`Hub::session_list_row`) is that same row, and a live one is the
-    // kept row itself: read twice, one allocation, no copy.
-    for session in hub.sessions() {
-        let shared = hub.session_list_row(&session);
-        assert_eq!(*shared, hub.uncached_row(&session, false));
-        if session.status() != SessionStatus::Closed {
-            assert!(Arc::ptr_eq(&shared, &hub.session_list_row(&session)), "{shared}");
-        }
-    }
     let mut cached_list = Vec::new();
     hub.visit_session_summaries(false, |row| cached_list.push(row));
     assert_eq!(cached_list, uncached_list);
