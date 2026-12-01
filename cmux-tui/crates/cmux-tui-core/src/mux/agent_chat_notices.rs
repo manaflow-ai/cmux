@@ -41,6 +41,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::agent_failure_code::{FailureCode, FailureFolds, Fold, failure_code};
+use super::agent_notification_delivery::{AgentEvent, Delivery};
 use super::{Mux, NotificationLevel, NotificationSource};
 use crate::resource::ContentPublicId;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
@@ -227,6 +229,7 @@ fn cache_ttl_scheduler(mux: &Weak<Mux>, receiver: mpsc::Receiver<CacheTtlCommand
                 let Some(live) = mux.upgrade() else { return };
                 for entry in queue.take_due(Instant::now()) {
                     let notice = Notice {
+                        event: None,
                         key: format!("cache-ttl-{}-{}", entry.spec.id, entry.target.idle_since),
                         title: format!("{} cache ready", entry.target.name),
                         subtitle: Some(format!(
@@ -239,6 +242,7 @@ fn cache_ttl_scheduler(mux: &Weak<Mux>, receiver: mpsc::Receiver<CacheTtlCommand
                         ),
                         level: NotificationLevel::Info,
                         restated: false,
+                        failure: None,
                     };
                     live.post_agent_chat_notice(&entry.target.session, &notice);
                 }
@@ -289,7 +293,7 @@ impl Mux {
     /// project import (`project_chats.rs`), which the watch wakes whenever it
     /// reaches acpmux.
     pub fn watch_agent_chats(self: &Arc<Self>, socket: Option<PathBuf>) {
-        self.set_acpmux_socket(socket.clone());
+        (crate::server_hooks::server_hooks().set_acpmux_socket)(self, socket.clone());
         let Some(socket) = socket else { return };
         self.start_agent_message_pump();
         self.start_project_chats(socket.clone());
@@ -324,6 +328,10 @@ impl Mux {
     }
 
     fn post_agent_chat_notice(&self, session: &str, notice: &Notice) {
+        let delivery = self.agent_notification_delivery(notice.event);
+        if delivery == Delivery::Off {
+            return;
+        }
         // One wait, one notice: a daemon restart mid-wait sees the wait again
         // under a newer sequence, and the tab still holds the first notice.
         // The question it asks tells it from a new wait.
@@ -345,15 +353,20 @@ impl Mux {
                 && row
                     .surface
                     .is_some_and(|row_surface| tabs.iter().any(|(tab, _)| *tab == row_surface))
-                && row.title == notice.title
-                && row.body == notice.body
+                && (row.title == notice.title && row.body == notice.body
+                    || notice.failure.is_some() && row.title.ends_with("stopped responding"))
         }) {
             return;
         }
+        // Chats that fail the same way within a minute are one notice.
+        let folded =
+            fold_failure(&mut self.agent_chat_notices.lock().failures, notice, Instant::now());
+        let Some(notice) = &folded else { return };
         // Hashed: an adopted session's id is the agent's own, of any length.
         let digest = Sha256::digest(format!("{session}\n{}\n{content}", notice.key));
         let key = format!("acpmux-{digest:x}");
-        let posted = self.create_durable_notification(
+        // Badge: the unread record and its ring, with no desktop banner.
+        let posted = self.create_durable_notification_with(
             &Actor::Daemon,
             &key,
             notice.title.clone(),
@@ -362,6 +375,7 @@ impl Mux {
             notice.level,
             Some(*surface),
             NotificationSource::Agent,
+            delivery == Delivery::Banner,
         );
         if posted.is_err() {
             self.report_internal_diagnostic("agent chat notification not posted");
@@ -438,6 +452,8 @@ pub(super) struct NoticesWakes {
     hint: Option<mpsc::Sender<()>>,
     connection: Option<UnixStream>,
     timers: Option<mpsc::Sender<CacheTtlCommand>>,
+    /// The failed turns of the last minute, by class (`agent_failure_code.rs`).
+    failures: FailureFolds,
     stopped: bool,
 }
 
@@ -828,7 +844,10 @@ fn read_watch(
     let watch = watch_request(2, cursor.as_ref());
     // The shares the list may close: one created after the list was asked for may be of a chat
     // the list is too old to name.
-    let before = mux.upgrade().map(|mux| crate::server::open_chat_shares(&mux)).unwrap_or_default();
+    let before = mux
+        .upgrade()
+        .map(|mux| (crate::server_hooks::server_hooks().open_chat_shares)(&mux))
+        .unwrap_or_default();
     writer.write_all(format!("{initialize}\n{watch}\n").as_bytes())?;
     // The chat index (`chat_index.rs`) follows the same list, follows and pushes.
     if let Some(mux) = mux.upgrade() {
@@ -950,7 +969,9 @@ fn read_watch(
                     && let Some(session) = summary.get("sessionId").and_then(Value::as_str)
                     && !pushed.contains(session)
                 {
-                    crate::server::close_listed_chat_shares(&mux, session, &before);
+                    (crate::server_hooks::server_hooks().close_listed_chat_shares)(
+                        &mux, session, &before,
+                    );
                 }
                 let Some(mut next) = Chat::of(summary) else { continue };
                 if pushed.contains(&next.session) {
@@ -979,7 +1000,7 @@ fn read_watch(
                     }
                     unlisted.remove(session);
                     chats.remove(session);
-                    crate::server::close_chat_shares(&mux, session);
+                    (crate::server_hooks::server_hooks().close_chat_shares)(&mux, session);
                     mux.remove_cache_ttl_timer(session);
                 }
                 if result["more"] == true
@@ -1010,7 +1031,9 @@ fn read_watch(
                         // (purged while the watch was away, or before this daemon started). A chat
                         // a push reached is still there.
                         listed.extend(pushed.iter().cloned());
-                        crate::server::close_unlisted_chat_shares(&mux, &listed, &before);
+                        (crate::server_hooks::server_hooks().close_unlisted_chat_shares)(
+                            &mux, &listed, &before,
+                        );
                         for session in unlisted.keys() {
                             mux.remove_cache_ttl_timer(session);
                         }
@@ -1141,7 +1164,7 @@ fn changed(mux: &Arc<Mux>, params: &Value, chats: &mut HashMap<String, Chat>) {
     }
     let Some(session) = params["sessionId"].as_str() else { return };
     if closes_chat(params) {
-        crate::server::close_chat_shares(mux, session);
+        (crate::server_hooks::server_hooks().close_chat_shares)(mux, session);
     }
     if params["kind"] == "purged" {
         chats.remove(session);
@@ -1164,11 +1187,16 @@ fn closes_chat(params: &Value) -> bool {
 /// What the chat's change from `before` reads and posts; then the watch knows `next`.
 fn apply(mux: &Arc<Mux>, before: Option<&Chat>, mut next: Chat, chats: &mut HashMap<String, Chat>) {
     next.notified_turn = before.and_then(|chat| chat.notified_turn.clone());
+    next.notified_lost = before.is_some_and(|chat| chat.notified_lost);
+    next.held_turn = before.and_then(|chat| chat.held_turn.clone());
     next.keep_asks(before);
     let waited = before.is_some_and(|chat| chat.indicator == "input");
     let read = before.is_some_and(|chat| chat.unread) && !next.unread;
     let muted = next.muted && !before.is_some_and(|chat| chat.muted);
-    if read || muted || (waited && next.indicator != "input") {
+    // The next turn started: the chat is working again, so a "finished" it showed is over
+    // (cmux#66105: a dot that said a turn ended stayed while the chat ran on).
+    let started = next.running && before.is_some_and(|chat| !chat.running);
+    if read || muted || started || (waited && next.indicator != "input") {
         mux.read_agent_chat_notices(&next.session);
     }
     // A muted chat's turns still count as notified, so unmuting posts none of them.
@@ -1195,12 +1223,16 @@ struct Chat {
     name: String,
     kind: String,
     indicator: String,
+    waiting_on: Option<AgentEvent>,
     idle_since: Option<u64>,
     unread: bool,
     /// Muted from its tab's menu ([`MUTE_TAG`]).
     muted: bool,
     /// The last turn that ended: its id and status.
     last_turn: Option<(String, String)>,
+    /// A turn runs now (acpmux `status: running`): a queued message or an auto-continue started
+    /// the next one, so the last turn's end is no "finished" for the person (cmux#66105).
+    running: bool,
     /// Why the last turn failed (a quota or capacity error), when acpmux says.
     last_error: Option<String>,
     /// Work it started runs past its turn (a background subagent, a working sub-session;
@@ -1208,16 +1240,25 @@ struct Chat {
     works_below: bool,
     /// The ended turn already notified (or passed over), so it notifies once.
     notified_turn: Option<String>,
+    /// A completed turn whose "finished" waits: acpmux pushed its `lastTurn` while `status` still
+    /// read `running` (it records the turn, then flips the status). A later change that finds the
+    /// chat not running posts it; a newer turn passes it over.
+    held_turn: Option<String>,
     last_message: String,
     last_seq: u64,
     /// The asks of its current wait, by group (asks grouped on one card) or permission id.
     asks: HashSet<String>,
+    /// A lost transition already posted its one notice. Keep it pending through intermediate
+    /// summaries until the same dead turn is classified, so that classification cannot post a
+    /// second notice.
+    notified_lost: bool,
     /// The list position this row came with ([`ListCursor`]): a push of a lower one is older
     /// than it. 0 when acpmux names none.
     list_seq: u64,
 }
 
 struct Notice {
+    event: Option<AgentEvent>,
     /// Unique per chat; the notification's idempotency key.
     key: String,
     title: String,
@@ -1226,6 +1267,8 @@ struct Notice {
     level: NotificationLevel,
     /// Seen first since a daemon start: it may restate one posted before.
     restated: bool,
+    /// The class of a failed turn, which folds it with the same class of other chats.
+    failure: Option<FailureCode>,
 }
 
 impl Chat {
@@ -1236,8 +1279,13 @@ impl Chat {
         }
         let session = summary["sessionId"].as_str()?.to_owned();
         let text = |key: &str| summary[key].as_str().filter(|text| !text.trim().is_empty());
-        let name =
-            text("title").or_else(|| text("name")).or_else(|| text("harness")).unwrap_or("Agent");
+        // The name it was given (`displayName`, its handle: "Mango") heads its notices, before
+        // the task title, so the person reads who it is (Leo, 2026-11-22: "I DONT SEE MANGO").
+        let name = text("displayName")
+            .or_else(|| text("title"))
+            .or_else(|| text("name"))
+            .or_else(|| text("harness"))
+            .unwrap_or("Agent");
         let name = short(name, MAX_NAME_CHARS);
         let kind =
             text("family").or_else(|| text("harness")).unwrap_or("agent").to_ascii_lowercase();
@@ -1259,14 +1307,22 @@ impl Chat {
             session,
             name,
             kind,
+            waiting_on: match text("waitingOn") {
+                Some("question") => Some(AgentEvent::Question),
+                Some("permission") => Some(AgentEvent::PermissionRequest),
+                _ => None,
+            },
             indicator: summary["indicator"].as_str().unwrap_or_default().to_owned(),
             idle_since,
             unread: summary["unread"].as_bool() == Some(true),
             muted: summary["tags"][MUTE_TAG] == MUTED,
             last_turn,
+            running: summary["status"].as_str() == Some("running"),
             last_error,
             works_below: summary["subagentsWorkingSince"].is_u64(),
             notified_turn: None,
+            held_turn: None,
+            notified_lost: false,
             last_message: summary["lastMessage"]["text"].as_str().unwrap_or_default().to_owned(),
             last_seq: summary["lastSeq"].as_u64().unwrap_or(0),
             asks: HashSet::new(),
@@ -1298,12 +1354,27 @@ impl Chat {
             return None;
         }
         Some(Notice {
+            // The summary can describe another pending question. Classify this
+            // specific request using acpmux's normalized question shape.
+            event: Some(
+                if ask
+                    .pointer("/request/toolCall/_meta/acpmux/question/items")
+                    .is_some_and(Value::is_array)
+                    || ask.pointer("/request/toolCall/_meta/claude/tool").and_then(Value::as_str)
+                        == Some("AskUserQuestion")
+                {
+                    AgentEvent::Question
+                } else {
+                    AgentEvent::PermissionRequest
+                },
+            ),
             key: format!("input-{}", ask["seq"].as_u64().unwrap_or(self.last_seq)),
             title: format!("{} needs input", self.name),
             subtitle: None,
             body: short(&self.last_message, MAX_BODY_CHARS),
             level: NotificationLevel::Warning,
             restated: false,
+            failure: None,
         })
     }
 
@@ -1328,38 +1399,69 @@ impl Chat {
         };
         // Work it started past its turn ended in this change.
         let below_ended = before.is_some_and(|chat| chat.works_below) && !self.works_below;
+        let lost_was_notified = before.is_some_and(|chat| chat.notified_lost);
+        let failed_turn_was_notified = self.last_turn.as_ref().is_some_and(|(turn, status)| {
+            status == "failed"
+                && before.is_some_and(|chat| chat.notified_turn.as_ref() == Some(turn))
+        });
+        let mut failed_turn_notice_posted = false;
         if let Some((turn, status)) = &self.last_turn
             && !self.works_below
-            && (self.unread || below_ended || ended_now(turn))
+            && (self.unread
+                || below_ended
+                || ended_now(turn)
+                || self.held_turn.as_ref() == Some(turn))
             && self.notified_turn.as_ref() != Some(turn)
         {
-            self.notified_turn = Some(turn.clone());
+            // The turn is recorded before the chat's status flips, so a change in between reads
+            // `completed` and `running` for a turn nothing follows. It waits (`held_turn`) for
+            // the chat to stop running; a newer turn ending first passes it over (cmux#66105).
+            let held = status == "completed" && self.running;
+            if held {
+                self.held_turn = Some(turn.clone());
+            } else {
+                self.held_turn = None;
+                self.notified_turn = Some(turn.clone());
+            }
             match status.as_str() {
+                "completed" if held => {}
                 "completed" => notices.push(Notice {
+                    event: Some(AgentEvent::TaskComplete),
                     key: format!("done-{turn}"),
                     title: format!("{name} finished"),
                     subtitle: None,
                     body: short(&self.last_message, MAX_BODY_CHARS),
                     level: NotificationLevel::Info,
                     restated: false,
+                    failure: None,
                 }),
-                "failed" => notices.push(Notice {
-                    key: format!("failed-{turn}"),
-                    title: format!("{name} failed"),
-                    subtitle: None,
-                    body: short(
-                        self.last_error.as_ref().unwrap_or(&self.last_message),
-                        MAX_BODY_CHARS,
-                    ),
-                    level: NotificationLevel::Error,
-                    restated: false,
-                }),
+                "failed" => {
+                    let text = self.last_error.as_ref().unwrap_or(&self.last_message);
+                    let code = failure_code(text);
+                    if !lost_was_notified {
+                        failed_turn_notice_posted = true;
+                        notices.push(Notice {
+                            event: None,
+                            key: format!("failed-{turn}"),
+                            title: format!("{name} {}", code.headline()),
+                            subtitle: (code != FailureCode::Other).then(|| code.code().to_owned()),
+                            body: short(text, MAX_BODY_CHARS),
+                            level: NotificationLevel::Error,
+                            restated: before.is_none(), // a dead daemon's lost notice told it
+                            failure: Some(code),
+                        });
+                    }
+                }
                 _ => {}
             }
         }
+        // A dead agent can report both a failed turn and a lost indicator in one
+        // summary. The failed-turn notice is the durable event for that turn, so
+        // keep the secondary lost transition from posting a duplicate.
         let was = before.map_or("", |chat| chat.indicator.as_str());
         if self.indicator == "input" && was != "input" {
             notices.push(Notice {
+                event: self.waiting_on,
                 // The record it waits on: the same key while it still waits.
                 key: format!("input-{}", self.last_seq),
                 title: format!("{name} needs input"),
@@ -1367,19 +1469,68 @@ impl Chat {
                 body: short(&self.last_message, MAX_BODY_CHARS),
                 level: NotificationLevel::Warning,
                 restated: before.is_none(),
+                failure: None,
             });
         }
         if self.indicator == "lost" && was != "lost" {
+            self.notified_lost = true;
+        } else if self.indicator == "working" && was != "working" {
+            // A new turn starts after the dead turn's pending classification.
+            self.notified_lost = false;
+        } else if lost_was_notified
+            && self
+                .last_turn
+                .as_ref()
+                .is_some_and(|(_, status)| matches!(status.as_str(), "completed" | "failed"))
+        {
+            // The dead turn has now been classified, so a later lost transition belongs to a
+            // new turn and must be allowed to post again.
+            self.notified_lost = false;
+        }
+        if self.indicator == "lost"
+            && was != "lost"
+            && !failed_turn_notice_posted
+            && !failed_turn_was_notified
+        {
             notices.push(Notice {
+                event: None,
                 key: format!("lost-{}", self.last_seq),
                 title: format!("{name} stopped responding"),
                 subtitle: None,
                 body: short(&self.last_message, MAX_BODY_CHARS),
                 level: NotificationLevel::Error,
                 restated: false,
+                failure: None,
             });
         }
         notices
+    }
+}
+
+/// The notice a failed turn posts given the failures before it: its own, the group's
+/// ("2 chats hit a rate limit"), or none when the group's is up already.
+fn fold_failure(folds: &mut FailureFolds, notice: &Notice, now: Instant) -> Option<Notice> {
+    let own = || Notice {
+        event: notice.event,
+        key: notice.key.clone(),
+        title: notice.title.clone(),
+        subtitle: notice.subtitle.clone(),
+        body: notice.body.clone(),
+        level: notice.level,
+        restated: notice.restated,
+        failure: notice.failure,
+    };
+    let Some(code) = notice.failure else { return Some(own()) };
+    match folds.admit(code, now) {
+        Fold::Own => Some(own()),
+        Fold::Silent => None,
+        Fold::Group { window, count } => Some(Notice {
+            key: format!("failed-group-{}-{window}", code.code()),
+            title: format!("{count} chats {}", code.plural_headline()),
+            restated: false,
+            failure: None,
+            ..own()
+        }),
     }
 }
 

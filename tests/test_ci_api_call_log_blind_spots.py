@@ -27,6 +27,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,7 +79,10 @@ class BlindSpots(unittest.TestCase):
                    RUNNER_OS="macOS" if sys.platform == "darwin" else "Linux", BASH_ENV=str(LOG / "env.sh"),
                    GITHUB_WORKFLOW="wf", GITHUB_JOB="job", GH_TOKEN="test-token-not-real")
         env.update(extra_env or {})
-        return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=self.root,
+        # The runner writes each step to $RUNNER_TEMP/<guid>.sh and runs bash on that file.
+        path = self.temp / f"{uuid.uuid4()}.sh"
+        path.write_text(script + "\n")
+        return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(path)], cwd=self.root,
                               env=env, capture_output=True, text=True, timeout=60)
 
     def lines(self, done: subprocess.CompletedProcess) -> list[list[str]]:
@@ -145,17 +149,51 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(len(named), 2, calls)
         self.assertTrue(all(c[-1].endswith(f"tok={token}]") for c in named), calls)
 
-    def test_the_log_stays_on_through_2026_11_22_and_then_switches_off(self) -> None:
+    def test_a_path_without_curl_or_python_still_has_neither(self) -> None:
+        # workers/iroh-v2's deploy guard refuses when `command -v curl` fails; a wrapper function named curl made it
+        # succeed on a PATH with no curl (PR #49486's iroh-v2 backend job, 2026-11-21). The child bash inherits the
+        # step's BASH_ENV, as a test harness's does.
+        bare = self.root / "bare"
+        bare.mkdir()
+        for tool in ("bash", "date", "mkdir", "cp", "chmod", "dirname", "cat", "rm", "readlink", "mktemp", "tr", "awk"):
+            found = shutil.which(tool)
+            if found:
+                (bare / tool).symlink_to(found)
+        check = 'for c in curl python3 python; do command -v "$c" >/dev/null && echo "has $c" || echo "no $c"; done'
+        # A shell that drops them from its own PATH later keeps the functions, but running one is still "not found".
+        later = 'for c in curl python3; do "$c" --version >/dev/null 2>&1 && r=0 || r=$?; echo "$c $r"; done'
+        done = self.step(f"PATH={bare} bash -c '{check}'; PATH={bare}; {later}")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["no curl", "no python3", "no python", "curl 127", "python3 127"])
+
+    def test_a_script_the_step_runs_still_finds_python3_and_curl_on_path(self) -> None:
+        # scripts/install-git-hooks.sh refuses a python3 that `command -v` does not name as an absolute path, and
+        # test helpers keep `real_curl=$(command -v curl)`: a function named python3 or curl in their shell broke both.
+        nested = self.root / "nested.sh"
+        nested.write_text("#!/usr/bin/env bash\nset -e\n"
+                          "for c in python3 curl; do printf '%s %s\\n' \"$c\" \"$(command -v $c)\"; done\n"
+                          "type -t python3 curl\n")
+        nested.chmod(0o755)
+        done = self.step(f"{nested}; bash -c 'command -v python3'")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = done.stdout.splitlines()
+        self.assertEqual(out[0], f"python3 {shutil.which('python3', path=f'{self.bin}:{os.environ['PATH']}')}")
+        self.assertEqual(out[1], f"curl {self.bin / 'curl'}")
+        self.assertEqual(out[2:4], ["file", "file"])
+        self.assertTrue(out[4].startswith("/"), out)
+
+    def test_the_log_stays_on_at_any_hour(self) -> None:
+        # It used to switch itself off between windows (2026-11-23, 11-28 20:00 UTC); now only the repository
+        # variable API_CALL_LOG=off, read by each workflow's BASH_ENV, turns it off.
         real_date = shutil.which("date")
-        for hour, on in (("2026112213", True), ("2026112300", False)):
+        for hour in ("2026112213", "2026112300", "2026112820", "2027010100"):
             with self.subTest(hour=hour):
-                # A date that answers env.sh's `date -u +%Y%m%d%H` with this hour, and anything else as usual.
                 self.write_exe("date", f"""#!/bin/sh
                     [ "$*" = "-u +%Y%m%d%H" ] && {{ echo {hour}; exit 0; }}
                     exec {real_date} "$@"
                     """)
                 done = self.step("gh api repos/o/r/pulls/1 >/dev/null")
-                self.assertEqual(bool([c for c in self.lines(done) if "pulls" in c[-1]]), on, done.stderr)
+                self.assertTrue([c for c in self.lines(done) if "pulls" in c[-1]], done.stderr)
                 shutil.rmtree(self.temp / "api-call-log", ignore_errors=True)
 
 
