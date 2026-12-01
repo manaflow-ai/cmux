@@ -1403,7 +1403,11 @@ try {
             for (const element of document.querySelectorAll("*")) {
               const key = Object.keys(element).find((name) => name.startsWith("__reactFiber$"));
               for (let fiber = key ? (element as any)[key] : undefined; fiber && !client; fiber = fiber.return)
-                for (let hook = fiber.memoizedState; hook && typeof hook === "object" && "next" in hook; hook = hook.next)
+                for (
+                  let hook = fiber.memoizedState;
+                  hook && typeof hook === "object" && "next" in hook;
+                  hook = hook.next
+                )
                   if (isClient(hook.memoizedState?.current)) {
                     client = hook.memoizedState.current;
                     break;
