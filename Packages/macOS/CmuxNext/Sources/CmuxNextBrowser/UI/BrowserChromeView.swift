@@ -503,10 +503,9 @@ public final class BrowserChromeView: NSView {
         if occluded.occlusionRects != rects { occluded.occlusionRects = rects }
     }
 
-    public override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateColors()
-    }
+    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
+    public override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if superview != nil { updateColors() } }
+    public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { updateColors() } }
 
     /// Surface token in an opaque window, clear over a see-through one (windows.md);
     /// the toolbar takes `appearance.surfaces.browserChrome` over that (R55).
