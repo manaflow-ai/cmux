@@ -622,6 +622,20 @@ def child_cpu_seconds(output: str) -> float | None:
     return sum(values)
 
 
+def read_gate_log(handle) -> str:
+    """Read a gate's whole log from its own open handle, then close it. Reopening by path fails when the file is
+    gone (run 46535905824: a sweep removed gate-logs/ while the gate ran, and FileNotFoundError ended the batch);
+    the open handle still reads the unlinked file."""
+    try:
+        handle.flush()
+        handle.seek(0)
+        return handle.read()
+    except (OSError, ValueError) as error:
+        return f"(gate log unreadable: {error})\n"
+    finally:
+        handle.close()
+
+
 def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadline: float | None,
                    log_dir: Path) -> dict[str, tuple[int | None, float, str, float | None]]:
     """Run gate lanes side by side, each lane's gates in order, stopping all remaining groups at the shared deadline.
@@ -641,7 +655,7 @@ def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadlin
         name, argv = lane.pop(0)
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-").lower() or "gate"
         path = log_dir / f"{slug}.log"
-        handle = path.open("w+", encoding="utf-8")
+        handle = path.open("w+", encoding="utf-8", errors="replace")
         process = subprocess.Popen(timed_gate_argv(niced_gate_argv(name, argv)), cwd=repo, start_new_session=True, stdout=handle,
                                    stderr=subprocess.STDOUT, text=True)
         active[name] = (process, handle, time.monotonic(), path, lane)
@@ -655,8 +669,7 @@ def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadlin
             code = process.poll()
             if code is None:
                 continue
-            handle.close()
-            output = path.read_text(encoding="utf-8", errors="replace")
+            output = read_gate_log(handle)
             results[name] = (code, now - started, output, child_cpu_seconds(output))
             del active[name]
             if lane and (deadline is None or deadline - time.monotonic() >= 1):
@@ -667,8 +680,7 @@ def run_gate_batch(lanes: list[list[tuple[str, list[str]]]], repo: Path, deadlin
             stopped = time.monotonic()
             for name, (process, handle, started, path, _lane) in list(active.items()):
                 stop_gate(process)
-                handle.close()
-                output = path.read_text(encoding="utf-8", errors="replace")
+                output = read_gate_log(handle)
                 results[name] = (None, stopped - started, output, None)
                 del active[name]
             break
@@ -876,13 +888,176 @@ LOCKS_PATHS = r"(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.ca
 
 
 def compile_route(paths: list[str] | None) -> dict[str, str]:
-    """{"swift", "rust", "locks"}: "true" when a path needs that check. PATHS None (the file list could not be read)
+    """{"swift", "rust", "locks"}: "true" when a path needs that check, and "ts_workspaces": the TS_WORKSPACES names
+    to typecheck, comma-separated (ts_route). PATHS None (the file list could not be read)
     routes all on: a check that runs for nothing costs a warm-cache minute, one skipped lands a tree that does not
     build."""
     if paths is None:
-        return {"swift": "true", "rust": "true", "locks": "true"}
-    return {name: "true" if any(re.search(rx, p) for p in paths) else "false"
-            for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS), ("locks", LOCKS_PATHS))}
+        return {"swift": "true", "rust": "true", "locks": "true", "ts_workspaces": ",".join(ts_route(None))}
+    out = {name: "true" if any(re.search(rx, p) for p in paths) else "false"
+           for name, rx in (("swift", SWIFT_COMPILE_PATHS), ("rust", RUST_COMPILE_PATHS), ("locks", LOCKS_PATHS))}
+    out["ts_workspaces"] = ",".join(ts_route(paths))
+    return out
+
+
+# The TypeScript workspaces no pull request job typechecks before the merge, each with the command its own scripts use
+# and the paths outside it its sources import. Leo, 2026-11-30: "you guys absolutely need to be rushing to fix compile
+# breaks man and compile breaking logic needs to be part of fast-guards absolutely". web/ (ci/steps.toml web-typecheck,
+# a land_gate step), webviews/ (the fast-gates job's webviews checks) and workers/device-hub (device-hub.yml, every
+# pull request) are typechecked already, so they are not here. backend.yml, cmux-vm.yml, cmux-vm-clients.yml,
+# iroh-v2.yml and release-rails.yml typecheck the rest only with full-ci or after the merge (their land-tier rule), and
+# workers/presence, workers/cmux-actions, mux, agent-chat and cmux-next-ios/backend nowhere.
+# name: (directory, setup commands run in it, the typecheck command, inputs outside the directory). A path under a
+# workspace's directory routes it unless a nested workspace's directory holds the path (workers/cmux-vm/sdk is its own).
+TS_WORKSPACES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
+    "agent-chat": ("agent-chat", ("bun install --frozen-lockfile",), "./node_modules/.bin/tsc --noEmit",
+                   ("web/messages/",)),
+    "backend": ("backend", ("bun install --frozen-lockfile",), "bun run typecheck",
+                ("clients/ts/", "workers/cmux-vm/sdk/", "workers/cmux-vm/src/", "cmux-next-ios/backend/src/",
+                 "libs/integrations-core/", "libs/svix-webhook/", "libs/vm-instance-identity/",
+                 "cmux-tui/crates/cmux-transport/tests/vectors/", "cmux-tui/crates/cmux-auto-session/fixtures/")),
+    "cmux-next-ios-backend": ("cmux-next-ios/backend", ("bun install --frozen-lockfile",), "bun run typecheck",
+                              ("cmux-tui/crates/cmux-transport/tests/vectors/",)),
+    "cmux-tui-bindings-ts": ("cmux-tui/bindings/typescript", ("npm ci --no-audit --no-fund",),
+                             "./node_modules/.bin/tsc --noEmit", ()),
+    "cmux-tui-frontends-web": ("cmux-tui/frontends/web",
+                               ("cd ../../bindings/typescript && npm ci --no-audit --no-fund && npm run build",
+                                "npm ci --no-audit --no-fund"),
+                               "npm run typecheck", ("cmux-tui/bindings/typescript/", "config/vite-plus/")),
+    "mux": ("mux", ("bun install --frozen-lockfile",), "bun run typecheck", ()),
+    "release-rails": ("scripts/cmux-next/release", ("bun install --frozen-lockfile",), "bun run typecheck",
+                      ("workers/cmux-vm/src/", "images/cmux-vm/promote.ts")),
+    "ci-artifacts": ("workers/ci-artifacts", ("npm ci --no-audit --no-fund --ignore-scripts",), "npm run typecheck", ()),
+    "cmux-actions": ("workers/cmux-actions", ("bun install --frozen-lockfile",), "bun run typecheck", ()),
+    "cmux-vm": ("workers/cmux-vm", ("bun install --frozen-lockfile",), "bun run typecheck",
+                ("libs/svix-webhook/", "libs/vm-instance-identity/")),
+    "cmux-vm-sdk": ("workers/cmux-vm/sdk", ("bun install --frozen-lockfile",), "bun run typecheck", ()),
+    "iroh-v2": ("workers/iroh-v2", ("bun install --frozen-lockfile",), "bun run typecheck",
+                ("web/dashboard-app/screens/mobile-devices/",)),
+    "presence": ("workers/presence", ("bun install --frozen-lockfile",), "bun run typecheck", ()),
+    "vnc-signal": ("experiments/cmux-vnc-ios/signal", ("npm ci --no-audit --no-fund",),
+                   "./node_modules/.bin/tsc --noEmit", ()),
+}
+# Prose and pictures a typecheck never reads.
+TS_IGNORED = re.compile(r"\.(md|markdown|txt|png|jpe?g|gif|svg|webp|mp4|mov)$", re.IGNORECASE)
+# Every routed workspace's typecheck runs together, each bounded on its own.
+TS_TIMEOUT_S = 600
+
+
+def ts_route(paths: list[str] | None) -> list[str]:
+    """The TS_WORKSPACES names PATHS reach, in table order. None (no file list) routes every one."""
+    if paths is None:
+        return list(TS_WORKSPACES)
+    dirs = {name: spec[0].rstrip("/") + "/" for name, spec in TS_WORKSPACES.items()}
+    hit: set[str] = set()
+    for path in paths:
+        if TS_IGNORED.search(path):
+            continue
+        owners = [name for name, d in dirs.items() if path.startswith(d)]
+        if owners:
+            hit.add(max(owners, key=lambda name: len(dirs[name])))
+        hit.update(name for name, spec in TS_WORKSPACES.items() if any(path.startswith(x) for x in spec[3]))
+    return [name for name in TS_WORKSPACES if name in hit]
+
+
+TS_LOCATION = re.compile(r"\(\d+,\d+\)|:\d+:\d+")
+
+
+def ts_errors(output: str) -> set[str]:
+    """The error lines of a typecheck's output with their line and column dropped, so an error the base already has
+    still matches after the change moved it."""
+    return {TS_LOCATION.sub("", line).strip() for line in output.splitlines()
+            if re.search(r"\berror\b", line, re.IGNORECASE)}
+
+
+def ts_typecheck(root: Path, name: str) -> tuple[int, str, float]:
+    """(exit code, output, seconds) of NAME's setup and typecheck in ROOT; 127 when ROOT lacks the workspace."""
+    directory, setup, command, _ = TS_WORKSPACES[name]
+    cwd = root / directory
+    if not (cwd / "package.json").is_file():
+        return 127, f"{directory}/package.json is missing\n", 0.0
+    script = " && ".join([f"( {step} )" for step in setup] + [command])
+    start = time.monotonic()
+    try:
+        done = subprocess.run(["bash", "-o", "pipefail", "-c", script], cwd=cwd, text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=TS_TIMEOUT_S, check=False)
+        return done.returncode, done.stdout, time.monotonic() - start
+    except subprocess.TimeoutExpired as stopped:
+        out = stopped.stdout.decode(errors="replace") if isinstance(stopped.stdout, bytes) else (stopped.stdout or "")
+        return 124, out + f"\nstopped after {TS_TIMEOUT_S} s\n", time.monotonic() - start
+
+
+def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) -> tuple[str, str]:
+    """("pass" | "fail" | "base-red", why). A red the base has too, error for error, is base debt, not the change's;
+    a stopped typecheck (124) judged nothing, so it fails rather than pass a tree that may not compile."""
+    code, out = merge
+    if code == 0:
+        return "pass", "typechecks"
+    if base is None or base[0] == 127:
+        return "fail", "red, and the base has no such workspace to compare"
+    if base[0] == 0:
+        return "fail", "red on the merge, green on the base: the change breaks it"
+    if code == 124:
+        return "fail", "stopped on the merge"
+    new = ts_errors(out) - ts_errors(base[1])
+    if new:
+        return "fail", f"{len(new)} error line(s) the base does not have"
+    return "base-red", "red on the base with the same errors (base debt, not this change)"
+
+
+def ts_check(args: argparse.Namespace) -> int:
+    from concurrent.futures import ThreadPoolExecutor
+    names = [n for n in (args.workspaces or "").split(",") if n]
+    unknown = [n for n in names if n not in TS_WORKSPACES]
+    if unknown:
+        log(f"ts check: unknown workspace(s) {', '.join(unknown)}; known: {', '.join(TS_WORKSPACES)}")
+        return 2
+    if not names:
+        log("ts check: no workspace routed")
+        return 0
+    repo = args.repo.resolve()
+    with ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
+        merged = dict(zip(names, pool.map(lambda n: ts_typecheck(repo, n), names)))
+    red = [n for n in names if merged[n][0] != 0]
+    based: dict[str, tuple[int, str, float]] = {}
+    if red:
+        worktree = Path(tempfile.mkdtemp(prefix="ts-check-base-"))
+        made = subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(worktree), args.base],
+                              capture_output=True, text=True, check=False)
+        if made.returncode == 0:
+            try:
+                with ThreadPoolExecutor(max_workers=min(4, len(red))) as pool:
+                    based = dict(zip(red, pool.map(lambda n: ts_typecheck(worktree, n), red)))
+            finally:
+                # A pool runner keeps its checkout: the base tree (and its installs) goes with this run.
+                subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)],
+                               capture_output=True, check=False)
+        else:
+            log(f"ts check: no base worktree at {args.base}: {made.stderr.strip()}")
+    rows, failed = [], []
+    for name in names:
+        code, out, seconds = merged[name]
+        base = based.get(name)
+        verdict, why = ts_judge(name, (code, out), (base[0], base[1]) if base else None)
+        directory = TS_WORKSPACES[name][0]
+        if verdict != "pass":
+            print(f"::group::{directory} typecheck output (exit {code})", flush=True)
+            print(out[-60000:], flush=True)
+            print("::endgroup::", flush=True)
+        if verdict == "fail":
+            failed.append(name)
+            for line in sorted(ts_errors(out) - (ts_errors(base[1]) if base else set()))[:20]:
+                print(f"  {line}", flush=True)
+            print(f"::error title=TypeScript compile ({directory})::{why}. Reproduce: cd {directory} && "
+                  f"{TS_WORKSPACES[name][2]}", flush=True)
+        elif verdict == "base-red":
+            print(f"::warning title=TypeScript compile ({directory})::{why}", flush=True)
+        rows.append(f"| {directory} | {verdict} | {seconds:.0f} s | {why} |")
+    if args.summary:
+        with args.summary.open("a", encoding="utf-8") as stream:
+            stream.write("| workspace | verdict | time | why |\n|---|---|---|---|\n" + "\n".join(rows) + "\n")
+    print("\n".join(rows), flush=True)
+    return 1 if failed else 0
 
 
 def route_compile(args: argparse.Namespace) -> int:
@@ -924,9 +1099,16 @@ def main(argv: list[str] | None = None) -> int:
     route = sub.add_parser("compile-route", help="which checks (swift, rust, locks) CHANGED's paths need; write them")
     route.add_argument("--changed", type=Path, help="changed paths, one per line (git diff --name-status or bare)")
     route.add_argument("--output", type=Path, help="append key=value lines here (GITHUB_OUTPUT)")
+    tsc = sub.add_parser("ts-check", help="typecheck WORKSPACES on the merge; a red the base has too is base debt")
+    tsc.add_argument("--workspaces", required=True, help="comma-separated TS_WORKSPACES names (compile-route's)")
+    tsc.add_argument("--base", required=True, help="the base sha a red is compared with")
+    tsc.add_argument("--repo", type=Path, default=Path.cwd())
+    tsc.add_argument("--summary", type=Path)
     args = parser.parse_args(argv)
     if args.command == "compile-route":
         return route_compile(args)
+    if args.command == "ts-check":
+        return ts_check(args)
     return prepare(args) if args.command == "prepare" else run(args)
 
 
