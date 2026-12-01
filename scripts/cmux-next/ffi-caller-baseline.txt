@@ -180,10 +180,6 @@ cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_s
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_motion_new
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drop_edge_pane_edge
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_window_close_selection_kept
-cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_global_search_apply
-cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_global_search_free
-cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_global_search_hits
-cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_global_search_new
 cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_palette_ranker_abi_version
 cmux-tui/crates/cmux-pane-pictures/include/cmux_pane_pictures.h	cmux_pane_pictures_abi_version
 cmux-tui/crates/cmux-pane-pictures/include/cmux_pane_pictures.h	cmux_pane_pictures_schedule_generation
