@@ -55,8 +55,7 @@ jobs:
     # grade of the push before stands. 2026-11-27 14:34-15:07Z they were 33 of 147 graded runs on this job's
     # secret-jit pool (each a second grade of a head already graded, and each cancelling the push's grade in
     # flight), while risk evidence waited p50 4.5 min (peak 7-12) in that pool's queue for a 0.3 min grade.
-    # At land only (Leo, 2026-11-30: "dude stop having the risk evidence gate"; 2026-12-01: "fuck ci if you're fixing
-    # ci"): the grade holds nothing (next_autoland NEVER_BLOCKS, land_judge), so grading every push, edit and reopen
+    # At land only (Leo, 2026-11-30: "dude stop having the risk evidence gate"): the grade holds nothing (next_autoland NEVER_BLOCKS, land_judge), so grading every push, edit and reopen
     # was a one-job JIT VM per event for a verdict nobody waited on: 10,049 runner-min and 25,204 queue-min a day
     # (2026-11-30 12Z to 2026-12-01 12Z, the build controller's timing feed). It now grades a pull request carrying
     # `ready-to-land`: the labeled event that starts the land, and any push, body edit or risk label while it is on.
