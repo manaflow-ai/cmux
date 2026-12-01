@@ -224,7 +224,7 @@ fn parents(root: &Path, rel: &str) -> Result<PathBuf> {
 
 /// Writes `bytes` at `rel`: to a file beside it, then renamed over it, so a reader never sees half.
 ///
-/// `expect` is the key the round saw at `rel` (None: no file). It is checked again after the new
+/// `expected` is the key the round saw at `rel` (None: no file). It is checked again after the new
 /// bytes are on disk, right before they are moved into place, so an edit made while the round ran
 /// is never written over ([`Changed`]).
 pub(crate) fn write(
@@ -232,7 +232,7 @@ pub(crate) fn write(
     rel: &str,
     bytes: &[u8],
     executable: bool,
-    expect: Option<&str>,
+    expected: Option<&str>,
 ) -> Result<()> {
     let target = parents(root, rel)?;
     let tmp = target.with_file_name(format!(
@@ -247,7 +247,7 @@ pub(crate) fn write(
         mode = if executable { mode | 0o111 } else { mode & !0o111 };
         file.set_permissions(std::fs::Permissions::from_mode(mode))?;
         file.sync_data().ok();
-        if key_of(root, rel).as_deref() != expect {
+        if key_of(root, rel).as_deref() != expected {
             return Err(Changed.into());
         }
         std::fs::rename(&tmp, &target)?;
@@ -259,11 +259,11 @@ pub(crate) fn write(
     result.with_context(|| format!("writing {rel}"))
 }
 
-/// Removes the file at `rel` when it is still `expect`, and the folders it leaves empty (never
+/// Removes the file at `rel` when it is still `expected`, and the folders it leaves empty (never
 /// the root).
-pub(crate) fn remove(root: &Path, rel: &str, expect: Option<&str>) -> Result<()> {
+pub(crate) fn remove(root: &Path, rel: &str, expected: Option<&str>) -> Result<()> {
     let target = parents_existing(root, rel)?;
-    if key_of(root, rel).as_deref() != expect {
+    if key_of(root, rel).as_deref() != expected {
         return Err(Changed.into());
     }
     match std::fs::remove_file(&target) {

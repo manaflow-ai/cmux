@@ -69,7 +69,7 @@ impl Remote for DirRemote {
         self.poke("apply");
         let mut skipped = Vec::new();
         for op in ops {
-            if key_of(&self.dir, op.path()).as_deref() != op.expect() {
+            if key_of(&self.dir, op.path()).as_deref() != op.expected_key() {
                 skipped.push(op.path().to_owned());
                 continue;
             }
@@ -341,12 +341,8 @@ impl Writers {
             self.versions.insert(old, true);
         }
         self.n += 1;
-        let text = format!(
-            "{}{}{}",
-            if laptop { "L" } else { "M" },
-            self.n,
-            "~".repeat((self.next() % 5) as usize)
-        );
+        let pad = "~".repeat((self.next() % 5) as usize);
+        let text = format!("{}{}{}", if laptop { "L" } else { "M" }, self.n, pad);
         put(&root, path, &text);
         self.versions.insert(text, false);
     }

@@ -210,12 +210,12 @@ impl<R: Remote> Engine<R> {
             match op {
                 Op::Write { path, hash } => match bytes_of(&hash) {
                     Some(bytes) => {
-                        let expect = listing.tree.get(&path).cloned();
+                        let expected = listing.tree.get(&path).cloned();
                         puts.push(Put::Write {
                             path,
                             bytes,
                             executable: is_executable(&hash),
-                            expect,
+                            expected,
                         });
                     }
                     None => {
@@ -224,8 +224,8 @@ impl<R: Remote> Engine<R> {
                     }
                 },
                 Op::Delete { path } => {
-                    let expect = listing.tree.get(&path).cloned();
-                    puts.push(Put::Delete { path, expect });
+                    let expected = listing.tree.get(&path).cloned();
+                    puts.push(Put::Delete { path, expected });
                 }
             }
         }
