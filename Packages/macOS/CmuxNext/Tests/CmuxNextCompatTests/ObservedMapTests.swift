@@ -76,6 +76,19 @@ import Testing
         maps[9]["tab-499"] = true
         maps[3]["tab-7"] = false
         #expect(fired.count == 1)
-        #expect(maps.map(\.storedKeyCount) == [0, 0, 0, 1, 0, 0, 0, 0, 0, 1], "a read of an absent key stores nothing")
+        #expect(maps.map(\.storedKeyCount) == [0, 0, 0, 1, 0, 0, 0, 0, 0, 1], "a read of an absent key stores no value")
+    }
+
+    /// A key path is made once per key and dropped with the key, so a long session's closed tabs leave none behind.
+    @Test func removalAndCompactionDropTheKeysPaths() {
+        let map = ObservedMap<String, Int>()
+        for i in 0..<100 { map["tab-\(i)"] = i }
+        for i in 0..<100 { _ = map["tab-\(i)"] }
+        #expect(map.slotCount == 100)
+        map.removeSlot(forKey: "tab-0")
+        #expect(map.slotCount == 99)
+        map.compact { $0 == "tab-1" }
+        #expect(map.slotCount == 1)
+        #expect(map.storedKeyCount == 1)
     }
 }
