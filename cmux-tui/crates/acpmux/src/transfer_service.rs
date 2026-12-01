@@ -157,7 +157,9 @@ impl TransferGate for ConfiguredTransferGate {
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         // Beside the carrier's handshake (the platform's list of this person's machines): this
         // machine's own read of the hub's book must list the dialer too.
-        if hub.mesh_book_machine(from).is_none() {
+        // A miss in the last read asks for a fresh one first: the source may have restarted or
+        // joined after it (`Hub::mesh_book_find_fresh`).
+        if hub.mesh_book_machine_fresh(from).await.is_none() {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account",
