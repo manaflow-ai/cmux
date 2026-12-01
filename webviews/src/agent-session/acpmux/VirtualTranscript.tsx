@@ -1999,6 +1999,9 @@ function TranscriptView({
       if (!(target instanceof HTMLElement)) return;
       if (detail.outside) {
         // A send cleared a tall prompt. Under the transaction, from the latest row, its collapse is part of the send's one motion: the hold opens now (rows come later, `sendMoves` renews it), the field stays drawn tall while held, then shrinks on the rows' clock, landing with them. Leo, 2026-11-22: "when i send it collapses the compser then sends it to you... but i think we should be able to calculate it out to be like one smooth motion." Otherwise the field lands at once.
+        const after = sendClear.current;
+        sendClear.current = undefined;
+        if (after === "scrolled") return;
         const rows = thread.current;
         if (
           !rows ||
@@ -2011,7 +2014,7 @@ function TranscriptView({
         // A send during a turn goes to the queue: no prompt row lands to release the hold (sendMoves, #50851), so holding the field drew the tall composer for the hold's bound (266 ms measured, 15-lines-busy-latest), then dropped it 149 px in one frame (Leo, 2026-11-22: the collapse of the composer took too long, and the send jumped). A queued send's collapse plays as a growth does: field on its own spring, rows on its clock.
         if (!workingRef.current) {
           const tx = threadTransaction(rows);
-          tx.expect("send");
+          if (after !== "landed") tx.expect("send");
           tx.ride(detail.animation);
         }
         detail.outside.claim();
@@ -3082,6 +3085,12 @@ function TranscriptView({
   const didOpenAtLatest = useRef(false);
   /// Sends this chat's view has taken in (`sends`): a new one puts the view at the latest message.
   const seenSends = useRef(sends);
+  /// What this frame's send left for the composer's clear (its field's collapse, `grew`): the send's
+  /// effect can run before the clear (a chat already open sends synchronously, #69328). "landed": the
+  /// prompt's row came and the hold already played, so the collapse rides that motion; a hold opened now
+  /// waited out its bound (late collapse, a second phase). "scrolled": sent scrolled up, the view rides to
+  /// the latest on its own and the field lands at once, as it did when the clear came first.
+  const sendClear = useRef<"landed" | "scrolled" | undefined>(undefined);
   /// Prompt identities captured on the send's first snapshot. Separate from enteringRows: a burst can exceed the live-entry threshold while its thinking row still belongs to the send.
   const [sentPromptIds, setSentPromptIds] = useState(() => new Set<string>());
   /// Sends are counted before the async client registers its optimistic prompt. Keep a bounded number waiting so a later thinking row still gets the send marker. Render-phase state beside `sendsAt`, avoiding a ref read in render (React Doctor's no-ref-current-in-render).
@@ -6255,6 +6264,13 @@ function TranscriptView({
     sendRiseUntil.current = performance.now() + SEND_RISE_MS;
     sendClockUntil.current = performance.now() + Math.max(sendMotionMs(node), sendRiseMs(node));
     sendRowsPending.current = true;
+    // The composer's clear may come after this effect (`sendClear`); told for this frame only.
+    const clear = !fromLatest ? "scrolled" : promptLandedRows.current === rows ? "landed" : undefined;
+    sendClear.current = clear;
+    if (clear)
+      requestAnimationFrame(() => {
+        if (sendClear.current === clear) sendClear.current = undefined;
+      });
     // Sent while scrolled up: on a page's own send clock the view glides to the latest message on Jump
     // to latest's ride (one viewport at most), the prompt's row and reply landing on the moving end. On
     // the 0 clock (Leo, 2026-11-11: "that slow settle animation is just so
