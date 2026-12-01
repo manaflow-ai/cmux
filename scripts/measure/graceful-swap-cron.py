@@ -35,6 +35,7 @@ SURFACES = {"focused": ("focused_pane", 150.0), "unfocused": ("unfocused_pane", 
 SERIES = "composer,hidden"
 FLOOR_MS = 17.0  # about one frame of a 60 Hz film: smaller moves are the film's phase, not the swap
 COUNT_FLOOR = 0.5
+TAIL_LINES = 40
 
 
 def rows_from(receipts: list[dict]) -> tuple[list[dict], list[str]]:
@@ -80,6 +81,11 @@ def causes_from(summary: dict) -> list[str]:
     changed in 0 runs" (perf cron step f2b405abd30d, 2026-11-28), and the cause sat in a Mac log nobody could read (pure)."""
     latency = summary.get("latency") if isinstance(summary, dict) else None
     out = []
+    stopped = summary.get("stopped") if isinstance(summary, dict) else None
+    if isinstance(stopped, dict) and stopped.get("cause"):
+        # where and why the fleet script stopped (a SystemExit or crash in launch, build, films or latency): without
+        # it the report said only "graceful-swap-fleet.py exited 1" (perf cron step 842906877aee, 2026-11-30).
+        out.append(f"stopped in {stopped.get('stage') or '?'}: {str(stopped['cause'])[:300]}")
     for key, value in (latency.items() if isinstance(latency, dict) else ()):
         if key.endswith("-cause") and isinstance(value, dict) and value.get("cause"):
             out.append(f"{key[:-len('-cause')]}: {str(value['cause'])[:300]}")
@@ -108,15 +114,21 @@ def tool_path(out: str) -> str:
 def measure(args, out: str) -> tuple[list[dict], int, dict]:
     """Run graceful-swap-fleet.py's latency series; its receipts, exit status and summary.json."""
     scratch = tempfile.mkdtemp(prefix="gsw-cron-")
+    tail: list[str] = []
     try:
         path = tool_path(scratch)
         if not shutil.which("ffmpeg", path=path) or not shutil.which("ffprobe", path=path):
             brew = shutil.which("brew", path=path) or "/opt/homebrew/bin/brew"
             subprocess.run([brew, "install", "ffmpeg"], capture_output=True, check=False,
                            env={**os.environ, "PATH": path, "HOMEBREW_NO_AUTO_UPDATE": "1"})
-        status = subprocess.run([sys.executable, os.path.join(HERE, "graceful-swap-fleet.py"), "--app", args.app,
+        proc = subprocess.Popen([sys.executable, os.path.join(HERE, "graceful-swap-fleet.py"), "--app", args.app,
                                  "--tree", ROOT, "--out", out, "--runs", str(args.runs), "--films=", "--series", SERIES],
-                                cwd=ROOT, env={**os.environ, "PATH": path, "CMUX_BENCH_LAUNCH": "direct"}).returncode
+                                cwd=ROOT, env={**os.environ, "PATH": path, "CMUX_BENCH_LAUNCH": "direct"},
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        for line in proc.stdout:  # the step log keeps every line; the report keeps the last ones
+            sys.stdout.write(line)
+            tail = (tail + [line.rstrip()])[-TAIL_LINES:]
+        status = proc.wait()
     finally:
         shutil.rmtree(scratch, ignore_errors=True)  # this run's own bun scratch folder
     receipts = []
@@ -132,6 +144,12 @@ def measure(args, out: str) -> tuple[list[dict], int, dict]:
             summary = json.load(f)
     except (OSError, ValueError):
         summary = {}
+    if status not in (0, None) and not (isinstance(summary, dict) and summary.get("stopped")):
+        # it exited before summary.json named a cause (no harness, an import error): its last output line is the cause
+        last = next((t for t in reversed(tail) if t.strip()), "")
+        if last:
+            summary = {**(summary if isinstance(summary, dict) else {}),
+                       "stopped": {"stage": "start", "cause": last[:400]}}
     return receipts, status, summary
 
 
