@@ -8,7 +8,7 @@ import Foundation
 /// the queue then takes no input until ``resume()`` (the person drives again).
 @MainActor
 final class HomeChiefComputerInputQueue {
-    /// The most steps one scroll input moves.
+    /// The most steps one scroll input moves (Rust `computer_input::MAX_SCROLL`).
     static let maxScroll = 30
 
     /// Sends one input; nil sends nothing.
@@ -24,26 +24,20 @@ final class HomeChiefComputerInputQueue {
     /// Bumped by ``drop()``: a send from an older generation says nothing when it fails.
     private var generation = 0
 
-    /// `input` clamped to what one input may carry (a scroll moves 1...30 steps).
+    /// `input` clamped to what one input may carry (a scroll moves 1...30 steps): Rust
+    /// `chief_settings.computerInputClamp`; without the rules, `input` as it is.
     static func clamped(_ input: HomeChiefComputerInput) -> HomeChiefComputerInput {
-        guard case let .scroll(x, y, direction, amount) = input else { return input }
-        return .scroll(x: x, y: y, direction: direction, amount: min(max(amount, 1), maxScroll))
+        nonisolated struct Request: Encodable { let input: HomeChiefComputerInput }
+        return (try? ChiefHomeRules.rule("chief_settings.computerInputClamp", Request(input: input))) ?? input
     }
 
-    /// `next` folded into `last` (the input waiting before it), or nil when both must go.
+    /// `next` folded into `last` (the input waiting before it), or nil when both must go: Rust
+    /// `chief_settings.computerInputCoalesce` (a scroll in the same direction adds up to ``maxScroll``,
+    /// typed text joins, a double-click replaces the click it grew from); without the rules, both go.
     static func coalesce(_ last: HomeChiefComputerInput, _ next: HomeChiefComputerInput) -> HomeChiefComputerInput? {
-        switch (last, next) {
-        case let (.scroll(_, _, before, amount), .scroll(x, y, direction, more)) where before == direction:
-            return .scroll(x: x, y: y, direction: direction, amount: min(amount + more, maxScroll))
-        case let (.type(text), .type(more)):
-            return .type(text + more)
-        case let (.click(x, y, button, count), .click(nextX, nextY, nextButton, nextCount))
-            where x == nextX && y == nextY && button == nextButton && nextCount > count && nextCount >= 2:
-            // The press that made a double-click: the click still waiting was its first press.
-            return .click(x: x, y: y, button: button, count: nextCount)
-        default:
-            return nil
-        }
+        nonisolated struct Request: Encodable { let last: HomeChiefComputerInput; let next: HomeChiefComputerInput }
+        let merged: HomeChiefComputerInput?? = try? ChiefHomeRules.rule("chief_settings.computerInputCoalesce", Request(last: last, next: next))
+        return merged ?? nil
     }
 
     /// Queues `input` after the ones before it and starts sending when nothing is on its way.

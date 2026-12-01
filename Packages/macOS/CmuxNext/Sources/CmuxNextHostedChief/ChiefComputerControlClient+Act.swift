@@ -10,23 +10,20 @@ import Foundation
 // computer.human_has_control while the person holds it). This app adds one: a change from another client
 // (`remote`: a phone, another Mac) is refused, as for `cloud.computerControl`.
 extension ChiefComputerControlClient {
-    /// The ops the route takes for the Chief's own verbs (backend ACT_OPS).
-    static let actOps: Set<String> = ["screenshot", "windows", "click", "move", "drag", "scroll", "type", "key", "open", "control", "request_human", "hand_back", "start"]
-
     /// One `cloud.chiefComputer` run: the route's value as the result's fields, or its refusal with its code.
     @MainActor
     public func actEffect(_ invocation: ActionInvocation) -> ActionEffect {
         if (ActionRunScope.current?.origin ?? invocation.origin) == .remote {
             return .refused(String(localized: "cloud.chiefComputer.remote", defaultValue: "Only this Mac drives its Chief's computer.", table: "HostedChief", bundle: .localizedModule))
         }
-        let chief = invocation["chief"]?.stringValue.map { $0.hasPrefix("chief:") ? String($0.dropFirst("chief:".count)) : $0 } ?? ""
-        let op = invocation["op"]?.stringValue ?? ""
-        guard let key = HomeChiefComputerRoute.localKey(chief), Self.actOps.contains(op) else {
+        // The key and the body, for a Chief of this Mac and one of the route's ops (backend ACT_OPS): Rust
+        // `chief_settings.computerActPlan`; nil refuses, also without the rules.
+        nonisolated struct Request: Encodable { let chief: String; let op: String; let args: String? }
+        let request = Request(chief: invocation["chief"]?.stringValue ?? "", op: invocation["op"]?.stringValue ?? "", args: invocation["args"]?.stringValue)
+        guard let plan = try? ChiefHomeRules.ruleObject("chief_settings.computerActPlan", request),
+              let key = plan["key"] as? String, let body = plan["body"] as? [String: Any] else {
             return .refused(String(localized: "cloud.chiefComputer.invalid", defaultValue: "Name the Chief's computer (chief:<id>) and one of its ops.", table: "HostedChief", bundle: .localizedModule))
         }
-        // main-actor-ok: one tool call's args (an op's point, keys, a line of text or a URL).
-        let args = invocation["args"]?.stringValue.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let body = args.merging(["op": op]) { _, new in new }
         return .applied(result: {
             do {
                 let value = try await act(agent: key, body)
