@@ -238,6 +238,9 @@ targets:
         product: CmuxMobileVoice
       - package: CmuxMobileKit
         product: CmuxMobileChief
+      # The root screen: the cmux engine client (threads, approvals, diffs, terminals).
+      - package: CmuxMobileKit
+        product: CmuxMobileEngine
       - package: CmuxChiefVoiceCore
       - package: CmuxLiveCode
       # Long-press view of every cmux notification (verify/rich-push.md).
@@ -366,8 +369,15 @@ targets:
         # A browser tab opened on the iPhone loads a Mac's `localhost:<port>` dev
         # server, forwarded over the link (SECURITY.md `localhost`), usually plain
         # http. Local hosts only: other http:// sites stay refused.
+        # The engine pairs with a computer over the LAN or a tailnet and speaks plain http
+        # there (IP addresses and .local names are local networking; MagicDNS names are
+        # fully qualified, so ts.net needs its own exception). Other http:// sites stay refused.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
         # WireGuard (boringtun), WebRTC (DTLS-SRTP) and rustls use standard
         # algorithms outside the OS. Lawrence 2026-10-15: standard algorithms
         # only, no proprietary crypto, not on the French App Store. App Store
@@ -389,6 +399,9 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: dev.cmux.mobile.link
             CFBundleURLSchemes: [cmux, cmux-nightly, cmux-rc, cmux-dev]
+          # Engine pairing links (`cmux-engine://pair?...`), thread routes and thread links.
+          - CFBundleURLName: dev.cmux.mobile.engine
+            CFBundleURLSchemes: [cmux-engine, cmux-engine-thread]
         NSPhotoLibraryAddUsageDescription: Save images from your sessions to Photos.
         NSPhotoLibraryUsageDescription: Attach photos to messages for Chief and your agents.
         NSMicrophoneUsageDescription: Talk to Chief on calls and record audio messages for Chief and your agents.

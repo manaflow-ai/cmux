@@ -150,17 +150,6 @@ final class ShellModel {
     var shareURL: ShareItem?
     /// Connected Devices for the terminal on screen (its title menu).
     var connectedDevices: ConnectedDevicesItem?
-    var cloudChats: CloudChatsPresentation? {
-        didSet { if cloudChats == nil { cloudMacID = nil } }
-    }
-    var cloudMacID: String? { didSet { updateShownMacs() } }
-
-    struct CloudChatsPresentation: Identifiable {
-        let id = UUID()
-        let attention: CloudChatAttention?
-        /// A New Task on a Cloud machine: its chat starts with this first message.
-        var task: CloudChatTask? = nil
-    }
     /// A Mac screen link being opened: Screen Sharing as a sheet, that device's share asked for.
     var macScreenLink: MacScreenLinkPresentation?
     /// The ``macScreenLink`` Screen Sharing already opened: the sheet's page appears again when
@@ -240,12 +229,6 @@ final class ShellModel {
                     AgentSessionDirectory.shared.invalidate(id: tab.id, macID: workspace.macID)
                 }
             }
-        }
-        // Mock mode keeps Toggle Terminal and Chat's pairings and faces in the file a signed-in
-        // account keeps, under the mock account, so a relaunch reads them as a live one does.
-        if mockMode {
-            mock.keeping = AccountKeptTerminalChats(kept: AgentTranscriptCache.standard.terminalChats,
-                                                    account: auth.user?.id ?? "mock")
         }
         // Mock mode: a New Task's task goes to its workspace's mock chat, as the Mac's agent gets it.
         if mockMode { mock.onTaskSent = { [weak store] task, workspace in
@@ -352,7 +335,6 @@ final class ShellModel {
         creator.onTaskNotDelivered = { [weak self] workspace, task, failure in
             self?.taskNotDelivered(workspace, task: task, failure: failure)
         }
-        wireCloudTasks()
         creator.onManageFailure = { [weak self] _, what, message in
             self?.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: what)
             theme.haptics.error()
@@ -412,44 +394,6 @@ final class ShellModel {
         tab = .workspaces
         workspacesPath = []
         Task { @MainActor [weak self] in self?.workspacesPath = [workspace] }
-    }
-
-    /// New Agent Chat from Shortcuts, Siri or Spotlight (``AgentChatLauncher``): as the
-    /// Workspaces menu's New Agent Chat, a workspace whose only tab is the Mac's default agent,
-    /// in the most recent folder on the Mac new workspaces go to, opened with its composer up and
-    /// `prompt` in it (sent when the person taps Send, as the Mac's quick composer's text is).
-    func startAgentChat(prompt: String?) {
-        tab = .workspaces
-        // task-owner: one wait for a Mac and its agents (after a cold launch the account's Macs and
-        // their links come a moment later), then the start
-        Task { @MainActor [weak self] in
-            // After a cold launch the live session, the account's Macs and their links come a moment
-            // later: Observation wakes this when they do.
-            if self?.creator.targetMac == nil {
-                _ = await ObservationWait({ [weak self] in self?.live != nil && self?.creator.targetMac != nil }, budget: .seconds(20)).value
-            }
-            guard let self else { return }
-            guard let mac = self.creator.targetMac else {
-                self.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "Connect a Mac to start an agent chat")
-                return
-            }
-            if let live = self.live, !self.creator.options(on: mac.id).agents.contains("") {
-                _ = await live.agentsReady(on: mac.id)
-            }
-            self.createAgentChat(on: mac, prompt: prompt)
-        }
-    }
-
-    private func createAgentChat(on mac: MacDevice, prompt: String?) {
-        guard creator.options(on: mac.id).agents.contains(""),
-              let workspace = creator.create(start: .agent(""), directory: creator.recentDirectories(on: mac.id).first, macID: mac.id) else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "\(mac.name) can't start an agent chat from here")
-            return
-        }
-        AgentSessionDirectory.shared.newChatDraft = prompt.map {
-            AgentSessionDirectory.NewChatDraft(workspaceID: workspace.id, text: $0, expiresAt: Date().addingTimeInterval(120))
-        }
-        show(workspace: workspace)
     }
 
     /// A terminal agent's Feed event: its workspace on Workspaces, at that
@@ -604,14 +548,6 @@ final class ShellModel {
     /// Mac inside it, every Mac on the Workspaces list and the Feed, none on
     /// Home and Settings (their links close after `MacLinkPolicy.idleAfter`).
     func updateShownMacs() {
-        if cloudChats != nil {
-            // The Cloud sheet may be opened while Workspaces or the Feed has
-            // links to other Macs. Keep the full directory shown while the
-            // sheet is up; narrowing this to the selected Cloud Mac makes the
-            // link policy evict the other Macs from its bounded set.
-            live?.showing(macIDs: nil)
-            return
-        }
         guard let live else { return }
         switch tab {
         case .workspaces:

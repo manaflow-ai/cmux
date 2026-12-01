@@ -64,3 +64,23 @@ public final class LinkProgress: Sendable {
         #endif
     }
 }
+
+/// The send path's clock (``LinkProgress``, push reply stall bounds): milliseconds on the
+/// continuous clock from a fixed origin well before any instant the app or a test passes.
+enum ChatPromptClock {
+    static let origin = ContinuousClock.now - .seconds(10_000_000)
+
+    static func milliseconds(_ instant: ContinuousClock.Instant) -> UInt64 {
+        milliseconds(instant - origin)
+    }
+
+    static func milliseconds(_ duration: Duration) -> UInt64 {
+        let (seconds, attoseconds) = duration.components
+        guard seconds >= 0 else { return 0 }
+        return UInt64(seconds) * 1000 + UInt64(attoseconds / 1_000_000_000_000_000)
+    }
+
+    static func instant(_ milliseconds: UInt64) -> ContinuousClock.Instant {
+        origin + .milliseconds(Int64(clamping: milliseconds))
+    }
+}

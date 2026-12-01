@@ -293,21 +293,8 @@ extension LiveWorkspaceCreationBackend: WorkspacePaneBackend {
         return sync.tree?.workspaces.first { $0.id == created.id } ?? created
     }
 
-    /// Fork Conversation to a destination, as the Mac's `openFork`: the copy opens as a tab
-    /// beside the chat, then moves to a new split on that side (`move-tab-to-split`) or to a
-    /// new workspace (`move-tab-to-new-workspace`, named as the Mac names one).
+    /// Fork Conversation: agent chats are not on this iPhone, so nothing is forked here.
     public func forkAgentChat(_ tab: WorkspaceTab, to destination: ChatForkDestination, in workspace: Workspace) async throws -> WorkspaceTab {
-        let copy = try await forkAgentChat(tab, in: workspace)
-        guard let home = sync.tree?.workspaces.first(where: { ws in ws.tabs.contains { $0.id == copy.id } })
-            ?? sync.tree?.homeWorkspaces.first(where: { ws in ws.tabs.contains { $0.id == copy.id } }) else { return copy }
-        if let edge = destination.splitEdge {
-            try await moveTab(copy, toNewSplit: edge, in: home)
-        } else if destination == .column {
-            // The Mac's Fork Conversation to New Column Right: a new column right of the chat's (`move-tab-to-column`).
-            try await moveTabToNewColumn(copy, in: home)
-        } else if destination == .workspace {
-            _ = try await moveTab(copy, from: home, toWorkspace: nil)
-        }
-        return sync.tree.flatMap { tree in (tree.workspaces + tree.homeWorkspaces).flatMap(\.tabs).first { $0.id == copy.id } } ?? copy
+        throw WorkspaceCreationError(Self.agentsNotConnected, isForPerson: true)
     }
 }

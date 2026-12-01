@@ -133,26 +133,6 @@ import Testing
         }
     }
 
-    /// acpmux: `session/fork` of `sess-a` gives `sess-f`.
-    nonisolated static func acpmux() -> MockMacLink {
-        MockMacLink { _, data in
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let method = object["method"] as? String else { return [] }
-            let id = object["id"].map { "\($0)" } ?? "null"
-            func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
-            switch method {
-            case "initialize": return [reply(#"{"protocolVersion":1}"#)]
-            case "_acpmux/watch": return [reply(#"{"sessions":[]}"#)]
-            case "session/fork": return [reply(#"{"sessionId":"sess-f"}"#)]
-            default: return [reply("{}")]
-            }
-        }
-    }
-
-    /// The backend holds its acpmux hub weakly (the Mac session owns it): the suite keeps it.
-    final class Hold: @unchecked Sendable { var hub: AcpmuxHub? }
-    let hold = Hold()
-
     func connected(_ seen: Seen) async throws -> (LiveWorkspaceCreationBackend, Workspace) {
         let controller = LinkController(transport: .wireGuard, dialer: MockDialer(fail: false), accessToken: { _ in "t" })
         controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
@@ -160,11 +140,8 @@ import Testing
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         await sync.bind(try await Self.daemon(seen).openChannel(service: "daemon", args: [:]), macID: "m")
-        let hub = AcpmuxHub()
-        await hub.bind(try await Self.acpmux().openChannel(service: "acpmux", args: [:]))
-        hold.hub = hub
         let workspace = try #require(sync.tree?.workspaces.first { $0.id == "wk1" })
-        return (LiveWorkspaceCreationBackend(sync: sync, link: controller, acpmux: hub), workspace)
+        return (LiveWorkspaceCreationBackend(sync: sync, link: controller), workspace)
     }
 
     // MARK: The layout read from the tree
@@ -476,36 +453,6 @@ import Testing
         let only = try #require(workspace.tabs.first { $0.id == "s20" })
         await #expect(throws: WorkspaceCreationError.self) { try await backend.moveTab(only, toNewSplit: .right, in: workspace) }
         #expect(seen.commands.isEmpty)
-    }
-
-    @Test func forkToTheRightAndToANewWorkspace() async throws {
-        let seen = Seen()
-        let (backend, workspace) = try await connected(seen)
-        let chat = try #require(workspace.tabs.first { $0.id == "s12" })
-        let copy = try await backend.forkAgentChat(chat, to: .right, in: workspace)
-        #expect(copy.id == "s41")
-        _ = try await backend.forkAgentChat(chat, to: .workspace, in: workspace)
-        let lines = seen.mutations
-        #expect(seen.commands == ["new-conversation-tab", "move-tab-to-split", "new-conversation-tab", "move-tab-to-new-workspace"])
-        #expect(lines[0]["pane"] as? Int == 1)
-        #expect((lines[0]["agent_session"] as? [String: Any])?["session"] as? String == "sess-f")
-        #expect(lines[1]["surface"] as? Int == 41 && lines[1]["pane"] as? Int == 1 && lines[1]["edge"] as? String == "right")
-        #expect(lines[3]["surface"] as? Int == 41)
-    }
-
-    /// The Mac's Fork Conversation to New Column Right: the copy opens beside the chat, then
-    /// goes to a new column right of the chat's pane (`move-tab-to-column`).
-    @Test func forkToANewColumnRight() async throws {
-        let seen = Seen()
-        let (backend, workspace) = try await connected(seen)
-        let chat = try #require(workspace.tabs.first { $0.id == "s12" })
-        let copy = try await backend.forkAgentChat(chat, to: .column, in: workspace)
-        #expect(copy.id == "s41")
-        let lines = seen.mutations
-        #expect(seen.commands == ["new-conversation-tab", "move-tab-to-column"])
-        #expect(lines[1]["surface"] as? Int == 41)
-        #expect(ChatForkDestination.column.macTitle == "Fork Conversation to New Column Right")
-        #expect(ChatForkDestination.column.splitEdge == nil)
     }
 
     @Test func theMacsForkTitles() {

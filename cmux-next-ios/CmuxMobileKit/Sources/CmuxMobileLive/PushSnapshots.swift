@@ -65,12 +65,7 @@ public struct PushSnapshots {
     public func save(directory: AgentSessionDirectory = .shared) async {
         guard let store = PushSnapshotStore(group: await PushAppGroup.resolved()) else { return }
         var snapshots: [PushSnapshot] = []
-        for chat in directory.loadedStores {
-            guard let source = chat.source as? AcpmuxSessionSource, !chat.summary.macID.isEmpty else { continue }
-            let messages = Self.messages(chat.turns)
-            guard !messages.isEmpty else { continue }
-            snapshots.append(PushSnapshot(mac: chat.summary.macID, session: source.sessionID, title: chat.summary.name, messages: messages))
-        }
+        // Agent chats are not on this iPhone: only the Chief's conversation is saved.
         if let chief = Self.chief(.shared) { snapshots.append(chief) }
         guard !snapshots.isEmpty else { return }
         let toSave = snapshots

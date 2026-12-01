@@ -160,9 +160,8 @@ extension LiveCoordinator {
             onScreenChat: nil,
             knownJson: knownJSON,
             capabilities: WorkspaceSync.clientCapabilities,
-            chats: session.acpmux.catchUpChats().map {
-                CatchUpChatAsk(sessionId: $0.sessionID, lastSeq: UInt64(clamping: max(0, $0.lastSeq)))
-            },
+            // No agent chats on this iPhone: the catch-up asks for the workspaces only.
+            chats: [],
             budgetBytes: 0)
         guard let args = Self.catchUpArgs(phone, ask: ask, wake: wake) else { return }
         let reply: Data
@@ -197,9 +196,6 @@ extension LiveCoordinator {
         for cut in answer.cut {
             log.info("catch-up: \(macID, privacy: .public) cut \(cut.name, privacy: .public): \(cut.reason, privacy: .public)")
         }
-        // The chat list and chat pages go into the hub as its watch and attaches would put
-        // them; a chat already attached on this link keeps its own (`AcpmuxHub+CatchUp.swift`).
-        await session.acpmux.applyCatchUp(chatListJSON: answer.chatListJson, chats: answer.chats, cut: answer.cut)
         switch answer.tree {
         case .whole?, .unchanged?:
             let data = Data((answer.workspacesJson ?? "{}").utf8)

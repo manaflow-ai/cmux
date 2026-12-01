@@ -239,11 +239,9 @@ extension WorkspaceTabsSource {
                                        systemImage: "globe", section: .text) { [weak self] in
                 self?.submitText(.address(url))
             })
-        case .prompt(let prompt):
-            rows.append(PaletteCommand(id: "newTab.chat", title: "Ask in New Agent Chat", subtitle: prompt,
-                                       systemImage: "sparkle", section: .text) { [weak self] in
-                self?.submitText(.prompt(prompt))
-            })
+        case .prompt:
+            // No Ask in New Agent Chat: agent chats are not on this iPhone; the text is a web search.
+            break
         }
         if case .terminal = NewTabText(text) { return rows }
         if let search = NewTabText.searchURL(text) {

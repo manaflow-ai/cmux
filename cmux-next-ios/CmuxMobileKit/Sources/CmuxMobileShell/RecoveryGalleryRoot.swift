@@ -19,9 +19,6 @@ import SwiftUI
 /// - `home`: Home's "Couldn't load" note with its capsule Retry, twice: one whose
 ///   read answers at once (Home's retry before it waited for the read) and one
 ///   whose read takes about a second (a real network answer);
-/// - `cloud`: a Cloud machine's connect wait (A, the screen's, with the two
-///   variants it was picked from), its failure with the cause, and Cloud chats
-///   with no Mac to reach them through;
 /// - `chiefoff`: Home's "Chief Is Off" card (the Cloud Chief's brain is off, as every new
 ///   account's is): A, the one Home shows, in its four states (off, turning on, failed,
 ///   unavailable on this account), then the variants it was picked from, B and C;
@@ -74,8 +71,6 @@ public struct RecoveryGalleryRoot: View {
                 terminalCover
             case "card":
                 cards
-            case "cloud":
-                cloud
             case "home":
                 home
             case "chiefoff":
@@ -171,41 +166,6 @@ public struct RecoveryGalleryRoot: View {
                 .foregroundStyle(CmuxMobileTheme.standard.colors.label2.color)
             RetryButton(action: read).accessibilityIdentifier("recoveryGallery.home.retry.\(id)")
         }
-    }
-
-    /// A (picked): spinner, what it waits on, and the bound, counted up past 5 s.
-    /// B: an empty state with the bound and no motion (reads as stopped).
-    /// C: an inline row with a determinate bar (implies progress the link does not report).
-    private var cloud: some View {
-        ScrollView {
-            VStack(spacing: 28) {
-                galleryLabel("A · picked")
-                CloudChatsConnecting()
-                galleryLabel("B")
-                VStack(spacing: 6) {
-                    Image(systemName: "cloud").font(.title2).foregroundStyle(.secondary)
-                    Text("Connecting to atlas-dev").font(.headline)
-                    Text("Through Aziz's Mac Studio. Gives up after 40 s.").font(.footnote).foregroundStyle(.secondary)
-                }
-                galleryLabel("C")
-                HStack(spacing: 10) {
-                    CmuxSpinner().controlSize(.small)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("atlas-dev via Aziz's Mac Studio").font(.subheadline)
-                        ProgressView(value: 12, total: 40)
-                    }
-                }
-                .padding(.horizontal, 20)
-                galleryLabel("Timed out")
-                CloudChatsConnectFailed(cause: "No answer from atlas-dev through Aziz's Mac Studio in 40 s.", autoRetry: AutoRetry())
-                    .frame(height: 300)
-                galleryLabel("No Mac")
-                CloudChatsConnectMac {}
-                    .frame(height: 300)
-            }
-            .padding(.vertical, 60)
-        }
-        .background(CmuxMobileTheme.standard.colors.bg.color)
     }
 
     /// A (picked): SPEC 7.3's inline failure card, the shape every failure card in the

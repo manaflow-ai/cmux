@@ -22,8 +22,7 @@ import UIKit
 /// - feeds `pty-history.bin` to every terminal page as it attaches (before the session's own
 ///   output), then plays `pty-stream.jsonl` on its schedule, looped, through the page's own output
 ///   path (``TerminalDuress``), and the same into `panes - 1` hidden Ghostty surfaces;
-/// - plays `chat.ndjson`'s acpmux records into every chat (``AgentChatDuress``) through the live
-///   source's decoder (``AcpmuxRecords``);
+/// - reads `chat.ndjson` but plays it nowhere: the agent chats it fed are gone from this app;
 /// - seeds the list rig with `workspaces` rows when it runs the workspaces list without a count;
 /// - logs one `[duress]` line a second and keeps the same line on a `debug.duress` probe.
 @MainActor
@@ -146,10 +145,6 @@ final class DuressPlayer {
             counters.terminals += 1
             return TerminalPlayback(tape: { await self?.loadedTape() }, counters: counters, feed: feed)
         }
-        AgentChatDuress.attach = { [weak self] deliver in
-            counters.chats += 1
-            return ChatPlayback(tape: { await self?.loadedTape() }, counters: counters, deliver: deliver)
-        }
         Task.detached(priority: .userInitiated) { [folder, knobs] in
             let tape = DuressTape(folder: folder, knobs: knobs)
             await MainActor.run { self.loaded(tape) }
@@ -265,46 +260,6 @@ final class TerminalPlayback {
                 // A stream with no length plays once.
                 guard tape.streamLoopMs > 0 else { return }
                 pass += 1
-            }
-        }
-    }
-
-    isolated deinit { task?.cancel() }
-}
-
-/// Plays the tape's acpmux records into one chat on their times, through the live source's decoder.
-@MainActor
-final class ChatPlayback {
-    private var task: Task<Void, Never>?
-
-    init(tape: @escaping @MainActor () async -> DuressTape?, counters: DuressCounters,
-         deliver: @escaping @MainActor (AgentSessionEvent) -> Void) {
-        task = Task {
-            guard let tape = await tape(), !tape.chat.isEmpty else { return }
-            let clock = ContinuousClock()
-            let start = clock.now
-            let wallStart = Date().timeIntervalSince1970 * 1000
-            var index = 0
-            while index < tape.chat.count, !Task.isCancelled {
-                let due = start + .milliseconds(Int64(tape.chat[index].atMs))
-                if due > clock.now { try? await clock.sleep(until: due) }
-                guard !Task.isCancelled else { return }
-                // Every record due by now goes in as one change.
-                var events: [AgentSessionEvent] = []
-                let now = clock.now
-                while index < tape.chat.count, start + .milliseconds(Int64(tape.chat[index].atMs)) <= now {
-                    let item = tape.chat[index]
-                    // `at` is the relative delivery time: the chat shows it as the wall time it plays at.
-                    var record = item.record
-                    if case .object(var fields) = record {
-                        fields["at"] = .number(wallStart + item.atMs)
-                        record = .object(fields)
-                    }
-                    events += AcpmuxRecords(sessionID: record["sessionId"]?.stringValue ?? "duress").map(record)
-                    index += 1
-                    counters.recordsDelivered += 1
-                }
-                if events.count == 1 { deliver(events[0]) } else if !events.isEmpty { deliver(.batch(events)) }
             }
         }
     }

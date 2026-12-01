@@ -15,8 +15,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "push")
 
 /// Notification replies over the Mac's own link (verify/rich-push.md, "Reply
 /// delivery"): the link to the reply's Mac opens (one link per Mac), the
-/// prompt it answers is read again, and the reply goes out through the same
-/// hub calls the chat and the Feed use.
+/// reply goes to Chief or to the terminal that asked.
 extension LiveCoordinator {
     /// How long a reply waits for its Mac's link with no progress on it (nothing heard, no step
     /// reached) before it fails over to the mailbox: a stall bound, not a fixed time from the tap
@@ -62,71 +61,14 @@ extension LiveCoordinator {
             try await deliverToTerminal(reply, budget: budget)
             return
         }
-        // A terminal agent's question (it has a tab, no acpmux permission): typed into its terminal.
+        // A terminal agent's question (it has a tab, no permission id): typed into its terminal.
         if reply.kind == .question, reply.permissionId == nil, let tabID = reply.tabId {
             try await deliverToTerminal(reply, tabID: tabID, budget: budget)
             return
         }
-        // The Mac's session appears once the account's team and Macs are known (a
-        // cold launch learns them first), and its chats once the link is served.
-        let mac = reply.mac
-        guard await waitUntil(within: budget, extend: linkStall(mac, after: budget), { [weak self] in self?.sessions[mac]?.acpmux.isReady == true }),
-              let hub = sessions[mac]?.acpmux else {
-            log.error("push reply: no link to that Mac within the budget")
-            throw PushReplyFailure(reason: .unreachable)
-        }
-        let pending = try await pendingPrompt(reply, hub: hub)
-        let plan: PushReplyPlan
-        do {
-            plan = try PushReplyPlan.make(reply, pending: pending)
-        } catch let refusal as PushReplyPlan.Refusal {
-            throw PushReplyFailure(reason: .refused(refusal.message))
-        }
-        do {
-            switch plan {
-            case .answer(let question, let answer):
-                try await hub.answer(question, with: answer)
-            case .decline(let question):
-                try await hub.decline(question)
-            case .respond(let sessionID, let permissionID, let optionID):
-                try await hub.respond(sessionID: sessionID, permissionID: permissionID, optionID: optionID)
-            case .prompt(let sessionID, let text, let attachments, let promptID):
-                let blocks = AcpmuxSessionSource.promptBlocks(text: text, attachments: await Self.attachments(attachments))
-                _ = try await hub.request("session/prompt", .object([
-                    "sessionId": .string(sessionID), "prompt": .array(blocks),
-                    "_meta": PushReplyPlan.promptMeta(promptID: promptID),
-                ]))
-            case .chief, .terminal:
-                break
-            }
-        } catch let error as LinkError {
-            log.error("push reply failed on the link: \(error.message, privacy: .public)")
-            throw PushReplyFailure(reason: .unreachable)
-        } catch {
-            if (error as? AcpmuxConnection.RPCError)?.message.hasPrefix("no pending permission") == true {
-                throw PushReplyFailure(reason: .refused(String(localized: "This was already answered.")))
-            }
-            throw PushReplyFailure(reason: .refused(AcpmuxSessionSource.message(error)))
-        }
-        log.info("push reply delivered (\(reply.kind.rawValue, privacy: .public))")
-    }
-
-    /// The prompt an answer is for, as acpmux has it now; nil when it is no
-    /// longer pending. Nil for a text reply (it answers no prompt).
-    private func pendingPrompt(_ reply: PushReply, hub: AcpmuxHub) async throws -> AgentSessionEvent? {
-        guard case .text = reply.action else {
-            guard let sessionID = reply.sessionId, let permissionID = reply.permissionId else { return nil }
-            let info: JSONValue
-            do {
-                info = try await hub.request("_acpmux/info", .object(["sessionId": .string(sessionID)]))
-            } catch {
-                throw PushReplyFailure(reason: .unreachable)
-            }
-            guard let pending = info["pending"]?.arrayValue?.first(where: { $0["permissionId"]?.stringValue == permissionID }),
-                  let request = pending["request"] else { return nil }
-            return AcpmuxRecords(sessionID: sessionID).permission(permissionID, request: request)
-        }
-        return nil
+        // Any other reply answered an agent chat, which this iPhone no longer has.
+        log.error("push reply: agent chat replies are gone from this iPhone")
+        throw PushReplyFailure(reason: .refused(String(localized: "Answer this on the Mac.")))
     }
 
     /// A Chief reply: Chief runs on the focused Mac's link, so the reply's Mac
