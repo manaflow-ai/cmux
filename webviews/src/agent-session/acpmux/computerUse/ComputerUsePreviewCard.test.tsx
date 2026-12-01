@@ -141,16 +141,12 @@ test("an enlarged card says so, and a full size one fills the pane with no place
   expect(full).toContain('aria-expanded="true"');
 });
 
-test("a hidden card is only the Show Preview chip, at the card's place", () => {
-  const html = movableMarkup({ ...running, hidden: true, place: { x: 0, y: 1, size: "small" } });
-  expect(html).toMatch(/^<div class="acpmux-cu-preview" data-hidden="" data-placed="" style="--cu-x:0;--cu-y:1">/);
-  expect(html).toContain('class="acpmux-cu-preview__chip"');
-  expect(html).toContain("<span>Show Preview</span>");
-  expect(html).not.toContain("acpmux-cu-preview__frame");
-  expect(html).not.toContain("acpmux-cu-preview__close");
+test("a dismissed card draws nothing: no Show Preview chip stays in its place", () => {
+  expect(movableMarkup({ ...running, hidden: true, place: { x: 0, y: 1, size: "small" } })).toBe("");
+  expect(movableMarkup({ ...running, hidden: true })).toBe("");
 });
 
-test("with the Labs controls off the card stays the top right one: no place, no full size, no chip", () => {
+test("with the Labs controls off the card stays the top right one: no place, no full size", () => {
   const previous = computerUsePreviewControls();
   setComputerUsePreviewControls(false);
   try {
