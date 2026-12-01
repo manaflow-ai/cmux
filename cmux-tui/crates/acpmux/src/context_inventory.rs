@@ -206,7 +206,7 @@ pub fn redact_for_remote(inventory: &mut ContextInventory) {
 /// Build an inventory from the latest harness report and cmux-owned state.
 pub fn inventory(meta: &SessionMeta, cfg: &Config) -> ContextInventory {
     let mut parts = Vec::new();
-    let breakdown = meta.context_breakdown.as_ref();
+    let breakdown = meta.context_breakdown.as_deref();
     if let Some(breakdown) = breakdown {
         push_breakdown(&mut parts, breakdown);
     }
@@ -663,6 +663,6 @@ fn snapshot_on(cfg: &Config, cwd: &Path, channel: &str) -> Vec<ContextPart> {
     }]
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "context_inventory_tests.rs"]
 mod tests;

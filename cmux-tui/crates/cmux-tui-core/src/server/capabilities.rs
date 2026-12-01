@@ -2,6 +2,10 @@
 //! always serves, plus the ones a binary installs at startup.
 
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::agent_transfer::agent_update::MuxAgentUpdateExt;
+use crate::server::page_listener::MuxPageListenerExt;
 
 /// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
 /// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
@@ -67,6 +71,7 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(AGENT_SESSION_ATTACH_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_CONTENT_CAPABILITY);
         capabilities.push(AGENT_SESSION_FORK_CAPABILITY);
+        capabilities.push(agent_session_attach::AGENT_SESSION_FORK_LIVE_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_SIDE_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_PRESENCE_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_ATTENTION_CAPABILITY);
@@ -120,10 +125,15 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY);
         // The owner's model credential with the start and its refresh (agent_session_start.rs).
         capabilities.push(AGENT_SESSION_START_CREDENTIALS_CAPABILITY);
+        capabilities.push(
+            agent_session_attach::agent_session_start::AGENT_SESSION_START_ENDPOINT_CREDENTIALS_CAPABILITY,
+        );
         capabilities
             .push(agent_session_attach::agent_session_start::CLAUDE_MACHINE_LOGIN_CAPABILITY);
         capabilities
             .push(agent_session_attach::agent_session_start::CREDENTIAL_REATTACH_CAPABILITY);
+        // The person's hosted MCP pick, applied on their own Cloud VM only (agent_session_start.rs).
+        capabilities.push(agent_session_attach::agent_session_start::HOSTED_MCP_CAPABILITY);
         capabilities.push(agent_session_attach::agent_session_start::BOUND_CREDENTIALS_CAPABILITY);
         capabilities.push(agent_session_attach::CREDENTIAL_WITHDRAWAL_CAPABILITY);
         // A Codex credential's provider reaches app-server (acpmux agent_credentials.rs, cmux#45774).
@@ -570,8 +580,8 @@ pub(super) fn advertised_capabilities(
         crate::computer_use_host::COMPUTER_USE_CAPABILITY,
         crate::mux::FRONTEND_BROWSER_ACTIVATE_CAPABILITY,
         crate::mux::FRONTEND_BROWSER_INSERT_AFTER_CAPABILITY,
-        crate::server::TAB_CREATE_BROWSER_AFTER_CAPABILITY,
-        crate::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY,
+        TAB_CREATE_BROWSER_AFTER_CAPABILITY,
+        TAB_CREATE_TERMINAL_AFTER_CAPABILITY,
         crate::mux::tab_strip::tab_place::CAPABILITY,
         clipboard_read::CAPABILITY,
         chief_inspect::CAPABILITY,

@@ -89,12 +89,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
 
     def test_it_runs_on_the_one_job_label(self) -> None:
         runs_on = one_line(self.job.get("runs-on"))
-        # The signer label, a literal (no variable chooses where signing secrets go); the signer pick only narrows it
-        # to one signer runner, on the attempt that made it (docs/ci/nightly-workflow-notes.md#note-33).
-        self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && "
-                                  "'glaeda-trusted-next-signing' || needs.pick-nightly-next-signer.outputs.attempt == "
-                                  "github.run_attempt && needs.pick-nightly-next-signer.outputs.pin && "
-                                  "fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}")
+        # The signer label alone, a literal (no variable chooses where signing secrets go). No host pin: any Mac carrying
+        # it takes the job, so the nightly never waits on one host. Leo, 2026-11-30 21:58Z: "we have so many base m4s
+        # we have so many macs just stop fuking only fucking havbing one bottleneck".
+        self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}")
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
@@ -140,11 +138,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
         self.assertEqual(self.job.get("concurrency"), {
-            # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33.
+            # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
+            # never a shared 'cmux15' one, so no run queues behind one Mac.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
                      "inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
                      "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
-                     "needs.pick-nightly-next-signer.outputs.host || 'cmux15') || 'nightly-next-one-push') || "
+                     "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                      "format('nightly-next-one-{0}', github.run_id) }}",
             "cancel-in-progress": False})
 
@@ -291,8 +290,19 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(min(publication), second + 1, "the second check sits right before the publication secrets")
         # The post-feed deltas are their own job now (nightly-next-deltas, ask-c0123d25e8): past the publication
         # check this job holds no signing secret, and the release no longer waits for the deltas.
+        # One exception: the pre-warming .pkg's notarization (docs/ci/nightly-workflow-notes/
+        # 2026-11-30-nightly-next-pkg-in-one.md) runs the workflow commit's tooling behind its own stray check,
+        # with no step from the bundle after the publication check.
         late = [i for i in signing if i > second]
-        self.assertEqual([names[i] for i in late], [])
+        pkg = [i for i in late if steps[i].get("id") == "one-pkg"]
+        self.assertEqual([names[i] for i in late if i not in pkg], [])
+        for i in pkg:
+            fence = steps[i - 1]
+            self.assertEqual(fence.get("id"), "one-pkg-fence")
+            self.assertIn("refuse_stray_processes.py", fence.get("run", ""))
+            self.assertIn('"$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh"', steps[i].get("run", ""))
+            self.assertNotIn("APPLE_CERTIFICATE", blobs[i])
+            self.assertFalse([n for n in names[second:i] if n in self.BUNDLE_RUNNERS])
         hand = steps[names.index("Hand the deltas job its inputs")]
         self.assertIs(hand.get("continue-on-error"), True)
         self.assertNotIn("secrets.", yaml.safe_dump(hand))
@@ -301,7 +311,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
 
         runners = [names.index(n) for n in self.BUNDLE_RUNNERS]
         before = [i for i in signing if i < sparkle]
-        after = [i for i in signing if i > sparkle]
+        after = [i for i in signing if i > sparkle and i not in pkg]
         # Past the Sparkle check only the Sparkle key: the one secret whose step follows the bundle's checks
         # (the pre-feed appcast).
         self.assertTrue(after)

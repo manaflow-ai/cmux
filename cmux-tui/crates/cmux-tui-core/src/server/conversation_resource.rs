@@ -27,6 +27,7 @@ use super::{
 };
 use crate::conversation_store::{ConversationEvent, ConversationRejected};
 use crate::resource_router::ParsedResourceRequest;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 #[path = "conversation_events.rs"]
 mod events;
@@ -62,7 +63,7 @@ pub(super) fn handle(
         return match prepared {
             Ok((result, start)) => {
                 if !send_resource_response(writer, id, operation, Ok(result)) {
-                    let _ = mux.control_clients.take_resource_stream(client, &start.stream_id);
+                    let _ = mux.control_clients().take_resource_stream(client, &start.stream_id);
                     return false;
                 }
                 events::start(mux.clone(), client, writer.clone(), start);

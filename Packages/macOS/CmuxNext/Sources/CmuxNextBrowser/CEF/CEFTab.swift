@@ -221,9 +221,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// on the page (AppKit's `performDragOperation`, its event in dispatch), false when it left the
     /// page or was cancelled. Page script cannot make either; nil ignores it.
     @ObservationIgnored public var pageDragEnded: (@MainActor (Bool) -> Void)?
-    /// A real mouse down or key down reached the page, at this `systemUptime` (a cmux page backs its
-    /// calls with it as the person's gesture); nil ignores it.
-    @ObservationIgnored public var pageUserInput: (@MainActor (TimeInterval) -> Void)?
+    /// A real mouse or key event reached the page at this `systemUptime` (a cmux page's gesture), `press`
+    /// if a mouse down or key down the page receives (``CEFLinkClickTracker/onGesture``); nil ignores it.
+    @ObservationIgnored public var pageUserInput: (@MainActor (TimeInterval, _ press: Bool) -> Void)?
     /// The person pressed Cmd-V in the page, before Chromium pastes (``CEFRuntime/routeKey(_:browser:)``,
     /// the key event in dispatch); nil ignores it.
     @ObservationIgnored public var pagePasted: (@MainActor () -> Void)?
@@ -263,6 +263,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// entry). Renderer debug URLs (chrome://crash) never commit.
     @ObservationIgnored var committedURL: URL?
     @ObservationIgnored var firstCommittedURL: URL?
+    /// An adopted page's one commit check (`CEFPaneHost.adoptPlaceholder`): its deadline, which the first commit cancels.
+    @ObservationIgnored var adoptedCommitCheck: DemandTimer?
     /// The first address the tab was asked to load, before any redirect: the page the app opened it for
     /// (``BrowserExternalApps/noteFlowPage(_:)``), which a redirect may never commit.
     @ObservationIgnored var firstRequestedURL: URL?
@@ -695,6 +697,13 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             pendingURL = url
             loadAwaitsBrowser = true
             machine.apply(.addressPending(url))
+            // If this tab is already the pane's visible tab and not waiting on deferred creation (e.g. an
+            // earlier creation failed or was skipped), create its browser now so Reload or typing a URL
+            // recovers instead of leaving the tab permanently unloaded.
+            if host.visibleTab === self, !awaitsWindowMove, !host.deferredCreations.contains(where: { $0.tab === self }),
+               host.ensureCreated(self) {
+                host.showBrowser(of: self, activate: false)
+            }
             return
         }
         loadAwaitsBrowser = false
