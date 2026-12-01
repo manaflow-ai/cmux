@@ -2561,7 +2561,7 @@ pre.cv-math-source {
      so speed, minimal-motion and reduced-motion gates still apply to the shared arrival clock. A look
      may give arrivals their own step (--cmux-motion-arrive, 0 to 600 ms; 0 lands rows in place);
      off or reduced motion drops it (below), so the host's clock rules again. */
-  --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms)));
+  --agent-motion-arrive: var(--cmux-motion-arrive, var(--agent-motion-move, var(--cmux-motion-standard, 180ms))); /* motion-allow: a look's own arrive step, falling back to the scale */
   /* Never a size container (nor .acpmux-stage above it): WebKit re-resolves a size container's whole
      subtree on every width change, so a pane drag restyled every mounted row each step (23 ms a step at
      2000 turns, 2 ms without; Leo, 2026-11-29: "we don't fucking adjust fast like Claude Code does when
@@ -3048,6 +3048,31 @@ body {
    is the same closed line, words alone: no rule, the closed fold's spacing (ask-3868c53401). */
 .cv-worked.has-divider[data-alone]:is([aria-expanded="false"], [data-empty])::after {
   background: transparent;
+}
+/* The fold's toggle is the themed button (ui/Button.tsx, ghost): the theme's hover and press fill,
+   radius, border and shadow hooks draw it as every other control (Leo, 2026-11-29: "well like it
+   just needs to be the themed interactable thing"). The line keeps the transcript's type, tone and
+   height; the fill reaches one step past its words on each side, so they never touch its edge, and
+   the words stay where they were (the negative margin), the hairline under them too. */
+.cv-worked.is-toggle.ui-button.ui-btn {
+  width: calc(100% + 2 * var(--ds-space-1));
+  height: var(--cv-tool-row-height);
+  margin-inline: calc(-1 * var(--ds-space-1));
+  padding-inline: var(--ds-space-1);
+  justify-content: flex-start;
+  gap: var(--grid-gap);
+  font-family: var(--cv-font);
+  font-size: var(--cv-worked-font-size);
+  line-height: 20px;
+  letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
+  color: var(--cv-activity-text);
+}
+.cv-worked.is-toggle.ui-button.ui-btn:is(:hover, :focus-visible) {
+  color: var(--cv-text);
+}
+.cv-worked.is-toggle.ui-btn.has-divider::after {
+  left: var(--ds-space-1);
+  right: var(--ds-space-1);
 }
 .cv-worked__chevron {
   margin-top: 0;
@@ -6651,7 +6676,7 @@ a.cv-sha:focus-visible {
   color: var(--cv-footer-ink);
 }
 /* Continue is a labelled button (its own width, .cv-turn-continue below) and keeps its small arrow. */
-.cv-turn-actions:not(.cv-turn-actions--empty) .cv-iconbtn:not(.cv-turn-retry-menu, .cv-turn-continue, .cv-turn-try-another) {
+.cv-turn-actions:not(.cv-turn-actions--empty) .cv-iconbtn:not(.cv-turn-retry-menu, .cv-turn-continue) {
   width: var(--cv-footer-button);
 }
 .cv-turn-actions:not(.cv-turn-actions--empty) .cv-message-footer-row .cv-iconbtn:not(.cv-turn-continue, .cv-turn-retry-menu) > svg {
@@ -6732,13 +6757,6 @@ a.cv-sha:focus-visible {
   margin-inline-start: -2px;
   font-size: var(--text-caption);
   letter-spacing: var(--text-caption--letter-spacing);
-  white-space: nowrap;
-}
-/* Try another approach (a Cloud chat's latest turn) is a labelled button too: its own width, never
-   the 24 square the icon buttons take, so its label never runs over Copy, Fork or Pin. */
-.cv-turn-actions .cv-iconbtn.cv-turn-try-another {
-  width: auto;
-  padding-inline: calc(var(--ds-space-1) * 1.5);
   white-space: nowrap;
 }
 /* A stopped turn's one muted word (TurnRows.tsx `stoppedWord`), in the time's caption size and the

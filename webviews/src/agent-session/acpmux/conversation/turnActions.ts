@@ -24,9 +24,6 @@ import type { RetryModel } from "./retryModelSections";
 import type { QueuedMessageActionsValue } from "./QueuedMessageCard";
 
 export type TurnActions = {
-  /// Cloud chats fork their current machine and transcript into one sibling; latest-turn-only until
-  /// platform checkpoint inputs exist.
-  tryAnotherApproach?: (throughSeq: number) => Promise<void>;
   /// Rewind to before this turn (MessageActions.tsx RewindButton): `ready` is the prompt row ids whose
   /// turn has a Cloud checkpoint taken before it; `before` restores it, settling with the seconds taken.
   /// Absent for non-Cloud chats or hosts without rewind (App.tsx `cloudTurnRewind`).
