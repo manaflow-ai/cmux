@@ -62,6 +62,12 @@ def budget() -> float:
 def changed(paths_file: str | None) -> list[str]:
     if paths_file and Path(paths_file).is_file():
         return sorted({line.strip() for line in Path(paths_file).read_text().splitlines() if line.strip()})
+    # In the base's own tree (scripts/ci/new_red_only.sh) HEAD is the base: CMUX_GUARDS_HEAD_SHA names the change's
+    # head, and the base selects what the head selected. Without it the base diffed its own last commit, selected
+    # none (0 of 187 when a workflow changed) and passed, so every red the base already had read as the change's own.
+    head = (os.environ.get("CMUX_GUARDS_HEAD_SHA") or "").strip()
+    if head:
+        return focused_tests.changed_files(ROOT, "HEAD", head)
     return focused_tests.changed_files(ROOT, "HEAD^1", "HEAD")
 
 
