@@ -546,7 +546,7 @@ fn finish_auto_resume_and_replacement_share_the_lock_order() {
 async fn retry_restore_does_not_apply_an_earlier_idle_cancel_to_a_later_failed_turn() {
     let (hub, session) = idle_chat();
     // No child is expected, but cancel still records the person's Stop.
-    let _ = hub.cancel(&session).await;
+    let _ = hub.cancel(&session, crate::hub::stop_origin::StopOrigin::Person).await;
     assert_eq!(session.cancels.load(std::sync::atomic::Ordering::SeqCst), 1);
     failed_retry(&hub, &session);
     hub.restore_auto_resume(&session);
@@ -717,7 +717,7 @@ async fn retry_restore_first_close_stops_the_retry_but_repeated_close_logs_nothi
     assert_eq!(records.iter().filter(|e| e.kind == "auto_resume_stopped").count(), 1);
     let closed_at = session.meta().updated_at;
     hub.kill(&session, false).await.unwrap();
-    assert!(hub.cancel(&session).await.is_err());
+    assert!(hub.cancel(&session, crate::hub::stop_origin::StopOrigin::Person).await.is_err());
     assert_eq!(hub.events(&session.id, 0, 100).unwrap().len(), records.len());
     assert_eq!(session.meta().updated_at, closed_at);
 
@@ -732,7 +732,7 @@ async fn retry_restore_first_close_stops_the_retry_but_repeated_close_logs_nothi
 async fn retry_restore_preserves_a_cancel_after_scheduling_before_the_mark_is_restored() {
     let (hub, session) = idle_chat();
     failed_retry(&hub, &session);
-    let _ = hub.cancel(&session).await;
+    let _ = hub.cancel(&session, crate::hub::stop_origin::StopOrigin::Person).await;
     hub.restore_auto_resume(&session);
     assert_eq!(hub.session_summary(&session)["retry"], Value::Null);
     // Recreate the hub from the same durable store: the cancellation is not just an

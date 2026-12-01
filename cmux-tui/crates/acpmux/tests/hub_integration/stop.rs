@@ -298,7 +298,9 @@ async fn after_the_persons_stop_a_failed_turns_retry_leaves_agent_messages_held(
     queued(&mut c, json!({"sessionId": id, "prompt": [{"type": "text", "text": "fail-streamed: boom"}], "_meta": {"acpmux": {"promptId": "p-f"}}})).await;
     queued(&mut c, from_agent(&id, "p-a", "agent words")).await;
     // An agent's Stop: the failing prompt runs and its failure holds the agent message.
-    hub.cancel(&hub.resolve(&id).unwrap()).await.unwrap();
+    hub.cancel(&hub.resolve(&id).unwrap(), acpmux::hub::stop_origin::StopOrigin::Person)
+        .await
+        .unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while !(summary(&hub, &id)["turn"].is_null()
         && held(&summary(&hub, &id)) == [("p-a".to_owned(), true)])

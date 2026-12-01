@@ -343,7 +343,7 @@ impl Hub {
     /// that turn: a later one the person started runs.
     pub async fn stop_plan_turn(self: &Arc<Self>, session: &Arc<Session>, turn_id: Option<&str>) {
         if let Some(turn_id) = turn_id {
-            self.cancel_turn(session, turn_id).await;
+            self.cancel_turn(session, turn_id, super::stop_origin::StopOrigin::PlanBuilt).await;
         }
     }
 

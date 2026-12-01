@@ -600,7 +600,19 @@ impl Hub {
         let Some(running) = running else {
             return Ok(Some("next"));
         };
-        self.cancel_turn_for_replacement(session, &running, prompt_id).await;
+        // Whose prompt stops it: another agent's message is acpmux's interrupt, not the person's.
+        let agents = session
+            .queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|q| q.prompt_id == prompt_id && q.goes_in_by_itself());
+        let origin = if agents {
+            super::stop_origin::StopOrigin::AgentMessage
+        } else {
+            super::stop_origin::StopOrigin::Person
+        };
+        self.cancel_turn_for_replacement(session, &running, prompt_id, origin).await;
         Ok(Some("interrupt"))
     }
 

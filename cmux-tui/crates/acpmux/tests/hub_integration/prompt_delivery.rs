@@ -297,7 +297,9 @@ async fn a_steer_into_a_stopped_turn_is_not_run_again_by_its_retry() {
     // reply was never seen again, "timeout waiting for response").
     let sent = c.send(method::SESSION_PROMPT, steer(false)).await;
     let (answer, _) = c.response(sent).await;
-    hub.cancel(&hub.resolve(&id).unwrap()).await.expect("the Stop is refused");
+    hub.cancel(&hub.resolve(&id).unwrap(), acpmux::hub::stop_origin::StopOrigin::Person)
+        .await
+        .expect("the Stop is refused");
     ran(&hub, &id, "p-run").await;
     hub.shutdown_all().await;
     drop(c);

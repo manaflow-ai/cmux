@@ -303,7 +303,7 @@ async fn a_cancel_before_the_harness_write_retains_information_for_the_next_prom
     };
     let wait = std::time::Duration::from_secs(20);
     tokio::time::timeout(wait, arrived).await.unwrap().unwrap();
-    let _ = hub.cancel(&session).await;
+    let _ = hub.cancel(&session, crate::hub::stop_origin::StopOrigin::Person).await;
     release.send(()).unwrap();
     assert!(tokio::time::timeout(wait, run).await.unwrap().unwrap().is_err());
     assert_eq!(hub.take_team_messages(&session).len(), 1);

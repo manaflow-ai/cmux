@@ -534,7 +534,7 @@ impl Hub {
         if running {
             if now {
                 drop(turn);
-                self.cancel(session).await?;
+                self.cancel(session, super::stop_origin::StopOrigin::RouteSwitch).await?;
             }
             return Ok(
                 json!({"routeId": route, "applied": if now { "after-cancel" } else { "after-turn" }}),

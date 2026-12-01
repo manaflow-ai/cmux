@@ -213,7 +213,8 @@ async fn variation(
         }
     };
     if let Some(turn) = turn {
-        let _ = bounded("cancel", hub.cancel(&parent)).await?;
+        let _ = bounded("cancel", hub.cancel(&parent, crate::hub::stop_origin::StopOrigin::Person))
+            .await?;
         let _ = bounded("the chat's cancelled turn", turn).await?;
     }
     let forked = forked?;

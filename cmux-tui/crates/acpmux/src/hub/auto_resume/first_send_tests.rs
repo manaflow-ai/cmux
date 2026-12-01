@@ -249,7 +249,7 @@ async fn a_later_turn_a_revoked_token_failed_is_not_retried() {
 async fn a_stop_during_the_wait_keeps_the_first_send_from_going_again() {
     let (hub, s) = chat("stop", false).await;
     prompt(&hub, &s, "revoked-once: hello", "p-stop").await.unwrap_err();
-    let _ = hub.cancel(&s).await;
+    let _ = hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await;
     past_the_wait().await;
     assert_eq!(records(&hub, &s, "user_message").len(), 1, "Stop held it");
     let skipped = records(&hub, &s, "auto_resume_skipped");

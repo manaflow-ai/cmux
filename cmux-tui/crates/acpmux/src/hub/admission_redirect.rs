@@ -134,7 +134,9 @@ pub(crate) fn free_filler(hub: std::sync::Arc<super::Hub>, id: String, reason: R
                 Err(e) if !stopped => {
                     tracing::info!(session = %id, "filler busy ({}): turn stopped", e.message);
                     stopped = true;
-                    if let Err(e) = hub.cancel(&session).await {
+                    if let Err(e) =
+                        hub.cancel(&session, super::stop_origin::StopOrigin::FreeFiller).await
+                    {
                         tracing::info!(session = %id, "filler stop: {}", e.message);
                     }
                 }

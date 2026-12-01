@@ -356,7 +356,7 @@ impl Hub {
         // After the move: a turn that began before it ran in the wider mode.
         for s in &held {
             if s.turn().is_some()
-                && let Err(e) = self.cancel(s).await
+                && let Err(e) = self.cancel(s, super::stop_origin::StopOrigin::Policy).await
             {
                 tracing::warn!(session = %s.id, "the turn was not cancelled: {}", e.message);
             }
@@ -521,7 +521,7 @@ impl Hub {
             return;
         }
         if session.turn().is_some()
-            && let Err(e) = self.cancel(session).await
+            && let Err(e) = self.cancel(session, super::stop_origin::StopOrigin::Policy).await
         {
             tracing::warn!(session = %session.id, "the turn of an agent that cannot keep its policy was not cancelled: {}", e.message);
         }

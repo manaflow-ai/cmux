@@ -270,7 +270,7 @@ async fn a_cut_turn_of_agent_messages_puts_none_of_them_back() {
     until("a waits", || s.queued() == 1).await;
     let b = send("from b", from("p-b"));
     until("b waits", || s.queued() == 2).await;
-    hub.cancel(&s).await.unwrap();
+    hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     until("a's turn takes b", || s.queued() == 0 && s.turn().is_some_and(|t| t.prompt_id == "p-a"))
         .await;
     hub.shutdown_all().await;

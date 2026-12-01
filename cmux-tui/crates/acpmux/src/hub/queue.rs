@@ -678,7 +678,14 @@ impl Hub {
                 && let Some(running) = running
                 && p.interrupt_turn.is_none_or(|aimed| aimed == running)
             {
-                self.cancel_turn_for_replacement(session, &running, p.prompt_id).await;
+                // Another agent's message (or an inbox notice) stops it as acpmux's interrupt, not
+                // the person's (`stop_origin.rs`); the person's own steer is the person's.
+                let origin = if p.agent.is_some() || super::inbox::is_notice(p.provenance) {
+                    super::stop_origin::StopOrigin::AgentMessage
+                } else {
+                    super::stop_origin::StopOrigin::Person
+                };
+                self.cancel_turn_for_replacement(session, &running, p.prompt_id, origin).await;
             }
         }
         // A queued prompt `remove_queued` withdraws answers at once, not when the turn ends.
@@ -806,9 +813,14 @@ impl Hub {
 
     /// Stops the turn `turn_id` if it still runs: a bare cancel stops whatever turn runs now,
     /// which may already be the next one.
-    pub(super) async fn cancel_turn(self: &Arc<Self>, session: &Arc<Session>, turn_id: &str) {
+    pub(super) async fn cancel_turn(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        turn_id: &str,
+        origin: super::stop_origin::StopOrigin,
+    ) {
         if session.turn().is_some_and(|t| t.turn_id == turn_id)
-            && let Err(e) = self.cancel(session).await
+            && let Err(e) = self.cancel(session, origin).await
         {
             tracing::warn!(session = %session.id, "interrupt for a steer: {}", e.message);
         }
@@ -820,7 +832,9 @@ impl Hub {
         session: &Arc<Session>,
         turn_id: &str,
         prompt_id: &str,
+        origin: super::stop_origin::StopOrigin,
     ) {
+        super::stop_origin::record_for(session, turn_id, origin);
         if session.turn().is_some_and(|t| t.turn_id == turn_id)
             && let Err(e) = self.cancel_preserving_queued(session, Some(prompt_id)).await
         {

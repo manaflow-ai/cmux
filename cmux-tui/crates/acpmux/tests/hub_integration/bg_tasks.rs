@@ -674,7 +674,7 @@ async fn a_task_end_its_agent_read_mid_turn_brings_no_notice_after_it() {
     assert_eq!(agent.request(method::MUX_BG_OUTPUT, first).await.unwrap()["text"], "1\n");
     assert!(!queued(&read), "the end its agent read still waits to wake the chat");
     assert!(queued(&part), "a part read took the end's notice");
-    r.hub.cancel(&session).await.unwrap();
+    r.hub.cancel(&session, acpmux::hub::stop_origin::StopOrigin::Person).await.unwrap();
     r.until("the part-read end never reached the chat", || ends(&r.hub, &id).len() == 1).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let ends = ends(&r.hub, &id);
@@ -737,7 +737,7 @@ async fn a_task_that_ends_mid_turn_steers_into_that_turn() {
         acpmux::bg_run::notified_path(&dir, &task).exists()
     })
     .await;
-    r.hub.cancel(&session).await.unwrap();
+    r.hub.cancel(&session, acpmux::hub::stop_origin::StopOrigin::Person).await.unwrap();
     // No turn of its own after the turn: the end went in once.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(ends(&r.hub, &id).len(), 1);
@@ -761,7 +761,7 @@ async fn a_task_end_the_turn_never_read_comes_after_it() {
     let task = task["id"].as_str().unwrap().to_owned();
     r.until("the end was never steered", || ends(&r.hub, &id).len() == 1).await;
     let session = r.hub.resolve(&id).unwrap();
-    r.hub.cancel(&session).await.unwrap();
+    r.hub.cancel(&session, acpmux::hub::stop_origin::StopOrigin::Person).await.unwrap();
     let dir = acpmux::config::home().join("bg").join(&id);
     r.until("the unread end never ran as a turn of its own", || {
         let events = r.hub.events(&id, 0, 10_000).unwrap();

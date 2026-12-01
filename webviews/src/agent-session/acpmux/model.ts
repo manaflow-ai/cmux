@@ -885,6 +885,10 @@ export type AcpmuxRow = {
   /// A stopped turn's summary that acpmux ended itself since the agent never answered Stop
   /// (`cancelForced`, hub/cancel.rs). Draws as any stop; only the footer's tooltip says so.
   stopForced?: true;
+  /// A stopped turn acpmux stopped, not the person: another agent's message sent to interrupt, a
+  /// route switch, the stall watchdog (`stoppedBy`, hub/stop_origin.rs). Draws "Stopped by acpmux
+  /// after", never "You stopped after" (Leo, 2026-12-01: "what stop? i never told you to stop. wtf?").
+  stoppedBy?: { kind: string; label?: string };
   /// A steer logged after its turn's Stop and never read: drawn as a plain message below the stop
   /// (direct.ts `deferLateSteers`) until acpmux runs it as the next prompt.
   afterStop?: true;

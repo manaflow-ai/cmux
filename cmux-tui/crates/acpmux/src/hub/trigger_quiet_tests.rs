@@ -151,7 +151,7 @@ async fn trigger_quiet_question_keeps_attention_visible() {
     .unwrap();
     assert!(!session.permissions.lock().unwrap().pending.is_empty());
     // Cancellation settles the outstanding question; it never auto-approves it.
-    hub.cancel(&session).await.unwrap();
+    hub.cancel(&session, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     let _ = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
     let records = hub.events(&session.id, 0, 10_000).unwrap();
     let ended = records

@@ -55,6 +55,18 @@ export default agentPaneEntry({
       note: "The person's Stop the agent answered: the same footer.",
       snapshot: chat(stoppedTurn()),
     },
+    "agent-message-stop": {
+      note: 'Another agent\'s message sent to interrupt stopped the turn (Leo, 2026-12-01: "what stop? i never told you to stop. wtf?"): "Stopped by acpmux after", never "You stopped after".',
+      snapshot: chat(
+        stoppedTurn({
+          stoppedBy: { kind: "agent_message", label: "another agent's message sent to interrupt" },
+        }),
+      ),
+    },
+    "stall-stop": {
+      note: "The stall watchdog stopped the turn during a capacity pause: acpmux's stop, not the person's.",
+      snapshot: chat(stoppedTurn({ stoppedBy: { kind: "stalled", label: "the stall watchdog" } })),
+    },
     "forced-stop-message-after": {
       note: "Another agent's message steered in after the Stop never reached the agent: it draws below the stop, and a prompt after the stop takes Resume away.",
       snapshot: chat([...stoppedTurn({ stopForced: true }), coordinator(5.2, { afterStop: true })]),

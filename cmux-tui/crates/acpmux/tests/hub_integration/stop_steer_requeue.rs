@@ -71,7 +71,9 @@ async fn deaf_turn_with(
 /// so what it sends back starts the next turn at once. The person's holds the other agents'
 /// messages ([`a_message_the_persons_stop_sent_back_waits_for_the_person`]).
 async fn stop(hub: &Arc<Hub>, id: &str) {
-    hub.cancel(&hub.resolve(id).unwrap()).await.expect("the Stop is refused");
+    hub.cancel(&hub.resolve(id).unwrap(), acpmux::hub::stop_origin::StopOrigin::Person)
+        .await
+        .expect("the Stop is refused");
 }
 
 /// Waits for the stopped turn's forced end.

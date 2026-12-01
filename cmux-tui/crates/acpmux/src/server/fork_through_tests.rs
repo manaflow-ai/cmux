@@ -208,7 +208,7 @@ async fn a_working_chats_cut_is_refused_not_widened_and_a_live_fork_keeps_its_na
             .unwrap();
     assert_eq!(live["_meta"]["acpmux"]["name"], "fh-live");
     assert!(live["_meta"]["acpmux"].get("throughSeq").is_none());
-    hub.cancel(&chat).await.unwrap();
+    hub.cancel(&chat, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     let _ = turn.await;
     hub.shutdown_all().await;
 }

@@ -96,7 +96,9 @@ async fn a_stop_while_the_agent_starts_is_taken_and_ends_the_turn_cancelled() {
     };
     tokio::time::timeout(WAIT, opened).await.expect("the turn opens");
     assert!(s.child.lock().await.is_none(), "the chat has an agent already");
-    hub.cancel(&s).await.expect("a Stop of a turn whose agent is starting is refused");
+    hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person)
+        .await
+        .expect("a Stop of a turn whose agent is starting is refused");
     assert_eq!(state(&hub, &s), "stopping", "the Stop does not show");
     drop(spawning);
     let answer = tokio::time::timeout(WAIT, run).await.expect("the prompt answers").unwrap();
@@ -126,7 +128,9 @@ async fn a_stop_during_a_failover_keeps_the_prompt_from_the_fallback() {
         }
     };
     tokio::time::timeout(WAIT, detached).await.expect("the first agent is let go, the turn kept");
-    hub.cancel(&s).await.expect("a Stop during the failover is refused");
+    hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person)
+        .await
+        .expect("a Stop during the failover is refused");
     assert_eq!(state(&hub, &s), "stopping", "the Stop does not show");
     drop(spawning);
     let answer = tokio::time::timeout(WAIT, run).await.expect("the prompt answers").unwrap();
@@ -146,7 +150,7 @@ async fn a_stop_its_agent_answers_end_turn_still_ends_the_turn_cancelled() {
         m["params"]["update"]["content"]["text"] == "running"
     })
     .await;
-    hub.cancel(&s).await.unwrap();
+    hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     let answer = tokio::time::timeout(WAIT, run).await.expect("the prompt answers").unwrap();
     assert_eq!(answer.unwrap()["stopReason"], "end_turn");
     let result = record(&hub, &s, "mux", "turn_result", |_| true).await;
@@ -171,7 +175,7 @@ async fn a_stop_its_agent_answers_with_an_error_still_ends_the_turn_cancelled() 
         m["params"]["update"]["content"]["text"] == "running"
     })
     .await;
-    hub.cancel(&s).await.unwrap();
+    hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     let answer = tokio::time::timeout(WAIT, run).await.expect("the prompt answers").unwrap();
     assert!(answer.is_err(), "{answer:?}");
     let result = record(&hub, &s, "mux", "turn_result", |_| true).await;
@@ -215,7 +219,9 @@ async fn a_stop_while_the_agent_starts_ends_the_turn_cancelled_when_the_start_th
     let spawning = s.spawn_lock.lock().await;
     let run = prompt(&hub, &s, "hello while starting");
     until("the turn opens", || s.turn().is_some()).await;
-    hub.cancel(&s).await.expect("a Stop of a turn whose agent is starting is refused");
+    hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person)
+        .await
+        .expect("a Stop of a turn whose agent is starting is refused");
     // The start that comes now misses its budget.
     hub.config.write().await.agent_start_timeout_ms = Some(1);
     drop(spawning);
@@ -245,7 +251,7 @@ async fn messages_that_joined_a_stopped_turn_come_back_held_by_the_stop() {
     let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
     let (release, release_rx) = tokio::sync::oneshot::channel();
     *hub.copy_seam.lock().unwrap() = Some((arrived_tx, release_rx));
-    hub.cancel(&s).await.unwrap();
+    hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person).await.unwrap();
     let _ = tokio::time::timeout(WAIT, first).await.expect("the first turn ends");
     // Their turn has started and is making its prompt's copies: the person stops it.
     tokio::time::timeout(WAIT, arrived).await.expect("the copies are made").unwrap();
@@ -384,7 +390,11 @@ async fn a_stop_while_the_agent_slot_is_held_still_ends_the_turn() {
     })
     .await;
     let held = s.child.lock().await;
-    let stop = tokio::time::timeout(Duration::from_secs(5), hub.cancel(&s)).await;
+    let stop = tokio::time::timeout(
+        Duration::from_secs(5),
+        hub.cancel(&s, crate::hub::stop_origin::StopOrigin::Person),
+    )
+    .await;
     assert!(matches!(stop, Ok(Ok(()))), "the Stop waited on the held agent slot: {stop:?}");
     assert_eq!(state(&hub, &s), "stopping", "the Stop does not show");
     // The agent never takes the cancel, and the slot stays held through the escalation.

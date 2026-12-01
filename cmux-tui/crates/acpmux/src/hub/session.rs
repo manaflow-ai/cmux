@@ -437,6 +437,12 @@ pub struct Session {
     /// The turn a Stop is stopping and has not ended yet (`cancel.rs`): the row reads
     /// `stopping` until it ends, never ended while its agent still works on it.
     pub(super) stopping: StdMutex<Option<String>>,
+    /// Who is stopping the running turn, keyed by its id (`stop_origin.rs`): the turn's
+    /// `turn_result` names it as `stoppedBy`.
+    pub(super) stop_origin: StdMutex<Option<(String, super::stop_origin::StopOrigin)>>,
+    /// The note the agent's next prompt opens with after a turn something other than the person
+    /// stopped (`stop_origin.rs` `note`).
+    pub(super) stop_note_owed: StdMutex<Option<super::stop_origin::StopOrigin>>,
     /// The turn whose agent acpmux ended because it went on working after Stop (`cancel.rs`):
     /// that turn's prompt, failing as its process ends, answers as the forced cancel.
     pub(super) stop_restart: StdMutex<Option<String>>,
