@@ -213,6 +213,7 @@ class Host {
     ).cmuxAcpmuxActions = {
       "chat.tail.get": async (params: any) => {
         // fixed-wait: the stand-in daemon answers late on purpose; the delay is the behavior under test.
+        // fixed-wait: the host's answer latency is the fixture's input, a copy read over the network.
         if (this.answerAfter > 0) await new Promise((resolve) => setTimeout(resolve, this.answerAfter));
         return this.answers ? this.answers() : (this.tails.get(String(params.sessionId)) ?? null);
       },
@@ -392,10 +393,12 @@ test("a host copy that answers late still draws the chat while its socket connec
 
   const tab = chat.tab(chat.a, { holdConnect: true });
   // fixed-wait: the daemon answers after 400 ms; the test reads inside that window, before the answer.
+  // fixed-wait: the timing is the behavior: 300 ms is past the page's 250 ms kept-tail wait, before the 400 ms answer.
   await new Promise((resolve) => setTimeout(resolve, 300));
   await flush();
   expect(text(tab.last())).not.toContain("Retry added.");
   // fixed-wait: waits out the rest of the daemon's 400 ms delay so the answer has landed.
+  // fixed-wait: the timing is the behavior: 500 ms in, the late answer has come and drawn.
   await new Promise((resolve) => setTimeout(resolve, 200));
   await flush();
   expect(tab.daemon.asked_).toEqual([]);

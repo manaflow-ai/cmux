@@ -50,6 +50,8 @@ await requireBrowserLane("agent-pane-model-chip-one-label.test.ts", async () => 
         const out: string[] = [];
         const labels = [...document.querySelectorAll<HTMLElement>('button[data-menu="Model"] .acpmux-fit-label')];
         // raf-read: the read is a style read made in the same task as the write; the frame only paces the next change.
+        // raf-read: the reads are computed style right after each write, not layout; the frame only lets
+        // the previous visibility paint before the next write, so reading before paint is the point.
         const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
         for (const label of labels) {
           for (const visibility of ["hidden", "visible", "hidden"]) {

@@ -20,6 +20,7 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { papercutPane } from "./support/papercutChat";
+import { until } from "./support/until";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { COMPOSER_EDITOR, MAIN_DOCK } from "../src/agent-session/acpmux/composerSelectors";
 import { JUMP_LATEST_SHOWN, TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
@@ -163,8 +164,7 @@ await requireBrowserLane("agent-pane-return-after-send-no-jolt-browser.test.ts",
           const before = pane.prompts.length;
           await page.locator(COMPOSER_EDITOR).first().focus();
           await page.keyboard.press("Enter");
-          // fixed-wait: polls the pane's prompt log, which has no event to await; 50 ms steps, 10 s ceiling.
-          for (let wait = 0; wait < 200 && pane.prompts.length === before; wait++) await page.waitForTimeout(50);
+          await until(() => pane.prompts.length > before);
           const promptId = pane.prompts[before]?._meta?.acpmux?.promptId as string;
           pane.record("user_message", { text: "A long prompt", promptId, turnId: `turn-${promptId}` });
           pane.record("turn_started", {});
