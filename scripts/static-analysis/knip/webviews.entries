@@ -3,8 +3,5 @@
 # scripts/cmux-next/build-pages-web.sh loops over $PAGES (site-settings site-data certificate ...)
 src/pages/*/main.tsx
 src/*/main.tsx
-# scripts/cmux-next/build-agent-pane-web.sh: "$SRC/acpmux/chatSnapshot/boot.ts" and the paint step
-src/agent-session/acpmux/chatSnapshot/*.ts
-# bundle.mjs aliases `shiki/*` to these trimmed copies (argument "$SRC/acpmux/shiki")
-src/agent-session/acpmux/shiki/**/*.ts
+# bundle.mjs aliases `shiki/*` to these trimmed copies
 src/pages/github/shiki/**/*.ts

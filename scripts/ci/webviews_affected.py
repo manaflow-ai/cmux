@@ -157,7 +157,7 @@ GALLERY_ROOTS = (GALLERY_CONFIG, WEB + "src/gallery/frame/main.ts", WEB + "scrip
 # fs.allow): themes, the Swift design tunables and web theme, the pane build script, the fixture index and the
 # schemas it serves, first-party previews, example looks. The fixture index's roots are added at run time.
 GALLERY_OUTSIDE = re.compile(r"^(Resources/|Packages/macOS/CmuxNext/Sources/CmuxNextDesign/|schemas/|examples/looks/"
-                             r"|first-party-apps/[^/]+/preview/|scripts/cmux-next/build-agent-pane-web\.sh$)")
+                             r"|first-party-apps/[^/]+/preview/)")
 # The reviewed harness: every module in GALLERY_ROOTS' closures, galleryFrame.ts's and requireBrowserLane.ts's that
 # reads files, spawns or imports what no graph follows. Their reads are the zone above (webviews/ non-graph files,
 # GALLERY_OUTSIDE, the gallery files themselves), or home-folder and dev-only routes the gallery config leaves out.

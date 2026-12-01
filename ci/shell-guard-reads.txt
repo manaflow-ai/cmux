@@ -262,7 +262,6 @@ scripts/cmux-next/action-signposts-bench.py
 scripts/cmux-next/await-tree-client.sh
 scripts/cmux-next/build-acpmux.sh
 scripts/cmux-next/build-agent-activity-web.sh
-scripts/cmux-next/build-agent-pane-web.sh
 scripts/cmux-next/build-app-ffi.sh
 scripts/cmux-next/build-cef-shim.sh
 scripts/cmux-next/build-cmux-tui-client.sh

@@ -229,7 +229,6 @@ REACT_EXACT = {
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/index.html",
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/pane.js",
-    "scripts/cmux-next/build-agent-pane-web.sh",
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity/index.html",
     "scripts/cmux-next/build-agent-activity-web.sh",
     "scripts/cmux-next/regenerate-web-bundles.sh",

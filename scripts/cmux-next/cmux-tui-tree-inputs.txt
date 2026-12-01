@@ -16,7 +16,6 @@ tree cmux-tui
 tree webviews
 tree schemas
 tree web/data/model-catalog
-blob scripts/cmux-next/build-agent-pane-web.sh
 blob scripts/cmux-next/private-bun.sh
 blob scripts/check-webviews-bun-version.sh
 blob scripts/webviews_bun_version.py

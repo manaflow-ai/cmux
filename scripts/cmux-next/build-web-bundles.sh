@@ -1,7 +1,7 @@
 #!/bin/sh
 # tooling-steps runs: scripts/cmux-next/web-bundle-key.py scripts/cmux-next/sync-app-runtime.sh
 # Builds every web bundle the cmux-next app ships, from the current sources:
-# the agent pane, the React pages, Agent Activity, the
+# the React pages, Agent Activity, the
 # webviews app (diff, markdown and editor pages) and the Chief memory inspector,
 # and writes the App Store packages (sync-app-runtime.sh --store).
 # Every app build path runs it
@@ -59,7 +59,6 @@ while [ $# -gt 0 ]; do
 done
 
 # The output paths, relative to the repository root, and the builder of each.
-PANE="Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
 PAGES="Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages"
 ACTIVITY="Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity"
 APP="Resources/markdown-viewer/webviews-app"
@@ -143,7 +142,7 @@ fi
 if [ "$MODE" = from ]; then
   # The inspector page stays committed (optchat-chief compiles it in with
   # include_str!, and the brain build runs no bundle step): never removed here.
-  for path in "$PANE" "$PAGES" "$ACTIVITY" "$APP" "$INSPECTOR/index.html"; do
+  for path in "$PAGES" "$ACTIVITY" "$APP" "$INSPECTOR/index.html"; do
     [ -e "$FROM_ROOT/$path" ] || { echo "error: $FROM_ROOT has no $path; build the web bundles instead" >&2; exit 1; }
   done
   # The check an in-tree build runs (build-optchat-inspector-web.sh --check): the page the
@@ -163,7 +162,7 @@ if [ "$MODE" = from ]; then
   # directories (their GENERATED.md notes, which the app bundles) stay as the checkout has
   # them, as an in-tree build leaves them: only untracked and ignored files are cleared, so a
   # copy that fails part way never loses a tracked file (the fallback build rewrites the rest).
-  for path in "$PANE" "$PAGES" "$ACTIVITY" "$APP"; do
+  for path in "$PAGES" "$ACTIVITY" "$APP"; do
     mkdir -p "${ROOT:?}/$path"
     git -C "$ROOT" clean -fdqx -- "$path"
     cp -R "$FROM_ROOT/$path/." "$ROOT/$path/"
@@ -179,7 +178,7 @@ cd "$ROOT/webviews"
 # The lockfile may have changed since node_modules was installed (a merge, a
 # branch switch); a bundle built with other dependencies differs.
 bun install --frozen-lockfile >/dev/null
-# The strings tables are inputs of the pane and page bundles. They are build
+# The strings tables are inputs of the page bundles. They are build
 # output, ignored by git (#21946), made here from the commit's xcstrings
 # catalogs and settings schema, which the source key hashes; so a build still
 # ships only what a commit holds (cx-t3e5). A missing translation fails, unless
@@ -213,7 +212,7 @@ fi
 # The builders run at once (ci-runner-min-per-day-100k; Leo, 2026-11-29: "de facto, im asking for 99% fewer
 # minutes of ci time, period."): each writes only its own --out and its own mktemp folder, and the shared
 # inputs are ready above (node_modules from the install, every strings table from the full gen-strings).
-# CMUX_WEB_BUNDLES_PREPARED tells them so: the pane and pages builders skip their own gen-strings rerun
+# CMUX_WEB_BUNDLES_PREPARED tells them so: the pages builder skips its own gen-strings rerun
 # (a write of the same tables another builder is reading) and the webviews app its own `bun install`.
 # A builder run alone still prepares its inputs. Each builder's output is held in a file and printed whole
 # when it ends, with its wall time; any failure fails the build, after every builder has ended.
@@ -233,7 +232,6 @@ spawn() {
   ) &
   BUILDERS="$BUILDERS $name:$!"
 }
-spawn agent-pane "$ROOT/scripts/cmux-next/build-agent-pane-web.sh" --out "$(out "$PANE")"
 # The Pages build also bundles the artifact iframe runtime; a report run records that graph too.
 # It goes to this builder alone: the webviews app names its own sidecar, so no two share a file.
 if [ -n "$REPORT_DIR" ]; then

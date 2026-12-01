@@ -37,12 +37,10 @@ import sys
 # marked.min.js is inlined into the webviews app's agent-session.html; the design, type and motion
 # scales feed gen-design-scale.mjs (its Tailwind theme and token list, build output gen-strings.mjs
 # makes: motion-scale.json is imported by no source, so a change to it left this key unchanged, and a
-# sparse checkout given these inputs had no file for it, 2026-11-22); the acpmux protocol IR is what
-# webviews' postinstall and gen-strings.mjs generate the pane's protocol types from (#50853);
+# sparse checkout given these inputs had no file for it, 2026-11-22);
 # .node-version is the Node the builds run on (toolchain_identity keys its value too; listing it routes a pin-only bump).
 INPUTS = [
     "webviews",
-    "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
     "schemas/settings",
     "schemas/design-scale/design-scale.json",
     "schemas/type-scale/type-scale.json",
@@ -52,7 +50,6 @@ INPUTS = [
     "scripts/build-webviews-app.sh",
     "scripts/check-webviews-bun-version.sh",
     "scripts/webviews_bun_version.py",
-    "scripts/cmux-next/build-agent-pane-web.sh",
     "scripts/cmux-next/build-agent-activity-web.sh",
     "scripts/cmux-next/build-pages-web.sh",
     "scripts/cmux-next/build-optchat-inspector-web.sh",
@@ -72,7 +69,6 @@ GEN_STRINGS_CONST = re.compile(r"""^const (\w+) = ["']([^"'$]+)["'];""", re.M)
 
 # What the builders write (build-web-bundles.sh).
 OUTPUTS = [
-    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane",
     "Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages",
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity",
     "Resources/markdown-viewer/webviews-app",
@@ -84,13 +80,12 @@ IGNORED_NAMES = {".DS_Store"}
 # The bundlers resolve relative specifiers in these files. A specifier that
 # leaves webviews/ (the agent pane imports web/data/model-catalog/snapshot.json,
 # the webviews app imports Resources/markdown-viewer/viewer-navigation.js) names
-# an input as real as webviews/ itself. Tests, benches, the dev server, the
-# acpmux dev preview (preview:dev / preview:build) and gallery entries
+# an input as real as webviews/ itself. Tests, benches, the dev server and gallery entries
 # (`*.gallery.ts(x)`, `*.gallery.css`: read only by the dev server and gallery:build) never
 # reach a shipped bundle.
 SCANNED_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".css", ".html")
 UNSCANNED = re.compile(
-    r"(^webviews/(test|bench|dev-server)/)|(^webviews/src/agent-session/acpmux-preview/)|(\.(test|spec|gallery)\.[a-z]+$)")
+    r"(^webviews/(test|bench|dev-server)/)|(\.(test|spec|gallery)\.[a-z]+$)")
 SPECIFIER = re.compile(
     r"""(?:\bfrom|\bimport|\bimport\s*\(|@import|@source|\burl\(|\bnew\s+URL\()\s*["'`]?(\.{1,2}/[^"'`)\s]+)""")
 # import.meta.glob("a") and import.meta.glob(["a", "b"], ...), across lines.

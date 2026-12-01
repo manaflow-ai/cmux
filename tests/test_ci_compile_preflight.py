@@ -287,7 +287,7 @@ class NeverSkipped(unittest.TestCase):
         self.assertTrue(admits("Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/a.key.json"))
         self.assertTrue(admits("Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift"))
         self.assertTrue(admits("Resources/markdown-viewer/viewer-navigation.js"))
-        self.assertTrue(admits("scripts/cmux-next/build-agent-pane-web.sh"))
+        self.assertTrue(admits("scripts/cmux-next/build-pages-web.sh"))
         self.assertTrue(admits("scripts/cmux-next/web-bundle-key.py"))
         self.assertFalse(admits("Packages/macOS/CmuxNext/Sources/CmuxNextApp/App.swift"))
         self.assertFalse(admits("scripts/cmux-next/sync-app-runtime.sh"))

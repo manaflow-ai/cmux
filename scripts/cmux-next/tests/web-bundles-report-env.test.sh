@@ -34,7 +34,6 @@ record() {
 } > "$TMP/$2.env"
 EOF
 }
-record "$fake/scripts/cmux-next/build-agent-pane-web.sh" pane
 record "$fake/scripts/cmux-next/build-pages-web.sh" pages
 record "$fake/scripts/cmux-next/build-agent-activity-web.sh" activity
 record "$fake/scripts/build-webviews-app.sh" app
@@ -52,7 +51,7 @@ grep -qx "artifact=$report/pages-artifact-runtime.json" "$TMP/pages.env" \
   || fail "the Pages builder got no CMUX_ARTIFACT_RUNTIME_METAFILE for its artifact runtime" "$(cat "$TMP/pages.env")"
 # Only the Pages builder takes it from here: the webviews app names its own sidecar,
 # and a shared path would let one builder overwrite another's record.
-for other in pane activity app; do
+for other in activity app; do
   grep -qx "artifact=" "$TMP/$other.env" \
     || fail "$other was handed the Pages artifact-runtime path" "$(cat "$TMP/$other.env")"
 done
@@ -73,7 +72,7 @@ if PATH="$TMP/bin:$PATH" "$fake/scripts/cmux-next/build-web-bundles.sh" --out-ro
 fi
 grep -q "error: web bundle builders failed: pages$" "$TMP/log" || fail "the failed builder is not named" "$(cat "$TMP/log")"
 grep -q "^pages broke$" "$TMP/log" || fail "the failed builder's log was not printed" "$(cat "$TMP/log")"
-for name in agent-pane pages agent-activity webviews-app optchat-inspector; do
+for name in pages agent-activity webviews-app optchat-inspector; do
   grep -q "^== $name ([0-9.]* s, exit " "$TMP/log" || fail "no wall time for $name" "$(cat "$TMP/log")"
 done
 echo "ok: report runs hand the Pages builder its artifact-runtime metafile; builders run at once, failures fail"

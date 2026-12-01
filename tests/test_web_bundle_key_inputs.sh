@@ -48,7 +48,7 @@ expect_moves web/data/model-catalog/snapshot.json
 # The webviews app imports the viewer navigation script (App.tsx).
 expect_moves Resources/markdown-viewer/viewer-navigation.js
 # A webviews source itself.
-expect_moves webviews/src/agent-session/acpmux/modelCatalogData.ts
+expect_moves webviews/src/pages/apps/main.tsx
 # A What's New highlight: gen-feature-tips.mjs makes the agent pane's tips from them.
 expect_moves release-notes/next/highlights/agents-drive-visible-browser-tabs.md
 

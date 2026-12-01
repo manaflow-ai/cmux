@@ -33,7 +33,6 @@ mkdir -p "$REPO/webviews"
 cp "$ROOT/webviews/package.json" "$REPO/webviews/"
 git -C "$REPO" add webviews/package.json
 
-PANE="Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
 PAGES="Packages/macOS/CmuxNext/Sources/CmuxNextPages/Resources/pages"
 ACTIVITY="Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity"
 APP="Resources/markdown-viewer/webviews-app"
@@ -44,18 +43,18 @@ INSPECTOR="Native/OptChat/optchat-chief/inspector"
 mkdir -p "$REPO/$INSPECTOR"
 printf '<!doctype html><title>committed inspector</title>\n' > "$REPO/$INSPECTOR/index.html"
 
-# A commit keeps a GENERATED.md note in the pane, pages and activity directories, and the app
+# A commit keeps a GENERATED.md note in the pages and activity directories, and the app
 # bundles it; an --out-root build writes none, so --from must keep the checkout's.
-for path in "$PANE" "$PAGES" "$ACTIVITY"; do
+for path in "$PAGES" "$ACTIVITY"; do
   mkdir -p "$REPO/$path"
   printf 'generated: %s\n' "$path" > "$REPO/$path/GENERATED.md"
   printf 'stale build output\n' > "$REPO/$path/stale.js"
 done
-git -C "$REPO" add -f "$PANE/GENERATED.md" "$PAGES/GENERATED.md" "$ACTIVITY/GENERATED.md"
+git -C "$REPO" add -f "$PAGES/GENERATED.md" "$ACTIVITY/GENERATED.md"
 
 # A prebuilt tree for this source key, as the Linux web-bundles job caches it. Its inspector
 # page is the one it generated, which matches the committed page while that is current.
-for path in "$PANE" "$PAGES" "$ACTIVITY" "$APP"; do
+for path in "$PAGES" "$ACTIVITY" "$APP"; do
   mkdir -p "$WORK/out/$path"
   printf '<!doctype html><title>%s</title>\n' "$path" > "$WORK/out/$path/index.html"
 done
@@ -64,11 +63,11 @@ cp "$REPO/$INSPECTOR/index.html" "$WORK/out/$INSPECTOR/index.html"
 
 "$SCRIPT" --from "$WORK/out" > "$WORK/log" 2>&1 || { cat "$WORK/log"; echo "FAIL: --from must install a complete prebuilt tree"; exit 1; }
 "$SCRIPT" --verify > /dev/null 2>&1 || { echo "FAIL: after --from the bundles must be current without a build"; exit 1; }
-for path in "$PANE" "$PAGES" "$ACTIVITY" "$APP"; do
+for path in "$PAGES" "$ACTIVITY" "$APP"; do
   diff -r -x GENERATED.md "$WORK/out/$path" "$REPO/$path" > /dev/null || { echo "FAIL: --from did not install $path as built"; exit 1; }
 done
 grep -q "committed inspector" "$REPO/$INSPECTOR/index.html" || { echo "FAIL: --from must leave the committed inspector page alone"; exit 1; }
-for path in "$PANE" "$PAGES" "$ACTIVITY"; do
+for path in "$PAGES" "$ACTIVITY"; do
   grep -qx "generated: $path" "$REPO/$path/GENERATED.md" || { echo "FAIL: --from must keep the committed $path/GENERATED.md"; exit 1; }
   [ ! -e "$REPO/$path/stale.js" ] || { echo "FAIL: --from must drop build output the prebuilt tree does not hold ($path/stale.js)"; exit 1; }
 done
@@ -123,7 +122,7 @@ rm -f "$REPO/.web-bundles.key"
 if "$SCRIPT" --from "$WORK/conflict" > "$WORK/log" 2>&1; then
   echo "FAIL: --from must fail when the prebuilt tree cannot be copied"; exit 1
 fi
-for path in "$PANE" "$PAGES" "$ACTIVITY"; do
+for path in "$PAGES" "$ACTIVITY"; do
   grep -qx "generated: $path" "$REPO/$path/GENERATED.md" || { echo "FAIL: a failed copy must keep the committed $path/GENERATED.md"; exit 1; }
 done
 [ ! -f "$REPO/.web-bundles.key" ] || { echo "FAIL: a failed copy must not stamp the bundles current"; exit 1; }

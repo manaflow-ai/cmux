@@ -40,7 +40,7 @@ git_q -C "$src" add -A
 git_q -C "$src" commit --allow-empty -m "scripts under test"
 base=$(git -C "$src" rev-parse HEAD)
 
-STRINGS=webviews/src/pages/cloud/generated/strings.json
+STRINGS=webviews/src/pages/feed/generated/strings.json
 INSPECTOR=Native/OptChat/optchat-chief/inspector/index.html
 
 # Commits a stale copy of the inspector page on top of $base, with no strings tables in the tree.

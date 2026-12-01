@@ -34,7 +34,7 @@ bun scripts/pages/gen-strings.mjs agentPane
 CMUX_CHIEF_WEB_OUT_DIR="$OUT" CMUX_CHIEF_WEB_BASE="$BASE" bun --bun ./node_modules/.bin/vp build --config vite.config.chief-web.mjs
 
 # The strings, one file per language, and the loader that picks one; their URLs under BASE.
-LOADER="$(bun scripts/pages/split-strings.mjs src/agent-session/acpmux/generated/strings.json "$OUT/assets/locales" __cmuxPaneStrings --loader-file)"
+LOADER="$(bun scripts/pages/split-strings.mjs src/chat/transcript/generated/strings.json "$OUT/assets/locales" __cmuxPaneStrings --loader-file)"
 LOADER="$(printf '%s' "$LOADER" | sed "s#src=\"locales/#src=\"${BASE}assets/locales/#g")"
 sed -i.bak "s#'locales/#'${BASE}assets/locales/#; s#\"locales/#\"${BASE}assets/locales/#" "$OUT/assets/locales/loader.js" && rm -f "$OUT/assets/locales/loader.js.bak"
 grep -q "${BASE}assets/locales/" "$OUT/assets/locales/loader.js" || { echo "error: the strings loader does not name ${BASE}assets/locales/" >&2; exit 1; }

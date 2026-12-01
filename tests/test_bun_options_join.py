@@ -23,7 +23,6 @@ SOURCED_BY = [
     "scripts/cmux-next/web-overlay.sh",
     "scripts/cmux-next/build-web-bundles.sh",
     "scripts/build-webviews-app.sh",
-    "scripts/cmux-next/build-agent-pane-web.sh",
 ]
 CASES = {
     "--preload /h/p.js": "--preload=/h/p.js",

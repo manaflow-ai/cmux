@@ -27,11 +27,11 @@ class MatrixScript(unittest.TestCase):
         out = subprocess.run(["bash", str(MATRIX), "--list"], capture_output=True, text=True, check=True).stdout
         names = [line.split("\t")[0] for line in out.splitlines()]
         build_script = (ROOT / "scripts/cmux-next/build-web-bundles.sh").read_text(encoding="utf-8")
-        for builder in ("build-agent-pane-web.sh", "build-pages-web.sh", "build-agent-activity-web.sh", "build-webviews-app.sh"):
+        for builder in ("build-pages-web.sh", "build-agent-activity-web.sh", "build-webviews-app.sh"):
             self.assertIn(builder, build_script, f"{builder} left build-web-bundles.sh: update the matrix")
             self.assertTrue(any(builder in line for line in out.splitlines()), f"the matrix does not run {builder}")
         for job in ("lint-redeclare", "typecheck", "inspector", "bundle:webviews-app", "bundle:pages",
-                    "bundle:agent-pane", "bundle:agent-activity"):
+                    "bundle:agent-activity"):
             self.assertIn(job, names)
 
     def test_cheap_checks_run_before_the_builds(self) -> None:
