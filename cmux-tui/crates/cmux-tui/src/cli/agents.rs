@@ -23,7 +23,6 @@ pub(super) const MAX_SNAPSHOT_LIMIT: usize = 1_000;
 
 mod events;
 pub(in crate::cli) use events::follow as follow_events;
-pub(super) mod turn;
 mod wait;
 
 pub(super) use events::{
@@ -34,21 +33,13 @@ pub(super) use wait::{
     DEFAULT_TIMEOUT_SECONDS as DEFAULT_WAIT_SECONDS, MAX_TIMEOUT_SECONDS as MAX_WAIT_SECONDS,
 };
 
-const HELP: &str = "Usage: cmux agents <snapshot|workspace|tab|terminal|palette|dialog|chat|wait|events|doctor>\n\nAgent-facing JSON topology. Mutations return the changed result and a fresh topology snapshot. Palette and dialogs are owned by the cmux app.\n\n  cmux agents snapshot\n  cmux agents workspace select <workspace-id>\n  cmux agents workspace create [--name <name>] [--empty] [--top]\n  cmux agents tab select <tab-id>\n  cmux agents terminal focus <tab-id>\n  cmux agents terminal split <left|right|up|down> [--surface <pane-id>]\n  cmux agents palette open\n  cmux agents dialog list [--all]\n  cmux agents dialog answer <request-id> --mode <mode>\n  cmux agents dialog answer <request-id> --selection <value> [--selection <value> ...]\n  cmux agents chat new [--workspace <ws>|--pane <pane>|--top] [--harness <h>] [--model <m>] [--effort <e>] [--mode <m>] [--policy <p>] [--cwd <dir>] [--name <n>] [--attach <file>]... [--] [<prompt>]\n  cmux agents chat send <chat> [--] <text>\n  cmux agents chat read <chat> [--after <item-id>] [--limit <n>]\n  cmux agents chat state <chat>\n  cmux agents chat interrupt <chat>\n  cmux agents chat continue <chat> [[--] <text>]\n  cmux agents wait --until idle|dialog|text [--target <id>] [--text <text> [--regex]] [--timeout <seconds>]\n  cmux agents events [--after <cursor>] [--kind dialog|notification|tab|workspace|agent ...] [--timeout <seconds>] [--limit <n>] [--json]\n  cmux agents events --until <kind>.<change>|<prefix>* [--match <path>=<value> ...] [--timeout <duration>] [--json]   (the first matching event; exit 124 on timeout)\n  cmux agents doctor [--json]\n";
+const HELP: &str = "Usage: cmux agents <snapshot|workspace|tab|terminal|palette|dialog|wait|events|doctor>\n\nAgent-facing JSON topology. Mutations return the changed result and a fresh topology snapshot. Palette and dialogs are owned by the cmux app.\n\n  cmux agents snapshot\n  cmux agents workspace select <workspace-id>\n  cmux agents workspace create [--name <name>] [--empty] [--top]\n  cmux agents tab select <tab-id>\n  cmux agents terminal focus <tab-id>\n  cmux agents terminal split <left|right|up|down> [--surface <pane-id>]\n  cmux agents palette open\n  cmux agents dialog list [--all]\n  cmux agents dialog answer <request-id> --mode <mode>\n  cmux agents dialog answer <request-id> --selection <value> [--selection <value> ...]\n  cmux agents wait --until idle|dialog|text [--target <id>] [--text <text> [--regex]] [--timeout <seconds>]\n  cmux agents events [--after <cursor>] [--kind dialog|notification|tab|workspace|agent ...] [--timeout <seconds>] [--limit <n>] [--json]\n  cmux agents events --until <kind>.<change>|<prefix>* [--match <path>=<value> ...] [--timeout <duration>] [--json]   (the first matching event; exit 124 on timeout)\n  cmux agents doctor [--json]\n";
 
 /// Handles the `agents` namespace before the normal daemon grammar.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, mut command_args) = parse_globals(args).ok()?;
     if command_args.first().map(String::as_str) != Some("agents") {
         return None;
-    }
-    // `agents chat new --on TARGET`: the start `cmux chat --on TARGET` makes (a Cloud chat with
-    // its folder or none, harness, model, effort and mode, as the composer starts one).
-    if let Some(words) = chat_control::on_target_words(args) {
-        return Some(match words {
-            Ok(words) => super::chat_start::run_if_requested(&words).unwrap_or(2),
-            Err(error) => print_usage(&global, &error.0),
-        });
     }
     // A local, read-only report: its human table stays the default.
     if command_args.get(1).map(String::as_str) == Some("doctor") {
@@ -170,8 +161,6 @@ fn run(global: GlobalArgs, args: &[String], lines: bool) -> i32 {
             // --until` wait that ran out of time exits 124, as timeout(1).
             if code != 0 {
                 code
-            } else if chat::delivery_failed(&value) {
-                1
             } else if events_ran_out(&command, &value) {
                 124
             } else {
@@ -214,12 +203,6 @@ fn verb_help(args: &[String]) -> Option<String> {
         (!lines.is_empty()).then_some((verb, lines))
     })?;
     let mut text = format!("Usage: cmux agents {verb}\n\n{}", lines.join("\n"));
-    if verb == "chat new" || verb == "chat" {
-        text.push_str(
-            "\n\n`cmux agents chat new --on vm:ID|NAME|new` starts the chat on a Cloud machine, as \
-             `cmux chat --on` does (`cmux chat --help`).",
-        );
-    }
     Some(text)
 }
 
@@ -239,8 +222,6 @@ pub(super) enum AgentCommand {
     },
     Wait(wait::WaitRequest),
     Events(Box<events::EventsRequest>),
-    /// Prompt another agent chat or read its transcript (chat.rs).
-    Chat(chat::ChatCommand),
 }
 
 /// Why an agent action answered without a receipt.
@@ -311,7 +292,9 @@ fn command_capped(args: &[String], wait_max: u64) -> Result<AgentCommand, UsageE
             action: "dialog.list".into(),
             args: words[2..].iter().map(|value| (*value).into()).collect(),
         }),
-        ["chat", rest @ ..] => chat::parse(rest).map(AgentCommand::Chat),
+        ["chat", ..] => Err(UsageError::new(
+            "cmux agents chat: agent chats are not available in this build",
+        )),
         ["dialog", "answer", request_id, rest @ ..] => Ok(AgentCommand::App {
             action: "dialog.answer".into(),
             args: std::iter::once((*request_id).into())
@@ -391,11 +374,6 @@ pub(super) fn execute<B: Backend>(
         }
         AgentCommand::App { action, args } => {
             (action, run_app(backend, action, args, idempotency_key, origin)?)
-        }
-        // A chat verb answers its own receipt or page: a topology snapshot
-        // says nothing about what a chat was sent or answered.
-        AgentCommand::Chat(command) => {
-            return backend.chat(command, idempotency_key, origin).map_err(AgentFailure::Owner);
         }
         AgentCommand::Wait(request) => return wait::run(backend, session, request),
         AgentCommand::Events(request) => return events::run(backend, session, request),
@@ -1020,7 +998,5 @@ pub(super) fn snapshot_tool() -> Value {
     })
 }
 
-pub(super) mod chat;
-pub(super) mod chat_control;
 #[cfg(test)]
 mod tests;

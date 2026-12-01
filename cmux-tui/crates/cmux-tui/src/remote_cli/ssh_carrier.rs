@@ -18,18 +18,13 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::anyhow;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::localization::catalog;
 use crate::session::RemoteSession;
 
-/// acpmux's read of the person's other machines and their local route sockets.
-const ROUTES_METHOD: &str = "_acpmux/machine_routes";
-/// One local acpmux call: connect, read the routes.
-const ROUTES_BUDGET: Duration = Duration::from_secs(15);
 
 /// Which way `cmux ssh` goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,53 +191,11 @@ pub(super) fn reach(
     }
 }
 
-/// Attach to `host`'s cmux-tui session over its route socket.
-fn open(host: &str) -> Result<Arc<RemoteSession>, Refusal> {
-    let acpmux = crate::acp::daemon_socket_path()
-        .filter(|socket| socket.exists())
-        .ok_or_else(|| Refusal::new("acpmux.off", "no acpmux runs on this machine"))?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| Refusal::new("acpmux.off", format!("could not start Tokio: {e}")))?;
-    let routes = |runtime: &tokio::runtime::Runtime| runtime.block_on(read_routes(&acpmux));
-    let route = pick(&routes(&runtime)?, host)?;
-    RemoteSession::connect(&route.socket).map_err(|error| {
-        // The route records the far end's refusal before it lets the connection go.
-        routes(&runtime)
-            .ok()
-            .and_then(|answer| recorded_refusal(&answer, &route.daemon_id))
-            .unwrap_or_else(|| Refusal::new("machine.unreachable", format!("{error:#}")))
-    })
-}
-
-async fn read_routes(socket: &std::path::Path) -> Result<Value, Refusal> {
-    let read = async {
-        let client = acpmux::client::Client::connect_without_caller(socket)
-            .await
-            .map_err(|e| Refusal::new("acpmux.off", format!("{e:#}")))?;
-        client.request(ROUTES_METHOD, json!({})).await.map_err(|e| {
-            match e.downcast_ref::<acpmux::client::DaemonError>() {
-                // An acpmux from before the routes: the carrier does not apply.
-                Some(owner) if owner.0.code == -32601 => {
-                    Refusal::new("acpmux.off", owner.0.message.clone())
-                }
-                Some(owner) => owner
-                    .0
-                    .data
-                    .as_ref()
-                    .and_then(Refusal::of)
-                    .unwrap_or_else(|| Refusal::new("acpmux.refused", owner.0.message.clone())),
-                None => Refusal::new("acpmux.off", format!("{e:#}")),
-            }
-        })
-    };
-    tokio::time::timeout(ROUTES_BUDGET, read).await.unwrap_or_else(|_| {
-        Err(Refusal::new(
-            "acpmux.slow",
-            format!("acpmux gave no routes in {}s", ROUTES_BUDGET.as_secs()),
-        ))
-    })
+/// Attach to `host`'s cmux-tui session over its route socket. The routes came from the old
+/// agent daemon's hub book, which this build does not have (engine port pending): every host
+/// is refused quietly, so plain ssh takes it.
+fn open(_host: &str) -> Result<Arc<RemoteSession>, Refusal> {
+    Err(Refusal::new("acpmux.off", "the machine hub carrier is not available in this build"))
 }
 
 #[cfg(test)]

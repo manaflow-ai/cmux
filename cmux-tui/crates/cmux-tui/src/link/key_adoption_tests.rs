@@ -15,7 +15,6 @@ use cmux_wg::{InterfaceAddress, WgMesh, WgMeshConfig};
 use tokio::io::DuplexStream;
 use zeroize::Zeroizing;
 
-use super::super::acpmux::AcpmuxTarget;
 use super::super::control::{Peers, RekeyTarget, serve_overlay};
 use super::super::dial::Overlay;
 use super::super::inbound::serve_inbound_watched;
@@ -172,7 +171,6 @@ impl Overlay for FarLink {
                 &pairings,
                 None,
                 None,
-                &AcpmuxTarget::Off,
                 None,
                 Some(&target),
             )
@@ -325,7 +323,7 @@ async fn run_dropping(
     overlay.sync_peers(&peers.snapshot()).await.unwrap();
     let listener = overlay.listen(LINK_PORT).await.unwrap();
     let mut tasks =
-        vec![tokio::spawn(serve_overlay(listener, peers.clone(), None, None, AcpmuxTarget::Off))];
+        vec![tokio::spawn(serve_overlay(listener, peers.clone(), None, None))];
     tasks.push(tokio::spawn({
         let (peers, overlay) = (peers.clone(), overlay.clone());
         async move { super::super::reload_on_rekey(&peers, &overlay).await }

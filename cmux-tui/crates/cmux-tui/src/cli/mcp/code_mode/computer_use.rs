@@ -53,7 +53,7 @@ pub(in crate::cli::mcp) const COMPUTER_USE_SCRIPTING: &str = " Script Computer U
 fn observing_cu_tool(name: &str) -> bool {
     name.strip_prefix(COMPUTER_USE_FAMILY)
         .and_then(|rest| rest.strip_prefix('_'))
-        .is_some_and(|tool| acpmux::computer_use::tools::OBSERVES.contains(&tool))
+        .is_some_and(|tool| crate::computer_use_bridge::tools::OBSERVES.contains(&tool))
 }
 
 /// A script's call with the script defaults: an acting cu_* call without
@@ -77,7 +77,7 @@ fn deferred(tools: &[Value]) -> bool {
         tool["name"].as_str().is_some_and(|name| name.starts_with("cu_"))
             && tool["description"]
                 .as_str()
-                .is_some_and(|text| text.contains(acpmux::computer_use::mcp::DEFER_PREFIX))
+                .is_some_and(|text| text.contains(crate::computer_use_bridge::mcp::DEFER_PREFIX))
     })
 }
 
@@ -202,9 +202,9 @@ pub(in crate::cli::mcp) fn out_of_scope(name: &str) -> Option<Value> {
 /// how to script it.
 pub(in crate::cli::mcp) fn initialize(params: &Value, defer: bool, code_mode: bool) -> Value {
     let rules = if defer {
-        acpmux::computer_use::mcp::DEFER_INSTRUCTIONS
+        crate::computer_use_bridge::mcp::DEFER_INSTRUCTIONS
     } else {
-        acpmux::computer_use::tools::INSTRUCTIONS
+        crate::computer_use_bridge::tools::INSTRUCTIONS
     };
     let how = if code_mode {
         " cmux Computer Use runs through cmux_exec scripts: `await cu.get_ui_tree({window_id})`, \
@@ -214,7 +214,7 @@ pub(in crate::cli::mcp) fn initialize(params: &Value, defer: bool, code_mode: bo
         ""
     };
     json!({
-        "protocolVersion": acpmux::secret_mcp::protocol_version(params),
+        "protocolVersion": crate::agent_tools::protocol_version(params),
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": "cmux", "title": "cmux", "version": env!("CARGO_PKG_VERSION")},
         "instructions": format!("{rules}{how}"),

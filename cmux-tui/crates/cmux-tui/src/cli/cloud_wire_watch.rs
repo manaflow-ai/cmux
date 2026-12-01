@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-use super::cloud_client_session::secure_origin;
+use super::cloud_origin::secure_origin;
 use super::cloud_pair_invite_watch::closed;
 
 // timeout: a ticket request or an upgrade that never answers fails this connection (the app backs off and retries).

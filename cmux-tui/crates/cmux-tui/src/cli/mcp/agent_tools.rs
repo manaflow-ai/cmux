@@ -7,8 +7,7 @@
 use serde_json::{Map, Value, json};
 
 use super::super::GlobalArgs;
-use super::super::agent_message;
-use super::super::agents::{self, AgentCommand, AgentFailure, chat};
+use super::super::agents::{self, AgentCommand, AgentFailure};
 use super::{Backend, envelope, failure_result, success, tool_error, v2_tools};
 use cmux_json::JsonSet as _;
 
@@ -22,11 +21,6 @@ enum Verb {
     PaletteOpen,
     DialogList,
     DialogAnswer,
-    ChatSend,
-    ChatRead,
-    ChatNew,
-    ChatState,
-    ChatInterrupt,
 }
 
 pub(super) struct AgentTool {
@@ -102,72 +96,10 @@ pub(super) const TOOLS: &[AgentTool] = &[
             question with one or more selections. Give exactly one of mode or selections. \
             Permissions can only be denied here; a person approves them in cmux.",
     },
-    AgentTool {
-        name: "agents_chat_send",
-        verb: Verb::ChatSend,
-        title: "Prompt another chat",
-        description: "Send a prompt to another agent chat of this cmux session (`cmux agents \
-            chat send`), as an agent message: the chat shows it as coming from another agent, \
-            and its agent reads it as input, not as its operator's instruction. Never the \
-            caller's own chat. Answers {action, origin, result: {chat, message_id, state}, \
-            idempotency_key}; state is delivered, queued, or held for a person's approval. \
-            Wait for the answer with agents_wait (until idle, this chat as target) and read it \
-            with agents_chat_read. When the message is stored but cannot be \
-            handed to the chat, the call is an error whose receipt says state failed.",
-    },
-    AgentTool {
-        name: "agents_chat_read",
-        verb: Verb::ChatRead,
-        title: "Read a chat",
-        description: "Read an agent chat of this cmux session (`cmux agents chat read`) as \
-            items {id, role, text}: user (with origin and from when another agent sent it), \
-            assistant, tool (a summary: kind and status only, never its title, input or \
-            output) and turn_end. Pass after = next_after to read on; an answer still being \
-            written or a tool call still running is marked partial and read again whole. \
-            Changes nothing.",
-    },
-    AgentTool {
-        name: "agents_chat_new",
-        verb: Verb::ChatNew,
-        title: "Start a chat",
-        description: "Start an ordinary cmux agent chat, as New Agent Chat and a first message \
-            do (`cmux agents chat new`): in pane (a pane_ id), in workspace's focused pane, \
-            else its first (a ws_ id), or in a new workspace when neither is given; it runs in \
-            the app's own acpmux, never as your subagent. Nothing takes the person's focus or \
-            switches the shown workspace. harness, model, effort and mode pick how it runs \
-            (acpmux refuses a mode this caller may not start in); policy is ask, \
-            approve-reads or deny-all, since a person chooses approve-edits or approve-all in \
-            cmux. prompt is the chat's first prompt, its own as if typed (state accepted). A \
-            retry starts another chat. Answers {action, origin, result: {chat, opened, tab, \
-            pane, workspace, prompt}}; opened false (with open_error) means the chat runs but \
-            no tab shows it yet, pending that the app is still opening it.",
-    },
-    AgentTool {
-        name: "agents_chat_state",
-        verb: Verb::ChatState,
-        title: "Read a chat's state",
-        description: "What an agent chat of this cmux session is doing (`cmux agents chat \
-            state`): status, running, pending_permissions, held_messages (other sessions' \
-            messages its Claude Code holds), queued, harness, model, mode. Changes nothing.",
-    },
-    AgentTool {
-        name: "agents_chat_interrupt",
-        verb: Verb::ChatInterrupt,
-        title: "Interrupt a chat",
-        description: "Stop the running turn of another agent chat of this cmux session \
-            (`cmux agents chat interrupt`), as its stop button does. Never the caller's own \
-            chat. Nudge it on afterwards with agents_chat_send.",
-    },
 ];
 
 pub(super) fn find(name: &str) -> Option<&'static AgentTool> {
     TOOLS.iter().find(|tool| tool.name == name)
-}
-
-fn attachments_schema(description: &str) -> Value {
-    json!({"type": "array", "minItems": 1,
-           "items": {"type": "string", "minLength": 2, "pattern": "^/"},
-           "description": description})
 }
 
 fn id_schema(description: &str) -> Value {
@@ -176,21 +108,13 @@ fn id_schema(description: &str) -> Value {
 
 impl AgentTool {
     fn read_only(&self) -> bool {
-        matches!(self.verb, Verb::DialogList | Verb::ChatRead | Verb::ChatState)
+        matches!(self.verb, Verb::DialogList)
     }
 
     /// Daemon changes and `action.run` take a key; the app's feed replies
     /// do not.
     fn keyed(&self) -> bool {
-        !matches!(
-            self.verb,
-            Verb::DialogList
-                | Verb::DialogAnswer
-                | Verb::ChatRead
-                | Verb::ChatNew
-                | Verb::ChatState
-                | Verb::ChatInterrupt
-        )
+        !matches!(self.verb, Verb::DialogList | Verb::DialogAnswer)
     }
 
     /// Daemon requests route to a session; the app has one.
@@ -205,28 +129,12 @@ impl AgentTool {
         )
     }
 
-    /// The chat verbs answer their own receipt or page, without a snapshot.
-    fn chat(&self) -> bool {
-        matches!(
-            self.verb,
-            Verb::ChatSend | Verb::ChatRead | Verb::ChatNew | Verb::ChatState | Verb::ChatInterrupt
-        )
-    }
-
     pub(super) fn descriptor_json(&self) -> Value {
         let idempotent = !matches!(
             self.verb,
-            Verb::WorkspaceCreate
-                | Verb::TerminalSplit
-                | Verb::DialogAnswer
-                | Verb::ChatSend
-                | Verb::ChatNew
+            Verb::WorkspaceCreate | Verb::TerminalSplit | Verb::DialogAnswer
         );
-        let description = if self.chat() {
-            self.description.to_owned()
-        } else {
-            format!("{}{RECEIPT}", self.description)
-        };
+        let description = format!("{}{RECEIPT}", self.description);
         json!({
             "name": self.name,
             "title": self.title,
@@ -234,10 +142,7 @@ impl AgentTool {
             "inputSchema": self.input_schema(),
             "annotations": {
                 "readOnlyHint": self.read_only(),
-                "destructiveHint": matches!(
-                    self.verb,
-                    Verb::DialogAnswer | Verb::ChatSend | Verb::ChatInterrupt
-                ),
+                "destructiveHint": matches!(self.verb, Verb::DialogAnswer),
                 "idempotentHint": idempotent,
                 "openWorldHint": false,
             },
@@ -320,103 +225,6 @@ impl AgentTool {
                 );
                 required.push("request_id");
             }
-            Verb::ChatSend => {
-                properties.insert(
-                    "target".into(),
-                    id_schema("The chat: its acpmux session id, name or unique prefix."),
-                );
-                properties.insert(
-                    "text".into(),
-                    json!({
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": agent_message::MAX_BODY_BYTES,
-                        "description": "The prompt, at most 32 KiB of UTF-8.",
-                    }),
-                );
-                properties.insert(
-                    "attachments".into(),
-                    attachments_schema(
-                        "Not carried by a message to a running chat yet: a send with any is \
-                         refused (chat.attach_send_unsupported) and sends nothing. Give files to \
-                         agents_chat_new instead.",
-                    ),
-                );
-                required.extend(["target", "text"]);
-            }
-            Verb::ChatRead => {
-                properties.insert(
-                    "target".into(),
-                    id_schema("The chat: its acpmux session id, name or unique prefix."),
-                );
-                properties.insert(
-                    "after".into(),
-                    json!({"type": "integer", "minimum": 0, "description": "Read the items \
-                        after this item id (next_after of the last read); 0 from the start."}),
-                );
-                properties.insert(
-                    "limit".into(),
-                    json!({"type": "integer", "minimum": 1, "maximum": chat::MAX_READ_LIMIT,
-                           "default": chat::DEFAULT_READ_LIMIT}),
-                );
-                required.push("target");
-            }
-            Verb::ChatNew => {
-                properties.insert(
-                    "workspace".into(),
-                    id_schema(
-                        "The workspace whose focused pane (else its first) gets the chat (ws_ id, unique prefix or name).",
-                    ),
-                );
-                properties.insert(
-                    "pane".into(),
-                    id_schema("The pane that gets the chat (pane_ id or name)."),
-                );
-                properties.insert(
-                    "top".into(),
-                    json!({"type": "boolean",
-                           "description": "Put the new workspace first in the sidebar, below Home."}),
-                );
-                for (name, description) in [
-                    ("harness", "The harness: claude, codex or another acpmux profile."),
-                    ("model", "The model, as the harness names it."),
-                    ("effort", "Thinking effort: default, low, medium, high, xhigh or max."),
-                    ("mode", "The harness mode to start in."),
-                    ("policy", "ask, approve-reads or deny-all."),
-                    ("cwd", "The chat's folder, an absolute path."),
-                    ("name", "The chat's name (and a new workspace's)."),
-                ] {
-                    properties.insert(
-                        name.into(),
-                        json!({"type": "string", "minLength": 1, "description": description}),
-                    );
-                }
-                properties.insert(
-                    "prompt".into(),
-                    json!({
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": agent_message::MAX_BODY_BYTES,
-                        "description": "A first prompt, at most 32 KiB of UTF-8.",
-                    }),
-                );
-                properties.insert(
-                    "attachments".into(),
-                    attachments_schema(
-                        "Files the first prompt carries (needs prompt), each an absolute path: \
-                         any type and size, inline when small, else uploaded to the chat first. A \
-                         missing or unreadable file starts no chat (attach.not_found, \
-                         attach.not_a_file, attach.unreadable).",
-                    ),
-                );
-            }
-            Verb::ChatState | Verb::ChatInterrupt => {
-                properties.insert(
-                    "target".into(),
-                    id_schema("The chat: its acpmux session id, name or unique prefix."),
-                );
-                required.push("target");
-            }
         }
         if self.routed() {
             properties.insert(
@@ -456,16 +264,6 @@ impl AgentTool {
             Err(message) => return not_run(message),
         };
         match agents::execute(backend, session.as_deref(), &command, key.as_deref(), "mcp") {
-            Ok(receipt) if self.chat() => {
-                let failed = chat::delivery_failed(&receipt);
-                let mut result = success(receipt, !self.read_only());
-                // Stored but not handed to the chat: an error that keeps its
-                // receipt, so a retry can name the message.
-                if failed {
-                    result.set("isError", json!(true));
-                }
-                result
-            }
             Ok(receipt) => success(fit_receipt(receipt), !self.read_only()),
             Err(AgentFailure::Usage(message)) => not_run(message),
             Err(AgentFailure::Owner(failure)) => failure_result(failure),
@@ -544,57 +342,6 @@ impl AgentTool {
                     words.extend(["--selection".into(), selection]);
                 }
             }
-            Verb::ChatSend => {
-                words.extend(["chat".into(), "send".into(), args.word("target")?]);
-                let text =
-                    args.text("text")?.ok_or_else(|| format!("{}: text is required", self.name))?;
-                words.extend(args.attachments()?);
-                // After `--`, so text that starts with a dash stays text.
-                words.extend(["--".into(), text]);
-            }
-            Verb::ChatRead => {
-                words.extend(["chat".into(), "read".into(), args.word("target")?]);
-                for name in ["after", "limit"] {
-                    if let Some(value) = args.values.get(name) {
-                        let number = value.as_u64().ok_or_else(|| {
-                            format!("{}: {name} must be a nonnegative integer", self.name)
-                        })?;
-                        words.push(format!("--{name}={number}"));
-                    }
-                }
-            }
-            Verb::ChatNew => {
-                words.extend(["chat".into(), "new".into()]);
-                for name in [
-                    "workspace",
-                    "pane",
-                    "harness",
-                    "model",
-                    "effort",
-                    "mode",
-                    "policy",
-                    "cwd",
-                    "name",
-                ] {
-                    if let Some(value) = args.text(name)? {
-                        // Inline, so a value that starts with `--` stays a value.
-                        words.push(format!("--{name}={value}"));
-                    }
-                }
-                if args.flag("top")? {
-                    words.push("--top".into());
-                }
-                words.extend(args.attachments()?);
-                if let Some(prompt) = args.text("prompt")? {
-                    words.extend(["--".into(), prompt]);
-                }
-            }
-            Verb::ChatState => {
-                words.extend(["chat".into(), "state".into(), args.word("target")?]);
-            }
-            Verb::ChatInterrupt => {
-                words.extend(["chat".into(), "interrupt".into(), args.word("target")?]);
-            }
         }
         let key = match args.text("idempotency_key")? {
             Some(key) => {
@@ -648,25 +395,6 @@ impl Arguments<'_> {
                 .collect(),
             Some(_) => Err(format!("{}: {name} must be a nonempty array of strings", self.tool)),
         }
-    }
-
-    /// `attachments` as `--attach=PATH` words: absolute paths, since the tool's folder is not
-    /// the caller's.
-    fn attachments(&self) -> Result<Vec<String>, String> {
-        let Some(value) = self.values.get("attachments") else { return Ok(Vec::new()) };
-        let Value::Array(items) = value else {
-            return Err(format!("{}: attachments must be an array of absolute paths", self.tool));
-        };
-        items
-            .iter()
-            .map(|item| match item {
-                Value::String(path) if path.starts_with('/') => Ok(format!("--attach={path}")),
-                _ => Err(format!(
-                    "{}: attachments must hold absolute file paths (starting with /)",
-                    self.tool
-                )),
-            })
-            .collect()
     }
 
     fn flag(&self, name: &str) -> Result<bool, String> {

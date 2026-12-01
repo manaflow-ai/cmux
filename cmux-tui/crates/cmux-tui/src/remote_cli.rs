@@ -28,7 +28,7 @@ use cmux_remote::identity::{
     KnownDaemonAuth, MAX_INVITATION_URI_BYTES, credential_free_route_hint, default_state_dir,
 };
 use cmux_remote::provider::{
-    Dialer, IrohPathMode, MachinePipeDialer, ProviderError, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID,
+    Dialer, IrohPathMode, ProviderError, ROUTING_DIRECT_ADDRS, ROUTING_NODE_ID,
     ROUTING_RELAY_URL, RelayCredentialSource, SocksDialer, SshProvider, SshProviderConfig,
     SupportedClientAuthModes, TailnetCarrierMode, WireGuardDialer, sanitized_route,
 };
@@ -56,7 +56,6 @@ use crate::remote_runtime::{
     start_recovering_client_runtime,
 };
 use crate::session::{RemoteSession, Session};
-mod acpmux_peer;
 mod daemon_lifecycle;
 mod enroll;
 mod exec_cp;
@@ -693,7 +692,6 @@ fn connect_with_flags(
     let headless = flags.headless;
     let json = flags.json;
     let owner = flags.exit_with_parent.then(current_parent_process_id);
-    let vm_owner = flags.vm_owner;
     let repo = flags.repo.as_deref().map(|spec| RepoSeed::plan(spec, &flags)).transpose()?;
     let connected = start_connected(flags)?;
     if let Some(repo) = repo {
@@ -709,9 +707,6 @@ fn connect_with_flags(
         if json {
             let runtime = tokio_runtime()?;
             runtime.block_on(async {
-                // Off by default (`CMUX_ACPMUX_CLOUD_PEER=1`); ends with this loop.
-                let _peer_bridge =
-                    acpmux_peer::AcpmuxPeerBridge::spawn(&connected.runtime, vm_owner);
                 let mut previous = None;
                 let mut finished = connected.runtime.subscribe_finished();
                 while !crate::shutdown_requested()
@@ -868,10 +863,9 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
                 }))
             }
             (None, None) => match flags.via_machine.take() {
-                Some(machine) => {
-                    let socket = crate::acp::daemon_socket_path()
-                        .ok_or_else(|| anyhow!(catalog().remote_client.acpmux_socket_unknown))?;
-                    Some(Arc::new(MachinePipeDialer::new(socket, machine)))
+                // The machine hub carrier went with the old agent daemon (engine port pending).
+                Some(_machine) => {
+                    return Err(anyhow!(catalog().remote_client.acpmux_socket_unknown));
                 }
                 None => None,
             },
@@ -1628,7 +1622,13 @@ impl RepoSeed {
     /// pushed this folder to that place before, else a full seed.
     fn seed(&self, socket: &Path) -> Value {
         let started = Instant::now();
-        let mut line = crate::link::seed_repo(socket, &self.local, &self.remote);
+        // The repo seed went with the Cloud machine copy (`link seed`); not ported yet.
+        let _ = socket;
+        let mut line = serde_json::json!({
+            "seeded": false,
+            "code": "seed.unavailable",
+            "error": "seeding a repo onto the host is not available in this build",
+        });
         if let Some(object) = line.as_object_mut() {
             object.insert("remote".into(), serde_json::json!(self.remote));
             object.insert(

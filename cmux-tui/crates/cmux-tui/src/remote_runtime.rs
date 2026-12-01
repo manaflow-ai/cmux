@@ -81,6 +81,7 @@ mod route_last_good;
 mod route_race;
 mod startup_progress;
 mod warm_standby;
+mod write_behind;
 use cmux_remote::connection::StandbyGroup;
 #[cfg(test)]
 use daemon_run::{finish_daemon_shutdown, load_daemon_auth_during_handoff};

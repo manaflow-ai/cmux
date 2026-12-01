@@ -22,12 +22,9 @@ pub(super) fn parse(
         ["unsend", rest @ ..] => return unsend(rest, flags, argv),
         _ => {}
     }
-    let from = flags.take("from");
-    let thread = flags.take("thread");
-    let reply_to = flags.take("reply-to");
-    Ok(CommandPlan::AgentMessage(Box::new(super::super::agent_message::parse_message(
-        words, argv, from, thread, reply_to,
-    )?)))
+    let _ = (words, flags, argv);
+    // Sending went through the old agent daemon (engine port pending).
+    Err(UsageError::new("cmux agent message: sending is not available in this build"))
 }
 
 fn release(

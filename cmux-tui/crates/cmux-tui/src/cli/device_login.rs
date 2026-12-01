@@ -182,7 +182,7 @@ pub(super) fn execute(
         .clone()
         .or_else(|| env("CMUX_PLATFORM_URL").or_else(|| env("CMUX_PLATFORM_ORIGIN")))
         .unwrap_or_else(|| cmux_cloud_environment::PRODUCTION_PLATFORM.to_owned());
-    let platform = super::cloud_client_session::secure_origin(named.trim())
+    let platform = super::cloud_origin::secure_origin(named.trim())
         .map_err(|m| usage(m.replace("the cmux API", "the cmux platform")))?;
     let http = Http::new()?;
     let (project, web) = http.config(config_url)?;

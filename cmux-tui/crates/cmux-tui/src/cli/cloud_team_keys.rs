@@ -179,17 +179,8 @@ pub(super) fn resolve(
     command: &Command,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Target, String> {
-    let resolved = super::cloud_client_session::resolve(
-        &super::cloud_client_session::Command {
-            verb: super::cloud_client_session::Verb::Create { token_file: None },
-            machine: String::new(),
-            ttl: None,
-            api: command.api.clone(),
-            credential_file: command.credential_file.clone(),
-            team: None,
-        },
-        &env,
-    )?;
+    let resolved =
+        super::cloud_origin::resolve(command.api.as_deref(), command.credential_file.as_ref(), &env)?;
     let team = command
         .team
         .clone()

@@ -17,24 +17,12 @@
 //! it); the two without that attribute get it here.
 
 #[cfg(unix)]
-#[path = "../journey_support/mod.rs"]
-mod journey_support;
-
-#[cfg(target_os = "linux")]
-#[path = "../carrier_support/mod.rs"]
-mod carrier_support;
-
-#[cfg(unix)]
 #[path = "../fault_support/mod.rs"]
 mod fault_support;
 
 #[allow(dead_code)]
 #[path = "../support/private_state.rs"]
 mod private_state;
-
-#[cfg(unix)]
-#[path = "../agent_message_policy/harness.rs"]
-mod harness;
 
 #[cfg(unix)]
 #[allow(dead_code)]

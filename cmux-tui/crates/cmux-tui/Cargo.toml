@@ -58,20 +58,12 @@ ignore.workspace = true
 cmux-json.workspace = true
 cmux-intent.workspace = true
 cmux-egress.workspace = true
-cmux-lifeline.workspace = true
 cmux-build-space.workspace = true
 cmux-phone-page.workspace = true
 cmux-cloud-client.workspace = true
-# `cmux vm new --provider gcp`'s sizes (args::create_size), the app's create's table, and
-# `cmux vm new --size` headless: the app's size ladder (args.rs CREATE_SIZES).
-cmux-cloud-handlers.workspace = true
 cmux-apps.workspace = true
 cmux-cloud-environment.workspace = true
-cmux-cloud-machine.workspace = true
-cmux-cloud-disk.workspace = true
 cmux-cloud-wire.workspace = true
-# `cmux chat --repo`: the repository spec `cloud new-machine --repo` reads (cli/chat_start/local_repo.rs).
-cmux-cloud-start-core.workspace = true
 cmux-tailnet-join.workspace = true
 ghostty-vt.workspace = true
 cmux-theme-tokens.workspace = true
@@ -95,13 +87,8 @@ cmux-migrate.workspace = true
 cmux-conversation.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
-# `cmux vm`: the cmux VM API CLI (workers/cmux-vm/cli), linked in process so the
-# bundle needs no cmux-vm binary. Its TLS rides this crate's rustls (ring).
-cmux-vm = { path = "../../../workers/cmux-vm/cli/crates/cmux-vm", default-features = false }
 # `cmux vm token create`'s mint rules, shared with the app (cli/vm.rs `mint_exit`).
 cmux-cloud-config.workspace = true
-# `cmux vm pool`: the CI runner pool surge and idle pause (cli/vm.rs).
-cmux-vm-pool.workspace = true
 cmux-api-compat.workspace = true
 # `cmux settings list|schema|validate`: the settings schema and owner state.
 cmux-config.workspace = true
@@ -167,24 +154,15 @@ cmux-secret-scan.workspace = true
 cmux-node-key.workspace = true
 # The OS secret store and no-echo prompts (`cmux vault`, `cmux keys`).
 cmux-secret-store.workspace = true
+# `cmux share-host` and Share This Mac with the app closed (share_host_cli.rs).
+cmux-share-host.workspace = true
+clap = { version = "4.5", features = ["derive"] }
 # `cmux link sync pull` merges a text file both sides changed by line.
 diffy.workspace = true
 uuid.workspace = true
 wait-timeout.workspace = true
 # Verifies the signed invite-wave flags (feature_flags.rs); tests sign with it.
 ring.workspace = true
-# `cmux acp` and the `acpmux` multicall name (plans/cmux-next/cli.md), unix
-# only; on every platform, the tailnet CLI wrapper `remote_host` shares
-# (acpmux::tailnet). `-p acpmux` checks on Windows in the same CI job.
-# Without its `build-id` feature: this crate installs acpmux's build id at
-# start (acpmux-build-id docs), so a new stamp does not recompile acpmux.
-acpmux = { path = "../acpmux", default-features = false }
-acpmux-build-id = { path = "../acpmux-build-id" }
-# acpmux's terminal UI, its own crate (acpmux is headless): main installs it at start, so
-# `cmux acp attach` (the app's chat-in-a-terminal-tab, `acp.rs` `chat_tab_command`) and the
-# bundle's `acpmux` symlink open it (acpmux `src/tui_entry.rs`).
-acpmux-tui = { path = "../acpmux-tui" }
-cmux-autocloud = { path = "../cmux-autocloud" }
 # A device row's kind and glyph (`devices/model.rs`).
 cmux-device-kind = { path = "../cmux-device-kind" }
 
@@ -209,19 +187,14 @@ backtrace = "0.3"
 # (`cmux-browser-host`, `cmux-app-host` links beside bin/cmux; `main` in
 # src/main.rs): one copy of std, serde and QuickJS instead of three.
 cmux-browser-host = { path = "../cmux-browser-host" }
-# The app's acpmux is this binary (bin/acpmux aliases bin/cmux), so it carries acpmux's shipping
-# hub carrier here (scripts/ci/acpmux-build-features.sh); cmux-remote is below already.
-acpmux = { path = "../acpmux", default-features = false, features = ["hub-carrier"] }
 cmux-app-host = { workspace = true, features = ["engine"] }
 # The agent screen-detection plugin and the Cloud app server run from it by
 # argv[0] too (`cmux-agent-screen-detection`, `cmux-cloud`; CMUX-570). Each
 # stays its own Cargo workspace with its own binary (npm packages, the Linux
 # tree, their own tests); only the cmux-next bundle links them.
 cmux-agent-screen-detection = { path = "../../bindings/examples/rust-agent-screen-detection" }
-cmux-cloud = { path = "../../../first-party-apps/cloud/server" }
 # `cmux carrier dial --service desktop`: the desktop's datagram link (carrier/rd_link.rs).
 cmux-rd-link = { path = "../cmux-rd-link", features = ["net"] }
-cmux-cloud-api.workspace = true
 # `cmux cloud journey` (cli/cloud_journey.rs): the agent test account's password sign-in.
 cmux-stack-auth.workspace = true
 # `cmux automation` (cli/automation.rs, unix only): the store and the launchd runner use
@@ -233,8 +206,6 @@ cmux-file-lock.workspace = true
 cmux-install-check.workspace = true
 # Projected folders (link/sync_cli/project.rs): the manifest and the stream the machine reads through.
 cmux-projection.workspace = true
-# `cmux link live` (link/sync_cli/live.rs): the Mac half of an AutoCloud chat's live two-way sync.
-cmux-live-sync.workspace = true
 cmux-no-checkout.workspace = true
 # `cmux vnc`: the RFB client and the zlib compression of its Kitty graphics frames.
 cmux-vnc.workspace = true
@@ -260,8 +231,6 @@ cmux-braid-path.workspace = true
 cmux-remote-protocol.workspace = true
 cmux-wg.workspace = true
 cmux-link.workspace = true
-# The phone_chat link service (src/link/phone_chat.rs): the same adapter hostd serves.
-cmux-cloud-phone-acp.workspace = true
 cmux-agent-pane-policy.workspace = true
 cmux-unix-socket.workspace = true
 x25519-dalek.workspace = true
@@ -299,35 +268,7 @@ path = "tests/it/main.rs"
 
 # These files change their whole test process, so each keeps a binary of its own; the
 # list of `it` leaves out every file named here.
-# The hermetic environment of acpmux/tests/support/daemon_env.rs, installed before main:
-[[test]]
-name = "acp_subsession_mcp"
-path = "tests/acp_subsession_mcp.rs"
-[[test]]
-name = "acpmux_bin_cmux_layout"
-path = "tests/acpmux_bin_cmux_layout.rs"
-[[test]]
-name = "agent_cli_job_journey"
-path = "tests/agent_cli_job_journey.rs"
-[[test]]
-name = "chief_work_daemons"
-path = "tests/chief_work_daemons.rs"
-[[test]]
-name = "inventory_refresh_journey"
-path = "tests/inventory_refresh_journey.rs"
-[[test]]
-name = "native_workflow"
-path = "tests/native_workflow.rs"
 # The process environment (std::env::set_var), one test per binary:
-[[test]]
-name = "agent_message_launch_credential"
-path = "tests/agent_message_launch_credential.rs"
-[[test]]
-name = "spill_first_path"
-path = "tests/spill_first_path.rs"
-[[test]]
-name = "spill_to_cloud"
-path = "tests/spill_to_cloud.rs"
 # Windows only: the Windows CI job builds and runs just these for x86_64-pc-windows-gnu.
 [[test]]
 name = "windows_daemon_start"

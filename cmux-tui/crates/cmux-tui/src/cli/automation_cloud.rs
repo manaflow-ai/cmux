@@ -137,9 +137,9 @@ const RUNS: &str = "$HOME/.cmux/automations/runs";
 fn folder_words(folder: &str) -> String {
     match folder.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            format!("\"$HOME\"{}", super::cloud_start_chat::shell_quote(rest))
+            format!("\"$HOME\"{}", super::terminal_talk::shell_quote(rest))
         }
-        _ => super::cloud_start_chat::shell_quote(folder),
+        _ => super::terminal_talk::shell_quote(folder),
     }
 }
 
@@ -159,7 +159,7 @@ fn checkout_name(repo: &str) -> String {
 /// that ends the step's group on exit never ends the command. No `nohup`: macOS's fails with "can't
 /// detach from console" under launchd (a fleet or Cloud daemon), so the command ignores HUP itself.
 pub(super) fn start_script(c: &CloudCommand) -> String {
-    let q = super::cloud_start_chat::shell_quote;
+    let q = super::terminal_talk::shell_quote;
     // `prep.sh WORKDIR RUNDIR`: what readies the folder, run detached before the command.
     let (place, prep) = match (&c.repo, &c.folder) {
         (Some((repo, branch)), _) => (
@@ -254,7 +254,7 @@ pub(super) fn command_machine(body: &Value) -> Option<&str> {
 /// The script `logs RUN --target cloud` runs on the machine: the run's log,
 /// wherever the machine user's home is.
 pub(super) fn log_script(run: &str) -> String {
-    let run = super::cloud_start_chat::shell_quote(run);
+    let run = super::terminal_talk::shell_quote(run);
     format!(
         "for f in \"$HOME/.cmux/automations/runs/\"{run}/log /home/*/.cmux/automations/runs/{run}/log /root/.cmux/automations/runs/{run}/log; do \
          if [ -r \"$f\" ]; then tail -c 262144 \"$f\"; exit 0; fi; done; echo \"no log for this run on the machine\" >&2; exit 3"

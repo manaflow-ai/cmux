@@ -59,12 +59,8 @@ struct Fake {
     focus: Option<Value>,
     /// The app's `cloud.machines` answer; an app without it answers `{ran: true}`.
     cloud_machines: Option<Value>,
-    /// The server was started on another session (`--session`, `--socket`).
-    other_session: bool,
     /// The app's `action.run` answers by action (id or CLI name): its `result`, or its error.
     action_answers: BTreeMap<String, Result<Value, Value>>,
-    /// What `Backend::chief_computer` answers (the Chief's attached machine id).
-    chief_computer: Option<String>,
     /// Successive answers to `tab.list`, before `resource_result`.
     tab_lists: RefCell<std::collections::VecDeque<Value>>,
     /// The requests `Backend::resource_sender` sent (a live file's reloads); no sender
@@ -180,14 +176,6 @@ impl Fake {
 }
 
 impl Backend for Fake {
-    fn app_session(&self) -> bool {
-        !self.other_session
-    }
-
-    fn chief_computer(&self) -> Option<String> {
-        self.chief_computer.clone()
-    }
-
     fn resource_sender(&self) -> Option<live_file::Sender> {
         let reloads = self.reloads.clone()?;
         Some(std::sync::Arc::new(move |plan: RequestPlan| {
@@ -424,37 +412,6 @@ impl Backend for Fake {
         }
     }
 
-    // The fake's chat rows stand in for scoped acpmux info, separate from the
-    // daemon's terminal/agent records and the app's visible tab topology.
-    fn chat_in_session(
-        &self,
-        session: Option<&str>,
-        command: &super::super::agents::chat::ChatCommand,
-        _idempotency_key: Option<&str>,
-        _origin: &str,
-    ) -> Result<Value, CallFailure> {
-        let super::super::agents::chat::ChatCommand::State { target } = command else {
-            return Err(CallFailure::local(FailureKind::NotRun, "usage.invalid", "read only"));
-        };
-        self.sent.borrow_mut().push(json!({"kind": "chat", "session": session, "target": target}));
-        let mut live = self.live.borrow_mut();
-        live.settle();
-        let chat = live
-            .daemon
-            .as_ref()
-            .or(self.daemon_snapshot.as_ref())
-            .and_then(|daemon| daemon["chats"].as_array())
-            .and_then(|chats| chats.iter().find(|chat| chat["chat"] == target.as_str()));
-        match chat {
-            Some(chat) => Ok(json!({"schema_version": 1, "action": "chat.state", "result": chat})),
-            None => Err(CallFailure::local(
-                FailureKind::NotRun,
-                "selector.not_found",
-                "no scoped acpmux chat",
-            )),
-        }
-    }
-
     fn browser(
         &self,
         request: browser_tools::Request,
@@ -493,36 +450,6 @@ impl Backend for Fake {
         self.caller_terminal.clone()
     }
 
-    fn acpmux(
-        &self,
-        method: &str,
-        params: Value,
-        _timeout: Duration,
-        idempotency_key: Option<&str>,
-        mutation: bool,
-    ) -> Result<Value, CallFailure> {
-        self.sent.borrow_mut().push(json!({
-            "kind": "acpmux",
-            "method": method,
-            "params": params,
-            "key": idempotency_key,
-            "mutation": mutation,
-        }));
-        Ok(json!({
-            "brief": {
-                "briefId": "brief_qwen_1",
-                "title": "Qwen task",
-                "from": "acp:opus",
-                "to": "acp:qwen",
-                "target": "auto",
-                "host": "cmux16",
-                "stopCondition": "Report findings",
-                "status": "running",
-                "sessionId": "session_qwen_1"
-            },
-            "event": {"kind": "dispatch", "briefId": "brief_qwen_1"}
-        }))
-    }
 }
 
 impl Fake {
@@ -681,51 +608,6 @@ fn call(server: &mut Server<Fake>, name: &str, arguments: Value) -> Value {
     let response = server.handle(&request).expect("a response");
     assert!(response.get("error").is_none(), "{response}");
     response["result"].clone()
-}
-
-#[test]
-fn agent_dispatch_tools_route_one_harness_agnostic_call_without_shell() {
-    let mut server = Server::new(Fake::default(), None);
-    let result = call(
-        &mut server,
-        "agent_dispatch",
-        json!({
-            "title": "Qwen task",
-            "brief": "Inspect the fixture and report the result.",
-            "target": "auto",
-            "harness": "qwen",
-            "stop_condition": "Report findings",
-            "idempotency_key": "brief-qwen-1"
-        }),
-    );
-    assert_eq!(result["isError"], false, "{result}");
-    assert_eq!(result["structuredContent"]["briefId"], "brief_qwen_1");
-    assert_eq!(result["structuredContent"]["event"]["kind"], "dispatch");
-    let sent = server.backend.last("acpmux");
-    assert_eq!(sent["method"], "_acpmux/dispatch");
-    assert_eq!(sent["params"]["model"], "qwen");
-    assert_eq!(sent["params"]["target"], "auto");
-    assert!(sent["params"].get("shell").is_none());
-    assert!(sent["params"].get("ssh").is_none());
-    assert_eq!(sent["key"], "brief-qwen-1");
-}
-
-#[test]
-fn agent_brief_tools_use_the_brief_id_for_steer_list_and_report() {
-    let mut server = Server::new(Fake::default(), None);
-    let _ =
-        call(&mut server, "agent_steer", json!({"brief_id": "brief_qwen_1", "text": "Keep going"}));
-    assert_eq!(server.backend.last("acpmux")["method"], "_acpmux/steer");
-    assert_eq!(server.backend.last("acpmux")["params"]["briefId"], "brief_qwen_1");
-    let _ = call(&mut server, "agent_briefs_list", json!({"status": "running"}));
-    assert_eq!(server.backend.last("acpmux")["method"], "_acpmux/briefs");
-    let _ = call(
-        &mut server,
-        "agent_report",
-        json!({"brief_id": "brief_qwen_1", "summary": "Done", "status": "reported"}),
-    );
-    assert_eq!(server.backend.last("acpmux")["method"], "_acpmux/report");
-    assert_eq!(server.backend.last("acpmux")["params"]["briefId"], "brief_qwen_1");
 }
 
 #[test]
@@ -1041,7 +923,7 @@ fn json_rpc_lifecycle_and_errors() {
         .handle(&json!({"jsonrpc": "2.0", "id": "i", "method": "initialize",
                         "params": {"protocolVersion": "1999-01-01"}}))
         .unwrap();
-    assert_eq!(newest["result"]["protocolVersion"], acpmux::secret_mcp::PROTOCOL_VERSIONS[0]);
+    assert_eq!(newest["result"]["protocolVersion"], crate::agent_tools::PROTOCOL_VERSIONS[0]);
     assert_eq!(
         server.handle(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})),
         None
@@ -1761,14 +1643,9 @@ fn render_shows_a_page_in_the_chat_without_reaching_an_owner() {
     }
 }
 
-mod agent_events;
-mod agent_wait;
 
 mod caller_scope;
 mod catalog;
-mod cloud_agent_tools;
-mod cloud_connect;
-mod cloud_workspace_list;
 mod computer_use;
 mod exec_listing;
 mod keys;
@@ -2071,23 +1948,6 @@ fn cmux_docs_finds_a_tool_from_a_sentence() {
     let ran = call(&mut server, "cmux_exec", json!({"script": script}));
     let message = ran["structuredContent"]["result"].as_str().unwrap_or_default();
     assert!(message.contains("did you mean"), "{ran}");
-}
-
-/// The tools the acpmux sub-session server's instructions point agents at
-/// (`acpmux::subsession_mcp::CMUX_TOOLS`) stay tools of this server, and the
-/// instructions reach them the way an agent's `cmux mcp serve` does: in
-/// code mode, through a `cmux_exec` script, with `cmux.docs` for arguments.
-#[test]
-fn the_subsession_servers_instructions_name_real_cmux_tools() {
-    let mut server = code_mode_server(Fake::with_actions());
-    let rules = acpmux::subsession_mcp::instructions();
-    assert!(rules.contains("cmux_exec") && rules.contains("cmux.docs"), "{rules}");
-    let names = acpmux::subsession_mcp::CMUX_TOOLS;
-    let found = call(&mut server, "cmux_docs", json!({"names": names}));
-    assert_eq!(found["structuredContent"]["unknown"], json!([]), "{found}");
-    for name in names {
-        assert!(rules.contains(&format!("cmux.{name}(")), "the instructions no longer call {name}");
-    }
 }
 
 #[path = "upstream_tests.rs"]

@@ -5,17 +5,10 @@
 //! accidentally fall back to the private command protocol.
 
 #[cfg(unix)]
-mod account_limit;
-#[cfg(unix)]
 mod action_hint;
 #[cfg(unix)]
 mod agent_config;
 mod agent_input_hint;
-mod agent_message;
-#[cfg(unix)]
-mod agent_move;
-#[cfg(unix)]
-mod agent_move_cloud;
 #[cfg(unix)]
 mod agent_names;
 #[cfg(unix)]
@@ -59,15 +52,17 @@ mod beside;
 #[cfg(unix)]
 mod billing;
 #[cfg(unix)]
-mod breakglass;
-#[cfg(unix)]
 mod caller_browser;
 mod caller_scope;
 mod capability_cache;
+#[cfg(unix)]
+mod chat_send;
+mod cloud_help;
 mod cloud_host_call;
+mod cloud_origin;
+mod token_source;
 #[cfg(unix)]
 mod device_login;
-mod engine_verbs;
 #[cfg(unix)]
 mod fs_stranded;
 #[cfg(unix)]
@@ -76,22 +71,8 @@ mod share_requests;
 #[cfg(unix)]
 mod change_background;
 #[cfg(unix)]
-mod chat_cd;
-#[cfg(unix)]
-mod chat_move;
-#[cfg(unix)]
-mod chat_pause;
-#[cfg(unix)]
-mod chat_send;
-#[cfg(unix)]
-pub(crate) mod chat_start;
-#[cfg(unix)]
 mod chief;
 mod chief_target;
-#[cfg(unix)]
-mod cloud_agent;
-#[cfg(unix)]
-mod cloud_api;
 #[cfg(unix)]
 mod cloud_apps_relay;
 #[cfg(unix)]
@@ -99,57 +80,20 @@ mod cloud_auth_handoff_relay;
 #[cfg(unix)]
 mod cloud_automation_relay;
 #[cfg(unix)]
-mod cloud_client_session;
-#[cfg(unix)]
-mod cloud_connect;
-#[cfg(unix)]
 mod cloud_environment;
-#[cfg(unix)]
-mod cloud_hands;
-mod cloud_help;
-#[cfg(unix)]
-mod cloud_install_post;
-#[cfg(unix)]
-mod cloud_journey;
-#[cfg(unix)]
-mod cloud_machine_auth;
-#[cfg(unix)]
-mod cloud_machine_io;
-#[cfg(unix)]
-mod cloud_machines;
 #[cfg(unix)]
 mod cloud_pair_invite_watch;
 #[cfg(unix)]
-mod cloud_pause_all;
-#[cfg(unix)]
-mod cloud_preflight;
-#[cfg(unix)]
-mod cloud_provider;
-#[cfg(unix)]
-mod cloud_repo;
-#[cfg(unix)]
-mod cloud_retention;
-#[cfg(unix)]
-mod cloud_route;
-#[cfg(unix)]
-mod cloud_run_account;
-#[cfg(unix)]
 mod cloud_secret;
-#[cfg(unix)]
-mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
 #[cfg(unix)]
 mod cloud_wire_watch;
-#[cfg(unix)]
-mod cloud_workspaces;
 mod code_mode;
 #[cfg(unix)]
 mod codex_app_server;
 mod command;
 mod completion;
-#[cfg(unix)]
-mod env_command;
 mod intent;
 #[cfg(unix)]
 mod key_broker;
@@ -159,17 +103,11 @@ mod mac_screen_view;
 mod notification_banners;
 #[cfg(unix)]
 mod vault;
-#[cfg(unix)]
-mod vm_usage;
 pub(crate) use completion::refuse_in_help_reader;
-#[cfg(unix)]
-mod autocloud;
 #[cfg(unix)]
 mod community;
 #[cfg(unix)]
 mod customize;
-#[cfg(unix)]
-mod debug_perf;
 #[cfg(unix)]
 mod dev;
 mod docs;
@@ -190,14 +128,6 @@ mod hosts_check;
 mod hosts_edit;
 #[cfg(unix)]
 mod hub;
-#[cfg(unix)]
-mod inference_gateway;
-#[cfg(unix)]
-mod inference_gateway_admin;
-#[cfg(unix)]
-mod inference_gateway_mac;
-#[cfg(unix)]
-mod inference_setup;
 mod internal;
 mod keys_help;
 #[cfg(unix)]
@@ -221,37 +151,13 @@ mod repo_mcp_lazy;
 #[cfg(unix)]
 mod repo_remote;
 #[cfg(unix)]
-pub(crate) mod runnable_link;
-#[cfg(unix)]
 mod safe_mode;
 // Like the other scopes its dispatch is in (`run`, `#[cfg(unix)]`): Unix only.
 #[cfg(unix)]
 mod repro;
-#[cfg(unix)]
-mod sandbox_run;
 // `cmux search QUERY`: sessions, workspaces, scrollback and browser history (cli/search.rs).
 #[cfg(unix)]
 mod search;
-#[cfg(unix)]
-mod start_stages;
-#[cfg(unix)]
-mod vm;
-#[cfg(unix)]
-mod vm_bootstrap;
-#[cfg(unix)]
-mod vm_cleanup;
-#[cfg(unix)]
-mod vm_exec_input;
-#[cfg(unix)]
-mod vm_gcp;
-#[cfg(unix)]
-mod vm_logout;
-#[cfg(unix)]
-mod vm_ready;
-#[cfg(unix)]
-mod vm_short;
-#[cfg(unix)]
-mod vm_tailnet;
 mod vm_words;
 #[cfg(unix)]
 mod vnc;
@@ -260,47 +166,31 @@ pub(crate) use app::spawn_daemon_updates;
 #[cfg(unix)]
 pub(crate) use auth_token::{app_token, app_token_in};
 
-/// The app's Cloud machines (`cloud.machines` rows), best effort: `None` with no app or a failed
-/// read (`cmux spill`'s Cloud place).
-#[cfg(unix)]
-pub(crate) fn app_cloud_machines() -> Option<Vec<serde_json::Value>> {
-    cloud_workspaces::read(&GlobalArgs::default())
-}
-
-/// The Cloud machine `selector` names among `machines` (its id, `machine:` target or exact
-/// title); `Err` when a title is ambiguous (`cmux spill --to cloud:NAME`).
-#[cfg(unix)]
-pub(crate) fn find_cloud_machine<'a>(
-    machines: &'a [serde_json::Value],
-    selector: &str,
-) -> Result<Option<&'a serde_json::Value>, String> {
-    cloud_workspaces::find(machines, selector).map_err(|error| {
-        error.get("message").and_then(serde_json::Value::as_str).unwrap_or("ambiguous").to_owned()
-    })
-}
-
 /// A short-lived access token from the signed-in cmux app this CLI belongs to (`auth.token`), for
 /// a command run in a terminal with no `CMUX_CLOUD_ACCESS_TOKEN` (`cmux device add HOST --yes`).
 #[cfg(unix)]
 pub(crate) fn app_access_token() -> Result<String, String> {
-    chat_start::joined::app_token(&GlobalArgs::default())
+    app_token_for(&GlobalArgs::default())
 }
 
-/// `cmux acp WORDS` (this binary's acpmux, with no cmux credential in its environment) with
-/// `stdin`, for at most `limit`: its JSON answer, or the failure (`cmux device add` joins the
-/// Mac that ran it with `acp host enroll-self`).
+/// A short-lived access token from the signed-in cmux app `global` names (`auth.token`).
 #[cfg(unix)]
-pub(crate) fn acp_json(
-    words: &[&str],
-    stdin: Option<&str>,
-    limit: std::time::Duration,
-) -> Result<serde_json::Value, serde_json::Value> {
-    chat_start::joined::acp_json(words, stdin, limit)
+pub(crate) fn app_token_for(global: &GlobalArgs) -> Result<String, String> {
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+    let mut stream = app::connect_command(global)
+        .map_err(|_| "not signed in: no CMUX_CLOUD_ACCESS_TOKEN and no cmux app".to_owned())?;
+    let params = serde_json::Value::Object(auth_token::request(None));
+    let answer = app::request(&mut stream, "auth.token", params, TIMEOUT)?.map_err(|error| {
+        error.get("message").and_then(serde_json::Value::as_str).unwrap_or("not signed in").to_owned()
+    })?;
+    auth_token::token_line(&answer)
+        .map(|line| line.trim().to_owned())
+        .ok_or_else(|| "the cmux app gave no token".to_owned())
 }
+
 #[cfg(unix)]
 pub(crate) use chief::home_for_adopt as chief_home_for_adopt;
 #[cfg(unix)]
-pub(crate) use cloud_client_session::secure_origin as secure_cloud_origin;
 #[cfg(unix)]
 pub(crate) use host_mount::early_unix_scope;
 #[cfg(unix)]
@@ -312,8 +202,6 @@ pub(crate) use remote_host::confirm_allow_agents;
 pub(crate) fn remote_host_requested(raw_args: &[String]) -> bool {
     Surface::current() == Surface::Cmux && crate::remote_host::handles(raw_args)
 }
-#[cfg(unix)]
-mod machine_doctor;
 #[cfg(unix)]
 mod machine_join;
 #[cfg(unix)]
@@ -341,8 +229,6 @@ pub(crate) use machine_server::is_lifecycle_scope;
 mod computer_use;
 #[cfg(unix)]
 mod mcp;
-#[cfg(unix)]
-mod migrate;
 mod older_daemon;
 // `cmux pack`: theme packs (a whole look as one folder), swap, undo, redo, live edit.
 #[cfg(unix)]
@@ -396,8 +282,6 @@ mod theme_scheme;
 mod tmux_attach;
 // `cmux wallpaper`: the window picture and how it switches by itself.
 mod topology_help;
-#[cfg(unix)]
-mod usage_insights;
 #[cfg(unix)]
 mod video;
 #[cfg(unix)]
@@ -802,9 +686,8 @@ pub(crate) fn early_usage_error(args: &[String], message: &str) -> i32 {
 /// acpmux's (`--json` is a global clap option there).
 /// `agent` is not one of them: its verbs acpmux runs (agent_engine_requested, agent_acp_scope_args) take
 /// `--json` after the scope, and its app verbs (`agent list`, `agent open`) read the cmux global one where it is.
-const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care"];
+const JSON_AFTER_SCOPE: &[&str] = &[];
 
-pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 
 /// `cmux --json <scope> …` for a scope `main` routes by its first word: the
 /// leading `--json` moves to just after the scope word (to the end for `host`
@@ -821,8 +704,6 @@ pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 /// the scope word they read.
 pub(crate) fn normalize_args(args: &mut Vec<String>) {
     rewrite_help_word(args);
-    #[cfg(unix)]
-    chat_start::list_spellings(args);
     hoist_leading_json(args);
 }
 
@@ -849,8 +730,7 @@ pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
         args.insert(end, "--json".to_owned());
     } else if only_json
         && (JSON_AFTER_SCOPE.contains(&scope.as_str())
-            || TOP_LEVEL_ENGINE_VERBS.contains(&scope.as_str())
-            || agent_runs_in_acpmux(rest))
+)
     {
         // acpmux's global `--json`, right after the scope word: never after a verb whose
         // trailing words are another program's (`acp gh pr list`).
@@ -866,94 +746,11 @@ fn harness_tab_run(words: &[String]) -> bool {
         && words.iter().take_while(|w| *w != "--").any(|w| w == "--tab")
 }
 
-/// Whether `args` (`agent VERB …`) runs in acpmux, through the engine grammar or as one of its aliases
-/// (`agent ls`), rather than as one of the app's own `agent` verbs. The engine check comes first: it
-/// reads clap's static subcommand table, while the alias check builds acpmux's whole parser, whose
-/// unoptimized frames pass a 2 MiB test thread's stack.
-fn agent_runs_in_acpmux(args: &[String]) -> bool {
-    #[cfg(unix)]
-    let alias = || agent_acp_scope_args(args).is_some();
-    #[cfg(not(unix))]
-    let alias = || false;
-    agent_engine_requested(args) || alias()
-}
-
-/// Existing terminal agent commands and app actions keep their own dispatch.
-/// Other session commands, including aliases, come from the engine's grammar.
-pub(crate) fn agent_engine_requested(args: &[String]) -> bool {
-    let [scope, rest @ ..] = args else { return false };
-    if scope != "agent" {
-        return false;
-    }
-    let Some(verb) =
-        rest.iter().find(|word| !matches!(word.as_str(), "--json" | "--suppress-reads"))
-    else {
-        return false;
-    };
-    !matches!(
-        verb.as_str(),
-        "list"
-            | "message"
-            | "inbox"
-            | "start"
-            | "resume"
-            | "report"
-            | "hook"
-            | "plugin"
-            | "open"
-            | "open-tab"
-            | "help"
-    ) && acpmux::cli::entry::is_command(verb)
-}
-
-/// The acpmux argv of `cmux agent …` and `cmux acp …` (the words after the scope) and of its
-/// `harness`/`chats` aliases (the whole command line, alias first).
-#[cfg_attr(not(unix), allow(dead_code))]
-pub(crate) fn acp_scope_args(raw_args: &[String]) -> Vec<std::ffi::OsString> {
-    let skip =
-        usize::from(raw_args.first().is_some_and(|head| matches!(head.as_str(), "acp" | "agent")));
-    raw_args.iter().skip(skip).map(std::ffi::OsString::from).collect()
-}
-
 /// `cmux share screens|start|stop|move …` (and `share list --screens`) as acpmux's
 /// `share-host` words; None for the other `share` commands, which are the app's chat links.
 #[cfg(unix)]
-pub(crate) fn share_screen_args(raw_args: &[String]) -> Option<Vec<std::ffi::OsString>> {
-    share_cli::screen_verb(raw_args).map(|words| words.into_iter().map(Into::into).collect())
-}
-
-/// The acpmux-owned aliases under `cmux agent`. Existing app actions keep their
-/// current parser and semantics, while these verbs share the acpmux implementation
-/// without duplicating its command logic in the app CLI.
-#[cfg(unix)]
-pub(crate) fn agent_acp_scope_args(raw_args: &[String]) -> Option<Vec<std::ffi::OsString>> {
-    let [head, rest @ ..] = raw_args else { return None };
-    if head != "agent" {
-        return None;
-    }
-    let globals = rest
-        .iter()
-        .take_while(|word| matches!(word.as_str(), "--json" | "--suppress-reads"))
-        .count();
-    let verb = rest.get(globals)?;
-    if matches!(
-        verb.as_str(),
-        "list"
-            | "start"
-            | "resume"
-            | "open"
-            | "open-tab"
-            | "message"
-            | "inbox"
-            | "hook"
-            | "plugin"
-            | "view"
-            | "report"
-    ) || !acpmux::cli::command::owns_word(verb)
-    {
-        return None;
-    }
-    Some(raw_args.iter().skip(1).map(std::ffi::OsString::from).collect())
+pub(crate) fn share_screen_words(raw_args: &[String]) -> Option<Vec<String>> {
+    share_cli::screen_verb(raw_args)
 }
 
 /// The agent-caller refusal of a plan that writes a Chief by the raw or
@@ -977,21 +774,6 @@ fn chief_write_refusal(_plan: &CommandPlan) -> Option<serde_json::Value> {
     None
 }
 
-fn agent_card_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command) = parse_globals(args).ok()?;
-    let json_flag = command.iter().any(|w| w == "--json");
-    let words: Vec<&str> = command.iter().map(String::as_str).filter(|w| *w != "--json").collect();
-    let what = match words.as_slice() {
-        ["capabilities"] => "capabilities",
-        ["machine", "info"] => "machine",
-        _ => return None,
-    };
-    let json = json_flag || matches!(global.output, OutputMode::Json | OutputMode::JsonLines);
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-    println!("{}", acpmux::agent_card::cli(what, json, &cwd));
-    Some(0)
-}
-
 pub fn run(args: &[String], startup_usage: &str) -> i32 {
     if let Ok((_, command)) = parse_globals(args) {
         vm_words::activate_for(&command);
@@ -1013,11 +795,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = completion::run_if_requested(args) {
         return code;
     }
-    // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
-    // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
-    if let Some(code) = agent_card_if_requested(args) {
-        return code;
-    }
     #[cfg(unix)]
     if let Some(code) = dev::run_if_requested(args, surface) {
         return code;
@@ -1028,40 +805,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         Some(machine_server::Mount::Lifecycle(rewritten)) => {
             lifecycle_args = rewritten;
             lifecycle_args.as_slice()
-        }
-        None => args,
-    };
-    // `vm pin`, `vm keep-warm`, `vm stop --all`: a person's break-glass verbs (breakglass.rs).
-    #[cfg(unix)]
-    if let Some(code) = breakglass::run_if_requested(args) {
-        return code;
-    }
-    // `vm rm NAME --confirm --wait --with-snapshots`, `vm snapshots [--orphaned]` and
-    // `vm snapshot rm ID --confirm`: cleanup in one command (vm_cleanup.rs).
-    #[cfg(unix)]
-    if let Some(code) = vm_cleanup::run_if_requested(args) {
-        return code;
-    }
-    // `vm pause dev`: the short Cloud VM verbs, through the app when it is here.
-    #[cfg(unix)]
-    if let Some(code) = vm_short::run_if_requested(args) {
-        return code;
-    }
-    // `device revoke|rotate|doctor|vault` and `device SELECTOR show --catalog|session|doctor` are
-    // `machine …` (`machine` is `device`'s old name); a VM verb under `device` is `cmux vm`'s.
-    // A plain `device SELECTOR show` ran in devices/mod.rs (the device list, then this route).
-    #[cfg(unix)]
-    let device_alias_args;
-    #[cfg(unix)]
-    let args = match vm::device_alias(args) {
-        Some(vm::DeviceRoute::Machine(rewritten)) => {
-            device_alias_args = rewritten;
-            device_alias_args.as_slice()
-        }
-        Some(vm::DeviceRoute::Vm(verb)) => {
-            let output = parse_globals(args).map(|(global, _)| global.output).unwrap_or_default();
-            let message = format!("cmux: {}", vm::device_vm_refusal(&verb));
-            return app::failure("usage.invalid", &message, output, 2);
         }
         None => args,
     };
@@ -1079,17 +822,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         Some(Err(why)) => {
             let output = parse_globals(args).map(|(global, _)| global.output).unwrap_or_default();
             return app::failure("community.link", &format!("cmux: {why}"), output, 2);
-        }
-        None => args,
-    };
-    // `vm add|revoke|rotate|doctor` is `machine …` (`vm` was `machine`'s old name).
-    #[cfg(unix)]
-    let alias_args;
-    #[cfg(unix)]
-    let args = match vm::machine_alias(args) {
-        Some(rewritten) => {
-            alias_args = rewritten;
-            alias_args.as_slice()
         }
         None => args,
     };
@@ -1114,26 +846,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         }
         None => args,
     };
-    // `vm VERB` is `cloud VERB` for every Cloud verb (`cmux cloud` is now `cmux vm`).
-    #[cfg(unix)]
-    let cloud_args;
-    #[cfg(unix)]
-    let args = match vm::cloud_alias(args) {
-        Some(rewritten) => {
-            cloud_args = rewritten;
-            cloud_args.as_slice()
-        }
-        None => {
-            vm::cloud_rename_note(args);
-            match vm::cloud_yes(args) {
-                Some(rewritten) => {
-                    cloud_args = rewritten;
-                    cloud_args.as_slice()
-                }
-                None => args,
-            }
-        }
-    };
     // `machine list --cloud-token-file F`: the flags are for its joined rows, not the daemon.
     #[cfg(unix)]
     let list_args;
@@ -1145,27 +857,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         }
         None => args,
     };
-    // `chat send SESSION` and `chat --resume SESSION`: the next prompt to a running agent chat,
-    // wherever it runs (chat_send.rs); `chat send --to` stays the message below.
-    #[cfg(unix)]
-    if let Some(code) = chat_send::run_if_requested(args) {
-        return code;
-    }
-    // `chat cd SESSION DIR|--repo R`: a Cloud chat goes on in another folder (chat_cd.rs).
-    #[cfg(unix)]
-    if let Some(code) = chat_cd::run_if_requested(args) {
-        return code;
-    }
-    // `chat move SESSION --on local|cloud|auto`: Local, Cloud or AutoCloud (chat_move.rs).
-    #[cfg(unix)]
-    if let Some(code) = chat_move::run_if_requested(args) {
-        return code;
-    }
-    // `chat pause|resume SESSION`: the Cloud machine that runs the chat (chat_pause.rs).
-    #[cfg(unix)]
-    if let Some(code) = chat_pause::run_if_requested(args) {
-        return code;
-    }
     // `chat send` from a coding agent is the agent's message, not the owner's
     // (chief/chat_scope.rs): a Chief's chat is sent here, any other chat runs
     // the app action with its text labelled.
@@ -1194,11 +885,8 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         Err(code) => return code,
     };
     #[cfg(unix)]
-    if let Some(code) = cloud_start_chat::direct::run_if_requested(args)
-        .or_else(|| agent_move::run_if_requested(args))
-        .or_else(|| agent_start::run_if_requested(args))
+    if let Some(code) = agent_start::run_if_requested(args)
         .or_else(|| agent_config::run_if_requested(args))
-        .or_else(|| chat_start::run_if_requested(args))
         .or_else(|| mcp::run_if_requested(args))
         .or_else(|| workflow::run_if_requested(args))
         .or_else(|| agents::run_if_requested(args))
@@ -1206,12 +894,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| chief::run_avatar_if_requested(args))
         .or_else(|| hosts::run_if_requested(args))
         .or_else(|| egress_status::run_if_requested(args))
-        .or_else(|| inference_gateway::run_if_requested(args))
-        .or_else(|| inference_setup::run_if_requested(args))
-        .or_else(|| inference_gateway_admin::run_route_if_requested(args))
-        .or_else(|| cloud_preflight::run_if_requested(args))
         .or_else(|| hub::run_if_requested(args))
-        .or_else(|| autocloud::run_if_requested(args))
         .or_else(|| mcp_servers::run_if_requested(args))
         .or_else(|| automation::run_if_requested(args))
         .or_else(|| billing::run_if_requested(args))
@@ -1219,47 +902,24 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| auth_token::run_if_requested(args))
         .or_else(|| auth_token::whoami_if_requested(args))
         .or_else(|| live_code::run_if_requested(args))
-        .or_else(|| sandbox_run::run_if_requested(args))
-        .or_else(|| cloud_journey::run_if_requested(args))
         .or_else(|| repro::run_if_requested(args))
         .or_else(|| search::run_if_requested(args))
-        .or_else(|| migrate::run_if_requested(args))
-        .or_else(|| vm_logout::run_if_requested(args))
-        .or_else(|| vm::run_if_requested(args))
         .or_else(|| vnc::run_if_requested(args))
         .or_else(|| cloud_environment::run_if_requested(args))
         .or_else(|| cloud_secret::run_if_requested(args))
         .or_else(|| vault::run_if_requested(args))
-        .or_else(|| env_command::run_if_requested(args))
-        .or_else(|| cloud_connect::run_if_requested(args))
         .or_else(|| cloud_team_keys::run_if_requested(args))
-        .or_else(|| cloud_provider::run_if_requested(args))
         .or_else(|| key_broker::run_if_requested(args))
-        .or_else(|| cloud_start_chat::run_if_requested(args))
-        .or_else(|| chat_start::hybrid_start::run_if_requested(args))
-        .or_else(|| cloud_agent::run_if_requested(args))
-        .or_else(|| cloud_run_account::run_if_requested(args))
-        .or_else(|| cloud_retention::run_if_requested(args))
-        .or_else(|| cloud_pause_all::run_if_requested(args))
-        .or_else(|| vm_usage::run_if_requested(args))
-        .or_else(|| cloud_repo::run_if_requested(args))
-        .or_else(|| cloud_client_session::run_if_requested(args))
-        .or_else(|| cloud_machine_auth::run_if_requested(args))
-        .or_else(|| cloud_machine_io::run_if_requested(args))
-        .or_else(|| cloud_api::run_if_requested(args))
-        .or_else(|| cloud_hands::run_if_requested(args))
         .or_else(|| cloud_apps_relay::run_if_requested(args))
         .or_else(|| cloud_automation_relay::run_if_requested(args))
         .or_else(|| cloud_pair_invite_watch::run_if_requested(args))
         .or_else(|| cloud_wire_watch::run_if_requested(args))
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
-        .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
         .or_else(|| machine_keep_warm::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))
-        .or_else(|| machine_doctor::run_if_requested(args))
         .or_else(|| safe_mode::run_if_requested(args))
         .or_else(|| sign_clones::run_if_requested(args))
         .or_else(|| ps_gc::run_if_requested(args))
@@ -1272,11 +932,9 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| theme_scheme::run_if_requested(args))
         .or_else(|| pack::run_if_requested(args))
         .or_else(|| video::run_if_requested(args))
-        .or_else(|| usage_insights::run_if_requested(args))
         .or_else(|| wallpaper::run_if_requested(args))
         .or_else(|| change_background::run_if_requested(args))
         .or_else(|| customize::run_if_requested(args))
-        .or_else(|| debug_perf::run_if_requested(args))
         .or_else(|| script::run_if_requested(args))
         .or_else(|| setup::run_if_requested(args))
         .or_else(|| remote_host::run_if_requested(args))
@@ -1331,8 +989,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
                 command::run_provider_authority(global, authority)
             }
             CommandPlan::RawCommand(command) => raw::run(global, command),
-            CommandPlan::AgentMessage(plan) => agent_message::run_message(global, *plan),
-            CommandPlan::AgentInbox(plan) => agent_message::run_inbox(global, plan),
         },
         Err(failure) => {
             // Words the mux grammar does not know may name an installed
@@ -1820,7 +1476,7 @@ fn scan_globals(
 fn own_switch(command: &[String], flag: &str) -> bool {
     #[cfg(unix)]
     {
-        machine_join::own_switch(command, flag) || chat_start::own_switch(command, flag)
+        machine_join::own_switch(command, flag)
     }
     #[cfg(not(unix))]
     {
@@ -1878,10 +1534,6 @@ fn apply_idempotency_key(plan: &mut CommandPlan, key: Option<&str>) -> Result<()
             if request.operation.class() == cmux_tui_core::resource::OperationClass::Mutation =>
         {
             request.idempotency_key = Some(key.to_owned());
-            Ok(())
-        }
-        CommandPlan::AgentMessage(message) => {
-            message.idempotency_key = Some(key.to_owned());
             Ok(())
         }
         _ => Err(UsageError::new("--idempotency-key is accepted only for mutations")),
@@ -2011,7 +1663,6 @@ fn scope_help_with_keys(
         "agent open-tab" => {
             Cow::Borrowed(crate::localization::catalog().app_control.agent_open_tab_usage)
         }
-        "cloud" => Cow::Owned(cloud_help::overview(catalog.is_japanese())),
         "room" => Cow::Borrowed(scope_help::ROOM_HELP),
         "space" => Cow::Borrowed(scope_help::SPACE_HELP),
         "closed" => Cow::Borrowed(scope_help::CLOSED_HELP),

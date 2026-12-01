@@ -107,7 +107,8 @@ pub(super) fn with_terminals(
                 .ok()
                 .and_then(|messages| messages.as_array().cloned())
                 .unwrap_or_default();
-        let sessions = super::super::agent_message::acp::sessions().unwrap_or_default();
+        // The agent daemon's chats are not listed until the engine port lands.
+        let sessions: Vec<Value> = Vec::new();
         merge_sources(
             result,
             &sessions,
@@ -259,7 +260,8 @@ pub(in crate::cli) fn across(
 ) -> Value {
     let ResponseView::AgentRoster(view) = view else { return agents };
     let agents = if params.get("terminal_id").is_none() {
-        let sessions = super::super::agent_message::acp::sessions().unwrap_or_default();
+        // The agent daemon's chats are not listed until the engine port lands.
+        let sessions: Vec<Value> = Vec::new();
         let state = params.get("state").and_then(Value::as_str);
         merge_sources(agents, &sessions, &[], state, None)
     } else {

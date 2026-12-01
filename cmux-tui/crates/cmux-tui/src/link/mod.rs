@@ -2,15 +2,10 @@
 //! endpoint (plans/cmux-next/transport.md 3 and 12a). Slice 1: direct paths
 //! to paired peers only, no relay.
 
-mod access_cli;
-mod acpmux;
-mod agent_cli;
-pub(crate) mod carrier_tunnel;
 mod cloud_fs;
 mod control;
 mod daemon_entry;
 pub(crate) use daemon_entry::DaemonEntryStartup;
-mod chat_cli;
 mod dial;
 mod dial_cli;
 mod enrollment;
@@ -24,32 +19,9 @@ mod key_lock;
 mod launchd;
 mod lines;
 pub(crate) mod machine_gate;
-mod machine_pin;
-pub(crate) mod machine_update;
 mod mesh;
 mod paired_streams;
-mod phone_chat;
 mod process_exit;
-// `cmux link seed plan`; `cmux link seed push|clone|pull|move` is [`seed_cli`].
-#[cfg_attr(not(test), allow(dead_code))]
-mod seed;
-mod seed_cli;
-
-/// `cmux ssh --repo` (`remote_cli.rs`): seed `local` into `remote` over the link
-/// `socket` serves, as `cmux link seed push --since-last` and then a full push when
-/// there is no previous push. The answer is `link seed push`'s JSON line.
-pub(crate) fn seed_repo(socket: &Path, local: &Path, remote: &str) -> serde_json::Value {
-    let pushed = match seed_cli::push_since_last(socket, local, remote) {
-        Err(error) if seed_cli::failure_code(&error) == "seed.no_previous" => {
-            seed_cli::push(socket, local, remote, None)
-        }
-        other => other,
-    };
-    match pushed {
-        Ok(pushed) => pushed.json(),
-        Err(error) => seed_cli::failure(&error),
-    }
-}
 /// Whether `error` is a socket timeout: SO_RCVTIMEO and SO_SNDTIMEO end a blocking read or write
 /// with EAGAIN (`WouldBlock`; os error 35 on macOS, 11 on Linux), and some platforms answer
 /// `TimedOut`. Shown as is it reads "Resource temporarily unavailable (os error 11)", which says
@@ -58,18 +30,9 @@ pub(crate) fn socket_timed_out(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
 }
 
-/// Stops the live two-way sync of chat `chat` (`cmux link live`, sync_cli/live.rs). Whether one ran.
-pub(crate) fn live_stop_chat(chat: &str) -> anyhow::Result<bool> {
-    sync_cli::live::stop_chat(chat)
-}
-
 mod spans;
-mod start_chat_cli;
 mod state;
-pub(crate) mod sync_cli;
 
-#[cfg(test)]
-mod acpmux_tests;
 #[cfg(test)]
 mod e2e_tests;
 #[cfg(test)]
@@ -96,7 +59,6 @@ use cmux_wg::{InterfaceAddress, WgMesh, WgMeshConfig};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use self::acpmux::AcpmuxTarget;
 use self::control::{Peers, serve_local, serve_overlay};
 use self::dial::Overlay as _;
 use self::mesh::MeshOverlay;
@@ -124,7 +86,7 @@ pub(crate) fn start_link_entry(
     if cloud_fs::install_file_owner() {
         // Frees what archived, deleted and brought-back chats left in their projections on this
         // machine, at start and on a timer (RFD 0007, hard case 8).
-        cmux_tui_core::projection::start_reaper(crate::acp::daemon_socket_path());
+        cmux_tui_core::projection::start_reaper(None);
     }
     mux.set_agent_transfer_host(cloud_fs::agent_transfer_host());
     // What a stamp's `check` means is fixed here, at daemon start, from the
@@ -160,63 +122,6 @@ pub(crate) fn run(args: &[String]) -> i32 {
     // `dial` has its own exit codes and always one JSON line on stderr.
     if args.first().map(String::as_str) == Some("dial") {
         return dial_cli::run(&args[1..]);
-    }
-    // `chat`: a Cloud machine's chats as the caller's role reaches them (one JSON object out).
-    if args.first().map(String::as_str) == Some("chat") {
-        return chat_cli::run(args.get(1..).unwrap_or_default());
-    }
-    // `sync` answers one JSON line on stdout and has its own exit codes too.
-    if args.first().map(String::as_str) == Some("sync") {
-        return sync_cli::run(&args[1..]);
-    }
-    // `project`: a big folder projected onto a Cloud machine (sync_cli/project.rs).
-    if args.first().map(String::as_str) == Some("project") {
-        return sync_cli::project::run(args.get(1..).unwrap_or_default());
-    }
-    // `live`: an AutoCloud chat's folder synced both ways, live (sync_cli/live.rs).
-    if args.first().map(String::as_str) == Some("live") {
-        return sync_cli::live::run(args.get(1..).unwrap_or_default());
-    }
-    // `offload`: one local command run on a machine over this folder's view, its writes
-    // published back (sync_cli/offload.rs, RFD 0007 step 7).
-    if args.first().map(String::as_str) == Some("offload") {
-        return sync_cli::offload::run(args.get(1..).unwrap_or_default());
-    }
-    // `memory`: the person's agent memory follows them (sync_cli/memory.rs).
-    if args.first().map(String::as_str) == Some("memory") {
-        return sync_cli::memory::run(args.get(1..).unwrap_or_default());
-    }
-    if args.first().map(String::as_str) == Some("seed") {
-        if matches!(
-            args.get(1).map(String::as_str),
-            Some("push" | "clone" | "pull" | "fetch" | "move" | "copy-rest")
-        ) {
-            return seed_cli::run(args.get(1..).unwrap_or_default());
-        }
-        if args.get(1).map(String::as_str) == Some("workspace-remote") {
-            return seed::workspace_remote::run(args.get(2..).unwrap_or_default());
-        }
-        return seed::run(&args[1..]);
-    }
-    // So do `agent` and `access`.
-    if args.first().map(String::as_str) == Some("agent") {
-        return agent_cli::run(&args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("access") {
-        return access_cli::run(&args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("machine") {
-        if args.get(1).map(String::as_str) == Some("pin") {
-            return machine_pin::run(args.get(2..).unwrap_or_default());
-        }
-        return machine_update::run(&args[1..]);
-    }
-    // `open` and `mint`: runnable links (cli/runnable_link.rs, hq#23807), off by default.
-    if matches!(args.first().map(String::as_str), Some("open" | "mint")) {
-        return crate::cli::runnable_link::run(args, json);
-    }
-    if args.first().map(String::as_str) == Some("start-chat") {
-        return start_chat_cli::run(args.get(1..).unwrap_or_default());
     }
     // Asked-for help is a success on stdout, like every other scope.
     if matches!(args.first().map(String::as_str), Some("-h" | "--help" | "help")) {
@@ -779,17 +684,11 @@ async fn serve(
     if let Some(ready) = ready {
         ready.send(&ready_line);
     }
-    // The Cloud tunnel hub for the ssh backup carrier, on the key this link holds.
-    let tunnel =
-        carrier_tunnel::keep(state.dir().to_path_buf(), Arc::downgrade(key), acpmux_home.clone());
-    // A paired peer's `acpmux` stream goes to this user's acpmux listener.
-    let acpmux = AcpmuxTarget::for_home(acpmux_home);
     let result = tokio::select! {
         served = serve_local(local, overlay.clone(), peers.clone(), status) => served.map_err(anyhow::Error::from),
-        () = serve_overlay(listener, peers.clone(), session_socket, owner, acpmux) => Ok(()),
+        () = serve_overlay(listener, peers.clone(), session_socket, owner) => Ok(()),
         () = reload_on_rekey(&peers, &overlay) => Ok(()),
         () = finish_then_wait(still_retiring, &state, &overlay, &peers, &public_key) => Ok(()),
-        () = tunnel => Ok(()),
         signal = shutdown_signal() => signal,
         outcome = launchd_agent_outcome(watch) => outcome,
     };

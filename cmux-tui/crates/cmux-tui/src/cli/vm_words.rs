@@ -40,12 +40,7 @@ pub(super) fn activate_for(command: &[String]) {
     ACTIVE.store(speaks_vm, Ordering::Relaxed);
 }
 
-#[cfg(unix)]
-fn machine_vm_verb(verb: &str) -> bool {
-    super::vm::MACHINE_VERBS.contains(&verb)
-}
-
-#[cfg(not(unix))]
+/// Whether `machine VERB` was a Cloud machine verb: none now (`cmux vm` is gone).
 fn machine_vm_verb(_verb: &str) -> bool {
     false
 }
@@ -176,12 +171,7 @@ fn cloud_commands(text: &str) -> String {
     out
 }
 
-#[cfg(unix)]
-fn vm_runs_cloud_verb(verb: &str) -> bool {
-    !verb.is_empty() && super::vm::vm_runs_cloud_verb(verb)
-}
-
-#[cfg(not(unix))]
+/// Whether `cmux vm VERB` runs `cloud VERB`: never now (`cmux vm` is gone).
 fn vm_runs_cloud_verb(_verb: &str) -> bool {
     false
 }

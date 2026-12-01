@@ -107,7 +107,7 @@ fn share_confirmation_waits_for_the_person_past_the_old_timeout() {
 /// next step; a machine with no share host keeps cmux Remote's worker or the app.
 #[test]
 fn share_off_on_a_joined_mac_is_the_share_hosts() {
-    use acpmux::share_host::OffHere;
+    use cmux_share_host::OffHere;
     assert_eq!(share_off_result(OffHere::NoHost), None);
     let answer = json!({"device": {"id": "d1", "macScreenShared": false}});
     assert_eq!(

@@ -560,7 +560,23 @@ impl From<Error> for Failure {
 /// flags, and it would refuse them.
 pub(super) fn child_globals(global: &super::GlobalArgs) -> Vec<String> {
     let global = super::GlobalArgs { output: OutputMode::Human, ..global.clone() };
-    super::chat_start::global_words(&global)
+    let mut words = Vec::new();
+    for (flag, value) in [("--socket", &global.socket), ("--app-socket", &global.app_socket)] {
+        if let Some(value) = value {
+            words.extend([flag.to_owned(), value.to_string_lossy().into_owned()]);
+        }
+    }
+    for (flag, value) in [
+        ("--session", &global.session),
+        ("--machine", &global.machine),
+        ("--idempotency-key", &global.idempotency_key),
+    ] {
+        words.extend(value.iter().flat_map(|value| [flag.to_owned(), value.clone()]));
+    }
+    if global.all_sessions {
+        words.push("--all-sessions".to_owned());
+    }
+    words
 }
 
 /// Who reads a diff. An agent over MCP sees what the settings tools show it

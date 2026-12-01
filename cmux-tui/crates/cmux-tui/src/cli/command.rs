@@ -15,8 +15,6 @@ use flags::{BOOLEAN_FLAGS, SWITCH_OR_VALUE_FLAGS, usage, validate_one_of};
 
 mod agent_focus;
 #[cfg(unix)]
-mod agent_hook_links;
-#[cfg(unix)]
 mod agent_hook_status;
 mod agent_list;
 mod agent_message_cmd;
@@ -79,8 +77,6 @@ pub(super) enum CommandPlan {
     Plugin(PluginPlan),
     ProviderAuthority(ProviderAuthorityPlan),
     RawCommand(super::raw::RawCommandPlan),
-    AgentMessage(Box<super::agent_message::MessagePlan>),
-    AgentInbox(super::agent_message::InboxPlan),
 }
 
 #[derive(Clone, Debug)]
@@ -1162,11 +1158,9 @@ fn parse_agent(
     let selectors = Selectors::default();
     match strs(words).as_slice() {
         ["message", rest @ ..] => agent_message_cmd::parse(rest, flags, argv),
-        ["inbox", rest @ ..] => {
-            let state = flags.take("state");
-            let limit = flags.take("limit");
-            let ack = flags.boolean("ack");
-            Ok(CommandPlan::AgentInbox(super::agent_message::parse_inbox(rest, state, limit, ack)?))
+        ["inbox", ..] => {
+            // The inbox was the old agent daemon's (engine port pending).
+            Err(UsageError::new("cmux agent inbox: not available in this build"))
         }
         ["plugin", tail @ ..] => {
             parse_plugin(tail, flags, crate::plugin_manager::PluginKind::Agent)
@@ -1989,38 +1983,8 @@ pub(super) fn run_agent_hooks(global: GlobalArgs, plan: crate::agent_hook_instal
     }
 }
 
-/// `agent hook` over the hook providers and the `link-` rows (agent_hook_links.rs): a status
-/// with no ids lists both; an install or uninstall with no ids touches hooks only; ids that are
-/// all `link-` run no hook step.
-#[cfg(unix)]
-fn run_hooks_and_links(
-    plan: &crate::agent_hook_install::Plan,
-) -> crate::agent_hook_install::RunResult {
-    use crate::agent_hook_install::{Action, Plan, RunResult};
-    let (apps, hooks, mut errors) = agent_hook_links::split(&plan.providers);
-    let every = plan.providers.is_empty();
-    let hooks_run = every || !hooks.is_empty();
-    let base = if hooks_run {
-        crate::agent_hook_install::run(&Plan { action: plan.action, providers: hooks })
-    } else {
-        let action = match plan.action {
-            Action::Install => "install",
-            Action::Uninstall => "uninstall",
-            Action::Status => "status",
-        };
-        RunResult { value: json!({"action": action, "providers": [], "errors": []}), failed: false }
-    };
-    let (rows, link_errors) = if every && plan.action != Action::Status {
-        (Vec::new(), Vec::new())
-    } else {
-        agent_hook_links::run(plan.action, &apps, every)
-    };
-    errors.extend(link_errors);
-    let failed = base.failed || !errors.is_empty();
-    RunResult { value: agent_hook_links::merge(base.value, rows, errors), failed }
-}
-
-#[cfg(not(unix))]
+/// `agent hook` over the hook providers. The `link-` rows (the cmux MCP server in desktop
+/// apps through the old agent daemon) went with that daemon.
 fn run_hooks_and_links(
     plan: &crate::agent_hook_install::Plan,
 ) -> crate::agent_hook_install::RunResult {

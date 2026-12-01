@@ -76,7 +76,7 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
 }
 
 /// `args` with the config overrides an agent chat's Codex starts with
-/// (`acpmux::harness_limits::codex_args`: thread and depth limits, the plan tool, the configured
+/// (`agent_tools::harness_limits::codex_args`: thread and depth limits, the plan tool, the configured
 /// model), each only where the launch or Codex's own config leaves it unset (Leo 2026-11-24: "in
 /// terminals and guis alike perhaps terminal simply needs to also have the fixes and
 /// enhancements"). Only a session launch gets them (the one the hooks go into); a management
@@ -93,7 +93,7 @@ fn with_chat_config(args: Vec<OsString>) -> Vec<OsString> {
         .map(|h| ("CODEX_HOME".to_string(), h))
         .into_iter()
         .collect();
-    acpmux::harness_limits::launch_args(true, &words, Some((&cwd, &env)))
+    crate::agent_tools::harness_limits::launch_args(true, &words, Some((&cwd, &env)))
         .into_iter()
         .map(OsString::from)
         .collect()
@@ -105,7 +105,7 @@ fn current_executable() -> anyhow::Result<PathBuf> {
 }
 
 /// `codex` is the real Codex this launch runs, and `child_path` its `PATH`: the person's own
-/// `cmux` entry is what that Codex answers (`acpmux::codex_cmux_entry::resolve`).
+/// `cmux` entry is what that Codex answers (`crate::agent_tools::codex_cmux_entry::resolve`).
 fn prepare_hooks(
     args: &[OsString],
     codex: &Path,
@@ -140,7 +140,7 @@ fn prepare_hooks(
         .collect();
     let started = std::time::Instant::now();
     let entry =
-        launch_entry(args, || acpmux::codex_cmux_entry::resolve(codex, args, &cwd, &child_env).0);
+        launch_entry(args, || crate::agent_tools::codex_cmux_entry::resolve(codex, args, &cwd, &child_env).0);
     if std::env::var_os("CMUX_TUI_MCP_RESOLVE_TRACE").is_some() {
         eprintln!("cmux-tui: codex mcp get cmux: {} ms ({entry:?})", started.elapsed().as_millis());
     }
@@ -160,14 +160,14 @@ fn prepare_hooks(
 
 /// The person's own `cmux` entry for a launch with the person's `args`: Codex's answer (`ask`),
 /// unless the launch may load another config than the question asks
-/// (`acpmux::codex_cmux_entry::launch_doubt`: `--trust`, `--worktree`, resume, fork, ...); then
+/// (`crate::agent_tools::codex_cmux_entry::launch_doubt`: `--trust`, `--worktree`, resume, fork, ...); then
 /// doubt, and Codex is not asked.
 fn launch_entry(
     args: &[OsString],
-    ask: impl FnOnce() -> acpmux::codex_cmux_entry::CmuxEntry,
-) -> acpmux::codex_cmux_entry::CmuxEntry {
-    match acpmux::codex_cmux_entry::launch_doubt(args) {
-        Some(why) => acpmux::codex_cmux_entry::CmuxEntry::Doubt(why),
+    ask: impl FnOnce() -> crate::agent_tools::codex_cmux_entry::CmuxEntry,
+) -> crate::agent_tools::codex_cmux_entry::CmuxEntry {
+    match crate::agent_tools::codex_cmux_entry::launch_doubt(args) {
+        Some(why) => crate::agent_tools::codex_cmux_entry::CmuxEntry::Doubt(why),
         None => ask(),
     }
 }
@@ -183,7 +183,7 @@ struct McpLaunch<'a> {
 /// The `-c` values that give this launch this build's server as `cmux`
 /// (agent_computer_use.rs) while cmux's tools are on for agents started in
 /// cmux (`choice`, on unless `off`), unless the person's own `cmux` entry, as the
-/// launch's Codex answers it (`entry`, `acpmux::codex_cmux_entry`), is HTTP:
+/// launch's Codex answers it (`entry`, `agent_tools::codex_cmux_entry`), is HTTP:
 /// this build's command cannot merge into it, so none, and nothing is said.
 ///
 /// Skip on doubt: when what the launch loads is in doubt (no answer from Codex,
@@ -202,9 +202,9 @@ fn mcp_settings(
     launch: &McpLaunch<'_>,
     choice: cmux_tui_core::user_settings::AgentsCmuxMcp,
     getenv: &dyn Fn(&str) -> Option<OsString>,
-    entry: &acpmux::codex_cmux_entry::CmuxEntry,
+    entry: &crate::agent_tools::codex_cmux_entry::CmuxEntry,
 ) -> Vec<OsString> {
-    use acpmux::codex_cmux_entry::CmuxEntry;
+    use crate::agent_tools::codex_cmux_entry::CmuxEntry;
     if entry.skips() {
         return Vec::new();
     }
@@ -214,7 +214,7 @@ fn mcp_settings(
         let values = [
             ("command".to_owned(), string(command)),
             ("args".to_owned(), toml::Value::Array(args.iter().map(|arg| string(arg)).collect())),
-            (format!("env.{}", acpmux::agent_tools::TOOLS_ANSWER_ENV), string("off")),
+            (format!("env.{}", crate::agent_tools::TOOLS_ANSWER_ENV), string("off")),
         ];
         return values
             .into_iter()

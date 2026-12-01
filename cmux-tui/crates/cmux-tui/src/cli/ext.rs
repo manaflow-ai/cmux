@@ -31,6 +31,7 @@ mod scaffold;
 mod scene;
 mod scene_type;
 mod share;
+mod repo_spec;
 mod share_repo;
 mod shot;
 mod source;

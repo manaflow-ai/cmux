@@ -22,7 +22,7 @@ pub(crate) fn warm_seeded_deps(folder: &Path) {
     // build's acpmux state folder, never a shared temp folder, never through a link.
     let out = {
         use std::os::unix::fs::OpenOptionsExt;
-        let dir = acpmux::config::home();
+        let dir = crate::nested_env::legacy_home();
         std::fs::create_dir_all(&dir).ok().and_then(|()| {
             std::fs::OpenOptions::new()
                 .create(true)

@@ -1051,8 +1051,8 @@ fn append_audit(paths: &Paths, record: &Value, id: &str) -> Result<(), String> {
     })
 }
 
-/// Asks another machine's broker for a key over the acpmux peer link. A trait so tests answer
-/// without a daemon.
+/// Asks another machine's broker for a key. The peer link that carried it went with the retired
+/// agent daemon, so the live broker refuses. A trait so tests answer without a daemon.
 pub(super) trait PeerBroker {
     fn mint(&self, ask: Value) -> Result<Value, String>;
 }
@@ -1060,9 +1060,8 @@ pub(super) trait PeerBroker {
 struct LivePeerBroker;
 
 impl PeerBroker for LivePeerBroker {
-    fn mint(&self, ask: Value) -> Result<Value, String> {
-        acpmux::computer_use::client::acpmux_request(acpmux::rpc::method::MUX_KEYS_MINT, ask)
-            .map_err(|e| e.to_string())
+    fn mint(&self, _ask: Value) -> Result<Value, String> {
+        Err("minting a key on another machine (--via) is unavailable in this build".to_owned())
     }
 }
 

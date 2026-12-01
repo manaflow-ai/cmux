@@ -30,18 +30,6 @@ const SESSION_JOURNAL_PROTOCOL_MAXIMUM: u64 = cmux_tui_core::server::PROTOCOL_VE
 /// it twice (plans/cmux-next/state-ownership.md, section 4). Streams are never
 /// resent. `mutation.outcome_unknown` is printed only after the last try.
 pub(super) fn run(global: GlobalArgs, mut plan: RequestPlan) -> i32 {
-    // `--machine <Cloud VM>`: the whole request goes to the VM's daemon over the app's link
-    // (cloud_route.rs); the local daemon has no such machine.
-    #[cfg(unix)]
-    let global = match super::cloud_route::route(&global, &plan) {
-        Some(super::cloud_route::Route::Link { socket, .. }) => {
-            super::cloud_route::routed(&global, &socket)
-        }
-        Some(super::cloud_route::Route::Refused(error)) => {
-            return print_local_error(&error, global.output, 1);
-        }
-        Some(super::cloud_route::Route::Local) | None => global,
-    };
     if !plan.stream
         && plan.operation.class() == OperationClass::Mutation
         && plan.idempotency_key.is_none()
@@ -639,19 +627,6 @@ fn run_response(
                             }
                         };
                     }
-                    // `--machine <Cloud machine> workspace list`: the app lists its workspaces.
-                    #[cfg(unix)]
-                    if let Some(listed) = super::cloud_workspaces::for_machine(global, plan, &error)
-                    {
-                        let listed = listed.and_then(|rows| list_filter::apply_listed(plan, rows));
-                        return match listed {
-                            Ok(result) => {
-                                key_report.succeeded();
-                                print_result(global, plan, result)
-                            }
-                            Err(error) => print_operation_error(&error, global.output),
-                        };
-                    }
                     // An older daemon refuses an operation it does not know
                     // as a bare envelope error: name it and the upgrade.
                     if let WireOperation::Typed(operation) = &plan.operation
@@ -695,10 +670,6 @@ fn run_response(
                         WireOperation::Typed(
                             cmux_tui_core::resource::ResourceOperation::MachineList,
                         ) => super::machine_list_reads::merge(global, result),
-                        // The app's Cloud machines' workspaces join the daemon's list.
-                        WireOperation::Typed(
-                            cmux_tui_core::resource::ResourceOperation::WorkspaceList,
-                        ) => super::cloud_workspaces::merge(global, result),
                         // A Screen Sharing tab carries the app's state of its share.
                         WireOperation::Typed(
                             cmux_tui_core::resource::ResourceOperation::TabGet,

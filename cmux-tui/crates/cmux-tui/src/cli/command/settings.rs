@@ -140,19 +140,10 @@ pub(in crate::cli) fn resolve_alias(path: &str) -> &str {
     KEY_ALIASES.iter().find(|(alias, _)| *alias == path).map_or(path, |(_, key)| *key)
 }
 
-/// A value the CLI fits into its key's range before sending, saying so on stderr: only
-/// `autocloud.localShare` (1 to 99 percent, `acpmux::placement::local_share::clamp`), which the
-/// settings owner would refuse out of range. Not a number is a usage error naming the range.
-pub(in crate::cli) fn clamp_value(key: &str, value: Value) -> Result<Value, UsageError> {
-    use acpmux::placement::local_share;
-    if key != local_share::KEY {
-        return Ok(value);
-    }
-    let clamped = local_share::clamp(&value).map_err(UsageError::new)?;
-    if let Some(note) = &clamped.note {
-        eprintln!("{note}");
-    }
-    Ok(Value::from(clamped.percent))
+/// A value the CLI fits into its key's range before sending. The one key it fitted
+/// (`autocloud.localShare`) went with AutoCloud, so every value goes as given.
+pub(in crate::cli) fn clamp_value(_key: &str, value: Value) -> Result<Value, UsageError> {
+    Ok(value)
 }
 
 /// The request's `key`: a CLI alias (`on`) is its schema key, as the app's parser reads it.

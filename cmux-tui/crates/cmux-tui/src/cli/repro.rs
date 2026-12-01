@@ -306,16 +306,9 @@ fn run_verb_inner(global: &GlobalArgs, words: &[String]) -> Result<i32, String> 
         };
         return Ok(i32::from(!ok));
     };
-    let mut words = vec!["--backend".to_owned(), backend];
-    if let Some(team) = team {
-        words.extend(["--team".to_owned(), team]);
-    }
-    if let Some(out) = &out {
-        words.extend(["--out".to_owned(), out.display().to_string()]);
-    }
-    let mut args = super::cloud_journey::parse(&words)?;
-    args.capsule = Some(super::cloud_journey::capsule::CapsuleJob { capsule, candidate, receipt });
-    Ok(super::cloud_journey::run(global, &args))
+    // The replay on a fresh Cloud machine went with Cloud machines; `--local` replays here.
+    let _ = (backend, team, out, global);
+    Err("replaying on a Cloud machine is not available; use --local".to_owned())
 }
 
 /// Words as one shell line, each quoted when it needs it.

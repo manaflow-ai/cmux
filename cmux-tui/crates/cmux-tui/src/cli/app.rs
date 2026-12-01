@@ -329,25 +329,6 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         pick: None,
     };
     let command = match (scope.as_str(), rest.first().map(String::as_str)) {
-        ("cloud", Some("exec")) => {
-            let has_command = rest.iter().enumerate().any(|(index, argument)| {
-                argument.starts_with("--command=")
-                    || argument.strip_prefix("--arg=").is_some_and(|value| {
-                        value.starts_with("command=") && value.len() > "command=".len()
-                    })
-                    || (argument == "--command"
-                        && rest.get(index + 1).is_some_and(|value| !value.starts_with('-')))
-                    || (argument == "--arg"
-                        && rest.get(index + 1).is_some_and(|value| {
-                            value.starts_with("command=") && value.len() > "command=".len()
-                        }))
-            });
-            if rest.iter().any(|argument| argument == "--") || !has_command {
-                let usage = super::cloud_help::usage("exec").unwrap_or_default();
-                return Err(UsageError::new(format!("usage: {usage}")));
-            }
-            run_action("cloud exec", rest.get(1..).unwrap_or_default(), ActionName::Cli)?
-        }
         ("open", _) => parse_open(rest)?,
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
@@ -1245,7 +1226,6 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
             open_created(global, stream, &params, &value);
             if global.output == OutputMode::Human
                 && let Some(line) = super::share_cli::human_line(&params, &value)
-                    .or_else(|| super::vm::created_line(&params, &value, global))
             {
                 print!("{line}");
                 return Ran::Done(0);

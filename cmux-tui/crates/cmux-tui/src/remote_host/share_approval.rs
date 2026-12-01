@@ -9,13 +9,13 @@
 //! and only after the person clicks Allow signs a [`ShareApproval`] with its
 //! device key. An agent can call `remote.confirm`, but nothing signs without
 //! the click: no click, no approval, no share ([`share_from_here`]). The
-//! approval and the target's admission are acpmux's (`acpmux::share_approval`),
+//! approval and the target's admission are the share host's (`cmux_share_host::share_approval`),
 //! beside the hub carrier that brings it to the target. Both sides write the
 //! host audit log (`audit.jsonl`): who confirmed, on which device, and when.
 
 use std::collections::HashSet;
 
-pub(crate) use acpmux::share_approval::{
+pub(crate) use cmux_share_host::share_approval::{
     AskerKeys, Refused, SameAccountGrant, ShareApproval, Target, admit, target_entry,
 };
 use serde_json::{Value, json};

@@ -24,8 +24,6 @@ fn applies(raw_args: &[String], surface: Surface) -> bool {
 pub(crate) fn early_unix_scope(raw_args: &[String]) -> Option<fn(&[String]) -> i32> {
     if raw_args.first().is_some_and(|first| first == "link") {
         Some(crate::link::run)
-    } else if raw_args.first().is_some_and(|first| first == "carrier") {
-        Some(crate::carrier::run)
     } else if requested(raw_args) {
         Some(run)
     } else if team_vm_verb(raw_args, Surface::current()) {
@@ -58,8 +56,6 @@ fn github_requested(raw_args: &[String], surface: Surface) -> bool {
 }
 
 fn run_github(rest: &[String]) -> i32 {
-    // A machine joined to a hub (`acpmux machine join`), with no Cloud agent, asks the hub.
-    acpmux::install_github_source();
     i32::from(cmux_host::github_cli::run(rest))
 }
 

@@ -17,7 +17,6 @@
 use cmux_json::JsonSet as _;
 
 mod action_tools;
-mod agent_dispatch_tools;
 mod agent_events_tool;
 mod agent_tools;
 mod agent_wait_tool;
@@ -26,9 +25,6 @@ mod automation_tools;
 mod browser_tools;
 use super::caller_scope;
 mod chat_tools;
-mod cloud_connect_tools;
-mod cloud_repo_tools;
-mod cloud_tools;
 mod code_mode;
 mod config;
 mod customize_kit_tools;
@@ -59,13 +55,12 @@ mod tool_list;
 mod transport;
 mod upstream;
 mod upstream_listing;
-mod usage_insights_tool;
 mod v2_tools;
 mod vault_tools;
 mod video_tools;
+mod wait_progress;
 mod watch;
 mod workflow;
-mod workflow_tools;
 
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, Read, Write};
@@ -74,7 +69,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use super::cloud_workspaces;
 use super::command::RequestPlan;
 use super::{GlobalArgs, OutputMode};
 use action_tools::ActionTool;
@@ -113,36 +107,14 @@ pub(super) fn workflow_run(global: GlobalArgs, run_id: String, generation: u64) 
     workflow::run(global, run_id, generation)
 }
 
-pub(super) fn workflow_command(global: GlobalArgs, arguments: Value) -> i32 {
-    let output = global.output;
-    let mut server = Server::new(LiveBackend { global }, None);
-    server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
-    match server.call(&json!({"name":workflow_tools::NAME,"arguments":arguments})) {
-        Ok(result) if result.get("isError").and_then(Value::as_bool) == Some(true) => {
-            super::wire::print_local_error(
-                result.pointer("/structuredContent/error").unwrap_or(&Value::Null),
-                output,
-                1,
-            )
-        }
-        Ok(result) => super::wire::print_local_success(
-            result.get("structuredContent").unwrap_or(&Value::Null),
-            output,
-        ),
-        Err((code, message)) => {
-            super::wire::print_local_error(&json!({"code":code,"message":message}), output, 2)
-        }
-    }
-}
-
-/// `cmux cloud chat …` and `cmux cloud computer …` (cloud_agent.rs): the `cloud_*` tool `name`
-/// with `arguments`, run by the same code as the MCP tool, answered as its tool result.
-#[cfg(unix)]
-pub(super) fn cloud_tool(global: GlobalArgs, name: &str, arguments: &Map<String, Value>) -> Value {
-    let backend = LiveBackend { global };
-    cloud_tools::run(&backend, name, arguments, super::app::action_origin()).unwrap_or_else(|| {
-        tool_error(envelope(v2_tools::invalid(format!("no cloud tool {name}")), "not_run", None))
-    })
+/// `cmux workflow start|status|pause|resume`: workflow runs were owned by the retired agent
+/// daemon, which nothing replaces yet.
+pub(super) fn workflow_command(global: GlobalArgs, _arguments: Value) -> i32 {
+    super::wire::print_local_error(
+        &json!({"code": "workflow.unavailable", "message": workflow::UNAVAILABLE}),
+        global.output,
+        1,
+    )
 }
 
 /// A failed owner call as the CLI prints it: the owner's error with its
@@ -167,7 +139,7 @@ const MAX_MESSAGE_BYTES: usize = 8 << 20;
 /// The largest tool result; a larger page is cut and says where to go on.
 pub(super) const MAX_RESULT_BYTES: usize = 256 << 10;
 
-const INSTRUCTIONS: &str = acpmux::agent_tools::prompt_sources::BASE_INSTRUCTIONS;
+const INSTRUCTIONS: &str = crate::agent_tools::BASE_INSTRUCTIONS;
 
 /// A catalog entry that is not a tool, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,23 +187,6 @@ pub(super) trait Backend {
             "this server cannot reach the daemon",
         ))
     }
-    /// One harness-agnostic agent dispatch request. The acpmux daemon owns
-    /// target selection, brief persistence and sender attribution; this
-    /// surface deliberately carries no shell command or remote path.
-    fn acpmux(
-        &self,
-        _method: &str,
-        _params: Value,
-        _timeout: Duration,
-        _idempotency_key: Option<&str>,
-        _mutation: bool,
-    ) -> Result<Value, CallFailure> {
-        Err(CallFailure::local(
-            FailureKind::NotRun,
-            "acpmux.unavailable",
-            "this server cannot reach acpmux agent dispatch",
-        ))
-    }
     /// One `cmux automation WORDS…` verb, run by the CLI's own code
     /// (`automation_tools`); `idempotency_key` keys a Cloud mutation.
     fn automation(
@@ -246,12 +201,6 @@ pub(super) trait Backend {
         ))
     }
 
-    /// The Cloud machine attached to the Chief this server runs for (its `engine.json`
-    /// `computer`, `cloud_tools::CHIEF_ENGINE_ENV`): `cloud_computer`'s default machine.
-    fn chief_computer(&self) -> Option<String> {
-        cloud_tools::chief_computer_from_env()
-    }
-
     /// One `cmux customize WORDS…` verb, run by the CLI's own code
     /// (`customize_tools`).
     fn customize(&self, _words: &[String]) -> Result<Value, CallFailure> {
@@ -259,15 +208,6 @@ pub(super) trait Backend {
             FailureKind::NotRun,
             "customize.unavailable",
             "this server cannot reach the customization files",
-        ))
-    }
-
-    /// Cloud chat repo actions run on the selected machine daemon.
-    fn cloud_repo(&self, _action: &str, _args: Value) -> Result<Value, CallFailure> {
-        Err(CallFailure::local(
-            FailureKind::NotRun,
-            "repo.unavailable",
-            "This server has no Cloud machine daemon connection for repository actions.",
         ))
     }
 
@@ -321,48 +261,6 @@ pub(super) trait Backend {
         tick: Duration,
         on_wake: &mut dyn FnMut(Option<&Value>) -> bool,
     ) -> Result<(), CallFailure>;
-
-    /// Whether this server's default route is the session the cmux app owns
-    /// (no `--session`, `--socket` or `--machine`), so `workspace_list` adds
-    /// the app's Cloud workspaces.
-    fn app_session(&self) -> bool {
-        true
-    }
-
-    /// A `cmux agents chat` verb: the daemon (agent messages, workspaces)
-    /// and acpmux (chats) together. A backend without both runs none.
-    fn chat(
-        &self,
-        _command: &super::agents::chat::ChatCommand,
-        _idempotency_key: Option<&str>,
-        _origin: &str,
-    ) -> Result<Value, CallFailure> {
-        Err(CallFailure {
-            kind: FailureKind::NotRun,
-            error: json!({"code": "chat.unavailable", "message": "this backend reaches no chats",
-                          "details": {}, "retryable": false}),
-            idempotency_key: None,
-        })
-    }
-
-    /// A scoped chat read for agent waits. The session is routed by the same
-    /// owner policy as a daemon read; the default does not guess another session.
-    fn chat_in_session(
-        &self,
-        session: Option<&str>,
-        command: &super::agents::chat::ChatCommand,
-        idempotency_key: Option<&str>,
-        origin: &str,
-    ) -> Result<Value, CallFailure> {
-        if session.is_some() {
-            return Err(CallFailure::local(
-                FailureKind::NotRun,
-                "chat.unavailable",
-                "this backend cannot route chats to another cmux session",
-            ));
-        }
-        self.chat(command, idempotency_key, origin)
-    }
 }
 
 /// A daemon request sent from its own thread ([`Backend::resource_job`]).
@@ -370,7 +268,8 @@ pub(super) type ResourceJob =
     Box<dyn FnOnce(RequestPlan, Vec<Prefix>) -> Result<Value, CallFailure> + Send>;
 /// `agents_wait` run from its own thread ([`Backend::agent_wait_job`]).
 pub(super) type AgentWaitJob =
-    Box<dyn FnOnce(Map<String, Value>, Option<agent_wait_tool::Progress>) -> Value + Send>;
+    Box<dyn FnOnce(Map<String, Value>, Option<wait_progress::Progress>) -> Value + Send>;
+
 
 /// The CLI's transport, with the CLI's global options.
 struct LiveBackend {
@@ -398,16 +297,6 @@ impl LiveBackend {
 }
 
 impl Backend for LiveBackend {
-    fn app_session(&self) -> bool {
-        self.global.session.is_none()
-            && self.global.socket.is_none()
-            && self.global.machine.is_none()
-    }
-
-    fn cloud_repo(&self, action: &str, args: Value) -> Result<Value, CallFailure> {
-        super::cloud_repo::call(&self.global, action, args)
-    }
-
     fn automation(
         &self,
         words: &[String],
@@ -528,36 +417,6 @@ impl Backend for LiveBackend {
     ) -> Result<Value, CallFailure> {
         transport::browser_host(request.method, request.params, request.timeout, mutation)
     }
-
-    fn acpmux(
-        &self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-        idempotency_key: Option<&str>,
-        mutation: bool,
-    ) -> Result<Value, CallFailure> {
-        agent_dispatch_tools::acpmux_request(method, params, timeout, idempotency_key, mutation)
-    }
-
-    fn chat(
-        &self,
-        command: &super::agents::chat::ChatCommand,
-        idempotency_key: Option<&str>,
-        origin: &str,
-    ) -> Result<Value, CallFailure> {
-        super::agents::chat::run(&self.global, command, idempotency_key, origin)
-    }
-
-    fn chat_in_session(
-        &self,
-        session: Option<&str>,
-        command: &super::agents::chat::ChatCommand,
-        idempotency_key: Option<&str>,
-        origin: &str,
-    ) -> Result<Value, CallFailure> {
-        super::agents::chat::run(&self.routed(session)?, command, idempotency_key, origin)
-    }
 }
 
 /// `cmux [global options] mcp …`; `None` when `args` names another scope.
@@ -619,7 +478,7 @@ pub(super) enum Caller {
     /// An agent chat cmux started (`CMUX_AGENT_SESSION` set): also a server a
     /// `cmux` entry in the person's own agent config starts inside a chat,
     /// which inherits the chat's env or gets these keys from the chat's launch
-    /// (`acpmux::agent_tools::person_entry_env`), and one a Codex started in a
+    /// (a launcher's answer), and one a Codex started in a
     /// cmux terminal starts, which the shim gives `CMUX_AGENT_TOOLS_ANSWER`.
     AgentChat,
     /// A Chief turn: an agent chat whose preset names its cmux tools
@@ -644,10 +503,10 @@ pub(super) fn refusal(path: &std::path::Path) -> Option<String> {
     let caller = match (chat, std::env::var_os(ALLOWED_TOOLS_ENV).is_some()) {
         (true, true) => Caller::ChiefTurn,
         (true, false) => Caller::AgentChat,
-        _ if set(acpmux::agent_tools::TOOLS_ANSWER_ENV) => Caller::AgentChat,
+        _ if set(crate::agent_tools::TOOLS_ANSWER_ENV) => Caller::AgentChat,
         _ => Caller::Outside,
     };
-    let started_with = match std::env::var(acpmux::agent_tools::TOOLS_ANSWER_ENV).as_deref() {
+    let started_with = match std::env::var(crate::agent_tools::TOOLS_ANSWER_ENV).as_deref() {
         Ok("on") => Some(true),
         Ok("off") => Some(false),
         _ => None,
@@ -662,7 +521,7 @@ pub(super) fn refusal(path: &std::path::Path) -> Option<String> {
 /// off server in every chat while the setting is off. A chat cmux-next
 /// started from another Mac (a peer link, a Cloud VM, a headless daemon)
 /// follows that Mac's setting, `started_with`
-/// (`acpmux::agent_tools::TOOLS_ANSWER_ENV`), over this machine's file. A
+/// (`crate::agent_tools::TOOLS_ANSWER_ENV`), over this machine's file. A
 /// Chief turn, cmux's own orchestrator, is served unless the file says
 /// `false`. Any other client needs `mcp.enabled` true, or unset with
 /// `agents.cmuxMcp` on.
@@ -735,7 +594,7 @@ fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     // Behind acpmux's MCP gateway no notice of this server reaches the client, so a stored first
     // answer could never be corrected there; the gateway starts a chat from its own kept answers.
     server.exec_listings = upstream_listing::default_dir()
-        .filter(|_| std::env::var_os(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV).is_none());
+        .filter(|_| std::env::var_os(crate::agent_tools::NO_CLIENT_NOTICES_ENV).is_none());
     server.upstreams = upstream::specs(std::env::var_os(upstream::ENV))
         .into_iter()
         .map(|spec| upstream::Proxied::new(upstream::Upstream::new(spec)))
@@ -857,9 +716,6 @@ pub(super) struct Server<B> {
     /// `CMUX_MCP_TOOLS`: the only tools listed and callable. It turns code
     /// mode off (the few tools are listed directly).
     allowed: Option<BTreeSet<String>>,
-    /// Only the workflow host adapter can install this one-use operation.
-    /// Script arguments never create an authenticated daemon activity.
-    workflow_activity: Option<workflow::Internal>,
     /// The agent chat's other MCP servers (`upstream`), behind this one.
     upstreams: Vec<upstream::Proxied>,
     /// The client keeps its own Computer Use first (`initialize`).
@@ -911,7 +767,6 @@ impl<B: Backend> Server<B> {
             code_mode: false,
             script_limits: code_mode::Limits::default(),
             allowed: None,
-            workflow_activity: None,
             upstreams: Vec::new(),
             defer: false,
             exec_listings: None,
@@ -992,7 +847,7 @@ impl<B: Backend> Server<B> {
             "initialize" => {
                 chat_tools::remember_client(&params);
                 // Codex keeps its own Computer Use first: the folded cu_* tools say so.
-                let defer = acpmux::computer_use::mcp::defers_to_own_computer_use(&params);
+                let defer = crate::computer_use_bridge::mcp::defers_to_own_computer_use(&params);
                 self.defer = defer;
                 self.relists = relists_on_change(&params);
                 for proxied in &mut self.upstreams {
@@ -1253,16 +1108,6 @@ impl<B: Backend> Server<B> {
         if let Some(refusal) = self.tool_refusal(name) {
             return Ok(refusal);
         }
-        if name == "cmux_workflow"
-            && let Some(operation) = self.workflow_activity.take()
-        {
-            return Ok(workflow::internal_call(&self.backend, operation));
-        }
-        if name == workflow_tools::NAME {
-            // A script's own call carries no `_meta`: it passes on the script's (`call_meta`).
-            let meta = upstream::passed_meta(params).or_else(|| self.call_meta.clone());
-            return Ok(workflow_tools::call(&self.backend, &arguments, meta));
-        }
         if name == code_mode::DOCS {
             let tools = self.list();
             return Ok(match code_mode::docs(&tools, &arguments) {
@@ -1299,12 +1144,6 @@ impl<B: Backend> Server<B> {
             return Ok(result);
         }
         if let Some(result) = live_code_tools::call(name, &arguments) {
-            return Ok(result);
-        }
-        if let Some(result) = cloud_repo_tools::call(&self.backend, name, &arguments) {
-            return Ok(result);
-        }
-        if let Some(result) = cloud_tools::call(&self.backend, name, &arguments) {
             return Ok(result);
         }
         if let Some(tool) = v2_tools::find(name) {
@@ -1399,11 +1238,8 @@ impl<B: Backend> Server<B> {
         if let Some(tool) = agent_tools::find(name) {
             return Ok(tool.call(&self.backend, &arguments));
         }
-        if let Some(tool) = agent_dispatch_tools::find(name) {
-            return Ok(tool.call(&self.backend, &arguments));
-        }
         if name == agent_wait_tool::NAME {
-            let progress = agent_wait_tool::Progress::requested(params, self.notes.as_ref());
+            let progress = wait_progress::Progress::requested(params, self.notes.as_ref());
             return Ok(agent_wait_tool::call(&self.backend, &arguments, progress));
         }
         if name == agent_events_tool::NAME {
@@ -1413,7 +1249,7 @@ impl<B: Backend> Server<B> {
             return Ok(terminal_talk_tools::call_list(&self.backend, &arguments));
         }
         if name == terminal_talk_tools::SEND {
-            let progress = agent_wait_tool::Progress::requested(params, self.notes.as_ref());
+            let progress = wait_progress::Progress::requested(params, self.notes.as_ref());
             return Ok(terminal_talk_tools::call_send(&self.backend, &arguments, progress));
         }
         if let Some(result) = self.call_video(name, &arguments) {
@@ -1458,13 +1294,7 @@ impl<B: Backend> Server<B> {
         if let Some(result) = customize_tools::call(&self.backend, name, &arguments) {
             return Ok(result);
         }
-        if let Some(result) = cloud_connect_tools::call(name, &arguments) {
-            return Ok(result);
-        }
         if let Some(result) = device_tools::call(name, &arguments) {
-            return Ok(result);
-        }
-        if let Some(result) = usage_insights_tool::call(name, &arguments) {
             return Ok(result);
         }
         if let Some(result) = token_tools::call(name, &arguments) {
@@ -1506,13 +1336,13 @@ impl<B: Backend> Server<B> {
     }
 
     /// `unknown tool: NAME`, naming the nearest tool `tools/list` offers when
-    /// one is close (`acpmux::mcp_hint`): in code mode only `cmux_exec`.
+    /// one is close (`agent_tools::mcp_hint`): in code mode only `cmux_exec`.
     fn unknown_tool(&self, name: &str) -> String {
         if self.code_mode && self.allowed.is_none() {
-            return acpmux::mcp_hint::unknown_tool(name, [code_mode::EXEC]);
+            return crate::agent_tools::mcp_hint::unknown_tool(name, [code_mode::EXEC]);
         }
         let listed = self.listed();
-        acpmux::mcp_hint::unknown_tool(name, listed.iter().filter_map(|tool| tool["name"].as_str()))
+        crate::agent_tools::mcp_hint::unknown_tool(name, listed.iter().filter_map(|tool| tool["name"].as_str()))
     }
 
     /// A terminal tool called with a `tab` and no `terminal`, or a tab or pane given as
@@ -1704,13 +1534,22 @@ impl<B: Backend> Server<B> {
     }
 
     fn call_v2(&self, tool: &v2_tools::V2Tool, arguments: &Map<String, Value>) -> Value {
-        // `workspace_list {machine}`: one Cloud machine's workspaces, from the app.
+        // `workspace_list {machine}`: this machine only; Cloud machines are not available.
         let mut arguments = std::borrow::Cow::Borrowed(arguments);
-        let mut cloud = tool.wire == "workspace.list";
-        if cloud && let Some(machine) = arguments.to_mut().remove("machine") {
+        if tool.wire == "workspace.list"
+            && let Some(machine) = arguments.to_mut().remove("machine")
+        {
             match machine.as_str().filter(|machine| !machine.is_empty()) {
-                Some("current" | "local") => cloud = false,
-                Some(machine) => return self.cloud_workspaces(machine, &arguments),
+                Some("current" | "local") => {}
+                Some(machine) => {
+                    return tool_error(envelope(
+                        v2_tools::invalid(format!(
+                            "no machine {machine:?}: workspace_list lists this machine's workspaces only"
+                        )),
+                        "not_run",
+                        None,
+                    ));
+                }
                 None => {
                     return tool_error(envelope(
                         v2_tools::invalid("machine must be a non-empty string"),
@@ -1752,7 +1591,6 @@ impl<B: Backend> Server<B> {
                     .zip(call.plan.params.get("text").and_then(Value::as_str).map(str::to_owned))
             })
             .flatten();
-        let call_session = call.session.clone();
         // A terminal wait that ran out of time says `timed_out`, as the CLI's does.
         let wait = super::wire::wait_timeout::Wait::of(&call.plan);
         let answer = self.backend.resource(call.session.as_deref(), call.plan, &call.prefixes);
@@ -1779,19 +1617,6 @@ impl<B: Backend> Server<B> {
                 success(value, tool.mutation)
             }
             Ok(value) if plain_history => success(history_text(value), tool.mutation),
-            // The session the app owns lists the app's Cloud workspaces too.
-            Ok(value) if cloud && call_session.is_none() && self.backend.app_session() => success(
-                {
-                    let rows =
-                        self.cloud_machines().map(|machines| cloud_workspaces::rows(&machines));
-                    let value = cloud_workspaces::append(value, rows.unwrap_or_default());
-                    match page {
-                        Some(page) => v2_tools::paginate(value, page),
-                        None => value,
-                    }
-                },
-                tool.mutation,
-            ),
             Ok(value) => success(
                 match page {
                     Some(page) => v2_tools::paginate(value, page),
@@ -1844,7 +1669,7 @@ impl<B: Backend> Server<B> {
         }
         if name == agent_wait_tool::NAME {
             let job = self.backend.agent_wait_job()?;
-            let progress = agent_wait_tool::Progress::requested(params, self.notes.as_ref());
+            let progress = wait_progress::Progress::requested(params, self.notes.as_ref());
             return Some(Box::new(move || job(arguments, progress)));
         }
         let tool = v2_tools::find(name)?;
@@ -1873,72 +1698,6 @@ impl<B: Backend> Server<B> {
             }
             Err(failure) => failure_result(failure),
         }))
-    }
-
-    /// The app's Cloud machines (`cloud.machines`), or `None` when the app has
-    /// none to give (no app, Cloud off, an older app): the list stands alone.
-    fn cloud_machines(&self) -> Option<Vec<Value>> {
-        let reply = self
-            .backend
-            .app("cloud.machines", json!({}), CLOUD_MACHINES_TIMEOUT, None, false)
-            .ok()?;
-        cloud_workspaces::machines_of(&reply)
-    }
-
-    /// `workspace_list {machine}` for a Cloud machine: its workspaces as the
-    /// app's store has them, one page as the daemon's list pages.
-    fn cloud_workspaces(&self, selector: &str, arguments: &Map<String, Value>) -> Value {
-        let page = match cloud_page(arguments) {
-            Ok(page) => page,
-            Err(error) => return tool_error(envelope(error, "not_run", None)),
-        };
-        let reply = self
-            .backend
-            .app("cloud.machines", json!({}), CLOUD_MACHINES_TIMEOUT, None, false)
-            .map_err(|_| "the cmux app did not answer cloud.machines".to_owned());
-        let machines =
-            reply.as_ref().ok().and_then(cloud_workspaces::machines_of).unwrap_or_default();
-        let found = cloud_workspaces::find(&machines, selector);
-        // A degraded or unread list says nothing about a machine missing from it.
-        if let Ok(None) = found
-            && let super::cloud_machines::Lookup::Unknown(why) =
-                super::cloud_machines::lookup(None::<()>, reply.as_ref().map_err(Clone::clone))
-        {
-            return tool_error(envelope(
-                json!({
-                    "code": "cloud.list_unread",
-                    "message": format!(
-                        "can't tell whether {selector:?} is one of your Cloud machines: {why}; \
-                         call workspace_list again in a moment"
-                    ),
-                    "details": {"scope": "machine", "selector": selector},
-                    "retryable": true,
-                }),
-                "not_run",
-                None,
-            ));
-        }
-        match found {
-            Ok(Some(machine)) => success(
-                v2_tools::paginate(Value::Array(cloud_workspaces::machine_rows(machine)), page),
-                false,
-            ),
-            Ok(None) => tool_error(envelope(
-                json!({
-                    "code": "selector.not_found",
-                    "message": format!(
-                        "no Cloud machine matches {selector:?}; `app_cloud_list_machines` (cmux cloud \
-                         list-machines) lists their ids, and workspace_list without machine lists \
-                         every machine's workspaces"
-                    ),
-                    "details": {"scope": "machine", "selector": selector},
-                    "retryable": false,
-                }),
-                "rejected",
-                None,
-            )),
-            Err(ambiguous) => tool_error(envelope(ambiguous, "rejected", None)),
-        }
     }
 
     /// A `terminal_wait` whose pattern the command this server just typed there also
@@ -2005,13 +1764,13 @@ impl<B: Backend> Server<B> {
 /// them.
 fn initialize(params: &Value, list_changed: bool, code_mode: bool) -> Value {
     json!({
-        "protocolVersion": acpmux::secret_mcp::protocol_version(params),
+        "protocolVersion": crate::agent_tools::protocol_version(params),
         "capabilities": {"tools": {"listChanged": list_changed}},
         "serverInfo": {"name": "cmux", "title": "cmux", "version": env!("CARGO_PKG_VERSION")},
         "instructions": format!(
             "{} {}",
             if code_mode { code_mode::INSTRUCTIONS } else { INSTRUCTIONS },
-            acpmux::agent_tools::ASKING_RULE,
+            crate::agent_tools::ASKING_RULE,
         ),
     })
 }
@@ -2128,34 +1887,6 @@ pub(super) fn failure_result(failure: CallFailure) -> Value {
         .unwrap_or(failure.kind.state())
         .to_owned();
     tool_error(envelope(failure.error, &state, failure.idempotency_key.as_deref()))
-}
-
-/// How long `workspace_list` waits for the app's `cloud.machines`, a short
-/// main-actor read (the CLI's `machine list` bound).
-const CLOUD_MACHINES_TIMEOUT: Duration = Duration::from_secs(1);
-
-/// The page `workspace_list {machine, offset, limit}` answers.
-fn cloud_page(arguments: &Map<String, Value>) -> Result<v2_tools::Page, Value> {
-    let count = |name: &str, maximum: usize| match arguments.get(name) {
-        None => Ok(None),
-        Some(value) => value
-            .as_u64()
-            .and_then(|value| usize::try_from(value).ok())
-            .filter(|value| *value <= maximum)
-            .map(Some)
-            .ok_or_else(|| {
-                v2_tools::invalid(format!("{name} must be an integer from 0 to {maximum}"))
-            }),
-    };
-    if let Some(name) = arguments.keys().find(|name| !matches!(name.as_str(), "offset" | "limit")) {
-        return Err(v2_tools::invalid(format!(
-            "workspace_list with a Cloud machine has no argument {name:?}"
-        )));
-    }
-    Ok(v2_tools::Page {
-        offset: count("offset", usize::MAX)?.unwrap_or(0),
-        limit: count("limit", v2_tools::MAX_PAGE)?.unwrap_or(v2_tools::DEFAULT_PAGE).max(1),
-    })
 }
 
 fn tool_error(envelope: Value) -> Value {

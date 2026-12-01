@@ -116,7 +116,14 @@ pub(super) fn older(socket: &Path) -> bool {
     let time = call_within(socket, json!({"cmd": "identify", "revisions": true}), IDENTIFY_BUDGET)
         .ok()
         .and_then(|identity| identity.get("build_time").and_then(Value::as_u64));
-    super::machine_update::machine_is_older(time, crate::build_identity::time())
+    machine_is_older(time, crate::build_identity::time())
+}
+
+/// Whether a machine whose `identify` says build time `remote` runs an older build than this
+/// client's `local` (moved here from the deleted `link machine update`). A machine that does
+/// not say its time is older; a client that does not know its own orders nothing.
+fn machine_is_older(remote: Option<u64>, local: u64) -> bool {
+    local != 0 && remote.is_none_or(|remote| remote == 0 || remote < local)
 }
 
 /// The capabilities of `needed` the daemon at `socket` lacks, when it is of

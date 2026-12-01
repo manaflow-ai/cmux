@@ -265,8 +265,8 @@ fn tier_command(args: &[String]) -> anyhow::Result<serde_json::Value> {
     let folder = match parsed.one("--folder") {
         Some(dir) => {
             let dir = Path::new(dir);
-            let estimate = crate::link::sync_cli::estimate::of_folder(dir)?;
-            Some(Folder { local_work: local_work(dir), past_copy_limits: estimate.why.is_some() })
+            // The Cloud machine copy and its limits went with Cloud machines: nothing is past them.
+            Some(Folder { local_work: local_work(dir), past_copy_limits: false })
         }
         None => None,
     };

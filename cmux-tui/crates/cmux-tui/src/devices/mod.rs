@@ -18,9 +18,9 @@ mod reach_tests;
 mod removal;
 pub(crate) mod removed;
 pub(crate) mod setup;
+mod ssh_remote;
 #[cfg(test)]
 mod tests;
-mod this_mac;
 
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::PathBuf;
@@ -717,12 +717,11 @@ fn add(args: &[String]) -> anyhow::Result<()> {
     };
     match AddRoute::of(flags.has("hub")) {
         AddRoute::Enroll => enroll(host, &flags),
-        AddRoute::HubJoin => match access_token(&flags)? {
-            Some(access) => hub_join(host, &flags, access, started),
-            None => bail!(
-                "not signed in to cmux here, so {host} cannot join through the hub\nnext: cmux login, then add it again, or drop --hub to add it as a direct ssh peer"
-            ),
-        },
+        // The hub join went with the old agent daemon (engine port pending).
+        AddRoute::HubJoin => {
+            let _ = (access_token(&flags)?, started);
+            bail!("adding {host} through the hub is not available in this build")
+        }
     }
 }
 
@@ -757,128 +756,6 @@ fn access_token(flags: &Flags) -> anyhow::Result<Option<zeroize::Zeroizing<Strin
 #[cfg(not(unix))]
 fn access_token(_flags: &Flags) -> anyhow::Result<Option<zeroize::Zeroizing<String>>> {
     Ok(None)
-}
-
-/// The hub join (acpmux `cli/ssh_join.rs`, the same steps the app's `_acpmux/machine_join_ssh`
-/// runs): each step as it goes, then the machine or the failure's next step.
-fn hub_join(
-    host: &str,
-    flags: &Flags,
-    access: zeroize::Zeroizing<String>,
-    started: std::time::Instant,
-) -> anyhow::Result<()> {
-    use acpmux::cli::ssh_join;
-    #[cfg(unix)]
-    let hub = Some(
-        crate::cli::platform_origin(flags.value("platform"), &|key: &str| std::env::var(key).ok())
-            .map_err(usage)?,
-    );
-    #[cfg(not(unix))]
-    let hub = flags.value("platform").map(str::to_owned);
-    let request = ssh_join::Request {
-        host: host.to_owned(),
-        name: flags.value("name").map(str::to_owned),
-        hub,
-    };
-    let json_out = flags.has("json");
-    // `started`: the whole command's time: the join, then this Mac's own join and the wait for the
-    // hub to list the machine (Door A timing run: "Added doora-vm-1 in 12 s" after 33.3 s).
-    let mut emit = |p: ssh_join::Progress| {
-        if json_out {
-            let mut line = serde_json::to_value(&p).unwrap_or_default();
-            line.set("event", json!("progress"));
-            println!("{line}");
-        } else if p.state == "running" && p.detail.is_empty() {
-            println!("  {:<8} {:>3} s  {}", p.step.as_str(), p.seconds, p.step.doing());
-        } else {
-            println!("  {:<8} {:>3} s  {}", p.step.as_str(), p.seconds, p.detail);
-        }
-        let _ = std::io::stdout().flush();
-    };
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .context("cannot start the join")?;
-    #[cfg(unix)]
-    let mac_access = zeroize::Zeroizing::new(access.as_str().to_owned());
-    let outcome = runtime.block_on(ssh_join::join_as(&request, access, &mut emit));
-    let name = outcome.machine.as_ref().map_or(host, |m| m.name.as_str());
-    // This Mac on the hub mesh too, as the same person: the far machine's join grants the
-    // person's own machines, and a grant reaches only a machine on the mesh (this_mac.rs).
-    #[cfg(unix)]
-    let this_mac = match (&outcome.machine, request.hub.as_deref()) {
-        (Some(machine), Some(origin)) => {
-            let mut acp = |words: &[&str], stdin: Option<&str>| {
-                crate::cli::acp_json(words, stdin, std::time::Duration::from_secs(60))
-            };
-            if json_out {
-                println!(
-                    "{}",
-                    json!({"event": "progress", "step": "this_mac", "state": "running",
-                           "seconds": started.elapsed().as_secs()})
-                );
-            } else {
-                println!(
-                    "  {:<8} {:>3} s  putting this Mac on the mesh",
-                    "this-mac",
-                    started.elapsed().as_secs()
-                );
-            }
-            let _ = std::io::stdout().flush();
-            // The hub lists it by its joined name, else by the host name an older acpmux on it
-            // heartbeats with.
-            Some(this_mac::run(
-                origin,
-                &mac_access,
-                &machine.name,
-                machine.hostname.as_deref(),
-                this_mac::LISTED_WITHIN,
-                &mut acp,
-            ))
-        }
-        _ => None,
-    };
-    #[cfg(not(unix))]
-    let this_mac: Option<this_mac::Done> = None;
-    let seconds = started.elapsed().as_secs();
-    record(
-        if outcome.ok { "device.added" } else { "device.add_failed" },
-        json!({
-            "device": format!("joined:{name}"),
-            "host": host,
-            "method": "hub-join",
-            "seconds": seconds,
-            "joinSeconds": outcome.seconds,
-            "failure": outcome.failure.as_ref().map(|f| f.kind),
-        }),
-    );
-    if json_out {
-        let mut line = outcome.to_value();
-        line.set("event", json!("done"));
-        line.set("seconds", json!(seconds));
-        line.set("joinSeconds", json!(outcome.seconds));
-        if let Some(done) = &this_mac {
-            line.set("thisMac", done.to_value());
-        }
-        println!("{line}");
-    }
-    match (&outcome.machine, &outcome.failure) {
-        (Some(machine), _) => {
-            if !json_out {
-                if outcome.already_joined {
-                    // Door A re-add: the machine kept its record, and no join line was minted.
-                    println!(
-                        "{} was already joined to your account: kept its record {}",
-                        machine.name, machine.machine_id
-                    );
-                }
-                println!("{}", this_mac::added_line(&machine.name, seconds, this_mac.as_ref()));
-            }
-            Ok(())
-        }
-        (None, Some(failure)) => bail!("{}\nnext: {}", failure.message, failure.next),
-        (None, None) => bail!("{host} was not added"),
-    }
 }
 
 /// The direct ssh enroll (`cmux acp host enroll`): this binary copied to HOST, which then runs

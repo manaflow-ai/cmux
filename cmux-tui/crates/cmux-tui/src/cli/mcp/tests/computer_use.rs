@@ -78,9 +78,9 @@ fn fake_worker(log: &std::path::Path) -> upstream::Proxied {
         std::fs::write(&script, FAKE_WORKER).unwrap();
         script
     });
-    let catalog = acpmux::computer_use::tools::mcp_list().to_string();
+    let catalog = crate::computer_use_bridge::tools::mcp_list().to_string();
     let specs = upstream::specs(Some(
-        json!([{"name": acpmux::computer_use::tools::SERVER_NAME, "command": "python3",
+        json!([{"name": crate::computer_use_bridge::tools::SERVER_NAME, "command": "python3",
                 "args": [script], "env": {"CU_LOG": log, "CU_CATALOG": catalog}}])
         .to_string()
         .into(),
@@ -211,7 +211,7 @@ fn a_terminal_agent_with_the_cmux_tools_off_gets_only_computer_use() {
                         "params": {"clientInfo": {"name": "claude-code"}}}))
         .unwrap();
     let instructions = init["result"]["instructions"].as_str().unwrap();
-    assert!(instructions.starts_with(acpmux::computer_use::tools::INSTRUCTIONS), "{instructions}");
+    assert!(instructions.starts_with(crate::computer_use_bridge::tools::INSTRUCTIONS), "{instructions}");
     assert!(instructions.contains("cu.click"), "{instructions}");
 
     let listed =
@@ -264,7 +264,7 @@ fn docs_for_cu_answer_the_family_with_example_scripts() {
     let answer = &docs["structuredContent"];
     let names: Vec<&str> =
         answer["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    let expected: Vec<_> = acpmux::computer_use::tools::TOOLS
+    let expected: Vec<_> = crate::computer_use_bridge::tools::TOOLS
         .iter()
         .filter(|tool| tool.listed())
         .map(|tool| format!("cu_{}", tool.name))
@@ -272,11 +272,11 @@ fn docs_for_cu_answer_the_family_with_example_scripts() {
     assert_eq!(names, expected, "{answer}");
     for tool in answer["tools"].as_array().unwrap() {
         let text = tool["description"].as_str().unwrap();
-        assert!(!text.contains(acpmux::computer_use::tools::INSTRUCTIONS), "rules once: {text}");
+        assert!(!text.contains(crate::computer_use_bridge::tools::INSTRUCTIONS), "rules once: {text}");
     }
     assert_eq!(
-        answer["servers"][acpmux::computer_use::tools::SERVER_NAME],
-        acpmux::computer_use::tools::INSTRUCTIONS
+        answer["servers"][crate::computer_use_bridge::tools::SERVER_NAME],
+        crate::computer_use_bridge::tools::INSTRUCTIONS
     );
     let guide = answer["guides"][0]["text"].as_str().unwrap();
     for example in ["Fill and submit a form", "Click until a condition holds", "Read a value"] {
@@ -312,16 +312,16 @@ fn codex_keeps_its_own_computer_use_first_through_the_cmux_server() {
         let all = server.list();
         let click = all.iter().find(|t| t["name"] == "cu_click").unwrap();
         let text = click["description"].as_str().unwrap();
-        assert_eq!(text.contains(acpmux::computer_use::mcp::DEFER_PREFIX), defer, "{text}");
+        assert_eq!(text.contains(crate::computer_use_bridge::mcp::DEFER_PREFIX), defer, "{text}");
         let rules = if defer {
-            acpmux::computer_use::mcp::DEFER_INSTRUCTIONS
+            crate::computer_use_bridge::mcp::DEFER_INSTRUCTIONS
         } else {
-            acpmux::computer_use::tools::INSTRUCTIONS
+            crate::computer_use_bridge::tools::INSTRUCTIONS
         };
         assert!(text.ends_with(rules), "{client}: {text}");
         let docs = call(&mut server, "cmux_docs", json!({"query": "cu"}));
         assert_eq!(
-            docs["structuredContent"]["servers"][acpmux::computer_use::tools::SERVER_NAME],
+            docs["structuredContent"]["servers"][crate::computer_use_bridge::tools::SERVER_NAME],
             rules
         );
     }
@@ -330,7 +330,7 @@ fn codex_keeps_its_own_computer_use_first_through_the_cmux_server() {
 /// The Computer Use server as acpmux folds it, with a command that cannot start.
 fn unstartable_computer_use() -> upstream::Upstream {
     let specs = upstream::specs(Some(
-        json!([{"name": acpmux::computer_use::tools::SERVER_NAME,
+        json!([{"name": crate::computer_use_bridge::tools::SERVER_NAME,
                 "command": "/nonexistent/acpmux", "args": ["computer-use-mcp"], "env": {}}])
         .to_string()
         .into(),

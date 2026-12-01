@@ -19,7 +19,7 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Par
 
 // A `use`, not `static TEMPLATE: &str = ...`: a static initialized from another crate's static
 // gets its own copy of the 47 KB page.
-use acpmux::agent_tools::RICH_OUTPUT_DECK_HTML as TEMPLATE;
+use crate::agent_tools::RICH_OUTPUT_DECK_HTML as TEMPLATE;
 const MAIN_OPEN: &str = "<main class=\"deck\">";
 const MAIN_CLOSE: &str = "</main>";
 const TITLE_TAG: &str = "<title>Deck title</title>";

@@ -3,9 +3,8 @@
 
 use std::cell::RefCell;
 use std::path::Path;
-use std::process::Child;
 
-use acpmux::cli::hosts::{Remote, RemoteOut};
+use super::super::ssh_remote::{Remote, RemoteOut};
 use serde_json::{Value, json};
 
 use super::super::model::{Device, Kind, Role, Sources, State, Via};
@@ -187,14 +186,6 @@ impl Remote for FakeMac {
             failed("", "unexpected script")
         })
     }
-
-    fn push(&self, _: &Path, _: &str) -> anyhow::Result<()> {
-        anyhow::bail!("setup never pushes files")
-    }
-
-    fn spawn(&self, _: &str) -> anyhow::Result<Child> {
-        anyhow::bail!("setup never spawns")
-    }
 }
 
 /// The asking side, with a fixed feed.
@@ -267,12 +258,6 @@ impl Remote for Borrowed<'_> {
     }
     fn exec(&self, script: &str, stdin: Option<&[u8]>) -> anyhow::Result<RemoteOut> {
         self.0.exec(script, stdin)
-    }
-    fn push(&self, local: &Path, remote: &str) -> anyhow::Result<()> {
-        self.0.push(local, remote)
-    }
-    fn spawn(&self, script: &str) -> anyhow::Result<Child> {
-        self.0.spawn(script)
     }
 }
 

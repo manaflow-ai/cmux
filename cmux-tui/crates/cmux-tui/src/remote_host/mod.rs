@@ -157,37 +157,16 @@ pub(crate) fn run(rest: &[String]) -> i32 {
     }
 }
 
-/// `cmux host ticket|join …` = `cmux acp host ticket|join …`. `join --serve`
-/// first turns remote hosting on (`cmux host enable`, which needs a signed-in
-/// tailnet and changes nothing in it); its report goes to stderr, so stdout
-/// stays the join's one JSON object, and a failure there never stops the join.
-/// The join reads its ticket from this process's stdin, so the enable child
-/// gets none of it: no ticket in its argv, and a closed stdin.
+/// `cmux host ticket|join …` were the old agent daemon's machine pairing (`cmux acp host`),
+/// which this build does not have (engine port pending): both refuse.
 #[cfg(unix)]
-fn pairing(verb: &str, args: &[String]) -> i32 {
-    let mut rest = args.to_vec();
-    let before = rest.len();
-    rest.retain(|arg| verb != "join" || arg != "--serve");
-    if rest.len() != before {
-        let enabled = self_exe().and_then(|exe| {
-            use std::os::fd::AsFd;
-            let stderr = std::io::stderr().as_fd().try_clone_to_owned()?;
-            Ok(enable_before_join(exe).stdout(stderr).status()?)
-        });
-        match enabled {
-            Ok(status) if status.success() => {}
-            Ok(_) => {
-                eprintln!("cmux host join: remote hosting is not on (see above); joining anyway");
-            }
-            Err(e) => eprintln!("cmux host join: remote hosting is not on ({e:#}); joining anyway"),
-        }
-    }
-    let argv = ["host", verb].into_iter().map(String::from).chain(rest);
-    crate::acp::run_scope("acp", argv.map(std::ffi::OsString::from).collect())
+fn pairing(verb: &str, _args: &[String]) -> i32 {
+    eprintln!("cmux host {verb}: machine pairing is not available in this build");
+    1
 }
 
 /// `cmux host enable`, run by `join --serve` before the join reads stdin.
-#[cfg(unix)]
+#[cfg(all(unix, test))]
 fn enable_before_join(exe: impl AsRef<std::ffi::OsStr>) -> cmux_process::Command {
     let mut cmd = cmux_process::Command::new(exe);
     cmd.args(["host", "enable"]).stdin(cmux_process::Stdio::null());

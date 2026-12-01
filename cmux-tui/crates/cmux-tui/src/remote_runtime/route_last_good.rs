@@ -26,7 +26,7 @@
 //! a number a reader of this file can take.
 //!
 //! No dial waits on the disk (cmuxterm-hq#37116 F2): a connect, a failure and each leg's
-//! outcome queue their change ([`acpmux::write_behind`]), and one thread per memory reads the
+//! outcome queue their change ([`super::write_behind`]), and one thread per memory reads the
 //! file, applies every change queued since its last round and writes it once (temp file,
 //! fsync, rename). Before, each of them did that inline on the dial's task, and every raced
 //! loser did it as its dial was dropped, right as the winner's connection was handed back. A
@@ -117,7 +117,7 @@ pub(super) struct LastGoodRoute {
     /// The routes broken on this network (keyed by route hash).
     broken: cmux_braid_path::LastGood<(), String>,
     /// Writes the queued changes to `path`, off the dial (`None`: in memory only).
-    writer: Option<acpmux::write_behind::WriteBehind<Op>>,
+    writer: Option<super::write_behind::WriteBehind<Op>>,
 }
 
 impl LastGoodRoute {
@@ -163,7 +163,7 @@ impl LastGoodRoute {
         let broken = cmux_braid_path::LastGood::new(STALE_AFTER);
         let writer = path.clone().map(|path| {
             let (daemon, network) = (daemon.clone(), network.clone());
-            acpmux::write_behind::WriteBehind::new(move |ops: Vec<Op>| {
+            super::write_behind::WriteBehind::new(move |ops: Vec<Op>| {
                 write_ops(&path, &daemon, network.as_deref(), ops);
             })
         });

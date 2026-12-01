@@ -14,7 +14,6 @@ use cmux_link::pairing::Pairings;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
-use super::acpmux::AcpmuxTarget;
 use super::dial::{Overlay, serve_dial_line};
 use super::inbound::{InboundRefused, serve_inbound_watched};
 use cmux_link::stamp::LinkPeer;
@@ -272,22 +271,19 @@ async fn serve_local_request<O: Overlay>(
     serve_dial_line(stream, &first, &*overlay, &pairings, Some(peers.revocations())).await;
 }
 
-/// Serve overlay streams from paired peers. Without a session socket and
-/// without an acpmux target this link only dials, and inbound streams are
-/// closed.
+/// Serve overlay streams from paired peers. Without a session socket this link only dials,
+/// and inbound streams are closed.
 pub(super) async fn serve_overlay<L: OverlayListener>(
     mut listener: L,
     peers: Arc<Peers>,
     session_socket: Option<PathBuf>,
     owner: Option<Arc<OwnerSession>>,
-    acpmux: AcpmuxTarget,
 ) {
     // Every paired stream is read: a link that serves nothing else still takes its peers' rekeys.
     let rekey = peers.rekey_target();
     while let Some((stream, key, address)) = listener.accept().await {
         let rekey = rekey.clone();
         let session_socket = session_socket.clone();
-        let acpmux = acpmux.clone();
         let pairings = peers.snapshot();
         let owner = owner.clone();
         let revocations = peers.revocations();
@@ -302,20 +298,13 @@ pub(super) async fn serve_overlay<L: OverlayListener>(
                 &pairings,
                 session_socket.as_deref(),
                 owner.as_deref(),
-                &acpmux,
                 Some(revocations),
                 Some(&rekey),
             )
             .await;
             // Owner session refusals are security events: always log them.
-            match served {
-                Err(InboundRefused::Owner(why)) => {
-                    eprintln!("cmux link: owner session refused ({why:?}) for {address}");
-                }
-                Err(InboundRefused::PhoneCarrier(why)) => {
-                    eprintln!("cmux link: phone chat ended ({why}) for {address}");
-                }
-                _ => {}
+            if let Err(InboundRefused::Owner(why)) = served {
+                eprintln!("cmux link: owner session refused ({why:?}) for {address}");
             }
         });
     }

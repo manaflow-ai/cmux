@@ -292,16 +292,7 @@ pub(super) async fn run_daemon(
         pause_daemon_cleanup(&state_dir, DaemonCleanupPausePhase::BeforeReadySend);
         let mut shutdown_failures = Vec::new();
         if ready.send(Ok(info)).is_ok() {
-            // A Cloud machine's carrier (a grant config) also bridges the
-            // acpmux service to this user's acpmux carrier socket, in the
-            // home `cmux acp` resolves.
-            #[cfg(unix)]
-            let acpmux_socket = options
-                .carrier_grant_config
-                .as_ref()
-                .and_then(|_| crate::acp::daemon_acpmux_home())
-                .map(|home| cmux_remote::acpmux_bridge::socket_path(&home));
-            #[cfg(not(unix))]
+            // The agent stream bridge went with the old agent daemon.
             let acpmux_socket = None;
             let services = DaemonServices::with_carrier_sockets(
                 workspace,

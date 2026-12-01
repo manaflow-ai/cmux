@@ -19,7 +19,7 @@
 use std::process::Stdio;
 use std::sync::LazyLock;
 
-use acpmux::cli::hosts::{Remote, RemoteOut, SshRemote};
+use super::ssh_remote::{Remote, RemoteOut, SshRemote};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -800,7 +800,7 @@ pub(crate) fn route(device: &Device, sources: &Sources) -> Result<String, String
             .and_then(|p| p.get("url").and_then(Value::as_str))
             .unwrap_or_default();
         if url.starts_with("ssh://") {
-            return acpmux::peer::ssh_target(url)
+            return super::ssh_remote::ssh_target(url)
                 .map(|t| t.destination)
                 .map_err(|why| format!("its peer URL is refused: {why}"));
         }

@@ -74,20 +74,12 @@ ignore.workspace = true
 cmux-json.workspace = true
 cmux-intent.workspace = true
 cmux-egress.workspace = true
-cmux-lifeline.workspace = true
 cmux-build-space.workspace = true
 cmux-phone-page.workspace = true
 cmux-cloud-client.workspace = true
-# `cmux vm new --provider gcp`'s sizes (args::create_size), the app's create's table, and
-# `cmux vm new --size` headless: the app's size ladder (args.rs CREATE_SIZES).
-cmux-cloud-handlers.workspace = true
 cmux-apps.workspace = true
 cmux-cloud-environment.workspace = true
-cmux-cloud-machine.workspace = true
-cmux-cloud-disk.workspace = true
 cmux-cloud-wire.workspace = true
-# `cmux chat --repo`: the repository spec `cloud new-machine --repo` reads (cli/chat_start/local_repo.rs).
-cmux-cloud-start-core.workspace = true
 cmux-tailnet-join.workspace = true
 ghostty-vt.workspace = true
 cmux-theme-tokens.workspace = true
@@ -113,13 +105,8 @@ cmux-migrate.workspace = true
 cmux-conversation.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
-# `cmux vm`: the cmux VM API CLI (workers/cmux-vm/cli), linked in process so the
-# bundle needs no cmux-vm binary. Its TLS rides this crate's rustls (ring).
-cmux-vm = { path = "../../../workers/cmux-vm/cli/crates/cmux-vm", default-features = false }
 # `cmux vm token create`'s mint rules, shared with the app (cli/vm.rs `mint_exit`).
 cmux-cloud-config.workspace = true
-# `cmux vm pool`: the CI runner pool surge and idle pause (cli/vm.rs).
-cmux-vm-pool.workspace = true
 cmux-api-compat.workspace = true
 # `cmux settings list|schema|validate`: the settings schema and owner state.
 cmux-config.workspace = true
@@ -187,24 +174,15 @@ cmux-secret-scan.workspace = true
 cmux-node-key.workspace = true
 # The OS secret store and no-echo prompts (`cmux vault`, `cmux keys`).
 cmux-secret-store.workspace = true
+# `cmux share-host` and Share This Mac with the app closed (share_host_cli.rs).
+cmux-share-host.workspace = true
+clap = { version = "4.5", features = ["derive"] }
 # `cmux link sync pull` merges a text file both sides changed by line.
 diffy.workspace = true
 uuid.workspace = true
 wait-timeout.workspace = true
 # Verifies the signed invite-wave flags (feature_flags.rs); tests sign with it.
 ring.workspace = true
-# `cmux acp` and the `acpmux` multicall name (plans/cmux-next/cli.md), unix
-# only; on every platform, the tailnet CLI wrapper `remote_host` shares
-# (acpmux::tailnet). `-p acpmux` checks on Windows in the same CI job.
-# Without its `build-id` feature: this crate installs acpmux's build id at
-# start (acpmux-build-id docs), so a new stamp does not recompile acpmux.
-acpmux = { path = "../acpmux", default-features = false }
-acpmux-build-id = { path = "../acpmux-build-id" }
-# acpmux's terminal UI, its own crate (acpmux is headless): main installs it at start, so
-# `cmux acp attach` (the app's chat-in-a-terminal-tab, `acp.rs` `chat_tab_command`) and the
-# bundle's `acpmux` symlink open it (acpmux `src/tui_entry.rs`).
-acpmux-tui = { path = "../acpmux-tui" }
-cmux-autocloud = { path = "../cmux-autocloud" }
 # A device row's kind and glyph (`devices/model.rs`).
 cmux-device-kind = { path = "../cmux-device-kind" }
 
@@ -219,9 +197,6 @@ mimalloc = { version = "0.1", default-features = false }
 cmux-computer-use = { workspace = true, features = ["desktop", "server"] }
 
 [target.'cfg(unix)'.dependencies]
-# `cmux link live` (cmux-tui/src/link/sync_cli/live.rs, compiled into this lib too): AutoCloud live two-way sync;
-# unix-only, as in cmux-tui's manifest.
-cmux-live-sync.workspace = true
 # `cmux sign-clones sweep [--dry-run]`: the app's leftover Chromium clones (cli/sign_clones.rs).
 cmux-sign-clone-sweep = { path = "../cmux-sign-clone-sweep" }
 # The UI-loop watchdog's stack sample of the loop thread (ui_watchdog/sampler.rs); the lockfile
@@ -236,16 +211,9 @@ cmux-browser-host = { path = "../cmux-browser-host" }
 # stays its own Cargo workspace with its own binary (npm packages, the Linux
 # tree, their own tests); only the cmux-next bundle links them.
 cmux-agent-screen-detection = { path = "../../bindings/examples/rust-agent-screen-detection" }
-cmux-cloud = { path = "../../../first-party-apps/cloud/server" }
-# The phone_chat link service (src/link/phone_chat.rs): the same adapter hostd serves.
-cmux-cloud-phone-acp.workspace = true
-# The app's acpmux is this binary (bin/acpmux aliases bin/cmux), so it carries acpmux's shipping
-# hub carrier here (scripts/ci/acpmux-build-features.sh); cmux-remote is below already.
-acpmux = { path = "../acpmux", default-features = false, features = ["hub-carrier"] }
 cmux-app-host = { workspace = true, features = ["engine"] }
 # `cmux carrier dial --service desktop`: the desktop's datagram link (carrier/rd_link.rs).
 cmux-rd-link = { path = "../cmux-rd-link", features = ["net"] }
-cmux-cloud-api.workspace = true
 # `cmux cloud journey` (cli/cloud_journey.rs): the agent test account's password sign-in.
 cmux-stack-auth.workspace = true
 # `cmux automation` (cli/automation.rs, unix only): the store and the launchd runner use

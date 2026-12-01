@@ -204,10 +204,10 @@ fn shell_line(argv: &[String]) -> String {
         if first.contains('=') || SHELL_RESERVED.split_whitespace().any(|word| word == first) {
             format!("'{}'", first.replace('\'', "'\\''"))
         } else {
-            super::cloud_start_chat::shell_quote(first)
+            shell_quote(first)
         };
     std::iter::once(command)
-        .chain(rest.iter().map(|word| super::cloud_start_chat::shell_quote(word)))
+        .chain(rest.iter().map(|word| shell_quote(word)))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -301,4 +301,14 @@ pub(in crate::cli) fn send_exit_code(receipt: &Value, exit_with_status: bool) ->
 
 fn humantime(duration: Duration) -> String {
     roster::age(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// `word` as one POSIX shell word: single quotes, each `'` written as `'\''`.
+pub(in crate::cli) fn shell_quote(word: &str) -> String {
+    if !word.is_empty()
+        && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+,:@%=".contains(&b))
+    {
+        return word.to_owned();
+    }
+    format!("'{}'", word.replace('\'', r"'\''"))
 }

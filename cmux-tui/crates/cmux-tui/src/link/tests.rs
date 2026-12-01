@@ -419,7 +419,6 @@ async fn a_revoked_pairing_closes_an_open_owner_session_and_refuses_a_redial() {
                 &pairings(),
                 Some(session_socket.as_path()),
                 Some(&config),
-                &super::acpmux::AcpmuxTarget::Off,
                 Some(super::inbound::Revocations {
                     view: receiver,
                     open: std::sync::Arc::default(),

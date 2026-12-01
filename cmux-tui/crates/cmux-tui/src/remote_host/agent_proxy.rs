@@ -16,13 +16,15 @@ const MAX_FRAME: usize = 128 * 1024;
 /// the settings file cannot be read), a teammate gets exactly the 1a verbs.
 #[cfg(not(test))]
 fn chat_multiplayer() -> bool {
-    use acpmux::user_settings::{self, Settings};
-    match user_settings::read() {
-        Settings::Parsed(doc) => {
-            user_settings::value(&doc, "labs.chatMultiplayer") == Some(Value::Bool(true))
-        }
-        Settings::Missing | Settings::Unreadable(_) => false,
-    }
+    let path = cmux_config::location::config_path();
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| cmux_config::jsonc::strip(&text).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|doc| {
+            doc.get("labs.chatMultiplayer").or_else(|| doc.pointer("/labs/chatMultiplayer")).cloned()
+        })
+        == Some(Value::Bool(true))
 }
 
 /// The presence verbs `labs.chatMultiplayer` adds, by role: a guest is seen viewing (design

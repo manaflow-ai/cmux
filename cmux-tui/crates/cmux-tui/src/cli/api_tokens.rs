@@ -19,7 +19,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
-use super::inference_gateway::TokenSource;
+use super::token_source::TokenSource;
 use super::{OutputMode, UsageError};
 
 /// The API token a script exports (`export CMUX_TOKEN=cmux_pat_…`).
@@ -570,7 +570,7 @@ pub(super) fn execute(
         .map_err(|e| internal(&e))?;
     let source = token_source(command, env);
     let (token, issued_by) = runtime
-        .block_on(super::inference_gateway::backend_credential(&source, command.team.as_deref()))
+        .block_on(super::token_source::backend_credential(&source, command.team.as_deref()))
         .map_err(|why| {
             Failure::new(
                 "auth.no_token",
@@ -592,7 +592,7 @@ pub(super) fn execute(
         .or_else(|| env("CMUX_PLATFORM_URL").or_else(|| env("CMUX_PLATFORM_ORIGIN")))
         .filter(|p| !p.trim().is_empty())
         .map(|p| {
-            super::cloud_client_session::secure_origin(p.trim())
+            super::cloud_origin::secure_origin(p.trim())
                 .map_err(|m| m.replace("the cmux API", "the cmux platform"))
         })
         .transpose()

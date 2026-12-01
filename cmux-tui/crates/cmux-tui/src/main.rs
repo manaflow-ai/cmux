@@ -8,13 +8,14 @@
 
 use cmux_json::JsonSet as _;
 
-#[cfg(unix)]
-mod acp;
 // This build's identity, installed by the binary (cmux-tui src/bin/cmux-tui.rs).
 #[cfg(unix)]
 mod agent_browser_provider;
 #[cfg(unix)]
 mod agent_computer_use;
+mod agent_tools;
+#[cfg(unix)]
+mod computer_use_bridge;
 #[cfg(unix)]
 mod agent_mcp_choice;
 pub mod build_identity;
@@ -31,12 +32,13 @@ mod app;
 mod app_identity;
 #[cfg(unix)]
 mod node_home;
+mod nested_env;
+#[cfg(unix)]
+mod share_host_cli;
 mod attention;
 mod browser_input;
 #[cfg(unix)]
 mod build_adopt;
-#[cfg(unix)]
-mod carrier;
 mod classic_hooks;
 #[cfg(unix)]
 mod claude_plugin;
@@ -1904,24 +1906,10 @@ pub fn main() -> std::process::ExitCode {
     cmux_tui_core::server::install_build_stamp(build_stamp());
     cmux_tui_core::server::hooks::install_hooks();
     cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
-    acpmux::hub::install_build(acpmux_build_id::build());
-    // acpmux is headless; its interactive commands open the terminal UI this binary links.
-    acpmux_tui::install();
     #[cfg(unix)]
     cmux_tui_core::git_seed::on_seeded(seed_deps_warm::warm_seeded_deps);
     // The daemon's `device-setup` (the app's set-up buttons) runs `cmux device setup|start`'s code.
     cmux_tui_core::device_setup::on_device_setup(devices::setup::daemon_run);
-    // `cmux` (CLI and mux) and `acpmux` (a symlink) are one binary, one version.
-    #[cfg(unix)]
-    if std::env::args_os()
-        .next()
-        .as_deref()
-        .and_then(|argv0| Path::new(argv0).file_name())
-        .is_some_and(|name| name == "acpmux")
-    {
-        let code = acp::run_standalone(std::env::args_os().skip(1).collect());
-        return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
-    }
     // Hook helper mode and classic cmux's hook commands (see `classic_hooks::run`).
     if let Some(code) = classic_hooks::run() {
         return code;
@@ -1985,13 +1973,6 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
         // unwind: `cli::run` installs that hook (its own build is panic=abort).
         "cmux-agent-screen-detection" => cmux_agent_screen_detection::cli::run(args()),
         // What a `main` returning `io::Result` prints and exits with on an error.
-        "cmux-cloud-plugin" | "cmux-cloud" => match cmux_cloud::run_stdio() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("Error: {error:?}");
-                ExitCode::FAILURE
-            }
-        },
         _ => return None,
     })
 }
@@ -2081,61 +2062,12 @@ fn run_main() {
     // beside it when that is this build (macOS; host_exe.rs).
     #[cfg(unix)]
     cmux_tui_core::host_exe::use_sibling_host(build_identity::identity());
-    // `cmux acp …` (and `cmux harness|chats …` = `cmux acp harness|chats …`) runs acpmux in
-    // this process. It needs none of the mux's provider credentials or signal handlers.
-    // `cmux share screens|start|stop|move …`: the screen shares, read and changed by this
-    // machine's daemon device at the device hub (acpmux `share-host`), with no app needed.
-    // `cmux autocloud …`: cmux stripped to the essentials (RFD 0139), an agent chat on any
-    // machine in the terminal: sign in, readiness, the agent's stream, and a chat that survives
-    // a dropped link. Its links dial through this binary (`carrier dial`, `acp stdio`).
-    if raw_args.first().map(String::as_str) == Some("autocloud") {
-        discard_provider_secret_environment();
-        let args = std::iter::once(OsString::from("cmux autocloud"))
-            .chain(raw_args.iter().skip(1).map(OsString::from))
-            .collect();
-        client_log::exit(cmux_autocloud::run(args));
-    }
+    // `cmux share-host …` and `cmux share screens|start|stop|move …`: Share This Mac, served
+    // with the app closed by `cmux share-host serve` (share_host_cli.rs).
     #[cfg(unix)]
-    if let Some(args) = cli::share_screen_args(&raw_args) {
+    if let Some(words) = share_host_cli::words(&raw_args) {
         discard_provider_secret_environment();
-        client_log::exit(acp::run_as(args, "cmux"));
-    }
-    #[cfg(unix)]
-    if let Some(head) = raw_args.first().map(String::as_str)
-        && (matches!(head, "acp" | "harness" | "chats" | "board" | "care")
-            || cli::agent_engine_requested(&raw_args)
-            || cli::TOP_LEVEL_ENGINE_VERBS.contains(&head))
-    {
-        discard_provider_secret_environment();
-        // From raw_args, not args_os: `cmux help chats` became `chats --help` there, and
-        // std::env::args() above already refused argv that is not UTF-8.
-        let args = cli::acp_scope_args(&raw_args);
-        client_log::exit(acp::run_scope(head, args));
-    }
-    #[cfg(unix)]
-    if let Some(args) = cli::agent_acp_scope_args(&raw_args) {
-        discard_provider_secret_environment();
-        client_log::exit(acp::run_as(args, "cmux agent"));
-    }
-    // Windows machine join installs the session engine as its own executable.
-    // Launch that binary so its daemon and agent hosts use the Windows install.
-    #[cfg(windows)]
-    if cli::agent_engine_requested(&raw_args) {
-        discard_provider_secret_environment();
-        let result = std::env::home_dir()
-            .ok_or_else(|| io::Error::other("cannot locate the Windows user profile"))
-            .and_then(|home| {
-                cmux_process::Command::new(home.join(".local/bin/acpmux.exe"))
-                    .args(cli::acp_scope_args(&raw_args))
-                    .status()
-            });
-        match result {
-            Ok(status) => client_log::exit(status.code().unwrap_or(1)),
-            Err(error) => {
-                eprintln!("cmux agent: cannot run the Windows session engine: {error}");
-                client_log::exit(1);
-            }
-        }
+        client_log::exit(share_host_cli::run(words));
     }
     // `cmux host enable|serve|dial|…`: remote hosting, on every platform
     // (plans/cmux-next/remote-hosts.md). The other `host` verbs are the
@@ -2994,10 +2926,6 @@ fn run_server(
     }
     loopback_policy::install(&mux, loopback_forward_policy);
     mux.start_terminal_warm_compact();
-    #[cfg(unix)]
-    mux.watch_agent_chats(acp::daemon_socket_path());
-    #[cfg(unix)]
-    acp::install_daemon_acpmux(&mux, &socket_path);
     #[cfg(unix)]
     mux.set_agent_start_host(agent_start_host::source());
     let served_socket = pending_server.into_bound_path();

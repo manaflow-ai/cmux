@@ -1062,35 +1062,18 @@ mod live {
     }
 
     fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
-        crate::acp::configure_home();
         Ok(tokio::runtime::Builder::new_current_thread().enable_all().build()?)
     }
 
-    /// The id of this machine's acpmux session `key` names.
+    /// The id of this machine's chat `key` names. The chat list was the old agent daemon's
+    /// (engine port pending): `key` is taken as the id.
     pub(super) fn resolve_session(key: &str) -> anyhow::Result<String> {
-        runtime()?.block_on(async {
-            let client = acpmux::deliver::connect().await?;
-            Ok(acpmux::deliver::resolve_session(&client, key).await?.0)
-        })
+        Ok(key.to_owned())
     }
 
-    /// This machine's acpmux sessions (none when acpmux is not running).
+    /// This machine's chats: none until the agent engine lists them (engine port pending).
     pub(super) fn local_sessions() -> Vec<(String, String)> {
-        let listed = runtime().and_then(|runtime| {
-            runtime.block_on(async {
-                let client = acpmux::deliver::connect().await?;
-                acpmux::deliver::sessions(&client).await
-            })
-        });
-        listed
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|s| {
-                let id = s.get("sessionId").and_then(Value::as_str)?;
-                let name = s.get("name").and_then(Value::as_str).unwrap_or_default();
-                Some((id.to_owned(), name.to_owned()))
-            })
-            .collect()
+        Vec::new()
     }
 }
 

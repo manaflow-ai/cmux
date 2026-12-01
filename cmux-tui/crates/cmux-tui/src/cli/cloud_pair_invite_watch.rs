@@ -24,7 +24,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
-use super::cloud_client_session::secure_origin;
+use super::cloud_origin::secure_origin;
 
 // timeout: a WebSocket upgrade that never completes fails the watch (the card says lost).
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(20);

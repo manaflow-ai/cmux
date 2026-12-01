@@ -177,7 +177,7 @@ pub(super) fn acpmux_panic_log() -> PathBuf {
     if let Some(home) = crate::node_home::path() {
         return home.join(ACPMUX_PANIC_LOG);
     }
-    acpmux::config::panic_log_path()
+    crate::nested_env::legacy_home().join(ACPMUX_PANIC_LOG)
 }
 
 /// The Sentry event for one panic line; None for a test line or a line that is not a panic.

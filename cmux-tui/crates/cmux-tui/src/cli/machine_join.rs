@@ -43,7 +43,7 @@ use std::io::{IsTerminal as _, Write};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cmux_cloud_machine::refusals;
+use cmux_cloud_client::refusals;
 use serde_json::{Map, Value, json};
 
 use super::{GlobalArgs, OutputMode, UsageError};
@@ -492,7 +492,7 @@ pub(crate) fn platform_origin(
         .filter(|raw| !raw.trim().is_empty())
         .or_else(|| cmux_cloud_client::backend::platform_origin_from(env))
         .unwrap_or_else(|| DEFAULT_ORIGIN.to_owned());
-    super::cloud_client_session::secure_origin(raw.trim())
+    super::cloud_origin::secure_origin(raw.trim())
         .map_err(|message| message.replace("the cmux API", "the cmux platform"))
 }
 
@@ -775,7 +775,7 @@ fn entries(body: Value) -> Option<Vec<Value>> {
 }
 
 /// The platform's machine-join refusal codes. Errors print only these and the codes of the
-/// platform's Cloud refusal table ([`cmux_cloud_machine::refusals::PLATFORM`]: a cap, a rate
+/// platform's Cloud refusal table ([`cmux_cloud_client::refusals::PLATFORM`]: a cap, a rate
 /// limit, a machine's state), each from its own table.
 const KNOWN_CODES: &[&str] = &[
     "lease.not_found",
@@ -1553,18 +1553,13 @@ pub(super) fn merge_rows(
     (result, None)
 }
 
-/// How long `machine list` waits for acpmux's own machines (`acp host ls`), a local read.
-const PEER_READ_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// The machines acpmux reaches itself (`acpmux machine add HOST`), each a valid
 /// `cmux chat --on NAME` (hq#11835: such a machine was in `acpmux machine ls` and took
 /// chats from acpmux, but `machine list` and `--on` did not know it). `None` when no
 /// acpmux runs here: it reaches no machine, and a list never starts one.
 pub(super) fn read_peers() -> Option<Result<Vec<Value>, String>> {
-    if !acpmux::config::socket_path().exists() {
-        return None;
-    }
-    Some(super::chat_start::joined::peers_within(PEER_READ_TIMEOUT))
+    // The old agent daemon is gone (engine port pending): it reaches no machine.
+    None
 }
 
 /// `result` with `peers` (a [`read_peers`]) added. Fails open with a note on stderr,

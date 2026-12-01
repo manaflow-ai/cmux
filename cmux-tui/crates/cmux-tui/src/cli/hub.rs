@@ -21,7 +21,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
-use super::inference_gateway::{TokenSource, backend_credential};
+use super::token_source::{TokenSource, backend_credential};
 
 pub(super) const HELP: &str = "\
 cmux hub: link accounts (Stripe, GitHub) and let your agents call them under your rules.
@@ -352,7 +352,7 @@ pub(super) fn parse(
     });
     let platform = match platform.or_else(|| env("CMUX_PLATFORM_URL")) {
         Some(p) => Some(
-            super::cloud_client_session::secure_origin(p.trim())
+            super::cloud_origin::secure_origin(p.trim())
                 .map_err(|m| m.replace("the cmux API", "the cmux platform"))?,
         )
         // The person named this platform (--platform or the env); a redirect off it is still checked.

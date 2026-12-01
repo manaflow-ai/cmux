@@ -73,16 +73,6 @@ pub(crate) fn take_cloud_template_env() {
         unsafe { std::env::remove_var(key) };
     }
     let _ = CLOUD_TEMPLATE_ENV.set(settings);
-    // `cmux chat --cloud-token-file|--cloud-token-stdin`: the Cloud credential set for this
-    // process and its children before any thread starts (chat_start/cloud_token.rs). Arguments
-    // that are not UTF-8 are no chat start's: nothing to read.
-    #[cfg(unix)]
-    if let Ok(args) =
-        std::env::args_os().skip(1).map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
-    {
-        // SAFETY: as above: run_main's first statements, before this process starts any thread.
-        unsafe { super::cli::chat_start::cloud_token::take_from_args(&args) };
-    }
 }
 
 /// The `CMUX_TUI_CHIEF_TOOLS_SOCKET` this process started with, kept before
@@ -188,11 +178,11 @@ fn marks_agent_caller(key: &str) -> bool {
 /// The environment keys of the agent that started an owner, from the names
 /// in `env` (W5-R, bench round 4 A6): [`AGENT_CALLER_ENV`], the acpmux
 /// session's own variables, a Chief turn's messaging credential
-/// (`acpmux::config::CHIEF_CREDENTIAL_ENV`: `MUX_AGENT_TOKEN_FILE`,
+/// (`crate::nested_env::CHIEF_CREDENTIAL_ENV`: `MUX_AGENT_TOKEN_FILE`,
 /// `OPTCHAT_CHIEF_PARTICIPANT`), the starter's turn values acpmux never passes on
-/// (`acpmux::config::is_caller_scoped_key`), and, when the starter runs inside
+/// (`crate::nested_env::is_caller_scoped_key`), and, when the starter runs inside
 /// a Claude Code session (`CLAUDECODE`), what that session plants for its
-/// children (`acpmux::config::is_nested_claude_key`: `CLAUDE*`, its
+/// children (`crate::nested_env::is_nested_claude_key`: `CLAUDE*`, its
 /// `ANTHROPIC_*` proxy and auth, ...). Every terminal an owner hosts inherits
 /// its environment: a resumed Claude Code that kept them turned transcript
 /// saving off, and the starter's messaging token and acpmux token reached a
@@ -217,9 +207,9 @@ where
                 || key.starts_with(CODEX_SESSION_PREFIX)
                 || CODEX_SESSION_ENV.contains(&key)
                 || (agent_caller && CALLER_APP_SOCKET_ENV.contains(&key))
-                || acpmux::config::CHIEF_CREDENTIAL_ENV.contains(&key)
-                || acpmux::config::is_caller_scoped_key(key)
-                || (inside_claude && acpmux::config::is_nested_claude_key(key))
+                || crate::nested_env::CHIEF_CREDENTIAL_ENV.contains(&key)
+                || crate::nested_env::is_caller_scoped_key(key)
+                || (inside_claude && crate::nested_env::is_nested_claude_key(key))
         })
         .collect()
 }
