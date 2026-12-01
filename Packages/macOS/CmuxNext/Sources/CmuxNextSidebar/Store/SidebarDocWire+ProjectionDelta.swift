@@ -13,11 +13,21 @@ extension SidebarDocWire {
         var collapsed: [String]
     }
 
-    /// `{gen, full}` or `{gen, delta}`; an FFI from before deltas answers a bare projection (no `gen`).
+    /// `{gen, full}` or `{gen, delta}`; an FFI from before deltas answers a bare projection (no `gen`), read as `full`.
     nonisolated struct DeltaReply: Decodable {
         var gen: UInt64?
         var full: Projection?
         var delta: ProjectionDelta?
+
+        enum CodingKeys: String, CodingKey { case gen, full, delta }
+
+        init(from decoder: any Decoder) throws {
+            let keyed = try decoder.container(keyedBy: CodingKeys.self)
+            gen = try keyed.decodeIfPresent(UInt64.self, forKey: .gen)
+            guard gen != nil else { full = try Projection(from: decoder); return }
+            full = try keyed.decodeIfPresent(Projection.self, forKey: .full)
+            delta = try keyed.decodeIfPresent(ProjectionDelta.self, forKey: .delta)
+        }
     }
 
     /// What changed from one projection to the next; an absent field did not change.

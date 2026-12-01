@@ -82,7 +82,9 @@ public final class SidebarMirror {
         Self.calls[name, default: 0] += 1
         guard let text = request.withUnsafeBytes({ entry(handle, $0.bindMemory(to: UInt8.self).baseAddress, request.count) }) else { return nil }
         defer { cmux_sidebar_mirror_string_free(text) }
-        return Data(bytes: text, count: strlen(text))
+        let answer = Data(bytes: text, count: strlen(text))
+        if name == "project" { Self.calls["project_bytes", default: 0] += request.count + answer.count }
+        return answer
     }
     private func applyBatch(raw: Data) -> Reply? { call("batch", cmux_sidebar_mirror_apply_batch_typed, raw, Reply.init) }
     private func applyIntent(raw: Data) -> Reply? { call("intent", cmux_sidebar_mirror_apply_intent_typed, raw, Reply.init) }
@@ -208,19 +210,16 @@ public final class SidebarMirror {
     }
 
     private func deltaProjection(_ request: SidebarViewRequest, retry: Bool) -> SidebarDocWire.Projection? {
-        if deltaUnsupported {
-            guard let body = try? JSONEncoder().encode(request), let answer = projectReply(body) else { return nil }
-            return try? JSONDecoder().decode(SidebarDocWire.Projection.self, from: answer)
-        }
-        let base = deltaBase
+        // An FFI from before deltas reads the request as a plain view request: it always needs `live`.
+        let base = deltaUnsupported ? nil : deltaBase
         deltaBase = nil
         let ask = SidebarDocWire.DeltaRequest(since: base?.generation, live: base?.live == request.live ? nil : request.live,
                                               filter: request.filter, collapsed: request.collapsed)
-        guard let body = try? JSONEncoder().encode(ask), let answer = projectReply(body),
-              let reply = try? JSONDecoder().decode(SidebarDocWire.DeltaReply.self, from: answer) else { return nil }
+        guard let body = try? JSONEncoder().encode(ask),
+              let reply = json("project", cmux_sidebar_mirror_project, body, as: SidebarDocWire.DeltaReply.self) else { return nil }
         guard let generation = reply.gen else {
             deltaUnsupported = true
-            return try? JSONDecoder().decode(SidebarDocWire.Projection.self, from: answer)
+            return reply.full
         }
         if let full = reply.full {
             deltaBase = (generation, full, request.live)
@@ -236,12 +235,6 @@ public final class SidebarMirror {
 
     /// Drops the delta base: the next `project` is the whole projection (a test's fresh rebuild).
     func forgetProjectionBase() { deltaBase = nil }
-
-    private func projectReply(_ body: Data) -> Data? {
-        let answer = reply("project", cmux_sidebar_mirror_project, body)
-        Self.calls["project_bytes", default: 0] += body.count + (answer?.count ?? 0)
-        return answer
-    }
 
     /// The ops the reducer plans for `request` (`sidebar_doc::plan`: `{plan: "subgroup" | "host_group", ...}`) on the
     /// document as shown: the ops, or the refusal's code.
