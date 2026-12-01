@@ -159,6 +159,17 @@ BEFORE_BUILD_FLOOR = "12b1f9c79ea9017e8f8543399bfaf172f7e65aa2"
 BEFORE_BUILD_FLOOR_XCODE = "27.2"
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def build_floor(xcode: str | None) -> str:
     """The before floor for the tour's Xcode (XCODE: a version or an Xcode_<version>.app path, from
     cmux_next_media_runner.py's tour_xcode_app()): BEFORE_BUILD_FLOOR when it is BEFORE_BUILD_FLOOR_XCODE or
@@ -1045,7 +1056,7 @@ def record_iphone(clip_id: str, simctl: list[str], udid: str, bundle_id: str, ap
     import time
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
-    ready = ready or (lambda fd, timeout: bool(select.select([fd], [], [], timeout)[0]))
+    ready = ready or (lambda fd, timeout: bool((_readable([fd], timeout), [], [])[0]))
     spec = load_spec(clip_id)
     if not is_iphone(spec):
         raise ClipError(f"{clip_id} is not an iPhone spec (\"app\": \"iphone\")")
