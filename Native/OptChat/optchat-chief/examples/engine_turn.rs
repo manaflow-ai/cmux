@@ -42,7 +42,20 @@ fn find_options(value: &Value) -> Option<Value> {
     }
 }
 
-/// The thread's `sessionOptions` from a fresh `subscribeThread` snapshot.
+/// The first `key` anywhere in `value`.
+fn find_key(value: &Value, key: &str) -> Option<Value> {
+    match value {
+        Value::Object(map) => map
+            .get(key)
+            .cloned()
+            .or_else(|| map.values().find_map(|v| find_key(v, key))),
+        Value::Array(items) => items.iter().find_map(|v| find_key(v, key)),
+        _ => None,
+    }
+}
+
+/// The thread's `sessionOptions` (with its `tags` added) from a fresh
+/// `subscribeThread` snapshot.
 fn stored_options(source: &Source, thread: &str) -> Option<Value> {
     let endpoint = source.read().ok()?;
     let (closed_tx, _closed_rx) = channel();
@@ -62,7 +75,11 @@ fn stored_options(source: &Source, thread: &str) -> Option<Value> {
     let found = rx
         .recv_timeout(Duration::from_secs(15))
         .ok()
-        .and_then(|snapshot| find_options(&snapshot));
+        .and_then(|snapshot| {
+            let mut options = find_options(&snapshot)?;
+            options["tags"] = find_key(&snapshot, "tags").unwrap_or(Value::Null);
+            Some(options)
+        });
     conn.interrupt(&id);
     conn.close();
     found
@@ -91,12 +108,18 @@ fn main() {
         env: BTreeMap::from([
             ("OPTCHAT_E2E_PRESET".into(), "1".into()),
             ("CLAUDE_CODE_DISABLE_CLAUDE_MDS".into(), "1".into()),
+            ("CODEX_HOME".into(), "/tmp/chief-e2e-codex".into()),
+            // Refused by the engine: logged, never sent.
+            ("SUBROUTER_SESSION_KEY".into(), "e2e".into()),
         ]),
         args: vec![
             "--setting-sources".into(),
             "project,local".into(),
             "--tools".into(),
             "Bash,Read".into(),
+            "--disallowedTools".into(),
+            "WebFetch,Bash(rm *)".into(),
+            "--strict-mcp-config".into(),
         ],
         system_prompt: Some("You are the end-to-end Chief.".into()),
     };
@@ -137,9 +160,14 @@ fn main() {
         o["systemPrompt"]["mode"] == "replace"
             && o["settingSources"] == json!(["project", "local"])
             && o["stopCondition"] == "The reply says engine port ok."
-            && o.to_string().contains("CMUX_WORKSPACE_ID")
-            && o.to_string().contains("OPTCHAT_E2E_PRESET")
+            && o["tools"] == json!(["Bash", "Read"])
+            && o["disallowedTools"] == json!(["WebFetch", "Bash(rm *)"])
+            && ["CMUX_WORKSPACE_ID", "OPTCHAT_E2E_PRESET", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CODEX_HOME"]
+                .iter()
+                .all(|k| o["environmentKeys"].as_array().is_some_and(|a| a.contains(&json!(k))))
+            && !o.to_string().contains("SUBROUTER_SESSION_KEY")
             && !o.to_string().contains("ws_e2e")
+            && o["tags"].as_array().is_some_and(|t| t.contains(&json!("cmux.chief=e2e")))
     });
     let (tx, rx) = channel();
     let started = Instant::now();

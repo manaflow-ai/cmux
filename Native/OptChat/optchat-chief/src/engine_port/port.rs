@@ -11,15 +11,18 @@
 //!
 //! Names and tags: the engine has thread titles and a list of string tags. A
 //! session's name is its title and a `cmux.name=<name>` tag; each acpmux tag
-//! `k: v` is a `k=v` tag (the engine caps a tag at 512 characters; a longer
-//! one is not set, and host.log says so). Every Chief session carries
-//! `cmux.chief=<home id>`, which keeps it out of the person's thread lists.
+//! `k: v` is a `k=v` tag, sent with `thread.create` (the engine takes 32
+//! tags of up to 512 characters; one it cannot hold is left out, and
+//! host.log says so). Every Chief session carries `cmux.chief=<home id>`,
+//! which keeps it out of the person's thread lists from its first event.
 //!
 //! Presets: acpmux kept the Chief's presets (system prompt, env, args) in
 //! its config; the engine takes them per thread at `thread.create` as
 //! `sessionOptions` (`systemPrompt`, `environment`, `settingSources`,
-//! `stopCondition`). The port keeps the presets in memory and sends the
-//! resolved options with each new session.
+//! `stopCondition`, `tools`, `allowedTools`, `disallowedTools`); the engine
+//! applies the prompt, env and stop condition to Codex threads too. The
+//! port keeps the presets in memory and sends the resolved options with
+//! each new session.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -44,6 +47,17 @@ pub const NAME_TAG: &str = "cmux.name";
 pub const HARNESS_TAG: &str = "cmux.harness";
 /// The engine's longest tag (`THREAD_TAG_MAX_LENGTH`).
 const TAG_MAX: usize = 512;
+/// The most tags `thread.create` takes.
+const TAGS_MAX: usize = 32;
+/// Env names the engine refuses although their prefix is allowed (credentials).
+const ENV_REFUSED: [&str; 4] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CODEX_API_KEY",
+];
+/// Env name prefixes the engine takes (`CMUX_ENGINE_*` excepted).
+const ENV_PREFIXES: [&str; 5] = ["CMUX_", "OPTCHAT_", "CLAUDE_CODE_", "CODEX_", "ANTHROPIC_"];
 /// `sessionOptions` limits (engine `threadSessionOptions.ts`).
 const ENV_MAX_KEYS: usize = 32;
 const ENV_VALUE_MAX: usize = 4096;
@@ -186,6 +200,7 @@ impl EnginePort {
                 dropped.join("; ")
             ));
         }
+        let tags = self.create_tags(spec);
         let selection = self.model_selection(spec)?;
         let project = self.project_for(&spec.cwd)?;
         let thread = crate::analytics::uuid_v4();
@@ -209,35 +224,44 @@ impl EnginePort {
             "createdBy": "agent",
             "creationSource": "mcp",
             "sessionOptions": options,
+            // In the `thread.created` event itself: the thread is a Chief
+            // thread (hidden from the person's lists) from its first event.
+            "tags": tags,
         }))
         .map_err(|e| format!("creating session {}: {e}", spec.name))?;
-        // Name, harness and the Chief's tags; an untagged Chief session would
-        // count as one of the person's agents, so a failed tag ends it.
+        self.watch(&thread)?;
+        Ok(thread)
+    }
+
+    /// A session's tags as engine tags (`k=v`): the spec's, its name and its
+    /// harness. A tag the engine cannot hold (over 512 characters, a control
+    /// character, past the 32nd) is left out, and host.log says so.
+    fn create_tags(&self, spec: &SessionSpec) -> Vec<String> {
         let mut tags = spec.tags.clone();
         tags.insert(NAME_TAG.to_owned(), spec.name.clone());
         tags.insert(HARNESS_TAG.to_owned(), spec.harness.clone());
-        for (k, v) in &tags {
+        // The Chief's own tag first, so the cap never drops it.
+        let mut order: Vec<(&String, &String)> = tags.iter().collect();
+        order.sort_by_key(|(k, _)| !k.starts_with(crate::acpmux::CHIEF_TAG));
+        let mut out = Vec::new();
+        for (k, v) in order {
             let tag = format!("{k}={v}");
-            if tag.chars().count() > TAG_MAX || tag.chars().any(char::is_control) {
-                self.shared.log(&format!(
-                    "engine: session {} goes without tag {k} (longer than the engine's {TAG_MAX} characters, or a control character)",
+            let why = if tag.chars().count() > TAG_MAX || tag.chars().any(char::is_control) {
+                Some(format!("longer than {TAG_MAX} characters, or a control character"))
+            } else if out.len() >= TAGS_MAX {
+                Some(format!("past the engine's {TAGS_MAX} tags"))
+            } else {
+                None
+            };
+            match why {
+                Some(why) => self.shared.log(&format!(
+                    "engine: session {} goes without tag {k} ({why})",
                     spec.name
-                ));
-                continue;
-            }
-            if let Err(e) = self.dispatch(json!({
-                "type": "thread.tag.set",
-                "commandId": crate::analytics::uuid_v4(),
-                "threadId": thread,
-                "tag": tag,
-                "tagged": true,
-            })) {
-                let _ = self.end_session(&thread);
-                return Err(format!("tagging session {}: {e}", spec.name));
+                )),
+                None => out.push(tag),
             }
         }
-        self.watch(&thread)?;
-        Ok(thread)
+        out
     }
 
     pub fn describe(&self) -> String {
@@ -1277,33 +1301,67 @@ fn env_key_allowed(key: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         && !key.starts_with("CMUX_ENGINE_")
-        && (key.starts_with("CMUX_") || key.starts_with("OPTCHAT_"))
+        && !ENV_REFUSED.contains(&key)
+        && ENV_PREFIXES.iter().any(|p| key.starts_with(p))
 }
 
 fn env_value_allowed(value: &str) -> bool {
     value.chars().count() <= ENV_VALUE_MAX && !value.contains('\0')
 }
 
-/// The `--setting-sources` of a preset's args, as engine setting sources.
-fn setting_sources(args: &[String]) -> Option<Vec<String>> {
-    let value = args.iter().enumerate().find_map(|(i, a)| match a.strip_prefix("--setting-sources") {
-        Some("") => args.get(i + 1).map(String::as_str),
-        Some(rest) => rest.strip_prefix('='),
-        None => None,
-    })?;
-    Some(
-        value
-            .split(',')
-            .map(str::trim)
-            .filter(|s| matches!(*s, "user" | "project" | "local"))
-            .map(str::to_owned)
-            .collect(),
-    )
+/// A preset's Claude Code args as engine session options: the flags the
+/// engine takes, and the words it does not.
+#[derive(Default)]
+struct ClaudeArgs {
+    setting_sources: Option<Vec<String>>,
+    tools: Option<Vec<String>>,
+    allowed: Option<Vec<String>>,
+    disallowed: Option<Vec<String>>,
+    lost: Vec<String>,
+}
+
+impl ClaudeArgs {
+    fn parse(args: &[String]) -> ClaudeArgs {
+        let mut out = ClaudeArgs::default();
+        let mut words = args.iter();
+        while let Some(word) = words.next() {
+            let (flag, inline) = match word.split_once('=') {
+                Some((f, v)) if f.starts_with("--") => (f, Some(v.to_owned())),
+                _ => (word.as_str(), None),
+            };
+            let slot = match flag {
+                "--setting-sources" => &mut out.setting_sources,
+                "--tools" => &mut out.tools,
+                "--allowedTools" | "--allowed-tools" => &mut out.allowed,
+                "--disallowedTools" | "--disallowed-tools" => &mut out.disallowed,
+                _ => {
+                    out.lost.push(word.clone());
+                    continue;
+                }
+            };
+            let Some(value) = inline.or_else(|| words.next().cloned()) else {
+                out.lost.push(word.clone());
+                continue;
+            };
+            // Claude Code's lists: comma separated (a rule like `Bash(git *)`
+            // holds a space); `--tools ""` is no built-in at all.
+            let list: Vec<String> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .collect();
+            slot.get_or_insert_with(Vec::new).extend(list);
+        }
+        if let Some(sources) = out.setting_sources.as_mut() {
+            sources.retain(|s| matches!(s.as_str(), "user" | "project" | "local"));
+        }
+        out
+    }
 }
 
 /// What `preset` holds that a session on the engine goes without: env names
-/// outside `CMUX_*`/`OPTCHAT_*` and Claude Code args other than
-/// `--setting-sources`. None: nothing.
+/// the engine refuses and Claude Code args it has no option for. None: nothing.
 fn preset_losses(preset: &Preset) -> Option<String> {
     let mut lost = String::new();
     let env: Vec<&str> = preset
@@ -1313,17 +1371,9 @@ fn preset_losses(preset: &Preset) -> Option<String> {
         .map(|(k, _)| k.as_str())
         .collect();
     if !env.is_empty() {
-        let _ = write!(lost, "env {env:?} (not CMUX_*/OPTCHAT_*)");
+        let _ = write!(lost, "env {env:?}");
     }
-    let mut args = Vec::new();
-    let mut words = preset.args.iter();
-    while let Some(word) = words.next() {
-        if word == "--setting-sources" {
-            words.next();
-        } else if !word.starts_with("--setting-sources=") {
-            args.push(word.as_str());
-        }
-    }
+    let args = ClaudeArgs::parse(&preset.args).lost;
     if !args.is_empty() {
         if !lost.is_empty() {
             lost.push_str(", ");
@@ -1370,10 +1420,20 @@ fn session_options(spec: &SessionSpec, preset: Option<&Preset>) -> (Value, Vec<S
     if !env.is_empty() {
         options.insert("environment".into(), Value::Object(env));
     }
-    let sources = preset
-        .and_then(|p| setting_sources(&p.args))
+    let args = preset.map(|p| ClaudeArgs::parse(&p.args)).unwrap_or_default();
+    let sources = args
+        .setting_sources
         .unwrap_or_else(|| DEFAULT_SETTING_SOURCES.map(str::to_owned).to_vec());
     options.insert("settingSources".into(), json!(sources));
+    for (key, list) in [
+        ("tools", args.tools),
+        ("allowedTools", args.allowed),
+        ("disallowedTools", args.disallowed),
+    ] {
+        if let Some(list) = list {
+            options.insert(key.into(), json!(list));
+        }
+    }
     if let Some(goal) = spec
         .stop_condition
         .as_deref()
