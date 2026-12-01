@@ -68,7 +68,7 @@
 /* A compact chip: one pill. */
 .acpmux-computer-status[data-look="chip"] {
   padding: var(--grid-half-step) var(--ds-space-2, 8px);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-surface-card);
 }
 

@@ -108,7 +108,7 @@
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: transparent;
   cursor: default;
 }
@@ -121,7 +121,7 @@ button.acpmux-cols-profile:hover,
 .acpmux-cols-avatar {
   display: inline-grid;
   place-items: center;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   color: var(--agent-accent-text, white);
   font-weight: 600;
   line-height: 1;
@@ -139,7 +139,7 @@ button.acpmux-cols-profile:hover,
   translate: 3px 3px;
   display: grid;
   place-items: center;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--surface-popup, var(--cmux-surface-solid, #1e1e1e));
   box-shadow:
     0 0 0 1.5px var(--surface-popup, var(--cmux-surface-solid, #1e1e1e)),
@@ -191,7 +191,7 @@ button.acpmux-cols-profile:hover,
   place-items: center;
   width: var(--ds-control-icon);
   height: var(--ds-control-icon);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent-text) 25%, transparent);
 }
 
@@ -557,7 +557,7 @@ button.acpmux-cols-profile:hover,
   box-sizing: border-box;
   width: 28px;
   height: var(--ds-space-4);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--agent-text) 24%, transparent);
   box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border);
 }

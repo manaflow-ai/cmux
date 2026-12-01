@@ -140,7 +140,7 @@
   width: var(--mt-header-avatar);
   height: var(--mt-header-avatar);
   place-items: center;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--page-text) 40%, transparent);
   color: var(--cmux-surface-solid, Canvas);
   font: var(--text-detail);
@@ -161,7 +161,7 @@
   gap: var(--ds-space-1);
   padding: 0 var(--ds-space-2) 0 var(--ds-space-3);
   border: var(--cmux-hairline, 0.5px) solid color-mix(in srgb, var(--page-text) 12%, transparent);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--page-text) 6%, transparent);
   color: var(--page-text);
   font: var(--text-detail);
@@ -192,7 +192,7 @@
   margin-left: calc(var(--ds-space-1) * -1);
   place-items: center;
   border: 1.5px solid var(--cmux-surface-solid, Canvas);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: hsl(var(--mt-face-hue) 55% 48%);
   color: var(--mt-look-sent-text);
   font: var(--text-caption);
@@ -388,7 +388,7 @@
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--mt-danger);
   color: var(--mt-on-danger);
   font: var(--text-detail);
@@ -418,7 +418,7 @@
   place-items: center;
   padding: 0 var(--ds-space-1);
   border: 2px solid var(--cmux-surface-solid, Canvas);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--mt-look-received);
   font: var(--text-detail);
 }
@@ -444,7 +444,7 @@
 .mt-typing i {
   width: var(--mt-typing-dot);
   height: var(--mt-typing-dot);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: currentColor;
   opacity: 0.35;
   animation: mt-dot var(--mt-typing-period) var(--cmux-ease-out, linear) infinite; /* motion-allow: a loop whose no-token fallback is linear, not the scale ease-out (left as found) */
@@ -495,7 +495,7 @@
   place-items: center;
   padding: 0;
   border: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
 }
 
 .mt-plus {

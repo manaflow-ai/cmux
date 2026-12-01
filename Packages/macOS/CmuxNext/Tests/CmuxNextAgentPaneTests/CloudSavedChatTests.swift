@@ -7,7 +7,7 @@ import Testing
 /// machine: "the pausing of the vm should not affect the chat because we can still read the filesystem".
 @Suite
 struct CloudSavedChatTests {
-    nonisolated final class Store: @unchecked Sendable {
+    final class Store: @unchecked Sendable {
         let lock = NSLock()
         var asked: [(path: String, body: [String: Any])] = []
         var lastSeq = 3

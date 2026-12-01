@@ -1,30 +1,32 @@
 // An attached video's poster, length and key frames (Leo, 2026-10-25: "also why dont we have
-// previews of videos we should"). The page cannot decode video (CSP plays no local file; reading
-// bytes froze the composer), so the host reads it with AVFoundation off its main thread
-// (`video.info`, AgentPaneVideoInfo.swift), only for a known path in a chat on this Mac. The answer
-// goes on the chip (`ComposerAttachment.video`): the tile draws poster and length, and the key frames
-// go to the prompt (videoPrompt.ts). No send waits for a read (Leo, 2026-11-10: "it's 99% of the
-// time fine for it to just to be a path and stuff, so idk why it's so slow"): a chip sent before its
-// read answered, or whose read failed, goes as its path alone, in the box its header gave
-// (videoShape.ts). useVideoInfo answers the count of reads out within VIDEO_INFO_DEADLINE_MS.
+// previews of videos we should"). The page cannot decode a video (its CSP plays no local file, and
+// reading a recording's bytes froze the composer), so the host reads it with AVFoundation, off its
+// main thread (`video.info`, AgentPaneVideoInfo.swift): only for a file whose path it knows, in a
+// chat on this Mac. The answer goes on the chip (`ComposerAttachment.video`): its tile draws the
+// poster and length, and its key frames are there for the prompt (sent with the video's link by
+// videoPrompt.ts, which comes with the sent bubble's tile). No send waits for a read (Leo,
+// 2026-11-10: "it's 99% of the time fine for it to just to be a path and stuff, so idk why it's so
+// slow"): a chip sent before its read answered, or whose read failed, goes as its path alone, in the
+// box its header gave it (videoShape.ts). The count useVideoInfo answers is the reads out within
+// VIDEO_INFO_DEADLINE_MS, for a caller that shows them.
 //
-// Frames the agent sees (Leo, 2026-11-01: "i feel like cmux-next should give u better tools
-// to deal with this kind of thing"): the answer's probes pick times (videoFramePick.ts: scene
-// changes, even spacing between) and the host decodes them at 1280 px (`video.frames`). They
-// replace the answer's four even frames within the same deadline; past it, or from an older host,
-// the four stay.
+// Then the frames the agent sees (Leo, 2026-11-01: "i feel like cmux-next should give u better tools
+// to deal with this kind of thing"): the answer's probes pick the times (videoFramePick.ts: each
+// scene change, even spacing between), and the host decodes those frames at 1280 px
+// (`video.frames`). They replace the answer's four even frames on the chip, within the same
+// deadline; past it, or from an older host, the four go.
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { callChipHost } from "../chips/host";
 import { parseVideoTranscript } from "./videoTranscript";
 import { fitFrames, MAX_FRAMES as MAX_PICKED, parseProbes, pickFrameTimes } from "./videoFramePick";
 
-/// One frame for the agent: time, base64 JPEG, and whether a scene starts there.
+/// One frame the agent gets: its time, its JPEG (base64), and whether a scene starts there.
 export type VideoFrame = { atMs: number; data: string; scene?: true };
 
-/// The host's answer for a video (AgentPaneVideoInfo.Info). `poster` is a JPEG `data:` URL of at
-/// most 320 px; `frames` are base64 JPEGs of at most 1024 px with times, until the picked frames
-/// (`video.frames`, 1280 px) replace them (`picked`).
+/// What the host answers for a video (AgentPaneVideoInfo.Info). `poster` is a JPEG `data:` URL of at
+/// most 320 px; `frames` are base64 JPEGs of at most 1024 px, spread over the video, each with its
+/// time, until the picked frames (`video.frames`, at most 1280 px) replace them (`picked`).
 export type VideoInfo = {
   durationMs: number;
   width: number;
@@ -36,27 +38,27 @@ export type VideoInfo = {
 
 /// The movies the host reads (AgentPaneReplyPaths.videoExtensions).
 const VIDEO_PATH = /\.(mov|mp4|m4v)$/i;
-/// Most of the answer's own frames a chip keeps, whatever the host says.
+/// The most of the answer's own frames a chip keeps, whatever the host says.
 const MAX_FRAMES = 8;
-/// How long a send waits for a video's read before going without frames.
+/// How long a send waits for a video's read before it goes without the frames.
 export const VIDEO_INFO_DEADLINE_MS = 5_000;
 
-/// Whether `attachment` is a video sent as its path: a link chip whose name is a movie's. The +
-/// menu's chooser gives no type, so the name decides.
+/// Whether `attachment` is a video that goes as its path: a link chip (a dropped, pasted or chosen
+/// file, or a saved copy) whose name is a movie's. The + menu's chooser gives no type, so the name decides.
 export function isVideoAttachment(attachment: ComposerAttachment): attachment is ComposerAttachment & { path: string } {
   return attachment.kind === "link" && typeof attachment.path === "string" && isVideoName(attachment.path);
 }
 
-/// Whether `name` is a movie the host reads: a loading or failed chip still gets the video tile's
-/// square, not a file chip's name strip.
+/// Whether a file named `name` is a movie the host reads: a chip still loading (or failed) takes
+/// the video tile's square shape by it, never a file chip's long name strip.
 export function isVideoName(name: string): boolean {
   return VIDEO_PATH.test(name);
 }
 
 const positive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
 
-/// Checks the host's `video.info` answer (or a chip's video carried with a sent prompt, picked
-/// frames and scene marks kept); undefined otherwise (refusal, older host).
+/// The host's `video.info` answer (or a chip's video carried with a sent prompt, its picked frames
+/// and scene marks kept), checked; undefined for anything else (a refusal, an older host).
 export function parseVideoInfo(value: unknown): VideoInfo | undefined {
   const raw = value as Partial<Record<keyof VideoInfo, unknown>> | null | undefined;
   if (!raw || !positive(raw.durationMs) || !positive(raw.width) || !positive(raw.height)) return undefined;
@@ -78,11 +80,12 @@ export function parseVideoInfo(value: unknown): VideoInfo | undefined {
   };
 }
 
-/// Reads out now, by chip id (one token per read), so a chip draws its busy tile wherever it shows;
-/// a read ending clears only its own token. `info` is the video's read (tile spins until the poster
-/// comes); `probes` the key frames and probes after it (`video.probes`, when the answer says `more`);
-/// `frames` the picked frames (`video.frames`); `transcript` the speech (`video.transcript`,
-/// videoTranscript.ts). The send waits for these too, but they draw nothing.
+/// The reads out now, by chip id (each read its own token), so a chip draws its busy tile wherever it
+/// shows; a read that ends clears only its own token, never a later read of the same chip. `info` is
+/// the video's own read (`video.info`, the tile spins until its poster comes); `probes` the key frames
+/// and probes that follow the poster (`video.probes`, when the answer says `more`); `frames` its
+/// picked frames' (`video.frames`) and `transcript` its speech's (`video.transcript`,
+/// videoTranscript.ts), which the send waits for too but which draw nothing.
 type Kind = "info" | "probes" | "frames" | "transcript";
 let busy: Readonly<Record<Kind, ReadonlyMap<string, symbol>>> = {
   info: new Map(),
@@ -111,11 +114,12 @@ export function useVideoReading(id: string): boolean {
   return useSyncExternalStore(subscribe, busyNow, busyNow).info.has(id);
 }
 
-/// Chips whose poster is still coming, by chip id (one token per read): from the read's start to its
-/// answer or refusal, past the send's deadline too, since a late answer still draws. The tile shows
-/// one loading look throughout (VideoAttachmentTile.tsx), never a neutral square between (Leo,
-/// 2026-11-08: "it is bad that there are 2+ loading states it goes from themed opaque (which is
-/// frequently ugly) into unthemed then to loaded").
+/// The chips whose poster is still on its way, by chip id (each read its own token): from the
+/// read's start to its answer or refusal, past the send's deadline too, since a late answer still
+/// draws it. The tile shows its one loading look all that time (VideoAttachmentTile.tsx), the same
+/// as the pending chip before it, never a neutral square in between (Leo, 2026-11-08: "it is bad
+/// that there are 2+ loading states it goes from themed opaque (which is frequently ugly) into
+/// unthemed then to loaded").
 let drawing: ReadonlyMap<string, symbol> = new Map();
 function setDrawing(id: string, token: symbol, on: boolean) {
   if (on ? drawing.get(id) === token : drawing.get(id) !== token) return;
@@ -133,8 +137,9 @@ export function useVideoPosterLoading(id: string | undefined): boolean {
   return id !== undefined && now.has(id);
 }
 
-/// A read out now: the chip object it was asked for (the answer goes on that chip only; picked
-/// frames and transcript on the chip holding `video`), and its deadline while the send waits.
+/// A read out now: the chip object it was asked for (its answer goes on that chip only; picked
+/// frames and a transcript on the chip that holds `video`, the answer they follow), and while the
+/// send still waits for it, its deadline.
 type Read = {
   kind: Kind;
   chip: ComposerAttachment & { path: string };
@@ -142,7 +147,7 @@ type Read = {
   deadline?: ReturnType<typeof setTimeout>;
 };
 
-/// The send stops waiting for read `token`; a later answer may still land.
+/// The send stops waiting for read `token`; a later answer may still go on its chip.
 function settle(reads: Map<symbol, Read>, token: symbol) {
   const read = reads.get(token);
   if (!read?.deadline) return;
@@ -159,8 +164,8 @@ function drop(reads: Map<symbol, Read>, token: symbol) {
   reads.delete(token);
 }
 
-/// The host's answer a chip's video came from: a video with picked frames is still that answer, so
-/// a transcript asked of it is neither dropped nor asked twice.
+/// The host's own answer a chip's video came from: a video whose picked frames replaced the answer's
+/// is still that answer, so a transcript asked of it is neither dropped nor asked again.
 const pickedFrom = new WeakMap<VideoInfo, VideoInfo>();
 export function answerOf(video: VideoInfo): VideoInfo {
   return pickedFrom.get(video) ?? video;
@@ -169,8 +174,8 @@ export function answerOf(video: VideoInfo): VideoInfo {
 /// How far a decoded frame's time may be from the time asked (AgentPaneVideoInfo.pickedTolerance).
 const SCENE_TOLERANCE_MS = 100;
 
-/// The answer with its frames replaced by `picked` (decoded at the page's times, scene starts
-/// marked); the answer itself when none came.
+/// The answer's frames replaced by `picked`, the frames the host decoded at the page's times, each
+/// marked where a scene starts; the answer itself when none came.
 export function withPickedFrames(
   video: VideoInfo,
   answer: unknown,
@@ -192,8 +197,8 @@ export function withPickedFrames(
   return next;
 }
 
-/// The poster's answer (`video.info` with `more`) plus the key frames that follow (`video.probes`);
-/// still that answer for a transcript. The answer itself when none came.
+/// The poster's answer (`video.info` with `more`) with the key frames that follow it (`video.probes`);
+/// still that answer for a transcript, as a picked video is. The answer itself when none came.
 export function withKeyFrames(video: VideoInfo, answer: unknown): VideoInfo {
   const raw = (answer as { frames?: unknown } | null | undefined)?.frames;
   const next = parseVideoInfo({ ...video, picked: undefined, frames: raw });
@@ -202,8 +207,8 @@ export function withKeyFrames(video: VideoInfo, answer: unknown): VideoInfo {
   return next;
 }
 
-/// Whether read `read` may still land: its chip (for picked frames or transcript, the chip holding
-/// the answer, or that video) is staged.
+/// Whether read `read` may still land: its chip (for picked frames or a transcript, the chip holding
+/// the answer they follow, or that video itself) is staged.
 function stillStaged(read: Read, staged: ReadonlySet<ComposerAttachment>) {
   if (read.kind === "info") return staged.has(read.chip);
   for (const chip of staged)
@@ -212,34 +217,37 @@ function stillStaged(read: Read, staged: ReadonlySet<ComposerAttachment>) {
   return false;
 }
 
-/// Reads the video of each staged video chip lacking one, while `enabled` (chat on this Mac), and
-/// puts it on the chip; then the frames picked from its probes (`video.frames`) replace the answer's,
-/// and the speech goes on as `transcript` (`video.transcript`). Answers how many staged chips are
-/// still being read, for the send's wait (useSendWhenAttached): frames and transcript are waited for
-/// only within VIDEO_INFO_DEADLINE_MS of attach; later ones still land on an unsent chip. An answer
-/// lands only on the chip object it was asked for, while staged and the chat on this Mac: removing
-/// the chip (or re-adding it as a new object), the chat turning remote, another chat's chips, or
-/// unmounting ends it; a refusal or the deadline ends the wait.
+/// Reads the video of each staged video chip that has none yet, while `enabled` (a chat on this Mac,
+/// whose files the host may read), and puts it on the chip; then the frames picked from its probes
+/// (`video.frames`), which replace the answer's frames on the chip, and the speech in it
+/// (`video.transcript`), which goes on the chip as its `transcript`. Answers how many staged chips are
+/// still being read, for the send's wait (useSendWhenAttached): picked frames and a transcript are
+/// waited for only while the video's own deadline (VIDEO_INFO_DEADLINE_MS from its attach) lasts, and
+/// later ones still go on a chip not yet sent. A read's answer goes only on the chip object it was
+/// asked for, while that object is still staged and the chat still on this Mac: a chip removed (or
+/// removed and added again, a new object with the same id), the chat turning remote or another chat's
+/// chips, and the composer going away end it, and a refusal or the deadline ends the wait.
 export function useVideoInfo(
   attachments: readonly ComposerAttachment[],
   setAttachments: (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => void,
   enabled: boolean,
 ): number {
-  /// Chips asked (each object once; a re-added or video-less replacement is new and asked again),
-  /// each answer's probes and picked scene times, answers whose frames and speech were asked (once
-  /// each), when each chip's read started (frame and transcript waits end at its deadline), and this
-  /// composer's reads out.
+  /// The chips asked (each chip object once: one added again, or replaced without its video, is a
+  /// new object and is asked again), each answer's probes and picked scene times, the answers whose
+  /// frames were asked and those whose speech was asked (each once), when each chip's read started
+  /// (its frames' and transcript's waits end at that read's deadline), and the reads this composer
+  /// has out.
   const asked = useRef(new WeakSet<ComposerAttachment>());
   const picks = useRef(new WeakMap<VideoInfo, ReturnType<typeof pickFrameTimes>>());
   const framed = useRef(new WeakSet<VideoInfo>());
   const heard = useRef(new WeakSet<VideoInfo>());
-  /// Poster answers whose key frames and probes follow (`more`), and those already asked.
+  /// The poster answers whose key frames and probes follow (`more`), and those asked for them.
   const partial = useRef(new WeakSet<VideoInfo>());
   const probed = useRef(new WeakSet<VideoInfo>());
   const since = useRef(new Map<string, number>());
   const out = useRef(new Map<symbol, Read>());
   const shown = useSyncExternalStore(subscribe, busyNow, busyNow);
-  /// What is left of chip `id`'s deadline in ms: all of it for an unseen chip.
+  /// What is left of chip `id`'s deadline, in milliseconds: all of it for a chip not yet seen.
   const left = (id: string) => (since.current.get(id) ?? Date.now()) + VIDEO_INFO_DEADLINE_MS - Date.now();
   useEffect(() => {
     const reads = out.current;
@@ -248,8 +256,8 @@ export function useVideoInfo(
     const listened = heard.current;
     const probing = probed.current;
     return () => {
-      // Activity can tear down effects while keeping hook state. Retry only interrupted reads; a settled
-      // response has left `reads` and stays marked asked.
+      // Activity can tear down effects while retaining this hook's state. Retry only reads that
+      // were interrupted; a settled response has already left `reads` and remains marked asked.
       for (const [token, { kind, chip, video }] of reads) {
         if (!video) requested.delete(chip);
         else (kind === "frames" ? asking : kind === "probes" ? probing : listened).delete(video);
@@ -257,8 +265,8 @@ export function useVideoInfo(
       }
     };
   }, []);
-  // Before paint: a chip's read is out (tile in its loading look) in the chip's first frame, never one
-  // frame of the square a failed read leaves.
+  // Before paint: a chip's read is out (and its tile in its loading look) in the frame the chip first
+  // shows, never one frame of the square a read that could not answer leaves.
   useLayoutEffect(() => {
     const reads = out.current;
     const staged = new Set(enabled ? attachments : []);
@@ -274,11 +282,11 @@ export function useVideoInfo(
     for (const chip of attachments) {
       if (!isVideoAttachment(chip)) continue;
       const video = chip.video;
-      // A chip that arrives with its video (rebuilt for Retry or Edit after reload) starts its deadline
-      // now, so the send still waits for its speech.
+      // A chip that comes with its video (rebuilt for Retry or Edit after a reload) starts its
+      // deadline now, so the send still waits for its speech.
       if (video && !since.current.has(chip.id)) since.current.set(chip.id, Date.now());
       if (video && partial.current.has(video) && !probed.current.has(video)) {
-        // Poster is on the chip: ask its key frames and probes within what is left of its deadline.
+        // The poster is on the chip: its key frames and probes, within what is left of its deadline.
         probed.current.add(video);
         const token = Symbol(chip.id);
         const wait = left(chip.id);
@@ -308,7 +316,7 @@ export function useVideoInfo(
       }
       const times = video ? picks.current.get(video) : undefined;
       if (video && times?.length && !video.picked && !framed.current.has(video)) {
-        // Answer is on the chip: ask its picked frames within what is left of its deadline.
+        // The answer is on the chip: its picked frames, within what is left of its deadline.
         framed.current.add(video);
         const token = Symbol(chip.id);
         const wait = left(chip.id);
@@ -356,7 +364,7 @@ export function useVideoInfo(
           if (!reads.has(token)) return;
           const video = parseVideoInfo(answer);
           if (video) {
-            // Poster first; key frames and probes follow (`video.probes`).
+            // The poster first: its key frames and probes follow (`video.probes`).
             if ((answer as { more?: unknown } | null | undefined)?.more === true) partial.current.add(video);
             const probes = parseProbes(answer);
             if (probes?.length) picks.current.set(video, pickFrameTimes(video.durationMs, probes));
@@ -366,17 +374,18 @@ export function useVideoInfo(
                 : current,
             );
           }
-          // Same task as the poster landing: the tile goes loading to poster in one render, never via the square.
+          // After the poster is on its chip, in the same task: the tile goes from loading to its
+          // poster in one render, never through the square between.
           drop(reads, token);
         },
         () => {
-          // A host refusal leaves a file chip. Finish the read now so Stop/Send and the spinner skip the
-          // deadline, and handle the rejected native request.
+          // A host refusal leaves the video as a file chip. Finish its read immediately so Stop/Send
+          // and the spinner do not wait for the deadline, and handle the rejected native request.
           drop(reads, token);
         },
       );
     }
-    /// Asks for the speech in `chip`'s video; the send waits until the video's deadline.
+    /// Asks for the speech in `chip`'s video; the send waits for it until the video's deadline.
     function listen(chip: ComposerAttachment & { path: string }, video: VideoInfo) {
       heard.current.add(video);
       const token = Symbol(chip.id);
@@ -405,8 +414,9 @@ export function useVideoInfo(
       );
     }
   }, [attachments, setAttachments, enabled]);
-  // Include reads the effect is about to start: on Activity reveal a parent's setup continuation can
-  // send before that effect's store update renders, and a just-answered video is about to be heard.
+  // Include reads that the effect is about to start. On Activity reveal, a parent's setup
+  // continuation can send before the store update from that effect causes another render; and a video
+  // whose read just answered is about to be heard.
   return attachments.filter((chip) => {
     if (
       shown.info.has(chip.id) ||

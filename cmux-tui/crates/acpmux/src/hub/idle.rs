@@ -271,7 +271,7 @@ impl Hub {
             // A Claude chat with turns but none stored would wake as a fresh conversation with
             // its transcript restored into the prompt (`claude_resume_refusal`): kept awake when
             // its agent did work there; one that only got agent errors loses nothing (cmux#48917).
-            && !session.read_meta(|m| m.keeps_unstored_awake())
+            && !session.meta().keeps_unstored_awake()
     }
 
     /// A Claude chat kept awake as unstored (`SessionMeta::keeps_unstored_awake`) whose

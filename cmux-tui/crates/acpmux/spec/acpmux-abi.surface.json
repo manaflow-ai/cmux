@@ -1134,10 +1134,6 @@
         "ty": "string",
         "nullable": true
       },
-      "/session/pendingEffort": {
-        "ty": "string",
-        "nullable": true
-      },
       "/session/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -35380,10 +35376,6 @@
       "/data/session/pending/*": {
         "ty": "json"
       },
-      "/data/session/pendingEffort": {
-        "ty": "string",
-        "nullable": true
-      },
       "/data/session/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -38769,10 +38761,6 @@
         "ty": "string",
         "nullable": true
       },
-      "/data/pendingEffort": {
-        "ty": "string",
-        "nullable": true
-      },
       "/data/pendingPermissions": {
         "ty": "uint64",
         "required": true
@@ -40642,10 +40630,6 @@
         "nullable": true
       },
       "/data/sessions/*/peer": {
-        "ty": "string",
-        "nullable": true
-      },
-      "/data/sessions/*/pendingEffort": {
         "ty": "string",
         "nullable": true
       },
@@ -42687,10 +42671,6 @@
         "nullable": true
       },
       "/data/sessions/*/peer": {
-        "ty": "string",
-        "nullable": true
-      },
-      "/data/sessions/*/pendingEffort": {
         "ty": "string",
         "nullable": true
       },

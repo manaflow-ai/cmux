@@ -1900,7 +1900,7 @@ mark {
   text-align: center;
   padding: 0 var(--page-size-7);
   border: 1px solid var(--border);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   color: var(--muted-text);
 }
 
