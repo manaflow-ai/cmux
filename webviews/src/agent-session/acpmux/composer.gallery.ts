@@ -26,6 +26,7 @@ import { SCREEN_RECORDING_POSTER_JPEG } from "../../gallery/fixtures/videoPoster
 import { LOGIN_TESTS_MP4 } from "../../gallery/fixtures/toolImages";
 import { parseProbes, pickFrameTimes } from "./composer/videoFramePick";
 import { COMPOSER_MD, MODEL_PICKER, PLUS_PICKER } from "./composerSelectors";
+import { MODEL_PICKER_STYLE_KEY } from "./chatDisplay";
 
 /// A screen recording on the Desktop, as the host's `video.info` reads it (AgentPaneVideoInfo.swift).
 const VIDEO_PATH = "/Users/dev/Desktop/Screen Recording 2026-10-25 at 10.42.13.mov";
@@ -171,6 +172,93 @@ async function pasteComparison(ctx: PlayContext) {
   if (inStrip !== 0) throw new Error(`inline view: the pasted image also drew in the strip (${inStrip})`);
 }
 
+// #38135: measure the real composer throughout a paste, including the asynchronous image read.
+// Hold only these fixture images' worker requests, then release the original worker unchanged.
+async function pasteCompactImages(ctx: PlayContext, count: number, draft: string) {
+  const view = ctx.document.defaultView!;
+  view.cmuxAcpmuxComposer?.({ attachmentView: "inline" });
+  const field = ctx.find({ selector: ".acpmux-md-field" }) as MarkdownFieldElement;
+  const editor = ctx.find({ selector: ".acpmux-md" });
+  const box = ctx.find({ selector: ".acpmux-composer-box, .nt-composer" });
+  if (draft) {
+    await ctx.focus({ selector: ".acpmux-md" });
+    await ctx.type(draft);
+  }
+  await ctx.waitFor(() => field.acpmuxMarkdownField!.value() === draft);
+  const measure = () => ({
+    field: field.getBoundingClientRect().height,
+    box: box.getBoundingClientRect().height,
+  });
+  const before = measure();
+  const sameHeight = (phase: string) => {
+    const after = measure();
+    for (const key of ["field", "box"] as const)
+      if (Math.abs(after[key] - before[key]) > 1)
+        throw new Error(`${phase}: ${key} grew from ${before[key]}px to ${after[key]}px after pasting an image`);
+    return after;
+  };
+  const canvas = ctx.document.createElement("canvas");
+  canvas.width = 320;
+  canvas.height = 180;
+  const paint = canvas.getContext("2d")!;
+  const files: File[] = [];
+  for (let i = 0; i < count; i++) {
+    // Paste intake collapses identical image bytes even when their filenames differ.
+    paint.fillStyle = i === 0 ? "#5783b5" : "#b58357";
+    paint.fillRect(0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob>((done) => canvas.toBlob((value) => done(value!), "image/png"));
+    files.push(new view.File([blob], `compact-image-${i}.png`, { type: "image/png" }));
+  }
+  const held: Array<() => void> = [];
+  const original = view.Worker.prototype.postMessage;
+  view.Worker.prototype.postMessage = function (
+    message: unknown,
+    options?: StructuredSerializeOptions | Transferable[],
+  ) {
+    const post = original.bind(this);
+    const send = () => (Array.isArray(options) ? post(message, options) : post(message, options));
+    const job = message as { kind?: string; file?: File };
+    if (job.kind === "prepare" && job.file?.name.startsWith("compact-image-")) held.push(send);
+    else send();
+  };
+  try {
+    field.acpmuxMarkdownField!.focus();
+    field.acpmuxMarkdownField!.setCaret(editor.textContent?.length ?? 0);
+    const paste = new view.Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", {
+      value: { files, types: ["Files"], getData: () => "" },
+    });
+    editor.dispatchEvent(paste);
+    // The bundled gallery has no image worker (composer/imagePool.ts starts one only in the app or the
+    // Vite dev server), so the read runs on the page and nothing is held: measure the loading tiles
+    // when they show, and the ready ones either way.
+    const loadingTiles = () =>
+      ctx.document.querySelectorAll('.acpmux-md-inline-chip[data-state="loading"]:not([data-sizing])').length;
+    const readyImages = () => ctx.document.querySelectorAll('.acpmux-md-inline-chip[data-state="ready"] img').length;
+    let loading: ReturnType<typeof measure> | undefined;
+    await ctx.waitFor(() => {
+      if (loadingTiles() === count) {
+        loading = measure();
+        return true;
+      }
+      return readyImages() === count;
+    });
+    if (loading) {
+      for (const key of ["field", "box"] as const)
+        if (Math.abs(loading[key] - before[key]) > 1)
+          throw new Error(`loading: ${key} grew from ${before[key]}px to ${loading[key]}px after pasting an image`);
+    }
+    for (const send of held.splice(0)) send();
+    await ctx.waitFor(() => readyImages() === count);
+    await new Promise<void>((done) => view.requestAnimationFrame(() => view.requestAnimationFrame(() => done())));
+    const ready = sameHeight("ready");
+    editor.setAttribute("data-image-height-proof", JSON.stringify({ before, loading, ready }));
+  } finally {
+    view.Worker.prototype.postMessage = original;
+    for (const send of held) send();
+  }
+}
+
 // Claude desktop's box (Leo 2026-10-20): no Send until there is a draft, then Send comes in after the
 // mic, which moves one slot left. The plays that start a draft from an empty prompt measure that move.
 const SEND_ARRIVES = {
@@ -195,6 +283,10 @@ async function openQueuedRowMenu(ctx: PlayContext, id: string) {
   );
   await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitem"]'));
 }
+
+/// Settings > Model Picker Style set to Menu (#58140): the scenes that read the compact model menu.
+/// The default, List, opens the one shared columns picker every composer opens (#55848).
+const MENU_PICKER = { [MODEL_PICKER_STYLE_KEY]: "menu" };
 
 async function openModelMenu(ctx: PlayContext) {
   await ctx.click(MODEL_BUTTON);
@@ -758,9 +850,11 @@ const PARAGRAPH = Array.from(
 
 /// Pastes PARAGRAPH on the prompt and waits for its card (`card`).
 /// Pastes a 601-line build log into the inline prompt: its card of first lines over "Pasted text ·
-/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it.
+/// 601 lines" (composer/TextAttachmentCard.tsx), with Keep as .txt on it. Inline is the right-click's
+/// pick: Attachments at Top is the default (Leo 2026-11-25, #55723: one place for an attachment).
 async function pasteBuildLog(ctx: PlayContext) {
   const view = ctx.document.defaultView!;
+  view.cmuxAcpmuxComposer?.({ attachmentView: "inline" });
   const data = new view.DataTransfer();
   const log = Array.from({ length: 600 }, (_, index) => `[build] step ${index + 1}: compiling module ${index + 1}`);
   data.setData("text/plain", ["Ran a command, read a file", ...log].join("\n"));
@@ -836,7 +930,6 @@ export default agentPaneEntry({
     "agent-session/acpmux/conversation/icons.tsx#Clock",
     "agent-session/acpmux/ComposerPickers.tsx#ComposerPickers",
     "agent-session/acpmux/ComposerPickers.tsx#Picker",
-    "agent-session/acpmux/FastToggle.tsx",
     // The `/` menu's Fast row (slash-menu-fast-on, slash-menu-fast-off).
     "agent-session/acpmux/BoltIcon.tsx#BoltIcon",
     "agent-session/acpmux/ComposerContext.tsx#ComposerContext",
@@ -1209,10 +1302,10 @@ export default agentPaneEntry({
       },
     },
     // Leo (2026-11-01): "bro this is a TERRIBLE text preview we need to do better for these text
-    // type attachments' previews". In the default inline view the paste is a small page of its first
-    // lines in the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
+    // type attachments' previews". In the inline view the paste is a small page of its first lines in
+    // the prompt's line (composer/TextAttachmentCard.tsx), never its name underlined.
     "text-pasted-inline": {
-      note: "A 601-line paste in the default inline view: a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
+      note: "A 601-line paste in the inline view (Attachments Inline): a card of its first lines, faded, over Pasted text · 601 lines, after the typed words.",
       ready: { draft: "Why does the build fail? " },
       snapshot: chat(finished),
       play: async (ctx) => {
@@ -1678,6 +1771,38 @@ export default agentPaneEntry({
         );
       },
     },
+    ...Object.fromEntries(
+      (["claude", "codex"] as const).flatMap((composerLook) =>
+        (["chat", "new-tab", "quick"] as const).flatMap((surface) =>
+          (["empty", "text", "pair"] as const).map((scene) => [
+            `attachment-inline-compact-${composerLook}-${surface}-${scene}`,
+            {
+              note: "#38135: pasting images into an empty or one-line draft keeps the composer at its text height, during loading and after the thumbnails arrive.",
+              composerLook,
+              snapshot: surface === "new-tab" ? onBranch("main") : chat(finished),
+              ready: {
+                draft: "",
+                ...(surface === "quick" ? { surface: "quick" } : {}),
+                ...(surface === "new-tab"
+                  ? {
+                      newSession: true,
+                      newTab: {
+                        layout: "b",
+                        kind: "agent",
+                        cwd: CWD,
+                        home: "/Users/you",
+                        lastAgent: "claude",
+                      },
+                    }
+                  : {}),
+              },
+              play: (ctx: PlayContext) =>
+                pasteCompactImages(ctx, scene === "pair" ? 2 : 1, scene === "empty" ? "" : "Compare"),
+            },
+          ]),
+        ),
+      ),
+    ),
     "attachment-inline-caret": {
       note: 'Leo: "How many motherfucking times have I said, like the macOS fucking iMessage app?" A screenshot is pasted between words at the caret. Backspace removes the atom in one press; undo restores it. The strip remains available in Settings.',
       snapshot: chat(finished),
@@ -2210,6 +2335,18 @@ export default agentPaneEntry({
             },
           ],
           summary: { ...failed.summary!, status: "ready", queuePaused: true },
+          queue: waiting,
+        };
+      })(),
+    },
+    "queued-rate-held": {
+      note: "Messages sent while the account's rate limit holds the chat wait in the queue as ordinary rows, under one note that says when they go in (the reset's clock time, local). Nothing reads Steering: they were not steered.",
+      snapshot: (() => {
+        const held = steering(true);
+        return {
+          ...held,
+          isWorking: false,
+          summary: { ...held.summary!, status: "ready", rateLimitedUntil: Date.now() + 29 * 60_000 },
           queue: waiting,
         };
       })(),
@@ -3202,7 +3339,7 @@ export default agentPaneEntry({
       },
     },
     "slash-fork-side-always-listed": {
-      note: "Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read \"No matching commands\"); sending one says why.",
+      note: 'Play: in a chat that cannot fork right now (no fork served here, no finished turn yet), /fork and /side are both still listed (cmux#65863: /fork read "No matching commands"); sending one says why.',
       snapshot: chat([user("hello", 2)], { canFork: false, commands: [] }),
       play: async (ctx) => {
         await ctx.click({ selector: "[contenteditable='true']" });
@@ -3246,6 +3383,7 @@ export default agentPaneEntry({
     },
     "reasoning-claude": {
       note: "Play: the model button reads Medium with no Fast word; its menu ends on a checked Fast mode row, and its effort levels (inline in the current row, or the Effort submenu) are the ones Opus 5.5 offers (Low, Medium, High, Max), with no Fast.",
+      display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude reasoning" }), {
         configOptions: [
           {
@@ -3298,6 +3436,7 @@ export default agentPaneEntry({
     },
     "reasoning-claude-default": {
       note: "Play: a chat on Claude Code's own level (default) on Opus 5.5 [1m]: the model button names the level it resolves to, Medium; the Effort submenu checks Medium and lists no Ultrathink.",
+      display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { title: "Claude default reasoning" }), {
         model: "claude-opus-5-5[1m]",
         configOptions: [
@@ -3323,6 +3462,7 @@ export default agentPaneEntry({
     },
     "reasoning-codex": {
       note: "Play: Codex keeps Fast mode in the model button's menu as one toggle row; the composer has no separate lightning control.",
+      display: MENU_PICKER,
       snapshot: withSummary(chat(finished, { harness: "codex", model: "gpt-6-astra", title: "Codex reasoning" }), {
         configOptions: [
           {
@@ -3412,6 +3552,7 @@ export default agentPaneEntry({
     },
     "reasoning-menu": {
       note: "Play: open the model button's effort levels (inline in the current row, or its Effort submenu); they list only the model's levels and check the current one.",
+      display: MENU_PICKER,
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-reasoning",
@@ -3501,6 +3642,23 @@ export default agentPaneEntry({
         switching: { harness: "codex", name: "Codex", phase: "starting" },
       }),
     },
+    "model-switching-menu": {
+      note: "Play: the same switch to Codex, its menu opened: the rail's Codex tab is selected and lists Codex's models, none of them checked, the harness the chip names (cmux#66540: the chip read Codex over Claude Code's tab with Opus 5.5 checked).",
+      snapshot: chat(finished, {
+        harness: "claude",
+        model: "claude-opus-5-5",
+        title: "Switching harness",
+        switching: { harness: "codex", name: "Codex", phase: "starting" },
+      }),
+      play: async (ctx) => {
+        await ctx.click(MODEL_BUTTON);
+        await ctx.waitFor(
+          () =>
+            ctx.document.querySelector('.acpmux-cols-tab[aria-label="Codex"][aria-selected="true"]') !== null &&
+            ctx.document.querySelector(".acpmux-cols [role=listbox] [role=option]") !== null,
+        );
+      },
+    },
     "access-menu": {
       note: "A Claude chat's mode menu is Claude Code's own: Mode, then Auto (Recommended), Manual, Accept edits, Plan and Bypass permissions with their descriptions and keys 1 to 5, tight rows, the accent check on the chosen one. The button is the mode's symbol and its name, no pill at rest. Manual is hovered with a neutral wash; Bypass keeps only its check.",
       snapshot: chat(finished, {
@@ -3583,6 +3741,7 @@ export default agentPaneEntry({
     },
     "popup-surface": {
       note: "Every composer popup uses the shared glass surface: anchored above its chip, keyboard focus only, and the highlight remains visible while moving through rows.",
+      display: MENU_PICKER,
       snapshot: chat(finished, {
         summary: {
           sessionId: "gallery-popup-surface",

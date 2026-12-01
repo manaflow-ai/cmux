@@ -118,7 +118,8 @@ import Testing
         #expect((requests[1]["args"] as? [String: Any])?["query"] as? String == "web")
         #expect((requests[2]["args"] as? [String: Any])?["returnTo"] as? String == "cmux://integration/complete")
         #expect((requests[4]["args"] as? [String: Any])?["params"] as? [String: String] == ["state": "a.b.c", "code": "g"])
-        #expect((requests[4]["args"] as? [String: Any])?["idempotencyKey"] as? String == "complete:a.b.c")
+        #expect((requests[4]["args"] as? [String: Any])?["idempotencyKey"] as? String == completion.idempotencyKey)
+        #expect(completion.idempotencyKey.hasPrefix("complete:a.b.c:"), "the state and the params GitHub gave (#55104)")
     }
 
     @Test func gitHubRefusalsReadAsTheRoutesDid() async {
@@ -145,6 +146,10 @@ import Testing
         #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"ghs_abc_1"}"#.utf8)) == CloudGitHubCloneToken(token: "ghs_abc_1"))
         #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"ghp_abc"}"#.utf8)) == nil)
         #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"ghs_a b"}"#.utf8)) == nil)
+        // GitHub's newer format (cmux#66109): ~390 bytes with `-` and `.`.
+        let long = "ghs_" + String(repeating: "a", count: 200) + "." + String(repeating: "B", count: 120) + "-" + String(repeating: "c9_", count: 20)
+        #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"\#(long)"}"#.utf8)) == CloudGitHubCloneToken(token: long))
+        #expect(CloudGitHubCloneToken.parse(Data(#"{"token":"ghs_"}"#.utf8)) == nil)
         #expect(CloudGitHubCloneToken.parse(Data("[]".utf8)) == nil)
     }
 }
