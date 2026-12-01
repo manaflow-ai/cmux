@@ -21,17 +21,12 @@ nonisolated extension SidebarLayout {
     mutating func insertLoose(_ insertion: SidebarRowInsertion, metrics base: SidebarLayoutMetrics, options o: SidebarLayoutOptions,
                               pending: Set<Int> = []) -> Bool {
         let section = insertion.section
-        let m = base.resolved(for: o)
-        let label = SidebarLayout.machineLabel(section, options: o)
-        var fields: [String: SidebarJSON] = [
-            "section": SidebarLayoutWire.section(section, metrics: m, options: o), "node": .number(Double(insertion.node)),
-        ]
-        if let ws = insertion.workspace { fields["workspace"] = SidebarLayoutWire.workspace(ws, machine: label, metrics: m, options: o) }
-        return splice(rule: "insert_loose", in: section.id, [
-            "insertion": .object(fields), "pending": .array(pending.sorted().map { .number(Double($0)) }),
-        ], metrics: base, options: o) { id in
-            insertion.workspace.flatMap { $0.id == id ? o.rowContent($0, machine: label) : nil }
-        }
+        let (m, label) = (base.resolved(for: o), SidebarLayout.machineLabel(section, options: o))
+        let ws = insertion.workspace.map { SidebarLayoutWire.Workspace($0, machine: label, metrics: m, options: o) }
+        let change = SidebarLayoutWire.Change(section: .init(section, metrics: m, options: o), node: insertion.node, workspace: ws)
+        let request = SidebarLayoutWire.Request(rule: "insert_loose", layout: .init(self, rows: [SidebarRow]()), metrics: base, options: .init(o),
+                                                insertion: change, pending: pending.sorted(), keycaps: !o.keycaps.isEmpty)
+        return splice(request, in: section.id) { id in insertion.workspace.flatMap { $0.id == id ? o.rowContent($0, machine: label) : nil } }
     }
 
     /// Takes `removal`'s workspace row out of this layout, as `make(sections:metrics:options:)` lays out the sections
@@ -42,30 +37,25 @@ nonisolated extension SidebarLayout {
     mutating func removeLoose(_ removal: SidebarRowRemoval, metrics base: SidebarLayoutMetrics, options o: SidebarLayoutOptions) -> Bool {
         let m = base.resolved(for: o)
         let label = SidebarLayout.machineLabel(removal.section, options: o)
-        return splice(rule: "remove_loose", in: removal.section.id, [
-            "removal": .object([
-                "section": SidebarLayoutWire.section(removal.section, metrics: m, options: o), "node": .number(Double(removal.node)),
-                "workspace": SidebarLayoutWire.workspace(removal.workspace, machine: label, metrics: m, options: o),
-            ]),
-        ], metrics: base, options: o) { _ in nil }
+        let change = SidebarLayoutWire.Change(section: .init(removal.section, metrics: m, options: o), node: removal.node,
+                                              workspace: .init(removal.workspace, machine: label, metrics: m, options: o))
+        let request = SidebarLayoutWire.Request(rule: "remove_loose", layout: .init(self, rows: [SidebarRow]()), metrics: base, options: .init(o),
+                                                removal: change,
+                                                keycaps: !o.keycaps.isEmpty)
+        return splice(request, in: removal.section.id) { _ in nil }
     }
 
     /// One loose-row rule of `sidebar_layout_fold` over `section`'s rows: the rule reads and renumbers only the
     /// section's rows (its header, its nodes' rows, its folds), so only those go out and come back, and the rows after
     /// them move here by the change in height. A row the reply keeps takes the content it drew; a new one `content`.
-    private mutating func splice(rule: String, in section: SectionID, _ request: [String: SidebarJSON], metrics base: SidebarLayoutMetrics,
-                                 options o: SidebarLayoutOptions, content: (WorkspaceID) -> WorkspaceRowContent?) -> Bool {
+    private mutating func splice(_ request: SidebarLayoutWire.Request, in section: SectionID,
+                                 content: (WorkspaceID) -> WorkspaceRowContent?) -> Bool {
         let window = sectionRows(section)
-        var fields = request
-        fields["layout"] = SidebarLayoutWire.layout(self, rows: rows[window])
-        fields["metrics"] = SidebarLayoutWire.metrics(base)
-        fields["options"] = SidebarLayoutWire.options(o)
-        fields["keycaps"] = .bool(!o.keycaps.isEmpty)
-        guard let reply = SidebarLayoutWire.call("sidebar_layout_fold", rule: rule, fields), reply != .null,
-              case let .object(l) = reply, let total = l["totalHeight"]?.double else { return false }
+        var request = request
+        request.layout = .init(self, rows: rows[window])
+        guard let reply = SidebarLayoutWire.call(request) else { return false }
         let drawn = Dictionary(rows[window].compactMap { row in row.content.map { (row.key, $0) } }, uniquingKeysWith: { first, _ in first })
-        guard let spliced = SidebarLayoutWire.readRows(reply, content: { id in drawn[.workspace(id)] ?? content(id) }) else { return false }
-        replaceRows(window, with: spliced, shiftingFollowingBy: CGFloat(total) - totalHeight)
+        replaceRows(window, with: reply.sidebarRows(content: { id in drawn[.workspace(id)] ?? content(id) }), shiftingFollowingBy: reply.totalHeight - totalHeight)
         SidebarPerfCounters.add(.layoutRows)
         return true
     }

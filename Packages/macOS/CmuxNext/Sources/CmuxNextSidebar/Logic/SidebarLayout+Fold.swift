@@ -40,17 +40,12 @@ nonisolated extension SidebarLayout {
             if case let .group(g) = $0 { g.id == group.id || g.parent == group.id } else { false }
         }
         let label = SidebarLayout.machineLabel(section, options: o)
-        guard let reply = SidebarLayoutWire.call("sidebar_layout_fold", rule: "fold", [
-            "layout": SidebarLayoutWire.layout(self, rows: block),
-            "group": SidebarLayoutWire.group(group, machine: label, metrics: m, options: o),
-            "collapsed": .bool(collapsed),
-            "section": SidebarLayoutWire.section(listed, metrics: m, options: o),
-            "metrics": SidebarLayoutWire.metrics(base), "options": SidebarLayoutWire.options(o),
-        ]), reply != .null else { return false }
+        let request = SidebarLayoutWire.Request(rule: "fold", layout: .init(self, rows: block), metrics: base, options: .init(o),
+                                                group: .init(group, machine: label, metrics: m, options: o), collapsed: collapsed,
+                                                section: .init(listed, metrics: m, options: o))
         let members = Dictionary(group.workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        guard let spliced = SidebarLayoutWire.readRows(reply, content: { id in
-            members[id].map { o.rowContent($0, machine: label) }
-        }), let folded = spliced.first, folded.key == .group(group.id) else { return false }
+        guard let spliced = SidebarLayoutWire.call(request)?.sidebarRows(content: { id in members[id].map { o.rowContent($0, machine: label) } }),
+              let folded = spliced.first, folded.key == .group(group.id) else { return false }
         let built = Array(spliced.dropFirst())
         // Where the list goes on after the block, open or folded: one row spacing under its last row.
         let oldEnd = (block.count > 1 ? block[end - 1] : block[headerIndex]).maxY
