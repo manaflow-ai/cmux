@@ -19,6 +19,7 @@ This page is the entry point. It decides nothing new: each rule below links the 
 | Icons | [icons/SPEC.md](icons/SPEC.md), one registry for native and web |
 | Pressed and hover states | [pressed-state.md](pressed-state.md) |
 | The room between a label and its chevron (menu triggers, picker chips, row folds) | [chevrons.md](chevrons.md), measured by `webviews/test/disclosure-chevron-gap.test.ts` |
+| Sheets and dialogs that edit settings: shell, title, grouped rows, footer | [Sheets and settings lists](#sheets-and-settings-lists) below |
 | Chat rows, the composer, motion | [chat-row-anatomy.md](chat-row-anatomy.md), [chat-surfaces.md](chat-surfaces.md), [chat-fold-motion.md](chat-fold-motion.md) |
 
 ## The numbers that set the look (from `design-scale.json`)
@@ -36,6 +37,30 @@ This page is the entry point. It decides nothing new: each rule below links the 
   - level 1 (0 1px 2px) for rows and cards;
   - level 2 (0 2px 6px) for popovers, menus, the palette, the composer and sheets.
 - **Glass:** five levels, one saturation (1.6), one hairline edge plus one lit top hairline. Primary text keeps 4.5:1 and secondary text 3:1 over pure black and pure white.
+
+## Sheets and settings lists
+
+Leo, 2026-12-01, on the Cloud chat's Edit cloud environment sheet: "this is styled pretty uglily in teh
+cloud chat im not sure if we already have guidance for other ui styling". This is that guidance for any
+sheet or dialog that edits settings (the reference is `webviews/src/pages/cloud/EnvironmentSheet.tsx`):
+
+- **Shell:** the shared `Dialog`/`Sheet` with `.ui-glass ui-glass-floats` (ui/popupSurface.css), padded
+  at the dialog inset, 16 px for a settings sheet (`--ui-dialog-padding: var(--ds-space-4)`), so its corner
+  is the button corner plus that inset (8 + 16 = 24), concentric. At most 520 px wide, never wider than
+  the window less 32 px. The heading and footer stay put; only the body scrolls.
+- **Title:** `--text-title` (15 px) at `--weight-emphasis`, one line, never `--text-heading`. Back and
+  close are 24 px icon buttons (`--ds-control-compact`) with 14 px cmux-pack glyphs in secondary ink.
+- **Grouped rows:** related settings sit in one container, a 1 px hairline border at the popup corner
+  (`--ds-radius-lg`, 8), rows divided by hairlines, no gap between rows and no card per row (Settings'
+  `.rows`, pages/settings/layout.css). A row is 32 px (`--ds-control-primary`) at `--text-body`: the title
+  on the left, the current value on the right in secondary ink cut with an ellipsis (the whole value in the
+  row's tooltip), and a 12 px chevron 8 px after it when the row opens a page.
+- **Fields:** a field that belongs to the list is a row too: its label on the left, the value or a
+  compact 24 px field on the right; read-only shows plain secondary text. Helper text goes under the
+  group at `--text-detail`, inset to the rows' text.
+- **Footer:** right-aligned shared buttons (`ui-button ui-btn`, `data-size="md"`; Cancel `subtle`, the
+  action `solid`) through `DialogButton`, which shows each one's key (esc, return); a hairline above it
+  only when the body scrolls under it.
 
 ## Open questions
 
