@@ -23,6 +23,7 @@ import { useShareNudge } from "./share/shareNudgeModel";
 import { paneTipHost } from "./featureTipsModel";
 import { type CaptureMode, composerPlusSearchExtensions, PLUS_SEARCH_ACTIONS } from "./composerPlusRegistry";
 import { takeCapture } from "./composer/screenCapture";
+import { holdComposerPlace, useComposerLanding } from "./composer/composerHandover";
 import { chatOnThisMac, chatPlace, chatMachine as chatMachineOf } from "./chatMachine";
 import {
   CONNECT_ACTIONS,
@@ -571,11 +572,11 @@ import {
 } from "./cloudStartOpened";
 import { folderRunLocation, newChatRunLocation, defaultFolderFor } from "./runLocationDefault";
 import {
-  lastNewChatPlace,
   pickedRunLocation,
   pickedStartMachine,
   placeOfRunMode,
   rememberNewChatPlace,
+  useLastNewChatPlace,
 } from "./lastNewChatPlace";
 import { cloudStartStalled, heldCloudSetup, watchCloudStartStall, type CloudStartProgress } from "./cloudStartProgress";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
@@ -843,6 +844,8 @@ import {
   isPersonQueuedRow,
   answerHeld,
 } from "./pane/sendHost";
+import { keepLeftoverChips, takeLeftoverChips } from "./composer/leftoverChips";
+import { stashTab } from "./composer/draftStash";
 import { postTyping, newChatDraft, postNewChatDraft, keptAttachments } from "./pane/draftHost";
 import { postScrollAnchor, fetchScrollAnchor } from "./pane/scrollAnchorHost";
 import {
@@ -2492,6 +2495,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// A fresh chat shows its empty state until it holds a prompt, a command it ran, or a
   /// side question (its aside is a transcript row).
   const freshView = freshChat && chatShellRuns.length === 0 && !hasBtwNotes;
+  /// A chat New Tab just started: its composer is still gliding home (composer/composerHandover.ts).
+  const composerLanding = useComposerLanding();
   // The chat's name as the chat list shows it: never acpmux's generated name (`claude-2`);
   // "New chat" before it has a title.
   const chatName = snapshot.summary ? sessionTitle(snapshot.summary, t) : t("sidebar.newChat");
@@ -4689,13 +4694,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       cloudReservation.selected(eligible.replaces);
     } else cloudReservation.abandon();
   };
-  /// Auto (autoWhereModel.ts), this new chat's no-place pick: Send asks this Mac's daemon where it runs (`_acpmux/place_chat`), then starts it there as the explicit pick would. Remembered like other Where picks (lastNewChatPlace.ts), reread per new chat.
+  /// Auto (autoWhereModel.ts), this new chat's no-place pick: Send asks this Mac's daemon where it runs (`_acpmux/place_chat`), then starts it there as the explicit pick would. Remembered like other Where picks (lastNewChatPlace.ts), live across tabs via `storage`.
   const [autoPick, setAutoPick] = useState<{ page: number; on: boolean }>();
-  const autoRemembered = useMemo(
-    () => lastNewChatPlace()?.kind === "auto",
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included), not per render
-    [newTabGeneration, newTabAdoptions],
-  );
+  const lastPlace = useLastNewChatPlace();
+  const autoRemembered = lastPlace?.kind === "auto";
   const autoOn = autoPick?.page === newTabAdoptions ? autoPick.on : autoRemembered;
   const autoOffered = cloudOfferable && !onOtherMachinePage;
   const autoPicked = autoOn && autoOffered && (!snapshot.sessionId || emptyLocalChat);
@@ -7273,6 +7275,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }
     const elsewhere = where.later.filter((entry) => !shownHere.includes(entry));
     newChatDraft.kept = [...newChatDraft.kept, ...elsewhere.map((entry) => entry.text).filter((part) => part.trim())];
+    // Their images stay with the tab beside those words, which the host keeps as text alone.
+    const tab = stashTab();
+    if (tab && elsewhere.length)
+      writes.push(
+        keepLeftoverChips(
+          keptAttachments,
+          tab,
+          elsewhere.flatMap((entry) => entry.attachments),
+        ),
+      );
     if (shownHere.length || elsewhere.length) writes.push(postNewChatDraft());
     await Promise.all(
       [...where.drafts].map(async ([chat, list]) => {
@@ -7288,14 +7300,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               Math.min(until, Date.now() + DRAFT_SETTLE_MS / 2),
             );
         const draft = (read ? read.draft : local) ?? "";
-        writePersistedDraft(chat, (behind ? [draft, ...text] : [...text, draft]).filter(Boolean).join("\n\n"));
         const chips = keptChips(list.flatMap((entry) => entry.attachments));
-        if (!chips.length) return;
-        // A closing page writes the shown chat's at once: it may be gone before a read answers.
-        const kept = shownChips && chat === snapshot.sessionId ? shownChips : await keptAttachments.read(chat);
-        await keptAttachments
-          .write(chat, [...chips, ...kept.filter((chip) => !chips.some((back) => back.id === chip.id))])
-          .catch(() => undefined);
+        // The images first, then the words that name them: a prompt's text and its attachments are
+        // two stores here, and the text must never be in the draft while its images are not kept
+        // (the chat would send the words alone, and its images later on their own; Leo, 2026-11-25:
+        // "wait that message got split up and queued").
+        if (chips.length) {
+          // A closing page writes the shown chat's at once: it may be gone before a read answers.
+          const kept = shownChips && chat === snapshot.sessionId ? shownChips : await keptAttachments.read(chat);
+          await keptAttachments
+            .write(chat, [...chips, ...kept.filter((chip) => !chips.some((back) => back.id === chip.id))])
+            .catch(() => undefined);
+        }
+        writePersistedDraft(chat, (behind ? [draft, ...text] : [...text, draft]).filter(Boolean).join("\n\n"));
       }),
     );
     // The text must reach acpmux and the host before this answers: a closing page's bridge goes once it
@@ -7419,6 +7436,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       pendingWake.current = undefined;
     }
     replayHeldForComposer(handle, heldBack, heldQuotes);
+    // A new chat's composer takes the images a hand-back left for its tab, with their words.
+    const leftTab = stashTab();
+    if (handle && leftTab && !sessionIdRef.current)
+      void takeLeftoverChips(keptAttachments, leftTab).then((chips) => {
+        if (chips.length) composerHandle.current?.restore("", chips);
+      });
     // Files another app sent before this composer existed (composer/externalAttach.ts).
     if (handle && externalWaiting.current)
       externalWaiting.current = !takeExternalInto(() => composerHandle.current, callNative);
@@ -7573,6 +7596,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // chat it switches to, until drawn. Until then the page has not drawn what it is.
   const [adoptingSession, setAdoptingSession] = useState<string>();
   const [restoredTailSession, setRestoredTailSession] = useState<string>();
+  // The restored tail's rows of a chat kept while running (`watchRestoredTail`), while they are what the pane holds:
+  // they cannot draw it working. Over the last launch's copy, which draws it working (its live line at the bottom),
+  // they are not the chat read: the copy handed over to them at the handshake dropped the live line until the open
+  // drew the chat a frame or two later (first-load-after-restart MODE=native-ready RUNNING=1, "bottom row
+  // thinking-live replaced by activity-483"). The copy stays for the open's own frame instead.
+  const [restoredRunning, setRestoredRunning] = useState<AcpmuxSnapshot>();
   // A New Tab page is what it is from its first render: its frame draws before the handshake
   // (cx-0rpl.10) and the host shows no loading mark. A chat the handshake named is what it is once
   // acpmux attached it; before, an empty transcript with stand-in chips faded in, then rows, title
@@ -7610,6 +7639,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       // (settled-page restart.stream, 2 shifts).
       chatRead:
         clientSnapshot.chatRead === true &&
+        clientSnapshot !== restoredRunning &&
         clientSnapshot.sessionId !== undefined &&
         (clientSnapshot.chatAttached === true || clientSnapshot.isWorking || !copyShowsRunningTurn()) &&
         adoptionDrawn &&
@@ -7753,7 +7783,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     const selection = sessionSelectionToken.current;
     const adoption = adoptionTicket.current;
-    return watchRestoredTail((next) => {
+    return watchRestoredTail((next, keptRunning) => {
       if (
         handshakenRef.current ||
         selection !== sessionSelectionToken.current ||
@@ -7767,6 +7797,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       acpmuxPerf.markLaunch("restoredTailDrawn");
       setSnapshot(next);
       setRestoredTailSession(next.sessionId);
+      setRestoredRunning(keptRunning ? next : undefined);
       setOptsIntoChat(true);
     });
   }, []);
@@ -8126,13 +8157,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// still wins. Never in a tab on another machine (SSH, Cloud): the host refuses `cloud.startChat`
   /// there. A fresh connection has its origin before any summary.
   const onOtherMachine = remoteChat || snapshot.origin === "remote" || snapshot.origin === "peer";
-  /// The person's last pick of where a new chat starts (lastNewChatPlace.ts), re-read per new chat:
-  /// a pick on another workspace's page counts, including when a prewarmed spare is adopted without remounting.
-  const lastPlace = useMemo(
-    () => lastNewChatPlace(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- read again per new chat (spare adoption included), not per render
-    [snapshot.sessionId, newTabGeneration, newTabAdoptions],
-  );
+  /// The person's last pick of where a new chat starts (`lastPlace` from `useLastNewChatPlace` above):
+  /// live across workspaces and prewarmed spares via `storage`.
   /// The folder the default reads: the chat's first, so a later pick never moves it between This Mac
   /// and Cloud (cmux#47677).
   const [defaultFolder, setDefaultFolder] = useState<{ chat: string; folder: string } | undefined>(undefined);
@@ -11936,6 +11962,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     sandboxView,
     sandboxHoldsChat,
     tourOffer,
+    composerLanding,
     chatTones,
     chatAgentNames,
     chatAgentOpen,
