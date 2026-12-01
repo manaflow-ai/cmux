@@ -173,8 +173,9 @@ import Testing
     }
 
     /// The size stacks skip the list's own commits by FeedListController's mangled name, as `dladdr` names
-    /// its methods; runF a3a5248b kept 6 commits because the plain type name never matched.
-    @Test func theListsOwnCommitsAreToldApartByTheirMangledName() {
+    /// its methods; runF a3a5248b kept 6 commits because the plain type name never matched. On the main
+    /// actor: the probe is, and so is its symbol.
+    @MainActor @Test func theListsOwnCommitsAreToldApartByTheirMangledName() {
         let commit = "CmuxMobileKit $s14CmuxMobileFeed0C14ListControllerC12applyPending33_9000BD80D71BD0D2A1EA2B8B27E4F621LLyyF"
         #expect(FeedShiftProbe.listControllerSymbol == "14CmuxMobileFeed0C14ListControllerC")
         #expect(commit.contains(FeedShiftProbe.listControllerSymbol))
