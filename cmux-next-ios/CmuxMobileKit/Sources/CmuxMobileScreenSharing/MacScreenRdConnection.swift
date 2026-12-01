@@ -17,6 +17,7 @@ final class MacScreenRdConnection: BrowserStreamConnection, @unchecked Sendable 
     private let displayID: UInt32?
     private let lock = NSLock()
     private var task: Task<Void, Never>?
+    private var closer: MacScreenRdCloser?
 
     /// `displayID`: the link's `CGDirectDisplayID` (`a=cmux-rd-display-id`); nil streams the
     /// host's main display.
@@ -33,6 +34,7 @@ final class MacScreenRdConnection: BrowserStreamConnection, @unchecked Sendable 
     /// the host's answer. `sink` hears frames, rd messages and one close.
     func start(sink: any BrowserStreamSink) {
         let closer = MacScreenRdCloser(sink: sink)
+        lock.withLock { self.closer = closer }
         let observer = MacScreenRdObserverBridge(sink: sink, closer: closer, signaling: signaling)
         let rd = rd, signaling = signaling, sessionID = sessionID, displayID = displayID
         // task-owner: this connection's signaling; close() cancels it
@@ -90,8 +92,17 @@ final class MacScreenRdConnection: BrowserStreamConnection, @unchecked Sendable 
         rd.rbInput(json: String(decoding: input, as: UTF8.self))
     }
 
-    /// The phone shows one desktop: no media lane to hand between tabs.
-    func setVisible(_ visible: Bool) {}
+    /// Hidden (the app went to the background, or the screen left the view): the link closes
+    /// now, so the host stops sending video at once instead of until iOS suspends the app (Leo,
+    /// 2026-12-01, on 50 GB of cellular: "I know we regressed this so we need to be responsible for
+    /// bringing it back"). `cmux.rd/1` has no pause; the link's close packet ends the host's
+    /// stream. The sink hears `hidden`, so the viewer waits for the return before it asks the hub
+    /// for a new ticket (a dropped link would reattach at once). Shown again opens a new link.
+    func setVisible(_ visible: Bool) {
+        guard !visible else { return }
+        lock.withLock { closer }?.close(code: MacScreenRdSink.hiddenCode, reason: "")
+        close()
+    }
 
     func requestKeyframe() { rd.requestKeyframe() }
     func noteDecode(micros: UInt32) { rd.noteDecode(decodeUs: micros) }

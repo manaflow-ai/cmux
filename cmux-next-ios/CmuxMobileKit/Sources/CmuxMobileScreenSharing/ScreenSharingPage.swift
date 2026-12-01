@@ -320,8 +320,12 @@ struct ScreenSharingViewerScreen: View {
         }
         .onAppear { ScreenSharingOrientation.shared.begin() }
         .onDisappear { ScreenSharingOrientation.shared.end() }
-        // Back from the background (or a lock): a reattach sleeping out its backoff tries now.
-        .onChange(of: scenePhase) { if scenePhase == .active { viewer.reattachNow() } }
+        // In the background (or locked) the stream stops: no video crosses the network unseen.
+        // Inactive (Control Center, a banner) still shows the screen. Back, it streams again at
+        // once, and a reattach sleeping out its backoff tries now.
+        .onChange(of: scenePhase) {
+            if scenePhase == .background { viewer.setAppActive(false) } else if scenePhase == .active { viewer.setAppActive(true) }
+        }
     }
 
     @Environment(\.scenePhase) private var scenePhase
