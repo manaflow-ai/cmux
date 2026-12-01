@@ -138,7 +138,7 @@ import CmuxNextWakeups
     /// even affect the renderer thread anyways?"). A page drawing its first frame before it shows
     /// (``AgentPaneView/paintParkingID``) is about to be seen and keeps its stream.
     static func parkedAway(_ view: NSView) -> Bool {
-        if (view as? AgentPaneView)?.page?.isDrawnAway == true || (view as? AgentPaneView)?.isStagedAway == true { return true }
+        if (view as? AgentPaneView)?.page?.isDrawnAway == true { return true }
         var ancestor = view.superview
         while let current = ancestor {
             if current is PageOffscreenParking { return current.identifier != AgentPaneView.paintParkingID }

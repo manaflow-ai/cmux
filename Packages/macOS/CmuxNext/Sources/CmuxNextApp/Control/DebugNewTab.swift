@@ -52,7 +52,7 @@ enum DebugNewTab {
             return await state(services)
         case "capacity":
             // How many spares the pool keeps (A/B of one against two on one build).
-            services.newTabSpares.capacity = params["count"]?.intValue ?? 1; if let on = params["stage"]?.boolValue { services.newTabSpares.stage.isOn = on } // stage: spare waits in its pane (A/B)
+            services.newTabSpares.capacity = params["count"]?.intValue ?? 1
             return await state(services)
         case "retarget":
             // What a key-window change does, for no-activate runs whose windows never become key.
