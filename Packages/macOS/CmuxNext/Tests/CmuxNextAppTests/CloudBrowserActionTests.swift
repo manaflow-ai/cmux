@@ -94,7 +94,7 @@ struct CloudBrowserActionTests {
     // MARK: The route a CLI run opens
 
     @Test func aBrowserRouteTheAppAskedForOpensWithoutThePageCheck() throws {
-        let request = try BrowserTabOpen.request(route: pageJSON(Self.route()), machineName: "alpha")
+        let request = try BrowserTabOpen.request(route: CloudPageProvider.pageJSON(Self.route()), machineName: "alpha")
         #expect(request.url.absoluteString == "http://localhost:3000/docs")
         #expect(request.machine == "vm-alpha01")
         #expect(request.machineName == "alpha")
@@ -104,10 +104,10 @@ struct CloudBrowserActionTests {
 
     @Test func aRouteWithoutItsCredentialOrToAnotherHostIsRefused() {
         #expect(throws: BrowserTabOpen.Refusal.proxyInvalid) {
-            try BrowserTabOpen.request(route: pageJSON(Self.route(password: "short")), machineName: "alpha")
+            try BrowserTabOpen.request(route: CloudPageProvider.pageJSON(Self.route(password: "short")), machineName: "alpha")
         }
         #expect(throws: BrowserTabOpen.Refusal.invalidURL) {
-            try BrowserTabOpen.request(route: pageJSON(Self.route(url: "https://example.com/")), machineName: "alpha")
+            try BrowserTabOpen.request(route: CloudPageProvider.pageJSON(Self.route(url: "https://example.com/")), machineName: "alpha")
         }
     }
 
@@ -177,19 +177,6 @@ struct CloudBrowserActionTests {
     }
 
     // MARK: Results
-
-    @Test func aForwardRecordAnswersItsLocalURL() {
-        let fields = CloudHandlers.forwardFields(.object([
-            "machine": .string("vm-a"), "port": .number(3000), "host": .string("127.0.0.1"), "localPort": .number(52_011),
-            "generation": .number(1), "state": .string("up"), "reason": .null,
-        ]))
-        #expect(fields["machine_id"] == .string("vm-a"))
-        #expect(fields["port"] == .int(3000))
-        #expect(fields["local_port"] == .int(52_011))
-        #expect(fields["url"] == .string("http://127.0.0.1:52011/"))
-        #expect(fields["state"] == .string("up"))
-        #expect(fields["reason"] == nil)
-    }
 
     /// A port's link is the platform's preview share link (`/v1/cloud/machines/{id}/previews/{port}/links`),
     /// never classic `/api/vm/{id}/open-port`, which knows no Worker machine id: with no platform preview

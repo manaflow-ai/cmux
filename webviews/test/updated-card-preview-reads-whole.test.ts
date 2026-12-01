@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import fs from "node:fs";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
-import { requireBrowserLane } from "./support/requireBrowserLane";
+import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("updated-card-preview-reads-whole.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -42,7 +42,7 @@ await requireBrowserLane("updated-card-preview-reads-whole.test.ts", async () =>
        flushSync(() => root.render(createElement(UpdatedCard, props)));
      };`,
   );
-  const built = await Bun.build({ entrypoints: [entry], target: "browser" });
+  const built = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
   fs.rmSync(dir, { recursive: true, force: true });
   if (!built.success) throw new Error(built.logs.join("\n"));
   const script = await built.outputs[0].text();
@@ -75,7 +75,10 @@ await requireBrowserLane("updated-card-preview-reads-whole.test.ts", async () =>
 
   const engines: [string, BrowserType][] = [
     ["chromium", chromium],
-    ["webkit", webkit],
+    // WebKit runs where it launches; where it cannot and the lane is not required, it skips (probeEngineOrSkip).
+    ...((await probeEngineOrSkip("updated-card-preview-reads-whole webkit", "webkit", webkit))
+      ? [["webkit", webkit] as [string, BrowserType]]
+      : []),
   ];
   for (const [name, engine] of engines) {
     describe(name, () => {
@@ -102,9 +105,13 @@ await requireBrowserLane("updated-card-preview-reads-whole.test.ts", async () =>
         test(`the open card cuts no line of the header or of a change (${look})`, async () => {
           const page = await open(look);
           const got = await page.evaluate(() => {
+            // A line is cut when it overflows a side it clips. The card's lines are trimmed to cap height and
+            // baseline and clip only sideways (e32e58ca90f, Lawrence 2026-11-07: "feels like too much padding
+            // on top"), so their descenders overflow below the box on purpose, shown, not cut.
             const cut = (element: Element | null) =>
               !!element &&
-              (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1);
+              (element.scrollWidth > element.clientWidth + 1 ||
+                (getComputedStyle(element).overflowY !== "visible" && element.scrollHeight > element.clientHeight + 1));
             const text = (selector: string) => document.querySelector(selector)?.textContent ?? "";
             const top = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().top ?? NaN;
             const list = document.querySelector(".wn-preview-list")!;

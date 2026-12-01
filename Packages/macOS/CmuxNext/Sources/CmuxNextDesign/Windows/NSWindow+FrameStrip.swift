@@ -27,7 +27,7 @@ extension NSWindow {
     /// row's count of blank ones, and the row's `blank` is true when the content area or any pane is.
     public func frameStripReport(_ frames: [WindowFrame], sentAt: Double, sentTime: CFTimeInterval,
                                  content contentHost: NSView?, strip stripView: NSView?,
-                                 panes: (before: [CGRect], final: [CGRect]) = ([], []), tolerance: Double, jump: Double?,
+                                 panes: (before: [CGRect], final: [CGRect]) = ([], []), grid: Int = 1, tolerance: Double, jump: Double?,
                                  dir: String) async -> [String: Any]? {
         guard let first = frames.first, let last = frames.last, let before = frames.last(where: { $0.milliseconds < sentAt }) else { return nil }
         let content = contentHost.flatMap { pixelRect(of: $0, frame: first) }
@@ -37,7 +37,7 @@ extension NSWindow {
             CGRect(x: unit.minX * Double(first.width), y: unit.minY * Double(first.height),
                    width: unit.width * Double(first.width), height: unit.height * Double(first.height))
         }
-        let paneRects = WindowFrame.paneRects(before: panes.before.map(pixels), final: panes.final.map(pixels))
+        let paneRects = WindowFrame.paneRects(before: panes.before.map(pixels), final: panes.final.map(pixels), grid: grid)
         var rows: [[String: Any]] = []
         var intermediate = 0, blank = 0, blankPaneFrames = 0, contentIntermediate = 0, desync = 0, stripIntermediate = 0
         var settledAt: Double?, firstChange: Double?
@@ -57,7 +57,7 @@ extension NSWindow {
             // Neither the content before the key nor the settled one; blank: flat too (an empty terminal is flat).
             let isContentBlank = content != nil
                 && WindowFrame.PaneMeasure.isBlank(flatness: m.flatness, vsBefore: insideBefore, vsFinal: insideFinal,
-                                                   settledInk: m.settledInk, tolerance: tolerance)
+                                                   settledInk: m.settledInk, inkKept: m.inkKept, tolerance: tolerance)
             // Every pane's content area too: a split or close may blank a pane that is not the focused one.
             let blankPanes = m.panes.count(where: { $0.isBlank(tolerance: tolerance) })
             let isBlank = isContentBlank || blankPanes > 0
@@ -75,13 +75,20 @@ extension NSWindow {
             }
             let name = String(format: "frame-%03d.png", index)
             writes.append((frame, (dir as NSString).appendingPathComponent(name)))
-            rows.append([
+            var row: [String: Any] = [
                 "ms": (frame.milliseconds - sentAt).rounded(), "file": name,
                 "outside_vs_before": m.outsideBefore, "outside_vs_final": m.outsideFinal, "intermediate": isIntermediate,
                 "blank": isBlank, "blank_panes": Double(blankPanes), "content_blank": isContentBlank, "desync": isDesync, "content_intermediate": isContentIntermediate,
                 // The content area's own differences, for a script's first-content and final-frame times.
                 "content_vs_before": insideBefore, "content_vs_final": insideFinal, "flatness": m.flatness,
-            ])
+            ]
+            // The pane's strip's own differences, for a script's frame of the new tab. Not in the row when no strip
+            // is in view: a difference of 0 would say that the strip stayed the same.
+            if strip != nil {
+                row["strip_vs_before"] = stripBefore
+                row["strip_vs_final"] = stripFinal
+            }
+            rows.append(row)
         }
         await WindowFrame.writeAll(writes, strip: frames.filter { $0.milliseconds >= before.milliseconds },
                                    stripPath: (dir as NSString).appendingPathComponent("strip.png"), in: dir)
@@ -103,10 +110,10 @@ extension NSWindow {
         return CGRect(x: frame.minX, y: screen.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
     }
 
-    /// Each shown host's rect as fractions of the window's captured image (top-left origin), at most 16: the `panes`
+    /// Each shown host's judged area (``NSView/frameStripJudgedArea(budget:)``: a browser's page, not its toolbar) as fractions of the window's captured image (top-left origin), at most 16: the `panes`
     /// of ``frameStripReport(_:sentAt:sentTime:content:strip:panes:tolerance:jump:dir:)``, read at the key and at the report.
     public func frameStripUnitRects(of hosts: [NSView]) -> [CGRect] {
-        Array(hosts.lazy.filter { !$0.isHiddenOrHasHiddenAncestor }.compactMap { self.unitRect(of: $0) }.prefix(16))
+        Array(hosts.lazy.filter { !$0.isHiddenOrHasHiddenAncestor }.compactMap { self.unitRect(of: $0.frameStripJudgedArea()) }.prefix(16))
     }
 
     /// `host`'s rect as fractions of the window's captured image (top-left origin), for `WindowFrame.record(crop:)`.

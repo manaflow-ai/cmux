@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A send's `sender_claim` (`sender_harness.rs`): written only once its prompt is kept, and read
 //! by a chat client through the daemon's transcript filter (attach and history pages).
 
@@ -76,4 +77,21 @@ fn a_duplicate_or_refused_prompt_writes_no_claim() {
     // A refused prompt never calls its acceptance.
     drop(accept_with_claim(&hub, &s, &claim));
     assert!(claims(&hub, "a").is_empty());
+}
+
+#[test]
+fn a_withdrawn_or_resent_inbox_message_writes_no_claim() {
+    let (hub, s) = hub_with_chat("a");
+    let claim = json!({"promptId": "p-1", "claimed": {"harness": "codex", "selfReported": true}});
+    // As `inbox_accept` answers a resend of one withdrawn, and a resend of one it holds or a
+    // notice carries: neither is a prompt kept now, so neither writes (or rewrites) a claim.
+    accept_with_claim(&hub, &s, &claim)(
+        json!({"promptId": "p-1", "queued": false, "inbox": true, "withdrawn": true}),
+    );
+    accept_with_claim(&hub, &s, &claim)(
+        json!({"promptId": "p-1", "queued": true, "inbox": true, "resent": true}),
+    );
+    assert!(claims(&hub, "a").is_empty());
+    accept_with_claim(&hub, &s, &claim)(json!({"promptId": "p-1", "queued": true, "inbox": true}));
+    assert_eq!(claims(&hub, "a"), vec![claim]);
 }

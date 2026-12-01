@@ -15,12 +15,15 @@
 //! The route exists only when the answer has an `ssh` candidate, this
 //! device has a carrier key, and the tunnel's hub answers on its socket
 //! ([`ssh_route`]); otherwise it is left out, and [`Absent::code`] says why
-//! in the connect log. The platform authorizes the key for 15 minutes
+//! in the connect log. `carrier capabilities` reports the device's half of
+//! that check ([`ssh_ready`]), so the two never disagree.
+//!
+//! The platform authorizes the key for 15 minutes
 //! (`ssh-endpoint`, `purpose: "carrier"`): a link authorizes it before it
 //! opens when the last authorization is near its end, and writes the pin
-//! from that answer's host key. One authorization is made ahead
-//! ([`SshRoute::prewarm`]) once the session is up, so a failover onto ssh
-//! inside those minutes costs no guest exec.
+//! from that answer's host key. An authorization is made ahead
+//! ([`SshRoute::prewarm`]) once the session is up, asked again until it
+//! holds, so a failover onto ssh inside those minutes costs no guest exec.
 //!
 //! The private state lives under `<workspace state dir>/carrier/ssh` (0700):
 //! the device's carrier key `id_ed25519` (0600, OpenSSH format) and one pin
@@ -56,9 +59,27 @@ pub(super) const SSH_BINARY_ENV: &str = "CMUX_CARRIER_SSH_BINARY";
 /// An authorization is renewed this long before the key's expiry.
 const KEY_MARGIN_SECS: u64 = 60;
 /// The longest one authorization (its turn, the platform's answer and the
-/// pin) may take once the dial that built the route is over: a resume's
-/// whole window.
-const AUTHORIZE_TIMEOUT: Duration = RESUME_DEADLINE;
+/// pin) may take once the dial that built the route is over. A session with
+/// an ssh route resumes for this and a handshake more
+/// (`client::SSH_FAILOVER_WINDOW`), so a failover that has to authorize
+/// first still fits.
+pub(super) const AUTHORIZE_TIMEOUT: Duration = RESUME_DEADLINE;
+/// The first wait before a mesh-pending key is asked again; each later wait
+/// doubles, up to [`MESH_PENDING_MAX_WAIT`], all inside one authorization's bound.
+const MESH_PENDING_FIRST_WAIT: Duration = Duration::from_millis(250);
+/// The longest wait between two asks of a mesh-pending key.
+const MESH_PENDING_MAX_WAIT: Duration = Duration::from_secs(2);
+/// How long a pre-warm keeps asking for a carrier key the platform does not
+/// grant yet ([`SshRoute::prewarm`]): past a fresh VM's mesh admission.
+pub(super) const PREWARM_FOR: Duration = Duration::from_secs(180);
+/// The first pause between two of a pre-warm's authorizations; each later
+/// one doubles up to [`PREWARM_MAX_PAUSE`]. Each authorization already asks
+/// a pending mesh again inside its own bound, so this pause paces the asks
+/// after the other retryable answers, a 429 above all: about 9 in
+/// [`PREWARM_FOR`], so a rate-limited platform is not asked harder.
+const PREWARM_PAUSE: Duration = Duration::from_secs(2);
+/// The longest pause between two of a pre-warm's authorizations.
+const PREWARM_MAX_PAUSE: Duration = Duration::from_secs(30);
 /// The remote command the provider names. sshd runs the key's forced
 /// command instead (cmux-platform `SSH_CARRIER_COMMAND`, the same words), so
 /// these only say what runs there.
@@ -83,13 +104,17 @@ impl SshSetup {
     /// `--wg-hub`, else [`default_hub`]; the state directory, the ssh
     /// client and this binary from the environment.
     pub(super) fn from_env(hub: Option<PathBuf>) -> Self {
-        let state = cmux_tui_core::platform::workspace_state_dir()
-            .map(|dir| dir.join("carrier").join("ssh"));
+        Self::from_vars(hub, &super::process_var)
+    }
+
+    /// [`Self::from_env`], its environment read from `vars`.
+    pub(super) fn from_vars(hub: Option<PathBuf>, vars: super::Vars<'_>) -> Self {
+        let root = super::state_root::state_root_in(vars);
+        let state = root.as_ref().map(|dir| dir.join("carrier").join("ssh"));
         Self {
-            hub: hub.or_else(default_hub),
+            hub: hub.or_else(|| hub_in(root)),
             state,
-            ssh_binary: std::env::var(SSH_BINARY_ENV)
-                .ok()
+            ssh_binary: vars(SSH_BINARY_ENV)
                 .filter(|b| !b.trim().is_empty())
                 .unwrap_or_else(|| "ssh".into()),
             exe: std::env::current_exe().ok(),
@@ -97,11 +122,16 @@ impl SshSetup {
     }
 }
 
-/// `<workspace state dir>/carrier/tunnel.sock`: where a dial looks for the
+/// `<carrier state root>/carrier/tunnel.sock` ([`super::state_root`]: the
+/// app's daemon state dir, where its link serves the hub): where a dial looks for the
 /// tunnel hub when `--wg-hub` names none (`carrier tunnel --socket` takes it).
 pub(super) fn default_hub() -> Option<PathBuf> {
-    cmux_tui_core::platform::workspace_state_dir()
-        .map(|dir| dir.join("carrier").join("tunnel.sock"))
+    hub_in(super::state_root::state_root())
+}
+
+/// [`default_hub`] under the state root `root`.
+fn hub_in(root: Option<PathBuf>) -> Option<PathBuf> {
+    root.map(|dir| dir.join("carrier").join("tunnel.sock"))
         .filter(|path| cmux_unix_socket::fits(path))
 }
 
@@ -124,7 +154,7 @@ impl SshRefusal {
 
 /// Why an answer's dial has no ssh route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Absent {
+pub(crate) enum Absent {
     /// The answer has no (well-formed) `ssh`: not the owner, not a mesh
     /// member yet, or a platform without the field.
     Candidate,
@@ -156,6 +186,43 @@ fn hub_up(socket: &Path) -> bool {
     std::os::unix::net::UnixStream::connect(socket).is_ok()
 }
 
+/// What [`ssh_device`] found.
+struct SshDevice<'a> {
+    hub: &'a Path,
+    exe: &'a Path,
+    state: &'a Path,
+    key: CarrierKey,
+}
+
+/// This device's half of the ssh route, or why there is none: no refusal
+/// this dial, the tunnel hub up, this binary for the ProxyCommand, paths ssh
+/// can take, and the carrier key (read, or made the first time). [`ssh_route`] asks it for
+/// every answer, and `carrier capabilities` reports it as ssh's
+/// availability ([`super::fault::this_build`]), so the two cannot disagree.
+fn ssh_device<'a>(setup: &'a SshSetup, refusal: &SshRefusal) -> Result<SshDevice<'a>, Absent> {
+    if refusal.get().is_some() {
+        return Err(Absent::Refused);
+    }
+    let hub = setup.hub.as_deref().filter(|hub| hub_up(hub)).ok_or(Absent::Tunnel)?;
+    let exe = setup.exe.as_deref().ok_or(Absent::Tunnel)?;
+    let state = setup.state.as_deref().ok_or(Absent::Key)?;
+    // Every path the route hands ssh must be one ssh can take, checked
+    // here with the same words the route's arguments use: the pin's own
+    // directory is a machine id, which adds no character ssh refuses.
+    ssh_arguments(&CarrierKey::path_in(state), &state.join("known_hosts"), exe, hub)
+        .ok_or(Absent::Key)?;
+    let key = CarrierKey::load_or_create(state).map_err(|_| Absent::Key)?;
+    Ok(SshDevice { hub, exe, state, key })
+}
+
+/// Whether this device can carry the ssh route ([`ssh_device`]), for
+/// `carrier capabilities`, which has no answer and no dial: the answer's
+/// `ssh` candidate and the platform's refusal are per dial, in the connect
+/// log's `ssh=`.
+pub(super) fn ssh_ready(setup: &SshSetup) -> Result<(), Absent> {
+    ssh_device(setup, &SshRefusal::default()).map(|_| ())
+}
+
 /// The ssh route of `answer`, or why there is none. Nothing here asks the
 /// network: the key is authorized when a link opens, by the dial's
 /// `deadline` while it runs (see [`SshRoute::authorize`]).
@@ -168,13 +235,7 @@ pub(super) fn ssh_route(
     refusal: &SshRefusal,
 ) -> Result<Arc<SshRoute>, Absent> {
     let candidate = answer.ssh.clone().ok_or(Absent::Candidate)?;
-    if refusal.get().is_some() {
-        return Err(Absent::Refused);
-    }
-    let hub = setup.hub.as_deref().filter(|hub| hub_up(hub)).ok_or(Absent::Tunnel)?;
-    let exe = setup.exe.as_deref().ok_or(Absent::Tunnel)?;
-    let state = setup.state.as_deref().ok_or(Absent::Key)?;
-    let key = CarrierKey::load_or_create(state).map_err(|_| Absent::Key)?;
+    let SshDevice { hub, exe, state, key } = ssh_device(setup, refusal)?;
     let pin = state.join(machine).join("known_hosts");
     let args = ssh_arguments(&key.path, &pin, exe, hub).ok_or(Absent::Key)?;
     let config = SshProviderConfig {
@@ -442,10 +503,15 @@ pub(super) fn public_line_of(text: &str) -> Option<String> {
 }
 
 impl CarrierKey {
+    /// Where the key lives in `state`.
+    fn path_in(state: &Path) -> PathBuf {
+        state.join("id_ed25519")
+    }
+
     /// `<state>/id_ed25519`, made (0600, never through a symlink) when
     /// there is none. Two processes making it at once keep the first.
     pub(super) fn load_or_create(state: &Path) -> std::io::Result<Self> {
-        let path = state.join("id_ed25519");
+        let path = Self::path_in(state);
         let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
         let read = || -> std::io::Result<Self> {
             let file = OpenOptions::new()
@@ -554,7 +620,24 @@ impl SshRoute {
         }
         let started = Instant::now();
         let by = self.authorize_by(started);
-        match tokio::time::timeout_at(by, self.authorize_now()).await {
+        // A mesh that does not admit the VM yet is asked again with a short
+        // backoff inside this same bound, rather than handing ssh a key whose
+        // connect times out at the WireGuard hop (an `exit_255` attempt).
+        let mut pending: Option<String> = None;
+        let admitted = async {
+            let mut wait = MESH_PENDING_FIRST_WAIT;
+            loop {
+                match self.authorize_now().await {
+                    Err(error) if error.is_mesh_pending() => {
+                        pending = Some(error.detail);
+                        tokio::time::sleep(wait).await;
+                        wait = (wait * 2).min(MESH_PENDING_MAX_WAIT);
+                    }
+                    other => return other,
+                }
+            }
+        };
+        match tokio::time::timeout_at(by, admitted).await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(error)) if !error.retryable => {
                 self.refusal.set(error.detail);
@@ -564,10 +647,16 @@ impl SshRoute {
                 "carrier ssh key: {}",
                 error.detail
             )))),
-            Err(_) => Err(ProviderError::Link(LinkError::Transport(format!(
-                "carrier ssh key: no authorization within {} ms",
-                by.saturating_duration_since(started).as_millis()
-            )))),
+            Err(_) => Err(ProviderError::Link(LinkError::Transport(match pending {
+                Some(detail) => format!(
+                    "carrier ssh key: {detail} for {} ms",
+                    by.saturating_duration_since(started).as_millis()
+                ),
+                None => format!(
+                    "carrier ssh key: no authorization within {} ms",
+                    by.saturating_duration_since(started).as_millis()
+                ),
+            }))),
         }
     }
 
@@ -596,12 +685,36 @@ impl SshRoute {
         Ok(())
     }
 
-    /// One authorization ahead of any failover, in the background: a single
-    /// try, bounded as every authorization is.
+    /// Whether the carrier key is authorized now: a failover onto this route
+    /// asks the platform nothing.
+    pub(super) fn is_authorized(&self) -> bool {
+        self.authorized_at(now_unix())
+    }
+
+    /// The carrier key authorized ahead of any failover, in the background:
+    /// asked again after every retryable failure (a mesh that does not admit
+    /// the VM yet, a busy platform) until it holds, the platform refuses it
+    /// for good, [`PREWARM_FOR`] passes, or the route is dropped. A single
+    /// bounded try gave up while a fresh VM's mesh was still pending, so the
+    /// failover asked from zero after the relay died and its first event
+    /// came 25978 ms after the kill (cloud-carrier-ssh-failover, Nightly b38d70c9).
     pub(super) fn prewarm(self: &Arc<Self>) {
-        let route = self.clone();
+        let route = Arc::downgrade(self);
         tokio::spawn(async move {
-            let _ = route.authorize().await;
+            let until = Instant::now() + PREWARM_FOR;
+            let mut pause = PREWARM_PAUSE;
+            loop {
+                let Some(live) = route.upgrade() else { return };
+                if live.authorize().await.is_ok() || live.refused().is_some() {
+                    return;
+                }
+                drop(live);
+                if Instant::now() + pause >= until {
+                    return;
+                }
+                tokio::time::sleep(pause).await;
+                pause = (pause * 2).min(PREWARM_MAX_PAUSE);
+            }
         });
     }
 

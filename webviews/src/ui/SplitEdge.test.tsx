@@ -2,10 +2,12 @@
 // writes the pane's width to its property (on the pane or its parent) within bounds, once a frame; the
 // release saves it and a later mount restores it before paint; a double-click puts the default back.
 import { afterEach, expect, test } from "bun:test";
+import { settleReact } from "../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { SplitEdge, splitEdgeWidth } from "./SplitEdge";
+import { openDeclarations } from "../layout/motionContract";
+import { SplitEdge, splitEdgeWidth, declareSplitResize } from "./SplitEdge";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -59,6 +61,8 @@ function render(node: React.ReactNode): Document {
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     IS_REACT_ACT_ENVIRONMENT: true,
   });
+  // The page reads its width from the window, which JSDOM sizes at 1024.
+  Object.defineProperty(win, "innerWidth", { configurable: true, value: 1000 });
   root ??= createRoot(win.document.getElementById("root")!);
   act(() => root!.render(node));
   return win.document;
@@ -70,11 +74,16 @@ const flushFrames = () => {
   for (const run of due) run();
 };
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root?.unmount());
+  await settleReact();
   root = undefined;
   dom?.window.localStorage.clear();
-  for (const [key, value] of saved) scope[key] = value;
+  // A global the file added goes again, never stays as `undefined` for the next file to find.
+  for (const [key, value] of saved) {
+    if (value === undefined) delete scope[key];
+    else scope[key] = value;
+  }
   saved.clear();
   dom?.window.close();
   dom = undefined;
@@ -87,7 +96,16 @@ const place = (element: Element, left: number, right: number) => {
 };
 const pointer = (target: Element, type: string, clientX: number) =>
   act(() => {
-    target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX }));
+    // A held mouse: every event but the release has the button down.
+    target.dispatchEvent(
+      new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX,
+      }),
+    );
   });
 
 test("the width a drag gives stays within bounds, in px or as a share of the page", () => {
@@ -170,4 +188,70 @@ test("an edge that leaves mid-drag gives the page its cursor and frames back", (
   render(<div className="pane" />);
   expect(doc.documentElement.dataset.splitResizing).toBeUndefined();
   expect(localStorage.getItem("test.gone")).toBeNull();
+});
+
+// A mouse released over another window sends the page no pointerup and no lost capture: the window's
+// blur, or the next move with no button down, ends the drag (pressRelease.ts watchPress).
+for (const release of ["the window's blur", "a move with no button down"] as const)
+  test(`a drag released where the page never hears it ends on ${release}: the cursor goes, the width is saved`, () => {
+    const doc = render(
+      <div className="pane">
+        <SplitEdge side="right" property="--list-width" storageKey="test.unheard" min={160} max={400} />
+      </div>,
+    );
+    const pane = doc.querySelector<HTMLElement>(".pane")!;
+    const edge = doc.querySelector(".ui-split-edge")!;
+    place(pane, 0, 200);
+    pointer(edge, "pointerdown", 200);
+    pointer(edge, "pointermove", 300);
+    // An element's blur is not the window's.
+    act(() => {
+      edge.dispatchEvent(new window.FocusEvent("blur"));
+    });
+    expect(pane.dataset.splitResizing).toBe("");
+    act(() => {
+      if (release === "the window's blur") window.dispatchEvent(new window.Event("blur"));
+      else edge.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, buttons: 0, clientX: 350 }));
+    });
+    expect(pane.dataset.splitResizing).toBeUndefined();
+    expect(doc.documentElement.dataset.splitResizing).toBeUndefined();
+    expect(localStorage.getItem("test.unheard")).toBe("300");
+    // A later hover over the edge resizes nothing.
+    pointer(edge, "pointermove", 380);
+    flushFrames();
+    expect(pane.style.getPropertyValue("--list-width")).toBe("300px");
+  });
+
+test("a drag declares the split's resize while it runs, and the release one more move of each box", () => {
+  const resizes = () =>
+    openDeclarations()
+      .filter((declaration) => declaration.event === "resize")
+      .map(({ by, once, scope }) => ({ by, once: !!once, scope }));
+  const doc = render(
+    <div className="pane">
+      <SplitEdge side="right" property="--list-width" storageKey="test.declared" min={160} max={400} />
+    </div>,
+  );
+  const edge = doc.querySelector(".ui-split-edge")!;
+  place(doc.querySelector(".pane")!, 0, 200);
+  // What an earlier test released has lapsed by now.
+  openDeclarations(performance.now() + 1000);
+  expect(resizes()).toEqual([]);
+  pointer(edge, "pointerdown", 200);
+  expect(resizes()).toEqual([{ by: "split edge drag", once: false, scope: "all" }]);
+  pointer(edge, "pointermove", 260);
+  flushFrames();
+  pointer(edge, "pointerup", 260);
+  expect(resizes()).toEqual([{ by: "split edge release", once: true, scope: "all" }]);
+});
+
+test("opening or closing a pane beside another declares one resize of every box", () => {
+  const before = openDeclarations().length;
+  declareSplitResize("side panel opens");
+  const opened = openDeclarations().slice(before);
+  expect(opened.map(({ event, scope, once, by }) => ({ event, scope, once, by }))).toEqual([
+    { event: "resize", scope: "all", once: true, by: "side panel opens" },
+  ]);
+  // It lapses on its own once the frames that lay it out have drawn.
+  expect(openDeclarations(performance.now() + 1000).some(({ by }) => by === "side panel opens")).toBe(false);
 });

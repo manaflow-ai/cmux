@@ -22,8 +22,10 @@ fn temp_root(label: &str) -> PathBuf {
 /// This daemon's own advertised list, grown with tokens of the same shape
 /// until it is at least `bytes` long as JSON.
 fn capabilities_of_at_least(bytes: usize) -> Value {
-    let mut names: Vec<String> =
-        crate::server::static_capabilities().into_iter().map(str::to_owned).collect();
+    let mut names: Vec<String> = (crate::server_hooks::server_hooks().static_capabilities)()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let mut index = 0;
     while serde_json::to_string(&names).unwrap().len() < bytes {
         names.push(format!("restore-size-probe-{index}-v1"));
@@ -295,4 +297,178 @@ fn a_flapping_session_put_journals_the_capability_hash_not_the_list() {
     // The row keeps the whole list for restore.
     let stored = super::read_session(&registry.connection.get(), "remote-1").unwrap().unwrap();
     assert_eq!(stored.capabilities.as_ref(), Some(&capabilities));
+}
+
+/// The `personal.session.put` rows of `registry`.
+fn session_put_rows(registry: &WorkspaceRegistry) -> i64 {
+    registry
+        .connection
+        .get()
+        .query_row(
+            "SELECT COUNT(*) FROM session_journal WHERE kind = 'personal.session.put'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// Twelve Freestyle lane VMs forked from one snapshot answered with one
+/// registry id, and the app put each one's record under it in turn: the
+/// machine (`fs-lane-12` ... `fs-lane-1`, `vm-<hash>`) changed on every put,
+/// so each put journaled a row and bumped the revision that started the next
+/// pass, 5.57 million rows in two days (2026-11-02/03). A second machine's
+/// put of a session another machine holds is refused and writes nothing; a
+/// machine that took the id over after the hold is recorded.
+#[test]
+fn two_machines_putting_one_session_id_in_turn_journal_one_row_not_one_per_put() {
+    const PUTS: usize = 24;
+    let mut registry = WorkspaceRegistry::in_memory("session-machine-hold").unwrap();
+    let lane = |n: usize| {
+        (format!("fs-lane-{n}"), json!({"kind": "cloud", "machine": format!("vm-{n:032x}")}))
+    };
+    let mut refused = 0;
+    for put in 0..PUTS {
+        let (name, transport) = lane(1 + put % 2);
+        let before = registry.personal_revision().unwrap();
+        match registry.put_session("shared-id", Some(&name), None, &transport, None, None) {
+            Ok(_) => {}
+            Err(error) => {
+                let message = error.to_string();
+                assert!(message.starts_with("bad request: "), "the app shows a refusal: {message}");
+                assert!(message.contains("vm-") && message.contains("fs-lane-2"), "{message}");
+                assert_eq!(
+                    registry.personal_revision().unwrap(),
+                    before,
+                    "a refusal writes nothing"
+                );
+                refused += 1;
+            }
+        }
+    }
+    assert_eq!(refused, PUTS / 2, "every put of the second machine is refused");
+    assert_eq!(session_put_rows(&registry), 1, "one row, not one per put");
+    let held = super::read_session(&registry.connection.get(), "shared-id").unwrap().unwrap();
+    assert_eq!(held.transport, lane(1).1);
+    assert_eq!(held.machine_name.as_deref(), Some("fs-lane-1"));
+
+    // The holder's own changes (its name, its `connect` flag) still record.
+    let mut transport = lane(1).1;
+    transport["connect"] = json!("true");
+    registry.put_session("shared-id", Some("fs-lane-1b"), None, &transport, None, None).unwrap();
+    assert_eq!(session_put_rows(&registry), 2);
+
+    // The first machine went away: once the hold passes, the id moves.
+    registry
+        .connection
+        .get()
+        .execute(
+            "UPDATE sessions SET last_seen_ms = last_seen_ms - ?1 WHERE session_id = 'shared-id'",
+            [crate::workspace_registry::personal_mutations::SESSION_MACHINE_HOLD_MS],
+        )
+        .unwrap();
+    let (name, transport) = lane(2);
+    let (moved, _) =
+        registry.put_session("shared-id", Some(&name), None, &transport, None, None).unwrap();
+    assert_eq!(moved.transport, transport);
+    assert_eq!(session_put_rows(&registry), 3);
+}
+
+/// Every capability a daemon can advertise is one the registry records. A cloud daemon with
+/// `gemini` on its PATH advertised `agent-session-start-endpoint-harness:gemini`, the rule had
+/// no `:`, and the app's `put-session` of each such machine was refused: "... was not saved for
+/// restore: cmux refused its record" (Leo's NIGHTLY, 2026-11-28, three lane machines).
+#[cfg(unix)]
+#[test]
+#[cfg(unix)] // the endpoint harnesses live in the unix-only agent_session_attach
+fn every_capability_a_daemon_advertises_is_recorded() {
+    let mut registry = WorkspaceRegistry::in_memory("session-record-advertised").unwrap();
+    let transport = json!({"kind":"ssh","host":"build-box"});
+    let mut names: Vec<&str> =
+        (crate::server_hooks::server_hooks().static_capabilities)().into_iter().collect();
+    names.extend(
+        crate::server_hooks::server_hooks()
+            .endpoint_harness_capabilities
+            .iter()
+            .map(|(_, capability)| *capability),
+    );
+    let capabilities = json!(names);
+    let (record, _) = registry
+        .put_session("cloud-1", None, None, &transport, Some(&capabilities), None)
+        .expect("a daemon's own advertised list is recorded");
+    assert_eq!(record.capabilities.as_ref(), Some(&capabilities));
+}
+
+/// Issue #66015: after each NIGHTLY update and restart, the app's `put-session` of two Cloud
+/// machines ("auto-demo", "cloud-chats-7") was refused for their
+/// `agent-session-start-endpoint-harness:gemini` capability, and the person got a toast per
+/// machine. Across the handoff (the old daemon records, quits for the update; the new daemon
+/// opens the same registry and the app sends every record again on the new connection) each
+/// Cloud machine's whole advertised record is accepted, restored as written, and the resend
+/// changes nothing.
+#[cfg(unix)]
+#[test]
+#[cfg(unix)] // the endpoint harnesses live in the unix-only agent_session_attach
+fn cloud_machines_save_and_restore_across_an_update_handoff() {
+    let mut names: Vec<&str> =
+        (crate::server_hooks::server_hooks().static_capabilities)().into_iter().collect();
+    names.extend(
+        crate::server_hooks::server_hooks()
+            .endpoint_harness_capabilities
+            .iter()
+            .map(|(_, capability)| *capability),
+    );
+    names.sort_unstable();
+    assert!(names.iter().any(|name| name.contains(':')), "the list carries a ':' token");
+    let capabilities = json!(names);
+    let machines = [("cloud-auto-demo", "auto-demo"), ("cloud-chats-7", "cloud-chats-7")];
+    let transport = |machine: &str| json!({"kind":"cloud","machine": machine});
+    let root = temp_root("update-handoff");
+    let _cleanup = RemoveOnDrop(root.clone());
+
+    // The daemon before the update records both machines.
+    {
+        let mut registry = WorkspaceRegistry::open(&root, "session-record").unwrap();
+        for (session, name) in machines {
+            let (record, created) = registry
+                .put_session(
+                    session,
+                    Some(name),
+                    None,
+                    &transport(session),
+                    Some(&capabilities),
+                    None,
+                )
+                .unwrap_or_else(|error| panic!("{name} was not saved for restore: {error}"));
+            assert!(created);
+            assert_eq!(record.capabilities.as_ref(), Some(&capabilities));
+        }
+    }
+
+    // The daemon after the update opens the same registry: both machines restore as written.
+    let mut registry = WorkspaceRegistry::open(&root, "session-record").unwrap();
+    let rows_before_resend = session_put_rows(&registry);
+    let sessions = read_sessions(&registry.connection.get()).unwrap();
+    for (session, name) in machines {
+        let restored = sessions
+            .iter()
+            .find(|record| record.session_id == session)
+            .unwrap_or_else(|| panic!("{name} restores after the handoff"));
+        assert_eq!(restored.machine_name.as_deref(), Some(name));
+        assert_eq!(restored.transport, transport(session));
+        assert_eq!(restored.capabilities.as_ref(), Some(&capabilities));
+    }
+
+    // The app sends the same records on the new connection: accepted, nothing new written.
+    for (session, name) in machines {
+        let (record, created) = registry
+            .put_session(session, Some(name), None, &transport(session), Some(&capabilities), None)
+            .unwrap_or_else(|error| panic!("{name} resend after the handoff refused: {error}"));
+        assert!(!created);
+        assert_eq!(record.capabilities.as_ref(), Some(&capabilities));
+    }
+    assert_eq!(
+        session_put_rows(&registry),
+        rows_before_resend,
+        "an unchanged resend writes nothing"
+    );
 }
