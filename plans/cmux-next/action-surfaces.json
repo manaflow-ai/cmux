@@ -66183,7 +66183,7 @@
           "children" : [
             {
               "enabled_when" : "can_perform",
-              "id" : "workspace.duplicate",
+              "id" : "palette.resetWorkspaceColor",
               "kind" : "action",
               "order" : 0,
               "visible_when" : {
@@ -66196,7 +66196,7 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "moveWorkspaceToNewWindow",
+              "id" : "workspace.duplicate",
               "kind" : "action",
               "order" : 1,
               "visible_when" : {
@@ -66208,15 +66208,28 @@
               }
             },
             {
+              "enabled_when" : "can_perform",
+              "id" : "moveWorkspaceToNewWindow",
+              "kind" : "action",
+              "order" : 2,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
               "kind" : "separator",
-              "order" : 2
+              "order" : 3
             },
             {
               "enabled_when" : "can_perform",
               "id" : "workspace.setIcon",
               "kind" : "action",
               "label" : "Set Icon…",
-              "order" : 3,
+              "order" : 4,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66229,7 +66242,7 @@
               "enabled_when" : "can_perform",
               "id" : "editWorkspaceDescription",
               "kind" : "action",
-              "order" : 4,
+              "order" : 5,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66242,7 +66255,7 @@
               "enabled_when" : "can_perform",
               "id" : "palette.workspaceStatus",
               "kind" : "action",
-              "order" : 5,
+              "order" : 6,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66255,7 +66268,7 @@
               "enabled_when" : "can_perform",
               "id" : "markWorkspaceDone",
               "kind" : "action",
-              "order" : 6,
+              "order" : 7,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66266,14 +66279,14 @@
             },
             {
               "kind" : "separator",
-              "order" : 7
+              "order" : 8
             },
             {
               "enabled_when" : "can_perform",
               "id" : "notifications.toggleWorkspaceMute",
               "kind" : "action",
               "label" : "Mute\/Unmute Notifications",
-              "order" : 8,
+              "order" : 9,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66286,7 +66299,7 @@
               "enabled_when" : "can_perform",
               "id" : "workspace.toggleKeepAwake",
               "kind" : "action",
-              "order" : 9,
+              "order" : 10,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66299,7 +66312,7 @@
               "enabled_when" : "can_perform",
               "id" : "workspace.hibernate",
               "kind" : "action",
-              "order" : 10,
+              "order" : 11,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66310,13 +66323,13 @@
             },
             {
               "kind" : "separator",
-              "order" : 11
+              "order" : 12
             },
             {
               "enabled_when" : "can_perform",
               "id" : "reconnectWorkspace",
               "kind" : "action",
-              "order" : 12,
+              "order" : 13,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66327,24 +66340,11 @@
             },
             {
               "kind" : "separator",
-              "order" : 13
+              "order" : 14
             },
             {
               "enabled_when" : "can_perform",
               "id" : "palette.closeOtherWorkspaces",
-              "kind" : "action",
-              "order" : 14,
-              "visible_when" : {
-                "debug_only" : false,
-                "feature" : null,
-                "requires" : [
-
-                ]
-              }
-            },
-            {
-              "enabled_when" : "can_perform",
-              "id" : "palette.closeWorkspacesBelow",
               "kind" : "action",
               "order" : 15,
               "visible_when" : {
@@ -66357,7 +66357,7 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "workspace.archiveOtherWorkspaces",
+              "id" : "palette.closeWorkspacesBelow",
               "kind" : "action",
               "order" : 16,
               "visible_when" : {
@@ -66370,7 +66370,7 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "reopenClosedWorkspace",
+              "id" : "workspace.archiveOtherWorkspaces",
               "kind" : "action",
               "order" : 17,
               "visible_when" : {
@@ -66382,14 +66382,27 @@
               }
             },
             {
+              "enabled_when" : "can_perform",
+              "id" : "reopenClosedWorkspace",
+              "kind" : "action",
+              "order" : 18,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
               "kind" : "separator",
-              "order" : 18
+              "order" : 19
             },
             {
               "enabled_when" : "can_perform",
               "id" : "customize.open",
               "kind" : "action",
-              "order" : 19,
+              "order" : 20,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,

@@ -318,6 +318,8 @@ pub const SELECTION_ESSENTIALS: &[(&str, Essentials)] = &[
 /// command palette only. A row hidden for the target does not show; separators collapse.
 #[rustfmt::skip]
 pub const WORKSPACE_MORE: &[Entry] = &[
+    // The header's No Color swatch (MenuIdentityHeader.clearActions takes this row out of More).
+    A("palette.resetWorkspaceColor"),
     A("workspace.duplicate"), A("moveWorkspaceToNewWindow"), S,
     A("workspace.setIcon"), A("editWorkspaceDescription"), A("palette.workspaceStatus"),
     A("markWorkspaceDone"), S,

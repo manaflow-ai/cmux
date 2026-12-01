@@ -109,6 +109,8 @@ nonisolated enum ContextMenuEssentials {
     /// Customize… stays last, as on each big part's menu (#43407). A row hidden for the
     /// target (Reconnect on a local workspace) does not show; separators collapse.
     static let workspaceMore: [ContextMenuEntry] = [
+        // The header's No Color swatch (MenuIdentityHeader.clearActions takes this row out of More).
+        .action("palette.resetWorkspaceColor"),
         .action("workspace.duplicate"), .action("moveWorkspaceToNewWindow"), .separator,
         .action("workspace.setIcon"), .action("editWorkspaceDescription"), .action("palette.workspaceStatus"),
         .action("markWorkspaceDone"), .separator,

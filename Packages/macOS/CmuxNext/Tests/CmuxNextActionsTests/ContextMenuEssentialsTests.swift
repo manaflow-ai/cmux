@@ -87,7 +87,7 @@ struct ContextMenuEssentialsTests {
         let listed = Set(ContextMenuCatalog.referencedIDs(ContextMenuEssentials.workspaceMore).map(\.rawValue))
         #expect(Set(allActions(more)).isSubset(of: listed), "More has rows workspaceMore does not name: \(allActions(more))")
         // Both separators and rows: More fits a laptop screen with room to spare.
-        #expect(more.items.count <= 20, "More has \(more.items.count) items")
+        #expect(more.items.count <= 21, "More has \(more.items.count) items")
         #expect(menu.items.filter { !$0.isSeparatorItem }.count <= 17, "the top level has grown: \(menu.items.map(\.title))")
         // One title per row: no two rows say the same thing.
         let titles = (menu.items + more.items).filter { !$0.isSeparatorItem }.map(\.title)
