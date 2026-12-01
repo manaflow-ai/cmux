@@ -53,6 +53,9 @@ The gates, each the same invocation as its push-time job:
                   fails only on a CLI, menu or right-click action without a palette entry that BASE does not miss
   settings catalog keys  scripts/ci/settings_catalog_keys.py --root MERGE --base-rev BASE: a settings schema text key
                   missing from the catalog fails only when BASE does not already miss it (a base red is a note)
+  static checks   scripts/ci/fast_gate_static_checks.py --base BASE --merge MERGE: each scripts/verify-local.py check
+                  (ci.yml's Fast static checks, skipped on feat-cmux-next pull requests) whose declared inputs the PR
+                  changes; a failure BASE shares is a note (hosted#738)
 
 The panic ratchet is the workflow's own job (panic-ratchet: it needs Rust and a cmux-tui build, so it is
 not a gate here). cmux-tui-spec.yml's clippy job judges a pull request's Rust against the
@@ -548,6 +551,11 @@ def gates(repo: Path, base: str, merge: str, base_tree: Path, web: bool,
         # with BASE from git objects (NOW's code_shape.palette_coverage read 4 for hours on 2026-11-28 because
         # nothing ran palette-coverage.py before a merge).
         ("palette coverage", [py, "-I", "scripts/ci/palette_coverage_gate.py", "--base", base, "--repo", str(repo)]),
+        # Every pull request: ci.yml's Fast static checks (verify-local.py) skips feat-cmux-next pull requests, so a
+        # package group, string catalog or Xcode project break showed up only after the merge (hosted#738). Runs the
+        # verify-local checks whose own declared inputs changed; a failure BASE shares is a note.
+        ("static checks", [py, "scripts/ci/fast_gate_static_checks.py", "--base", base, "--merge", merge,
+                           "--repo", str(repo)]),
     ]
     if tier == "pr":
         if deferred is not None:
