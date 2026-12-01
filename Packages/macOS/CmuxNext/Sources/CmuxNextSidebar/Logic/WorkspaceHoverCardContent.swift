@@ -110,29 +110,29 @@ struct WorkspaceHoverCardContent: Equatable {
                             usage: usageFact(detail), work: WorkspaceHoverCardWork.facts(detail),
                             origin: WorkspaceHoverCardOrigin.facts(detail, style: WorkspaceHoverCardOrigin.shipped, title: workspace.title),
                             links: options.showsPorts ? workspace.ports.flatMap { $0.isEmpty ? nil : portLinks($0) } ?? [] : [])
-        var request = RustSidebarHoverCard.Request("card")
-        request.workspace = source.wire
-        request.machine = machine.map { .init(kind: $0.kind.rawValue, name: $0.name, status: RustSidebarHoverCard.snake($0.status.rawValue)) }
-        request.now = now.timeIntervalSince1970
-        request.options = .init(layout: options.layout.rawValue, shows_timings: options.showsTimings, shows_prompts: options.showsPrompts,
-                                shows_waiting: options.showsWaiting, shows_git: options.showsGit, shows_ports: options.showsPorts,
-                                max_rows: options.maxRows)
-        request.timeline = timeline.map(RustSidebarHoverCard.wire)
-        request.pull_requests = pullRequests.map { $0.items.map(RustSidebarHoverCard.wire) }
-        request.home = home
-        request.since_looked = looked.flatMap { sinceLooked(timeline, after: $0) }
-        request.port_links = source.links.isEmpty ? nil : source.links.count
+        // `.some(nil)`: a case the Rust enums lack, which Rust would refuse.
+        let wired = (machine: machine.map(RustSidebarHoverCard.wire), layout: RustSidebarHoverCard.Layout(rawValue: options.layout.rawValue),
+                     timeline: RustSidebarHoverCard.wire(timeline), pullRequests: pullRequests.map { RustSidebarHoverCard.wire($0.items) })
         var card = WorkspaceHoverCardContent(
             title: workspace.title, icon: remote.map(hostIcon) ?? workspace.kind.iconName,
             age: workspace.lastActivity.flatMap { age(since: $0, now: now) }, facts: [],
             host: remote.map(source.machineFact), activity: workspace.activity, activityStyle: workspace.activityStyle,
             options: options)
         // A refused call draws the title alone (the card's callers change nothing).
-        guard let answer = RustSidebarHoverCard.card(request) else { return card }
+        guard let layout = wired.layout, let entries = wired.timeline, wired.machine != .some(nil), wired.pullRequests != .some(nil),
+              let answer = RustSidebarHoverCard.card(.card(.init(
+                  workspace: source.wire, machine: wired.machine ?? nil, now: now.timeIntervalSince1970,
+                  options: .init(layout: layout, showsTimings: options.showsTimings, showsPrompts: options.showsPrompts,
+                                 showsWaiting: options.showsWaiting, showsGit: options.showsGit, showsPorts: options.showsPorts,
+                                 maxRows: options.maxRows),
+                  timeline: entries, pullRequests: wired.pullRequests ?? nil, home: home,
+                  sinceLooked: looked.flatMap { sinceLooked(timeline, after: $0) },
+                  portLinks: source.links.isEmpty ? nil : source.links.count)))
+        else { return card }
         card.facts = answer.facts.compactMap(source.fact)
         card.ports = answer.ports.compactMap(source.fact)
-        card.portsText = answer.ports_text ? workspace.ports : nil
-        card.activitySince = answer.activity_since ? detail.activitySince : nil
+        card.portsText = answer.portsText ? workspace.ports : nil
+        card.activitySince = answer.activitySince ? detail.activitySince : nil
         card.timeline = answer.timeline.map { var entry = timeline[$0.index]; entry.text = $0.text; return entry }
         card.stats = answer.stats.map {
             Strings.timelineStats(prompts: $0.prompts, worked: $0.worked >= 1 ? elapsed(since: now.addingTimeInterval(-$0.worked), now: now) : nil)
@@ -191,19 +191,19 @@ struct WorkspaceHoverCardContent: Equatable {
             let formerly = workspace.agentDisplayName.flatMap { name in workspace.agentFormerName.map { Strings.formerlyKnownAs(name, former: $0) } }
             let unread = if case let .count(n) = workspace.unread { n } else { 0 }
             return .init(
-                title: workspace.title, needs_input: detail.needsInput, muted: workspace.muted, description: workspace.workspaceDescription,
-                task_status: workspace.taskStatus?.title, notification_text: workspace.notificationText, unread: unread,
-                agent_display_name: workspace.agentDisplayName, agent_former_name: workspace.agentFormerName, formerly: formerly,
-                agent_name: workspace.agentName, model: detail.model, usage: usage?.text,
-                context_tokens: nil, context_window: nil, task: detail.task,
+                title: workspace.title, needsInput: detail.needsInput, usageWarnings: [], muted: workspace.muted,
+                description: workspace.workspaceDescription, taskStatus: workspace.taskStatus?.title,
+                notificationText: workspace.notificationText, unread: unread, agentDisplayName: workspace.agentDisplayName,
+                agentFormerName: workspace.agentFormerName, formerly: formerly, agentName: workspace.agentName, model: detail.model,
+                usage: usage?.text, task: detail.task,
                 work: work.map { .init(kind: $0.kind, text: $0.text) }, origin: origin.map { .init(kind: $0.kind, text: $0.text) },
-                origin_footer: WorkspaceHoverCardOrigin.isFooter(WorkspaceHoverCardOrigin.shipped),
+                originFooter: WorkspaceHoverCardOrigin.isFooter(WorkspaceHoverCardOrigin.shipped),
                 freed: workspace.tabs.filter(\.isFreed).count, presence: workspace.presence.map(Strings.presenceLine),
-                command: detail.command, command_since: detail.commandSince != nil, directory: workspace.directory, branch: workspace.branch,
-                pull_request: workspace.pullRequest, ports: workspace.ports, last_message: workspace.lastMessage,
+                command: detail.command, commandSince: detail.commandSince != nil, directory: workspace.directory, branch: workspace.branch,
+                pullRequest: workspace.pullRequest, ports: workspace.ports, lastMessage: workspace.lastMessage,
                 reported: (workspace.reported?.entries ?? []).map(\.displayText), checklist: workspace.checklist.map(\.text),
-                waits_for_person: workspace.activity.waitsForPerson, needs_you_chip: workspace.agentChip == .needsYou,
-                activity_since: detail.activitySince != nil, last_activity: workspace.lastActivity?.timeIntervalSince1970)
+                waitsForPerson: workspace.activity.waitsForPerson, needsYouChip: workspace.agentChip == .needsYou,
+                activitySince: detail.activitySince != nil, lastActivity: workspace.lastActivity?.timeIntervalSince1970)
         }
 
         /// The machine and whether it is reachable, as a dot (Codex's sidebar card).
@@ -216,7 +216,7 @@ struct WorkspaceHoverCardContent: Equatable {
         /// One of the op's facts with its icon and words; nil for one this side cannot word.
         func fact(_ wire: RustSidebarHoverCard.Fact) -> Fact? {
             let text = wire.text ?? ""
-            let tone = wire.tone?.ink
+            let tone = wire.tone.map(RustSidebarHoverCard.ink)
             let index = wire.index ?? 0
             var fact: Fact
             switch wire.kind {
@@ -235,7 +235,7 @@ struct WorkspaceHoverCardContent: Equatable {
             case "presence":
                 guard workspace.presence.indices.contains(index) else { return nil }
                 fact = Fact(icon: toolIcon(workspace.presence[index].activity), text: text, kind: wire.kind)
-            case "command": fact = Fact(icon: .terminal, text: text, since: wire.timed == true ? workspace.detail.commandSince : nil, kind: wire.kind)
+            case "command": fact = Fact(icon: .terminal, text: text, since: wire.timed ? workspace.detail.commandSince : nil, kind: wire.kind)
             case "branch": fact = Fact(icon: .gitBranch, text: text, kind: wire.kind)
             case "folder": fact = Fact(icon: .folder, text: text, kind: wire.kind)
             case "pullRequest":
@@ -272,7 +272,7 @@ struct WorkspaceHoverCardContent: Equatable {
                 return origin.indices.contains(index) && origin[index].kind == wire.kind ? origin[index] : nil
             }
             fact.lines = wire.lines
-            fact.isPreview = wire.preview == true
+            fact.isPreview = wire.preview
             return fact
         }
     }
@@ -300,11 +300,10 @@ struct WorkspaceHoverCardContent: Equatable {
     /// The preview for `workspace` (the op's `preview` rule): a wait first, then a pull request
     /// (unless `showsGit` is off), then the last reply.
     static func preview(_ workspace: SidebarWorkspace, pullRequests: SidebarPullRequestBadge?, showsGit: Bool = true) -> Preview {
-        var request = RustSidebarHoverCard.Request("preview")
-        request.workspace = Source(workspace: workspace, pullRequests: [], work: [], origin: [], links: []).wire
-        request.pull_requests = pullRequests.map { $0.items.map(RustSidebarHoverCard.wire) }
-        request.shows_git = showsGit
-        let reply = RustSidebarHoverCard.call(request)
+        let items = pullRequests.map { RustSidebarHoverCard.wire($0.items) }
+        guard items != .some(nil) else { return .empty }
+        let reply = RustSidebarHoverCard.call(.preview(workspace: Source(workspace: workspace, pullRequests: [], work: [], origin: [], links: []).wire,
+                                                       pullRequests: items ?? nil, showsGit: showsGit))
         return switch reply?.preview {
         case "needs_you": .needsYou
         case "pull_request": .pullRequest
@@ -365,21 +364,20 @@ struct WorkspaceHoverCardContent: Equatable {
     /// workspace is quiet, nil before the first sample. `history` is the CPU of each sample since the card showed, newest last.
     static func resourceRow(_ report: ResourceReport?, history: [Double]) -> HoverCardRowContent? {
         guard let line = resourceLine(report) else { return nil }
-        var request = RustSidebarHoverCard.Request("resource_row")
-        (request.report, request.cpu, request.history) = (true, report?.total.cpu, history)
-        guard let row = RustSidebarHoverCard.call(request)?.row else { return nil }
-        return HoverCardRowContent(text: line, ink: row.tone.ink, accessory: row.bars.map { HoverCardAccessory.bars($0, tone: row.tone.ink) })
+        guard let row = RustSidebarHoverCard.call(.resourceRow(report: true, cpu: report?.total.cpu, history: history))?.row else { return nil }
+        let ink = RustSidebarHoverCard.ink(row.tone)
+        return HoverCardRowContent(text: line, ink: ink, accessory: row.bars.map { HoverCardAccessory.bars($0, tone: ink) })
     }
 
     /// A machine's link as a color: green connected, yellow on its way, red when it cannot connect,
     /// grey when paused (it resumes on attach).
     static func connectionTone(_ status: SidebarMachine.Status) -> HoverCardTone {
-        RustSidebarHoverCard.connection(status.rawValue)?.tone?.ink ?? .secondary
+        RustSidebarHoverCard.connection(status)?.tone.map(RustSidebarHoverCard.ink) ?? .secondary
     }
 
     /// What a machine that is not plainly connected is doing, nil when connected.
     static func connectionWord(_ status: SidebarMachine.Status) -> String? {
-        switch RustSidebarHoverCard.connection(status.rawValue)?.word {
+        switch RustSidebarHoverCard.connection(status)?.word {
         case nil: nil
         case .offline: Strings.statusOffline
         case .installing: Strings.statusInstalling
@@ -391,10 +389,7 @@ struct WorkspaceHoverCardContent: Equatable {
     /// (this Mac's home folder), a remote machine's home (`/home/<user>`, `/Users/<user>`, `/root`) or `/`. A
     /// workspace that never left home says nothing by naming the user (Leo 2026-10-21).
     static func meaningfulFolder(_ directory: String?, home: String = NSHomeDirectory()) -> String? {
-        var request = RustSidebarHoverCard.Request("meaningful_folder")
-        request.directory = directory
-        request.home = home
-        return RustSidebarHoverCard.call(request)?.folder
+        RustSidebarHoverCard.call(.meaningfulFolder(directory: directory, home: home))?.folder
     }
 
     /// The pull request the card names: the newest open or merged one, else the newest.

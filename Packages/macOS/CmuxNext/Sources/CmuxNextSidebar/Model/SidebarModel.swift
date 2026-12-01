@@ -935,7 +935,7 @@ public final class SidebarModel {
         guard let next = RustSidebarModel.toggle(presentation: presentation, style: style, railOpen: isRailOpen, floating: isFloating)
         else { return }
         // The rail's toggle changes no presentation; `presentation`'s didSet ends a float.
-        if next.changed { presentation = next.view.presentation == "hidden" ? .hidden : .shown } else { isRailOpen = next.view.railOpen }
+        if next.changed { presentation = next.view.presentation == .hidden ? .hidden : .shown } else { isRailOpen = next.view.railOpen }
     }
 
     /// ``toggle()`` timed from this key press or click to the first frame its slide resizes the panes in (`side_open`,
