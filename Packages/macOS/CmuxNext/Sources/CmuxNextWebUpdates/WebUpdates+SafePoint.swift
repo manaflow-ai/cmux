@@ -3,6 +3,7 @@ import CmuxNextPages
 import CmuxNextUpdater
 import CmuxNextWakeups
 import CoreGraphics
+import os
 import WebKit
 
 // The safe point (plans/cmux-next/web-ota.md, ``WebSwapGate``). While an open page still reads an
@@ -24,7 +25,8 @@ extension WebUpdates {
     /// and the checks after it run right before the reload, so a page that got busy (or started
     /// loading) after its first answer holds itself, and only itself.
     func look() async {
-        guard let target = pending, !looking else { return }
+        guard let pending, !looking else { return }
+        let target = target(pending)
         looking = true
         defer { looking = false }
         let generation = pendingGeneration
@@ -36,6 +38,10 @@ extension WebUpdates {
         var candidates: [WKWebView] = []
         var next: (after: Duration, reason: String)?
         for view in behind {
+            if case .later(let after, let reason) = WebSwapGate.sight(inSight: Self.inSight(view)) {
+                next = Self.sooner(next, (after, reason))
+                continue
+            }
             switch WebSwapGate.input(focused: view === focused, active: NSApp.isActive, idle: Self.idleSeconds(), waited: waited) {
             case .later(let after, let reason): next = Self.sooner(next, (after, reason))
             case .askPages: candidates.append(view)
@@ -55,6 +61,8 @@ extension WebUpdates {
         // answered still holds it.
         if case .later(let after, let reason) = appDecision() { return book(after, reason) }
         ready = ready.filter { view in
+            // A page brought into sight while the pages answered is not reloaded under the eye.
+            if case .later = WebSwapGate.sight(inSight: Self.inSight(view)) { return false }
             if case .later = WebSwapGate.input(focused: view === Self.focusedWebView(), active: NSApp.isActive,
                                                idle: Self.idleSeconds(), waited: waited) { return false }
             return true
@@ -62,12 +70,20 @@ extension WebUpdates {
         guard pending != nil else { return }
         // Another update was handed over while the pages answered: look again for that one.
         guard generation == pendingGeneration else { return book(.zero, "update.new") }
+        if !ready.isEmpty {
+            // One notice per reload batch, so a page that redrew by itself can be matched to the update
+            // that reloaded it (Leo, 2026-11-29: "every now andthen the settings page refreshes. why?").
+            let pages = ready.map { $0.url?.host ?? "?" }.joined(separator: ",")
+            Self.log.notice("web update reloaded \(ready.count) page(s) pages=\(pages, privacy: .public) waited=\(Int(waited))s behind=\(behind.count)")
+        }
         WebBundleServedViews.shared.reload(ready, to: target)
         guard !WebBundleServedViews.shared.behind(target).isEmpty else { return finishPending() }
         if let held { next = Self.sooner(next, (WebSwapGate.retry, held)) }
         let wait = next ?? (.seconds(1), "page.changed")
         book(wait.after, wait.reason)
     }
+
+    static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "web-updates")
 
     /// Books the next look after `after`; `reason` held the last one (`updates.web.status`).
     private func book(_ after: Duration, _ reason: String) {
@@ -102,6 +118,9 @@ extension WebUpdates {
         }
         return nil
     }
+
+    /// Whether `view` shows on screen now (``WebSwapSight/inSight(_:)``, shared with the web-dev swaps).
+    static func inSight(_ view: NSView) -> Bool { WebSwapSight.inSight(view) }
 
     /// What modal the app has open: a modal window, a sheet, a menu or drag being tracked.
     static func appBlocked() -> String? {
