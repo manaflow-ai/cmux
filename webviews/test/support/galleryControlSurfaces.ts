@@ -61,6 +61,20 @@ export async function galleryControlSurfaces({ part, parts }: GalleryControlPart
         "The edits card's header is one full-width toggle (headerToggle.ts); its chevron is that toggle's keyboard control and shares its wash, never a second box.",
     },
     {
+      selector: ".acpmux-running-tray[data-crown] .acpmux-crown__bar",
+      kind: "hover",
+      control: ".acpmux-crown__bar .acpmux-crown__tool",
+      reason:
+        "The crown bar is one full-width control: its head button stretches over the bar and the bar washes on hover (crownHat.css, f380056bfbb); its Tuck and Open tools sit on that button and share its wash, never a second box.",
+    },
+    {
+      selector: ".acpmux-bg__row:has(> .acpmux-bg__row-open:not(:disabled))",
+      kind: "hover",
+      control: ".acpmux-bg__row > :is(.acpmux-bg__stop, .acpmux-bg__stop-slot > .acpmux-bg__stop)",
+      reason:
+        "A background task row that opens something is one full-width control (backgroundTasks.css .acpmux-bg__row:has(> .acpmux-bg__row-open):hover, f54ee6b58d0); its Stop shares the row's wash, as the tray line's Stop does.",
+    },
+    {
       selector: ".cv-turn-retry",
       kind: "hover",
       control: ".cv-turn-retry > .cv-iconbtn",
