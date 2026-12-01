@@ -59,6 +59,11 @@ impl Slot {
         self.value.fetch_max(n, Ordering::Relaxed);
     }
 
+    /// Adds the whole milliseconds since `started` (a sum slot in ms).
+    pub fn add_ms_since(&self, started: std::time::Instant) {
+        self.add(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+    }
+
     pub fn get(&self) -> u64 {
         self.value.load(Ordering::Relaxed)
     }
@@ -69,10 +74,11 @@ impl Slot {
 pub mod slot {
     use super::{Kind, Slot};
 
-    // 1 (lag-acpmux-checkpoint): `Hub::scan_kinds_off` on an agent host's adoption checkpoint.
-    pub static ADOPTION_SCANS: Slot = Slot::new("daemon.adoption_checkpoint.scans", "count", Kind::Count);
+    // 1 (lag-acpmux-checkpoint): every `Hub::scan_kinds_off` (counted there), and the bytes an
+    // agent host's adoption checkpoint scan reads (its lane fills them).
+    pub static SCANS: Slot = Slot::new("daemon.scan_kinds.scans", "count", Kind::Count);
+    pub static SCAN_MS: Slot = Slot::new("daemon.scan_kinds.ms", "ms", Kind::Sum);
     pub static ADOPTION_SCAN_BYTES: Slot = Slot::new("daemon.adoption_checkpoint.scan_bytes", "bytes", Kind::Sum);
-    pub static ADOPTION_SCAN_MS: Slot = Slot::new("daemon.adoption_checkpoint.scan_ms", "ms", Kind::Sum);
     // 2 (lag-acpmux-pack): `transfer_history::pack_through`; its threads' CPU is in `threads`.
     pub static PACKS: Slot = Slot::new("daemon.transfer_history.packs", "count", Kind::Count);
     pub static PACK_BYTES: Slot = Slot::new("daemon.transfer_history.pack_bytes", "bytes", Kind::Sum);
@@ -90,7 +96,7 @@ pub mod slot {
 
     /// Every slot, in the order `daemon status` lists them.
     pub static ALL: [&Slot; 13] = [
-        &ADOPTION_SCANS, &ADOPTION_SCAN_BYTES, &ADOPTION_SCAN_MS,
+        &SCANS, &SCAN_MS, &ADOPTION_SCAN_BYTES,
         &PACKS, &PACK_BYTES, &PACK_MS,
         &WARM_ROUNDS, &WARM_FILES, &WARM_BYTES,
         &APP_SOCKETS,
