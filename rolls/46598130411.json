@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46598130411",
+  "recorded_at": "2026-12-01T07:45:41Z",
+  "reason": "image inputs changed in caab042ea7c945d03c463a7af4d7035d1a92663c..68737f2e662368cd426ea74911e0a37e83cd92ea; cmux-tui stays 87d1cac516f5 (the Cloud machine channel serves it)",
+  "dry_run": false,
+  "cmux_tui": "87d1cac516f5ab7e59493ae9bdb6b1a531366160",
+  "fixes": [
+    {
+      "sha": "68737f2e662368cd426ea74911e0a37e83cd92ea",
+      "mergedAt": "2026-12-01T07:24:37Z",
+      "subject": "cloud image roll: a newest tick rebakes image inputs a replaced push roll never baked (#71092)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T07:45:41Z",
+    "snapshot_id": "sh-4bc28d780c044c418e60f9f333e0e8f2",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46598130411): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "41e15d0e06d1ae566824cba61488f1b0c66f3d05",
+    "image": "cloud-native-auto-87d1cac5-46598130411-1",
+    "revision": "ci-46598130411-1",
+    "at": "2026-12-01T07:45:41Z"
+  },
+  "rolled_back": false
+}
