@@ -160,5 +160,17 @@ class StaleMirror(unittest.TestCase):
         self.assertIn('fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch"', body)
 
 
+class MacShot(unittest.TestCase):
+    """host.sh pair-mac-shot: the app's own window screenshot first (it works over ssh), screencapture after."""
+
+    def test_the_app_capture_comes_first_with_an_absolute_path(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("  pair-mac-shot)"):]
+        body = body[:body.index(";;")]
+        self.assertIn('[[ "$out" == /* ]] || out="$PWD/$out"', body)
+        self.assertLess(body.index("window screenshot --out"), body.index("screencapture"))
+        self.assertIn('die "no Mac screenshot', body)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
