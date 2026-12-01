@@ -48,6 +48,9 @@ export const TARGET_MS = {
   load: 1000,
   /// Main-thread work in one animation frame (scroll, stream): what fits in a 60 Hz frame with room for paint.
   frameWork: 10,
+  /// Main-thread work in one 120 Hz frame, input or motion under event load (Leo 2026-11-30: "we should be abel to get
+  /// a buttry 120hz even when shit's going terribly").
+  frameWork120: 8.33,
 } as const;
 
 const round = (value: number) => Math.round(value * 1_000_000) / 1_000_000;

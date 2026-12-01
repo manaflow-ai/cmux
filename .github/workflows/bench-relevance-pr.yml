@@ -66,6 +66,17 @@ jobs:
           print("true" if any(" bun " in f" {c} " for c in cmds) else "false")
           ')" || bun=false
           echo "bun=$bun" | tee -a "$GITHUB_OUTPUT"
+          # A webviews/bench command drives Chromium (webviews/bench/browsers.ts): fetch the pinned headless shell.
+          chrome="$(python3 -I scripts/bench/cmux-bench for-paths --stdin --json < "$paths" 2>/dev/null | python3 -I -c '
+          import json, sys
+          try:
+              doc = json.load(sys.stdin)
+          except Exception:
+              print("false"); sys.exit()
+          cmds = [c for a in doc.get("areas", []) for c in (a.get("run") or []) + (a.get("checks") or [])]
+          print("true" if any(" bench/" in f" {c} " for c in cmds) else "false")
+          ')" || chrome=false
+          echo "chrome=$chrome" | tee -a "$GITHUB_OUTPUT"
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.plan.outputs.bun == 'true'
@@ -84,15 +95,26 @@ jobs:
         timeout-minutes: 10
         run: cd webviews && bun install --frozen-lockfile
 
+      # The browser benches' Chromium (the pinned chrome-headless-shell the tests use). Without it a frame budget
+      # check exits 127 (MISSING: a warning, never a red).
+      - name: Fetch Chrome for the browser benches
+        if: steps.plan.outputs.bun == 'true' && steps.plan.outputs.chrome == 'true'
+        continue-on-error: true
+        timeout-minutes: 5
+        working-directory: webviews
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/ensure-system-chrome.sh" --optional
+
+      # Counts, and the thread rail's 120 Hz frame budget (Thread rail (web): main-thread busy ms per frame p95 under a
+      # streaming chat, at most 8.33 ms; it builds the pane and sweeps 3 rounds, about 2 minutes).
       - name: Run the areas' count budgets (red when a count is over)
         if: steps.plan.outputs.run == 'true'
-        timeout-minutes: 3
+        timeout-minutes: 8
         env:
           PATHS: ${{ steps.plan.outputs.paths }}
         run: |
           set -uo pipefail
           start=$(date +%s)
-          python3 -I scripts/bench/cmux-bench for-paths --stdin --markdown --checks --timeout 60 < "$PATHS" \
+          python3 -I scripts/bench/cmux-bench for-paths --stdin --markdown --checks --timeout 240 < "$PATHS" \
             | grep -A1000 '^### Count budgets' | tee -a "$GITHUB_STEP_SUMMARY"
           code=${PIPESTATUS[0]}
           echo "Count budgets verdict in $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"

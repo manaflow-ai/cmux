@@ -20,6 +20,11 @@
 // TURN_MS, when set, also ends the running turn and starts the next prompt that often during the load, so
 // the rail gains a tick as it does under a live agent (rail hover cost that grows with turns, not chunks).
 // FAST_CHECKS_OUT, when set (cmux-ci), receives the last round's trace and profile of each arm.
+// Each arm prints a PERF_ROW (thread_rail_hover.<arm>.busy_per_frame: the renderer main thread's busy ms in each frame,
+// medians of the rounds' p50 and p95) against one 120 Hz frame (TARGET_MS.frameWork120, 8.33 ms). BUDGET_MS, when set,
+// makes the run exit 1 when an arm's p95 is over it: the pull request gate (docs/benches/relevance-map.toml, area
+// "Thread rail (web)") runs `BUDGET_MS=8.33 ARMS=load`. Leo 2026-11-30: "we should be abel to get a buttry 120hz even
+// when shit's going terribly".
 /// <reference types="bun" />
 import fs from "node:fs";
 import os from "node:os";
@@ -27,6 +32,7 @@ import path from "node:path";
 import { chromium } from "./browsers";
 import type { Browser, Page } from "playwright";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
+import { perfRow, TARGET_MS } from "./perfRow";
 
 const ROUNDS = Number(process.argv[2] ?? 3);
 const TURNS = Number(process.argv[3] ?? 1000);
@@ -39,6 +45,7 @@ const MINIFY = process.env.MINIFY ? process.env.MINIFY === "1" : !PROFILE;
 const LOAD_RATE = Number(process.env.LOAD_RATE ?? 60);
 const TURN_MS = Number(process.env.TURN_MS ?? 0);
 const KEEP_TRACES = process.env.KEEP_TRACES === "1";
+const BUDGET_MS = process.env.BUDGET_MS ? Number(process.env.BUDGET_MS) : undefined;
 const OUT = process.env.FAST_CHECKS_OUT;
 const ROW_PITCH = 10;
 const webviews = path.resolve(import.meta.dir, "..");
@@ -432,8 +439,12 @@ try {
   });
   releases.push(["static server", () => statics.stop(true)]);
   url = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&scheme=cmux&session=${PAPERCUT_CHAT}`;
-  const browser = await chromium.launch({
-    headless: true,
+  const browser = await chromium.launch({ headless: true }).catch((error: unknown) => {
+    // Under the gate a runner without a browser is the runner's, not the change's: 127 is cmux-bench's MISSING (a
+    // warning), never a red.
+    if (BUDGET_MS === undefined) throw error;
+    log("could not launch Chromium, nothing measured:", error);
+    process.exit(127);
   });
   releases.push(["browser", () => browser.close()]);
   await (await open(browser, "plain")).close();
@@ -505,4 +516,22 @@ for (const [arm, times] of Object.entries(profiles)) {
   console.log(`top self time, ${arm} (mean ms per ${SECONDS}s sweep; total sampled ${total.toFixed(0)} ms):`);
   for (const [key, ms] of [...times].sort((a, b) => b[1] - a[1]).slice(0, 30))
     console.log(`  ${ms.toFixed(1).padStart(7)}  ${key}`);
+}
+const over: string[] = [];
+for (const [arm, runs] of Object.entries(results)) {
+  const p50 = median(runs.map((r) => r.trace.p50));
+  const p95 = median(runs.map((r) => r.trace.p95));
+  perfRow({ name: `thread_rail_hover.${arm}.busy_per_frame`, p50, p95, target: TARGET_MS.frameWork120 });
+  if (BUDGET_MS !== undefined && p95 > BUDGET_MS) over.push(`${arm} ${p95.toFixed(2)} ms`);
+}
+if (BUDGET_MS !== undefined) {
+  if (!Object.keys(results).length) {
+    log("no arm measured");
+    process.exit(1);
+  }
+  if (over.length) {
+    log(`over the ${BUDGET_MS} ms frame budget (main-thread busy per frame, p95): ${over.join(", ")}`);
+    process.exit(1);
+  }
+  log(`every arm within the ${BUDGET_MS} ms frame budget (main-thread busy per frame, p95)`);
 }

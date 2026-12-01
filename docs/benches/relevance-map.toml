@@ -290,6 +290,18 @@ budget = "at 100,000 transcript rows: a streamed token makes at most 4 drawn row
 checks = ["cd webviews && bun test test/transcript-rows-at-scale.test.ts"]
 
 [[area]]
+name = "Thread rail (web)"
+paths = ["webviews/src/agent-session/acpmux/threadMinimap", "webviews/bench/thread-rail-hover.bench.ts"]
+situations = ["visible-ui"]
+benches = ["webviews/bench/thread-*.bench.ts"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-session/acpmux/threadMinimap"]
+# A time, not a count: the renderer main thread's busy ms in each frame while the pointer sweeps the rail of a
+# 1,000-prompt chat that streams 60 records a second. Leo 2026-11-30: "we should be abel to get a buttry 120hz even
+# when shit's going terribly".
+budget = "rail hover under a streaming chat: main-thread busy per frame p95 at most 8.33 ms (one 120 Hz frame)"
+checks = ["cd webviews && BUDGET_MS=8.33 ARMS=load bun bench/thread-rail-hover.bench.ts 3 1000"]
+
+[[area]]
 name = "Sidebar chat list (web)"
 paths = ["webviews/src/sidebar"]
 benches = ["webviews/bench/sidebar-chats-*.bench.ts", "webviews/bench/all-chats-list.bench.ts", "webviews/bench/session-*.bench.ts"]
