@@ -418,7 +418,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p",
                                          "cmux-workspace-hack", *LINT]])
         self.assertIn("their dependents' check is not run", result.stdout)
-        self.assertIn("-p pkg-c -p cmux-workspace-hack --lib --bins --examples", result.stdout)
+        self.assertIn("-p pkg-c -p pkg-d -p cmux-workspace-hack --lib --bins --examples", result.stdout)
 
     def test_a_dependent_that_fails_to_compile_fails_the_step(self) -> None:
         target = self.seed_hack()
