@@ -5,10 +5,17 @@
 //! Leo, 2026-11-24: each feature measured "before and after on real lanes (tokens per merged PR,
 //! steering rate, time to the first useful result)".
 //!
-//! Every feature is on by default and has one off switch, `agents.harnessMagic.<feature>.enabled`
-//! in the settings file, and a kill switch, `ACPMUX_HM_<FEATURE>=0` in the daemon's environment
+//! Every feature has one switch, `agents.harnessMagic.<feature>.enabled` in the settings file
+//! (`turnRules` and `pathRules` are on unless `false`: each does nothing with no rules; context
+//! surgery and dedupe are off unless `true`, Leo 2026-11-26: "only do it for our personal fleet
+//! situation"), and a
+//! kill switch, `ACPMUX_HM_<FEATURE>=0` in the daemon's environment
 //! (the name upper-cased, every other character `_`). A feature lists itself in [`FEATURES`]
-//! and asks [`enabled`] before it acts.
+//! (`harness_magic_registry.rs`) with the gate it asks before it acts, so the stamp says exactly
+//! what ran: a feature with a switch and no row there ran unseen, and the scorecard could not
+//! split its turns on from off (RFD 0159's read-back found verify, prefetch, surgery and dedupe
+//! all missing). The test `every_harness_magic_switch_is_a_registered_feature` fails a new switch
+//! with no row.
 //!
 //! A `turn_result` carries `harnessMagic: {"enabled": [..], "<feature>": {"<counter>": n}}`:
 //! `enabled` the features on for that turn (an empty list: a build that knows the seam with
@@ -19,9 +26,22 @@
 
 use serde_json::{Map, Value, json};
 
-/// The features this build carries, by the name their setting and counters use. A builder adds
-/// its feature here; an empty list stamps `enabled: []` and reads no settings.
-pub(crate) const FEATURES: &[&str] = &["turnRules"];
+/// One harness-magic feature: the name its setting and counters use, and its own gate (the one
+/// the feature itself asks, with its own default: surgery and dedupe are opt-in).
+pub(crate) struct Feature {
+    pub name: &'static str,
+    pub on: fn() -> bool,
+}
+
+/// The features this build carries, each with its gate (`harness_magic_registry.rs`, where a
+/// feature adds its row).
+pub(crate) use registry::FEATURES;
+// Where each feature registers its gate and turn-end step (merged by insertions).
+#[path = "harness_magic_registry.rs"]
+pub(super) mod registry;
+
+/// The features the shared gate reads off unless their setting is `true` (opinionated nudges).
+pub(crate) const DEFAULT_OFF: &[&str] = &[super::sidecars::FEATURE];
 
 /// The settings key of `feature`'s off switch.
 pub(crate) fn setting_key(feature: &str) -> String {
@@ -41,7 +61,7 @@ pub(crate) fn env_key(feature: &str) -> String {
 
 /// Whether `feature` is on, given the settings file (`doc`, `None` when missing or unreadable)
 /// and an environment lookup: on unless its setting is `false` or its kill switch is `0`,
-/// `false` or `off`.
+/// `false` or `off`; a [`DEFAULT_OFF`] feature is off unless its setting is `true`.
 pub(crate) fn enabled_in(
     feature: &str,
     doc: Option<&Value>,
@@ -55,11 +75,10 @@ pub(crate) fn enabled_in(
     }
     doc.and_then(|d| crate::user_settings::value(d, &setting_key(feature)))
         .and_then(|v| v.as_bool())
-        .unwrap_or(true)
+        .unwrap_or(!DEFAULT_OFF.contains(&feature))
 }
 
 /// Whether `feature` is on now (the settings file read at each call, as every daemon setting is).
-#[allow(dead_code)] // the features' own seam; the first feature to land calls it
 pub(crate) fn enabled(feature: &str) -> bool {
     let doc = match crate::user_settings::read() {
         crate::user_settings::Settings::Parsed(doc) => Some(doc),
@@ -68,8 +87,9 @@ pub(crate) fn enabled(feature: &str) -> bool {
     enabled_in(feature, doc.as_ref(), &|k| std::env::var(k).ok())
 }
 
-/// The features of `features` that are on, in their order.
-pub(crate) fn enabled_list(
+/// The features of `features` that are on, in their order (by the shared default gate).
+#[cfg(test)]
+fn enabled_list(
     features: &[&str],
     doc: Option<&Value>,
     env: &dyn Fn(&str) -> Option<String>,
@@ -77,16 +97,9 @@ pub(crate) fn enabled_list(
     features.iter().filter(|f| enabled_in(f, doc, env)).map(|f| (*f).to_owned()).collect()
 }
 
-/// The features on now; with none in this build, an empty list and no settings read.
+/// The features on now, each by its own gate, in [`FEATURES`] order.
 fn enabled_now() -> Vec<String> {
-    if FEATURES.is_empty() {
-        return Vec::new();
-    }
-    let doc = match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => Some(doc),
-        _ => None,
-    };
-    enabled_list(FEATURES, doc.as_ref(), &|k| std::env::var(k).ok())
+    FEATURES.iter().filter(|f| (f.on)()).map(|f| f.name.to_owned()).collect()
 }
 
 /// The `harnessMagic` object of a `turn_result` message, made when missing (a message that is
@@ -114,7 +127,6 @@ pub(crate) fn stamp(msg: &mut Value) {
 }
 
 /// Adds `n` to `harnessMagic.<feature>.<counter>` on a `turn_result` message.
-#[allow(dead_code)] // the features' own seam; the first feature to land calls it
 pub(crate) fn add_counter(msg: &mut Value, feature: &str, counter: &str, n: u64) {
     let Some(hm) = object(msg) else { return };
     let f = hm.entry(feature.to_owned()).or_insert_with(|| json!({}));
@@ -127,50 +139,6 @@ pub(crate) fn add_counter(msg: &mut Value, feature: &str, counter: &str, n: u64)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn no_env(_: &str) -> Option<String> {
-        None
-    }
-
-    #[test]
-    fn a_feature_is_on_unless_its_setting_or_kill_switch_turns_it_off() {
-        assert!(enabled_in("prefetch", None, &no_env));
-        let off = json!({"agents": {"harnessMagic": {"prefetch": {"enabled": false}}}});
-        assert!(!enabled_in("prefetch", Some(&off), &no_env));
-        let on = json!({"agents": {"harnessMagic": {"prefetch": {"enabled": true}}}});
-        assert!(enabled_in("prefetch", Some(&on), &no_env));
-        let killed = |k: &str| (k == "ACPMUX_HM_PREFETCH").then(|| "0".to_owned());
-        assert!(!enabled_in("prefetch", Some(&on), &killed));
-        let kept = |k: &str| (k == "ACPMUX_HM_PREFETCH").then(|| "1".to_owned());
-        assert!(enabled_in("prefetch", None, &kept));
-    }
-
-    #[test]
-    fn the_kill_switch_name_upper_cases_the_feature() {
-        assert_eq!(env_key("prefetch-files"), "ACPMUX_HM_PREFETCH_FILES");
-        assert_eq!(setting_key("verify"), "agents.harnessMagic.verify.enabled");
-    }
-
-    #[test]
-    fn stamp_and_counters_share_one_object() {
-        let mut msg = json!({"status": "completed"});
-        add_counter(&mut msg, "verify", "runs", 2);
-        add_counter(&mut msg, "verify", "runs", 1);
-        stamp_with(&mut msg, vec!["verify".into()]);
-        assert_eq!(msg["harnessMagic"], json!({"enabled": ["verify"], "verify": {"runs": 3}}));
-        let off = json!({"agents": {"harnessMagic": {"b": {"enabled": false}}}});
-        assert_eq!(enabled_list(&["a", "b"], Some(&off), &no_env), vec!["a".to_owned()]);
-    }
-
-    #[test]
-    fn this_build_stamps_an_empty_list_without_reading_settings() {
-        let mut msg = json!({});
-        if FEATURES.is_empty() {
-            stamp(&mut msg);
-            assert_eq!(msg["harnessMagic"]["enabled"], json!([]));
-        }
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "harness_magic_tests.rs"]
+mod tests;

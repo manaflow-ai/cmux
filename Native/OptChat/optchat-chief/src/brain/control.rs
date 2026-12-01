@@ -407,8 +407,26 @@ impl Brain {
         });
     }
 
-    fn status_all(&self) -> String {
+    fn status_all(&mut self) -> String {
+        // The same heartbeats as a per-id status: each running subagent's
+        // events since its last read are folded in first. Without this the
+        // summary read every watch as the last per-id read or tick left it,
+        // and called all 10 live subagents [stalled] while each per-id status
+        // said running-tool, a heartbeat under 30 s ago (2026-11-27).
+        // Only those state_of reads a watch for (running or quiet): a cancelled,
+        // paused or permission-waiting one costs no events read.
         let now = self.now();
+        let running: Vec<String> = self
+            .state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| s.session_id.is_some() && matches!(state_name(s, now), "running" | "quiet"))
+            .map(|s| s.id.clone())
+            .collect();
+        for id in &running {
+            self.refresh_watch(id);
+        }
         let mut subs: Vec<&SubRecord> = self
             .state
             .spawns
@@ -1199,8 +1217,9 @@ impl Brain {
 
     /// Subagent `id` reported that it waits on its own background work, and
     /// its report went in quietly. When that work ended and no notice woke it
-    /// (its harness went away with it), or it still waits after
-    /// [`WAIT_SURFACE_AFTER`], its report reaches the Chief now, once.
+    /// (its harness went away with it, or an end held in its inbox passed its
+    /// deadline unread), or it still waits after [`WAIT_SURFACE_AFTER`], its
+    /// report reaches the Chief now, once.
     fn check_waiting(&mut self, id: &str, session: &str, now: u64) {
         let Some((floor, before, since)) = self
             .state
@@ -1225,7 +1244,10 @@ impl Brain {
             }
         };
         let background = super::children::background_after(&before, &events);
-        let ended = background.is_empty();
+        // An end acpmux holds in its inbox is a wake on its way, until its deadline.
+        let held = super::children::held_wake_due(&events)
+            .is_some_and(|due| now < due.saturating_add(super::children::HELD_WAKE_GRACE_MS));
+        let ended = background.is_empty() && !held;
         let long = now.saturating_sub(since) >= WAIT_SURFACE_AFTER.as_millis() as u64;
         let Some(spawn) = self.state.sub(id).map(|(s, _)| s.clone()) else {
             return;

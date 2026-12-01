@@ -66,7 +66,12 @@ describe("images/cmux-vm/inputs.lock.json", () => {
     expect(lock.programs.map((p) => p.name).sort()).toEqual([...KNOWN_PROGRAMS, "cmux-cua", "chrome-for-testing", "cmux-browser-host", "agent-desktop", "cmux-rd", "optchat-chief"].sort());
     expect(lock.apt.ubuntu.uri).toContain(lock.apt.ubuntu.snapshot);
     expect(lock.apt.ubuntu.snapshot).toBe("20261122T000000Z");
-    expect(profileLinks(lock).map((l) => l.command)).toContain("cr");
+    // An alias link (acpmux is the cmux-tui binary); CodeRouter's `cr` left the image (Leo, 2026-11-25:
+    // "For cmux next, just rip it out for now then").
+    const commands = profileLinks(lock).map((l) => l.command);
+    expect(commands).toContain("acpmux");
+    expect(commands).not.toContain("cr");
+    expect(commands).not.toContain("coderouter");
   });
 
   test("Claude Code is the devbox Dockerfile's pin, so the native image never ships an older one", () => {
@@ -590,7 +595,7 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
       const program = { ...cmuxRdReleaseShape("0.1.0"), sha256, size: bytes.length, url: `file://${archive}`, checksumsUrl: undefined, checksumsName: undefined };
       const store = path.join(dir, "store");
       const command = programInstallCommand(program).replaceAll("/opt/cmux/store", store).replaceAll("/tmp/cmux-dl", path.join(dir, "dl"));
-      const r = await runChild("bash", ["-c", command], { timeout: 60_000 });
+      const r = await runChild("bash", ["-c", command], { timeout: 60_000, env: { ...process.env, CMUX_PINNED_MIRROR: "" } });
       expect(r.stderr).toBe("");
       expect(r.status).toBe(0);
       const entry = path.join(store, sha256);
@@ -602,9 +607,9 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
     }
   });
 
-  test("0.2.9 is pinned from release cmux-rd-v0.2.9 (#50463, run 45160613949) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
+  test("0.2.11 is pinned from release cmux-rd-v0.2.11 (#67155's merge commit) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
     const pinned = readInputsLock().programs.find((p) => p.name === "cmux-rd")!;
-    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.9"), sha256: "09e4120d8428b2e7ce626e14dbbbb74e29f0a36c2ce5b4080c958fca4496305e", size: 10234313 });
+    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.11"), sha256: "24fd7c260c0d4625d47a672b93f6b7230be5cf3b86e9aa617368126ce2946171", size: 13362670 });
     expect(pinned.pendingRelease).toBeUndefined();
     expect(pinned.firstUse).toBeUndefined();
     expect(bakedPrograms(readInputsLock()).map((p) => p.name)).toContain("cmux-rd");
@@ -689,5 +694,16 @@ describe("the Antigravity CLI (agy) in the store", () => {
     expect(AGY_USER_ENV_PATH).toStartWith("/etc/environment.d/");
     expect(agyProfileScript()).toContain("\nexport AGY_CLI_DISABLE_AUTO_UPDATE=1\n");
     expect(agyUserEnvironment()).toContain("\nAGY_CLI_DISABLE_AUTO_UPDATE=1\n");
+  });
+
+  test("acpmux.service finds the store CLIs without its login shell read (roll 45862819601)", async () => {
+    const { acpmuxStorePathDropIn, ACPMUX_STORE_PATH_DROPIN } = await import("../scripts/cmux-vm-image/bake");
+    const { ACPMUX_UNIT_PATH } = await import("../services/vms/drivers/cmuxTuiDaemon");
+    expect(ACPMUX_STORE_PATH_DROPIN).toBe("/etc/systemd/user/acpmux.service.d/10-cmux-store-path.conf");
+    const lines = acpmuxStorePathDropIn().split("\n");
+    expect(lines).toContain("[Service]");
+    const pathLine = lines.find((l) => l.startsWith("Environment=PATH="));
+    // The store first, as a login shell orders it, then every entry of the unit's own PATH.
+    expect(pathLine).toBe(`Environment=PATH=/opt/cmux/github/bin:/opt/cmux/current/bin:${ACPMUX_UNIT_PATH}`);
   });
 });
