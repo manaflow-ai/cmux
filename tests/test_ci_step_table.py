@@ -120,6 +120,59 @@ class GuardStepsReachedTest(unittest.TestCase):
                 with self.subTest(step=step.name):
                     self.assertNotIn(".github/workflows/**", step.inputs)
 
+    # A pull-request step that --pr-scope can never route, with why it stays so. Its runs are left to the post-merge
+    # batch, so a change to a file it reads merges untested: list one here only with the reason that is fine.
+    NEVER_ON_A_PULL_REQUEST = {
+        "swift-canary": "waits up to 25 min on the build fleet's Debug compile; swift-test-compile and the fleet's "
+                        "app-debug compile cover a Swift change on the pull request (follow-up: route it by name)",
+    }
+
+    def test_every_pull_request_step_can_route_under_pr_scope(self) -> None:
+        # #57511's --pr-scope routes a step only on its named inputs (no `**`). tooling-tests-1..5 (cmux-next-guards.yml
+        # tooling-tests' tests, a job a pull request skips), generated-drift and cdn-user-agent listed only `**`
+        # globs, so they ran on no pull request: a change to a file their tests read merged with them skipped
+        # (hosted#1651's class). Such a step sets pr_scope = false (or names its inputs) to run on the pull request.
+        t = ci_steps.load()
+        dead = sorted(step.name for step in t.steps.values()
+                      if step.job != "advisory" and step.tier != "push" and step.pr_scope and not step.nightly
+                      and not step.land_gate and not step.inputs_from and step.inputs
+                      and not any(ci_steps.named_input(glob) for glob in step.inputs))
+        self.assertEqual(dead, sorted(self.NEVER_ON_A_PULL_REQUEST))
+        self.assertIn("tooling-tests-1", ci_steps.route(t, ["art/manifest.json"], pr_scope=True, tier="pr")["linux"])
+
+    # cmux-next-guards.yml jobs a feat-cmux-next pull request skips (no full-ci label), whose checks then run only
+    # after merge. nightly-guards, release-notary and ci-guard-group run ci-guards.yml groups (guard_read_paths.py);
+    # tooling-tests is tooling-tests-1..5; security-holes is the security-holes step.
+    PR_SKIPPED_GUARD_JOBS = ("static-checks", "own-change-checks", "pinned-asset-store", "rust-notices-tree")
+    # A script such a job runs that no step-table step runs, with why that is fine.
+    GUARD_SCRIPT_NOT_ON_A_PULL_REQUEST = {
+        "scripts/ci/receipt_input_key.py": "shadow receipts of the job itself, no check",
+        "scripts/ci/toolchain-r2.sh": "toolchain restore, no check",
+        "scripts/ci/user_visible_defaults.py": "warning only; it never fails the job",
+        "tests/test_user_visible_defaults.py": "warning only; it never fails the job",
+        "tests/test_webviews_no_duplicate_import_names.py": "cmux-next-compile-preflight.yml runs it on a pull request "
+                                                            "whose change reaches a web bundle (pr-router.yml)",
+        "scripts/cmux-next/check-pinned-assets.sh": "reads the R2 asset store, whose keys the step table's linux job "
+                                                    "does not hold (pinned-asset-store, same-repo pushes)",
+        "scripts/cmux-next/check-menu-actions.py": "base red until ComputerUseMenuBarExtra.swift's 4 inline rows move "
+                                                   "to registered actions; then a step",
+    }
+
+    def test_a_guard_a_pull_request_skips_runs_its_scripts_on_the_pull_request(self) -> None:
+        # hosted#1651's class: a change to what a skipped guard reads merged untested. Every script those jobs run is
+        # a step-table step's too (routed on what it reads), or listed above with why not.
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
+        table = (ROOT / "ci/steps.toml").read_text(encoding="utf-8") + "".join(
+            p.read_text(encoding="utf-8") for p in sorted((ROOT / "ci/steps.d").glob("*.toml")))
+        script = re.compile(r"(?:scripts|tests|webviews/scripts)/[\w./-]+\.(?:py|sh|mjs|js)(?![\w.])")
+        missing = set()
+        for job in self.PR_SKIPPED_GUARD_JOBS:
+            for step in workflow["jobs"][job].get("steps", []):
+                for path in script.findall(step.get("run") or ""):
+                    if path not in table and path not in self.GUARD_SCRIPT_NOT_ON_A_PULL_REQUEST:
+                        missing.add(f"{job}: {path}")
+        self.assertEqual(sorted(missing), [])
+
 
 class EgressScanGuardsTest(unittest.TestCase):
     """A product change that adds an outbound host or egress site runs the privacy and egress registry tests on its
@@ -2247,6 +2300,44 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("ci/steps.toml", sparse)
         self.assertIn("scripts/ci/ci_steps.py", sparse)
 
+    def test_every_sparse_table_checkout_loads_the_table(self) -> None:
+        # From #67120 the route job's sparse checkout lacked ci/test-reads.txt (a step's `inputs_from`), so
+        # ci_steps.load raised there and the landing gates routed none: #67655 and #67751 merged past
+        # next-base-red-classifier. Every sparse checkout holding the table must hold every file it reads.
+        steps = [s for s in ci_steps.load().steps.values() if s.inputs_from]
+        self.assertTrue(steps, "no step has an `inputs_from` file: this detector checks nothing")
+        found = 0
+        for wf_path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            wf = yaml.safe_load(wf_path.read_text()) or {}
+            for job_name, job in (wf.get("jobs") or {}).items():
+                for step in job.get("steps") or []:
+                    sparse = ((step.get("with") or {}).get("sparse-checkout") or "").split()
+                    if "ci/steps.toml" not in sparse:
+                        continue
+                    found += 1
+                    for table_step in steps:
+                        with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
+                            self.assertIn(table_step.inputs_from, sparse,
+                                          f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
+                                          f"but not {table_step.inputs_from}, so ci_steps.load raises there")
+        self.assertGreaterEqual(found, 5)
+
+    def test_an_unreadable_table_runs_the_whole_gate_route(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import pr_router
+
+        callees = {"pr-pipeline.yml": {"table_jobs": ["linux"]}}
+        decided = ("cheap", pr_router.head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
+        with mock.patch.object(pr_router, "table_error", return_value="step x: `inputs_from` y is not a file"):
+            gates, reason = pr_router.landing_gates(callees["pr-pipeline.yml"], ["scripts/ci/pr_router.py"],
+                                                    table=ROOT / "no-such-table.toml")
+            self.assertIn("does not load", reason)
+            self.assertTrue(pr_router.head_tier.land_affected(decided))
+            table, only = pr_router.nightly_gate_table(callees, ["scripts/ci/pr_router.py"], decided,
+                                                       ["pr-pipeline.yml"], [])
+        self.assertIn("linux", table)
+        self.assertEqual(only, [], "an unreadable table must run the linux job's whole route, not a subset")
+
     def test_the_replaced_workflows_are_gone(self) -> None:
         for name in ("indexnow-tests.yml", "vendored-agent-cursor.yml", "r2-upload-tests.yml",
                      "cmux-skill-contract.yml", "ci-cache-receipts.yml", "automation-bench.yml",
@@ -2408,7 +2499,10 @@ class PipelineTest(unittest.TestCase):
 
             def ran(red: str, route: str) -> str:
                 env = dict(os.environ, TOOLING_TESTS_BASE_RED=red, ROUTE=route, TIER="pr")
-                env.pop("PATHS_FILE", None)
+                # The linux job's own env leaks in on CI: a landing head's ROUTER_ONLY (the nightly gate) took the
+                # other branch of the script under test (#70923's red, run 46580508536).
+                for leaked in ("PATHS_FILE", "ROUTER_ONLY", "CI_PR_PIPELINE_LINUX_PR_SCOPE"):
+                    env.pop(leaked, None)
                 return subprocess.run(["bash", "-e", "-c", run["run"]], cwd=tmp, env=env, capture_output=True,
                                       text=True, check=True).stdout
 
@@ -2822,7 +2916,8 @@ class PrChecksAdvisoryJobTest(unittest.TestCase):
 
     def test_it_runs_the_picked_steps_from_the_base_checkout(self) -> None:
         checkout = self.steps["Check out the advisory steps from the base"]
-        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
+        # The dispatched run reads the pull request into steps.ev (tests/test_ci_advisory_off_head.py).
+        self.assertEqual(checkout["with"]["ref"], "${{ steps.ev.outputs.base_sha }}")
         sparse = checkout["with"]["sparse-checkout"].split()
         for path in ("ci/steps.toml", "scripts/ci/ci_steps.py", "scripts/cmux-next/check-pr-split.py"):
             self.assertIn(path, sparse)
@@ -3703,13 +3798,15 @@ class FailFastTest(unittest.TestCase):
         self.assertTrue(ran, out.getvalue())
 
     def test_the_linux_job_turns_it_on_with_an_off_switch(self) -> None:
-        text = (ROOT / ".github" / "workflows" / "pr-pipeline.yml").read_text(encoding="utf-8")
-        self.assertIn("CI_RUN_FAIL_FAST:", text)
-        self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text)
-        # On a red base it stays on: the run leaves the base's red tooling-tests-N out, so nothing of the base's
-        # is in the run for fail-fast to stop on; only an unreadable route (every step runs) turns it off.
-        self.assertNotIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text)
-        self.assertIn("export CI_RUN_FAIL_FAST=0", text)
+        # Both linux jobs: the batch copy kept the old base-red off switch after the pr-pipeline one was fixed.
+        for name in ("pr-pipeline.yml", "cmux-next-pr-pipeline-linux-batch.yml"):
+            text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            self.assertIn("CI_RUN_FAIL_FAST:", text, name)
+            self.assertIn("vars.CI_PR_PIPELINE_LINUX_FAIL_FAST", text, name)
+            # On a red base it stays on: the run leaves the base's red tooling-tests-N out, so nothing of the base's
+            # is in the run for fail-fast to stop on; only an unreadable route (every step runs) turns it off.
+            self.assertNotIn("steps.tooling-tests-base-red.outputs.base_red != 'true'", text, name)
+            self.assertIn("export CI_RUN_FAIL_FAST=0", text, name)
 
 
 # RFD 0212 (conflict-free by construction). Leo: "we ought to also have better architecture, better tests, etc. things
