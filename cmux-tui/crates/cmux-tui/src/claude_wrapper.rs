@@ -96,6 +96,16 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
     for (key, value) in lifted {
         command.env(key, value);
     }
+    // The autocompact the person's agent chats start with, over a launcher's draw (`sr2
+    // claude`), else the window the cmux settings name; the person's own choice wins
+    // (claude_autocompact.rs).
+    let text: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let (edit, window) = crate::claude_autocompact::plan(&text, &cwd, |name| std::env::var(name).ok());
+    if let Some((key, value)) = window {
+        command.env(key, value);
+    }
+    let args = &with_autocompact(args, edit);
     let mut launch_args = args.to_vec();
     if std::env::var_os(HOOKS_DISABLED_ENV).is_some_and(|value| value == "1") {
         drop_cmux_plugin(&mut command);
@@ -126,6 +136,24 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
     let _error = command.args(&launch_args).exec();
     eprintln!("{}", messages.agent_start_failed);
     126
+}
+
+/// `args` with one [`crate::claude_autocompact::Edit`] applied.
+fn with_autocompact(args: &[OsString], edit: crate::claude_autocompact::Edit) -> Vec<OsString> {
+    use crate::claude_autocompact::Edit;
+    let mut out = args.to_vec();
+    match edit {
+        Edit::Keep => {}
+        Edit::Prepend(value) => {
+            out.splice(0..0, [OsString::from("--autocompact"), OsString::from(value)]);
+        }
+        Edit::Replace(index, value) => {
+            if let Some(slot) = out.get_mut(index) {
+                *slot = OsString::from(value);
+            }
+        }
+    }
+    out
 }
 
 /// Removes cmux-tui's Claude Code plugin from the `CLAUDE_CODE_PLUGIN_DIRS`

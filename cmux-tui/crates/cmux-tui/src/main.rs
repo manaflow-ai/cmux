@@ -44,6 +44,8 @@ mod classic_hooks;
 mod claude_plugin;
 #[cfg(unix)]
 mod claude_wrapper;
+#[cfg(unix)]
+mod claude_autocompact;
 mod cli;
 mod client_log;
 #[cfg(unix)]
