@@ -198,6 +198,7 @@ jobs:
       SOURCE_COMMIT_FROM: ${{ needs.pick.outputs.source_commit_from }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
@@ -308,6 +309,7 @@ jobs:
         if: steps.run.outputs.verdict == 'pass' && github.event_name != 'pull_request'
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: eb38f56ac306114ff55f63898e0da1808cc9db27
           path: felt-tools

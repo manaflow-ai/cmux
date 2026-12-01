@@ -89,6 +89,7 @@ jobs:
       - name: Record this job's deadline
         run: echo "JOB_END_EPOCH=$(( $(date +%s) + 300 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           # A schedule (and a dispatch from main) runs main's copy of this file; the gates are feat-cmux-next's code.
           ref: ${{ (github.event_name == 'schedule' || github.ref_name == 'main') && 'feat-cmux-next' || '' }}

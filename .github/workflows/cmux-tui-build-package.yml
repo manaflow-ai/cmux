@@ -334,6 +334,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -351,6 +352,7 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -1632,6 +1634,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -1649,6 +1652,7 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2003,6 +2007,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2020,6 +2025,7 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2130,6 +2136,7 @@ jobs:
         id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2147,6 +2154,7 @@ jobs:
       - name: Retry checkout caller or requested ref after a stalled fetch
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
@@ -2441,6 +2449,7 @@ jobs:
     steps:
       - name: Checkout caller or requested ref
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false

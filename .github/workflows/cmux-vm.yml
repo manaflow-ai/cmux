@@ -604,6 +604,7 @@ jobs:
             echo "Deploy skipped: CMUX_VM_DEPLOY_ENABLED is not 1 in this environment."
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.gate.outputs.enabled == 'true'
         with:
           persist-credentials: false
@@ -875,6 +876,7 @@ jobs:
             echo "Deploy skipped: CMUX_VM_DEPLOY_ENABLED is not 1 in this environment."
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.gate.outputs.enabled == 'true'
         with:
           persist-credentials: false
@@ -1042,6 +1044,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -1169,6 +1172,7 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         if: steps.gate.outputs.enabled == 'true'
         with:
           persist-credentials: false
@@ -1606,6 +1610,7 @@ jobs:
         working-directory: workers/cmux-vm
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
@@ -1711,6 +1716,7 @@ jobs:
         working-directory: workers/cmux-vm
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
@@ -1774,6 +1780,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).
@@ -1848,6 +1855,7 @@ jobs:
       # Full history without blobs: the apply checks HEAD is on origin/feat-cmux-next and the compat gate
       # compares release tags and web revisions by ancestry.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -2122,6 +2130,7 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
       # A pool runner whose own-home bind is missing writes runner 1's HOME and fails EACCES (scripts/ci/job-own-home.sh).

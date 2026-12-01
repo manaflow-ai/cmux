@@ -71,6 +71,7 @@ jobs:
     timeout-minutes: 80
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # Two commits, so a PR's merge commit has its base (HEAD^1) for the reach check below.

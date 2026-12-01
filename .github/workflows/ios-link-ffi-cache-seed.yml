@@ -120,6 +120,7 @@ jobs:
           lookup-only: true
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         if: steps.recheck.outputs.cache-hit != 'true'
         with:
           filter: blob:none
@@ -169,6 +170,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
 
