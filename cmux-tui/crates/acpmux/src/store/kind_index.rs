@@ -599,6 +599,26 @@ impl Scan<'_> {
         };
         Ok(!(call || self.kinds.contains(&rec.kind.as_str())) || visit(rec))
     }
+
+    /// [`Self::line`] for a reader of heads: a line whose head reads goes to `visit` unparsed,
+    /// as `scan_heads_from` passes it (its record parses on demand, and is None where its `msg`
+    /// does not read); any other is parsed as [`Self::line`] parses it.
+    fn head(
+        &self,
+        path: &Path,
+        line: &[u8],
+        visit: &mut dyn FnMut(&RecordHead<'_>) -> bool,
+    ) -> Result<bool> {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return Ok(true);
+        }
+        match RecordHead::read(line) {
+            Some(head) => Ok(!((self.calls && names_subagent(line))
+                || self.kinds.contains(&head.kind))
+                || visit(&head)),
+            None => self.line(path, line, &mut |rec| visit(&RecordHead::parsed(&rec))),
+        }
+    }
 }
 
 impl LocalStore {
@@ -863,12 +883,18 @@ impl LocalStore {
             {
                 break;
             }
-            let going = self.scan_segment(id, *index, path, &scan, &mut |rec| {
-                if rec.seq >= raw_from {
-                    return false;
-                }
-                stopped = !visit(&RecordHead::parsed(&rec), None);
-                !stopped
+            // Each kept line goes to `visit` as its head, parsed only if `visit` asks for the
+            // record. Parsed whole first, every copy line the folds pass (most of a long chat's
+            // tool calls and turns) built its `msg` tree only to drop it, and each one a fold
+            // took was built twice, once here and once for `RecordHead::record`'s clone.
+            let going = self.scan_segment_lines(id, *index, path, &scan, &mut |line| {
+                scan.head(path, line, &mut |head| {
+                    if head.seq >= raw_from {
+                        return false;
+                    }
+                    stopped = !visit(head, None);
+                    !stopped
+                })
             })?;
             if !going {
                 break;
@@ -889,6 +915,19 @@ impl LocalStore {
         scan: &Scan<'_>,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<bool> {
+        self.scan_segment_lines(id, index, path, scan, &mut |line| scan.line(path, line, visit))
+    }
+
+    /// [`Self::scan_segment`] with each of the segment's lines (its copy's, then the ones past
+    /// it) passed to `visit` as it is, unparsed; false when `visit` stopped the scan.
+    fn scan_segment_lines(
+        &self,
+        id: &str,
+        index: u32,
+        path: &Path,
+        scan: &Scan<'_>,
+        visit: &mut dyn FnMut(&[u8]) -> Result<bool>,
+    ) -> Result<bool> {
         let mut file = super::cold_segments::open_segment(path)?;
         // What a copy is of: the file this reads, however its path changes meanwhile.
         let stamp = if scan.copied { Some(Stamp::of_segment(&file)?) } else { None };
@@ -900,7 +939,7 @@ impl LocalStore {
                 _ => (None, 0, true, 0),
             };
         for line in copy.iter().flat_map(|lines| lines.split(|b| *b == b'\n')) {
-            if !scan.line(path, line, visit)? {
+            if !visit(line)? {
                 return Ok(false);
             }
         }
@@ -946,7 +985,7 @@ impl LocalStore {
                     lines.extend_from_slice(&line);
                 }
             }
-            if !scan.line(path, &line, visit)? {
+            if !visit(&line)? {
                 return Ok(false);
             }
             if torn {
