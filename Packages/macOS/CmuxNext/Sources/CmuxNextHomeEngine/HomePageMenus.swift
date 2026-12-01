@@ -10,14 +10,13 @@ import CmuxNextHome
 @MainActor
 public enum HomePageMenus {
     /// The menu around the conversations: New Message, New Chief, New Channel, Invite and Invite to Team,
-    /// each its catalog action (the toolbar's compose button runs New Message), then, when the
-    /// account has more than one team, Switch Active Team with each team (the active one checked):
-    /// Home lists one team's people at a time, and this switches which.
+    /// each its catalog action (the toolbar's compose button runs New Message, the button beside it
+    /// makes a new Chief), then, when the account has more than one team, Switch Active Team with
+    /// each team (the active one checked): Home lists one team's people at a time, and this
+    /// switches which.
     public static func backgroundMenu(registry: ActionRegistry) -> NSMenu {
         let menu = NSMenu()
-        for (id, symbol): (ActionID, String) in [("home.newMessage", "square.and.pencil"), ("home.newChief", "sparkles"),
-                                                  ("home.createChannel", "number"), ("home.invite", "envelope"),
-                                                  ("home.inviteToTeam", "person.2.badge.plus")] {
+        for (id, symbol) in composeItems {
             // Invite to Team needs a signed-in account with a team (its reason says why not).
             if id == "home.inviteToTeam", registry.unavailableReason(for: id) != nil { continue }
             guard let title = registry.descriptor(for: id)?.title else { continue }
@@ -37,6 +36,16 @@ public enum HomePageMenus {
             menu.addItem(teams)
         }
         return menu
+    }
+
+    /// The compose actions in menu order, each with its symbol.
+    static let composeItems: [(ActionID, String)] = [("home.newMessage", "square.and.pencil"), ("home.newChief", "sparkles"),
+                                                    ("home.createChannel", "number"), ("home.invite", "envelope"),
+                                                    ("home.inviteToTeam", "person.2.badge.plus")]
+
+    /// Every action ``composeEntries(registry:)`` may offer.
+    public static var composeActions: Set<ActionID> {
+        Set(composeItems.map(\.0)).union(["home.showHiddenConversations", "openTeamPicker"])
     }
 
     /// Switch Active Team (`openTeamPicker`, the palette's and the CLI's one path) as a submenu

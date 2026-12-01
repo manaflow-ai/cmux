@@ -1,5 +1,6 @@
 public import CmuxNextAgentPane
 import CmuxNextAgentUpdates
+import CmuxNextCompat
 import CmuxNextDaemonService
 public import CmuxNextPages
 public import CmuxNextSettings
@@ -29,15 +30,25 @@ public final class SettingsHarnesses {
     /// Whether `health` is a check's answer: an answer can hold no row for a harness, which then
     /// was not found; with none (an older daemon, a failed recheck) every harness's state is unknown.
     private(set) var healthAnswered = false
+    /// Whether `rows` is the daemon's last answer to `_acpmux/harnesses`: without one, a harness
+    /// with no row is not known to be missing.
+    private(set) var listAnswered = false
     private(set) var loading = false
     /// `unavailable` (no acpmux here) or `unreachable` (the daemon did not answer).
     private(set) var problem: String?
     /// `_acpmux/accounts` (SettingsHarnesses+Accounts.swift); nil from a daemon without it.
     var accounts: [SettingsProviderAccount]?
+    /// `_acpmux/account/readiness`'s answer as sent (SettingsHarnesses+AccountSignIn.swift); nil from a daemon without it.
+    var signInReadiness: JSONValue?
     /// Each account's plan usage limits read at rest, by id (SettingsHarnesses+AccountUsage.swift).
     var accountUsage: [String: JSONValue] = [:]
     /// Accounts whose usage read is running: a refresh meanwhile starts no second Codex for one.
     @ObservationIgnored var usageReading: Set<String> = []
+    /// Accounts whose sign-in or sign-out was typed into a terminal tab: Settings coming forward reads
+    /// them back (`focus`), as Accounts does for its logins.
+    @ObservationIgnored var pendingLogins: Set<String> = []
+    /// Reads of the accounts that answered (`readAccounts`): `refocused` keeps its marks until one does.
+    @ObservationIgnored var accountsRead = 0
     /// Claude logins' plans by account id, from `claude auth status` (SettingsHarnesses+ClaudePlan.swift).
     var claudePlans: [String: String] = [:]
     @ObservationIgnored let environment: @MainActor () -> AcpmuxEnvironment?
@@ -57,10 +68,20 @@ public final class SettingsHarnesses {
     @ObservationIgnored private(set) var generation = 0
     /// The refusal text when this app cannot run updates (the App's localized string).
     @ObservationIgnored private let unsupported: (@MainActor () -> String)?
+    /// Opens a provider's sign-in page beside the code in the app's own browser (`LinkOpener.openSignInPage`);
+    /// its answer, run once that sign-in ended, shows the code's page again and closes the page's own tab while it is still on
+    /// one of the hosts given (the daemon's `pageHosts`). Nil opens nothing (SettingsHarnesses+AccountSignIn.swift).
+    @ObservationIgnored let openSignInPage: (@MainActor (URL, [String]) async -> (@MainActor () -> Void)?)?
+    /// Each open sign-in page's end (back to the code's page, its own tab closed), by the daemon's `loginId`.
+    @ObservationIgnored var signInPageBack: [String: @MainActor () -> Void] = [:]
 
     public init(environment: @escaping @MainActor () -> AcpmuxEnvironment?,
-         fetch: @escaping @Sendable (AcpmuxEnvironment) async throws -> [AcpmuxHarnessRow] = AcpmuxEnvironment.settingsHarnessRows,
-         fetchHealth: @escaping @Sendable (AcpmuxEnvironment, Bool) async throws -> Data = AcpmuxEnvironment.harnessHealth,
+         // nil, resolved below: an async function as a default argument is compiled again into every
+         // calling module under one symbol name with a different async context size (cx-bsue); the
+         // linker paired them and readHealth's free aborted the process ("freed pointer was not the
+         // last allocation", macOS 27 minis).
+         fetch: (@Sendable (AcpmuxEnvironment) async throws -> [AcpmuxHarnessRow])? = nil,
+         fetchHealth: (@Sendable (AcpmuxEnvironment, Bool) async throws -> Data)? = nil,
          openTerminal: @escaping @MainActor (String) async -> Bool,
          runUpdate: (@MainActor (JSONValue, PageCallContext) async throws -> JSONValue)? = nil,
          updateState: @escaping @MainActor () -> JSONValue = { .array([]) },
@@ -68,10 +89,11 @@ public final class SettingsHarnesses {
          accountsCall: (@Sendable (AcpmuxEnvironment, AcpmuxHarnessMethod, [String: any Sendable]) async throws -> Data)? = nil,
          claudeStatus: (@Sendable (String, String?) async -> Data?)? = nil,
          userHome: URL = FileManager.default.homeDirectoryForCurrentUser,
-         unsupported: (@MainActor () -> String)? = nil) {
+         unsupported: (@MainActor () -> String)? = nil,
+         openSignInPage: (@MainActor (URL, [String]) async -> (@MainActor () -> Void)?)? = nil) {
         self.environment = environment
-        self.fetch = fetch
-        self.fetchHealth = fetchHealth
+        self.fetch = fetch ?? { try await AcpmuxEnvironment.settingsHarnessRows($0) }
+        self.fetchHealth = fetchHealth ?? { try await AcpmuxEnvironment.harnessHealth($0, refresh: $1) }
         self.openTerminal = openTerminal
         self.runUpdate = runUpdate
         self.updateState = updateState
@@ -80,6 +102,7 @@ public final class SettingsHarnesses {
         self.claudeStatus = claudeStatus
         self.userHome = userHome
         self.unsupported = unsupported
+        self.openSignInPage = openSignInPage
     }
 
     /// The page's `cmux.settings.harnesses.state` (webviews/src/pages/settings/ops.ts `HarnessesState`).
@@ -100,6 +123,9 @@ public final class SettingsHarnesses {
                     "source": .string(row.source), "problem": row.problem.map(JSONValue.string) ?? .null,
                     "version": health?["version"]?.stringValue.map(JSONValue.string) ?? .null,
                     "latest": health?["latest"]?.stringValue.map(JSONValue.string) ?? .null,
+                    // Which install it is: two profiles of one binary get one update card.
+                    "path": health?["path"]?.stringValue.map(JSONValue.string) ?? .null,
+                    "package": health?["package"]?.stringValue.map(JSONValue.string) ?? .null,
                     "outdated": .bool(health?["outdated"]?.boolValue ?? false),
                     "auth": .string(health?["auth"]?.stringValue ?? "unknown"),
                     "update": update ?? .null,
@@ -123,13 +149,16 @@ public final class SettingsHarnesses {
     /// read (onboarding).
     func refresh(recheck: Bool = false, plans: Bool = true) async {
         await refreshUpdates?()
+        // Before the guard: a read still running from an earlier refresh may not write over this one.
+        generation += 1
+        let mine = generation
         guard let environment = environment() else {
             rows = []
+            listAnswered = false
+            loading = false
             problem = "unavailable"
             return
         }
-        generation += 1
-        let mine = generation
         loading = true
         let fresh: [AcpmuxHarnessRow]?
         do { fresh = try await fetch(environment) } catch { fresh = nil }
@@ -137,10 +166,12 @@ public final class SettingsHarnesses {
         loading = false
         guard let fresh else {
             problem = "unreachable"
+            listAnswered = false
             if recheck { forgetHealth() }
             return
         }
         rows = fresh
+        listAnswered = true
         problem = nil
         // Accounts first: they answer from the daemon's state, a health check may take a while.
         await readAccounts(environment, generation: mine)
@@ -182,9 +213,33 @@ public final class SettingsHarnesses {
         try await typeLine(line)
     }
 
+    static let antigravity = "antigravity"
+
+    /// The longest line typed as is. A terminal's input line holds at most 1024 bytes (macOS
+    /// MAX_CANON) while the shell is still starting, and the rest is dropped: Install and Connect
+    /// for Antigravity typed 1377 bytes on a NIGHTLY (acpmux's environment, twice) and ran nothing.
+    static let typedLineLimit = 900
+
     /// `line` in a new terminal tab on this Mac; fails when none opened (no local pane, no daemon).
+    /// A line over `typedLineLimit` goes into a script only this user can read, and the tab types
+    /// the short line that runs it (the script removes itself first).
     func typeLine(_ line: String) async throws {
-        guard await openTerminal(line) else { throw PageError.unavailable("no terminal tab could be opened on this Mac") }
+        let typed = line.utf8.count > Self.typedLineLimit ? try await Self.scriptLine(for: line) : line
+        guard await openTerminal(typed) else { throw PageError.unavailable("no terminal tab could be opened on this Mac") }
+    }
+
+    /// `/bin/sh 'PATH'` for a 0700 script in this user's temporary folder that runs `line`, written
+    /// off the main actor. The lines are acpmux's single-quoted words (`AcpmuxEnvironment.shellLine`),
+    /// which sh reads as bash and zsh do; the short line runs in fish too.
+    nonisolated static func scriptLine(for line: String, folder: URL = FileManager.default.temporaryDirectory) async throws -> String {
+        let script = folder.appending(path: "cmux-sign-in-\(UUID().uuidString.lowercased()).sh", directoryHint: .notDirectory)
+        guard !script.path.contains("'") else { throw PageError.invalidParams("this sign-in cannot be typed into a shell") }
+        let body = "#!/bin/sh\nrm -f \"$0\"\n" + line + "\n"
+        guard FileManager.checked.createFile(atPath: script.path, contents: Data(body.utf8),
+                                             attributes: [.posixPermissions: 0o700]) else {
+            throw PageError.unavailable("the sign-in script could not be written")
+        }
+        return "/bin/sh '\(script.path)'"
     }
 
     /// One page gesture (`cmux.settings.harnesses.run`): `refresh` (`recheck`: the daemon checks
@@ -198,6 +253,8 @@ public final class SettingsHarnesses {
         switch action {
         case "refresh":
             await refresh(recheck: params["recheck"]?.boolValue ?? false)
+        case "focus":
+            await refocused()
         case "update", "updateAll", "resumeUpdate", "dismissUpdate":
             guard action != "update" || rows.contains(where: { $0.id == params["id"]?.stringValue }) else { throw PageError.invalidParams("id must be a listed harness") }
             guard let runUpdate, let context else { throw PageError.unavailable(unsupported?() ?? "") }
@@ -213,6 +270,16 @@ public final class SettingsHarnesses {
                 health = read
                 healthAnswered = true
             }
+        case "signIn" where params["id"]?.stringValue == Self.antigravity
+            && !rows.contains(where: { $0.id == Self.antigravity && $0.problem == nil }):
+            // Antigravity's CLI isn't here yet (Leo, 2026-11-30: "cmux needs to be able to install agy for you"):
+            // acpmux installs agy (Google's installer, `harness_install.rs`), then agy's own sign-in, in one tab.
+            guard let environment = environment() else { throw PageError(code: "cmux.page.unavailable", message: "no acpmux") }
+            guard let install = environment.shellLine(["harness", "install", Self.antigravity]),
+                  let login = environment.shellLine(["harness", "login", "--", Self.antigravity]) else {
+                throw PageError.invalidParams("this acpmux path cannot be typed into a shell")
+            }
+            try await typeLine(install + " && " + login)
         case "signIn", "check":
             guard let id = params["id"]?.stringValue, rows.contains(where: { $0.id == id && $0.kind != "terminal" }) else { throw PageError.invalidParams("id must be a listed harness") }
             guard let environment = environment() else { throw PageError(code: "cmux.page.unavailable", message: "no acpmux") }

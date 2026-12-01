@@ -85,7 +85,8 @@ test("a provider row says whose login it uses and its plan; each account shows w
   expect(rows[0]!.querySelector("[data-account-default]")?.textContent).toBe("Default");
   expect(rows[0]!.querySelector('[data-account-action="default"]')).toBeNull();
   expect(rows[0]!.querySelector('[data-account-action="remove"]')).toBeNull();
-  expect(rows[1]!.querySelector('[data-account-action="default"]')).not.toBeNull();
+  // A disabled account offers no Make Default: new chats would run on an account turned off.
+  expect(rows[1]!.querySelector('[data-account-action="default"]')).toBeNull();
   expect(rows[1]!.querySelector('[data-account-action="remove"]')).not.toBeNull();
   // Signed in: Sign Out, not Sign In.
   expect(rows[1]!.querySelector('[data-account-action="signOut"]')).not.toBeNull();
@@ -184,6 +185,10 @@ test("Claude's Add account takes an API key by its reference, with the name type
   expect(added.querySelector("[data-account-auth]")?.textContent).toBe("Authenticated · API key");
   expect(added.querySelector("[data-account-folder]")).toBeNull();
   expect(added.querySelector('[data-account-action="signOut"]')).toBeNull();
+  // Remove sends on the click, with no question first.
+  await act(async () => added.querySelector<HTMLButtonElement>('[data-account-action="remove"]')!.click());
+  await settle();
+  expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountRemove", account: "claude-2" });
   page.unmount();
 });
 
@@ -194,6 +199,9 @@ test("Make Default, Rename, Sign Out and Remove each ask the host for their acco
     await act(async () => row().querySelector<HTMLButtonElement>(`[data-account-action="${action}"]`)!.click());
     await settle();
   };
+  // Turned on for routing, it may be the default.
+  await act(async () => row().querySelector<HTMLElement>('[role="switch"]')!.click());
+  await settle();
   await press("default");
   expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountDefault", account: "codex-2" });
   expect(row().querySelector("[data-account-default]")).not.toBeNull();
@@ -207,9 +215,29 @@ test("Make Default, Rename, Sign Out and Remove each ask the host for their acco
   expect(row().querySelector(".harness-account-name")?.textContent).toContain("Work");
   await press("signOut");
   expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountSignOut", account: "codex-2" });
+  // Remove sends on the click: the login folder and the CLI's own sign-in stay, so nothing asks.
   await press("remove");
   expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountRemove", account: "codex-2" });
   expect(card(page.container).querySelector('[data-account="codex-2"]')).toBeNull();
+  page.unmount();
+});
+
+test("a signed-out account shows no usage, even one read before its sign-out", async () => {
+  const usage = { windows: [{ id: "session", usedPercent: 50, windowMins: 300 }], plan: "plus" };
+  const page = await withAccounts({
+    accounts: accounts.map((account) => (account.id === "codex-2" ? { ...account, usage, signedIn: false } : account)),
+  });
+  expect(card(page.container).querySelector('[data-account="codex-2"] [data-account-usage]')).toBeNull();
+  page.unmount();
+});
+
+test("coming back to Settings asks the host to read back an account's sign-in or sign-out", async () => {
+  const page = await withAccounts();
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await settle();
+  expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "focus" });
   page.unmount();
 });
 
@@ -253,3 +281,14 @@ function page0(): HarnessesState["harnesses"] {
     { id: "codex", name: null, kind: "acp", source: "path", problem: null },
   ];
 }
+
+// Feature map `usage-per-account` (Leo, 2026-11-23): "a hover line names the last miss cause".
+test("an account's usage hover names its last prompt cache miss and its cause, and a cause it does not know reads as unknown", async () => {
+  const { cacheMissLine } = await import("./components/ProviderAccounts");
+  const at = Date.UTC(2026, 10, 23, 14, 5);
+  expect(cacheMissLine({ cause: "expired", at }, "en-US")).toMatch(/^Last prompt cache miss .*: the cache expired$/);
+  expect(cacheMissLine({ cause: "model", at }, "en-US")).toEndWith(": the model changed");
+  expect(cacheMissLine({ cause: "something-new", at }, "en-US")).toEndWith(": cause unknown");
+  expect(cacheMissLine({ cause: "expired", at: 0 })).toBeUndefined();
+  expect(cacheMissLine(undefined)).toBeUndefined();
+});

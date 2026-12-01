@@ -7,10 +7,15 @@ import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 
-type Box = { left: number; width: number };
+// `lead`: how far the box starts in from the column's left edge. A transcript row is tucked to the
+// composer's + (conversation.css --cv-lead, #50920: "The column's right edge does not move"); the
+// New Tab composer is the column itself.
+type Box = { left: number; width: number; lead: number };
 
 await requireBrowserLane("ui-scale-chat-column.test.ts", async () => {
-  const PANE = 843;
+  // 80px wider than the 843 this suite used beside the old 720px column, so each scale keeps the same
+  // 4-grid leftover beside Chat Text Width's 800px one.
+  const PANE = 923;
   const CASES = [
     { interfaceScale: 1, chatZoom: 1 },
     { interfaceScale: 1.25, chatZoom: 1 },
@@ -65,7 +70,18 @@ await requireBrowserLane("ui-scale-chat-column.test.ts", async () => {
     await target.waitFor();
     const box = await target.boundingBox();
     if (!box) throw new Error(`missing ${selector}`);
-    return { left: box.x * effectiveScale, width: box.width * effectiveScale };
+    // The row's tuck, resolved where the row resolves it (a probe beside it in the same container).
+    const lead = await target.evaluate((row) => {
+      if (!row.classList.contains("acpmux-row") || !row.parentElement) return 0;
+      const probe = document.createElement("div");
+      probe.style.cssText =
+        "position:absolute;visibility:hidden;height:0;width:calc(var(--cv-lead) - var(--cv-lead-outset))";
+      row.parentElement.append(probe);
+      const width = probe.getBoundingClientRect().width;
+      probe.remove();
+      return width;
+    });
+    return { left: box.x * effectiveScale, width: box.width * effectiveScale, lead: lead * effectiveScale };
   };
 
   beforeAll(async () => {
@@ -83,44 +99,59 @@ await requireBrowserLane("ui-scale-chat-column.test.ts", async () => {
     await vite?.close();
   });
 
-  /// The transcript's column at an effective scale, in device px: its insets round down to the 4 grid
-  /// (`--cv-inset`, design/grid.md 5.5), so the column takes the 0-7 px left over beside its 720.
+  /// The transcript's column at an effective scale, in device px: Chat Text Width's 800 (at least 720,
+  /// capped by the pane; conversation.css --cv-column), with fractional insets (`--cv-inset`).
   const transcriptBox = (effectiveScale: number): Box => {
-    const pane = Math.round(PANE / effectiveScale);
-    const inset = 4 * Math.floor((pane - 720 / effectiveScale) / 8);
-    return { left: inset * effectiveScale, width: (pane - 2 * inset) * effectiveScale };
+    const pane = Math.round(PANE / effectiveScale) * effectiveScale;
+    return { left: (pane - 800) / 2, width: 800, lead: 0 };
   };
 
-  test("the chat column and New Tab composer share the 4-grid column across scale combinations", async () => {
+  test("the chat column and New Tab composer share one column across scale combinations", async () => {
     for (const { interfaceScale, chatZoom } of CASES) {
       const effectiveScale = interfaceScale * chatZoom;
       const chat = await open("agent-pane.chat-width", "standard", interfaceScale, chatZoom);
       const chatBox = await measure(chat, ".acpmux-row", effectiveScale);
       await chat.close();
       const drawn = transcriptBox(effectiveScale);
-      expect(chatBox.width, `chat width at ${interfaceScale} x ${chatZoom}`).toBeCloseTo(drawn.width, -0.5);
-      expect(chatBox.left, `chat inset at ${interfaceScale} x ${chatZoom}`).toBeCloseTo(drawn.left, -0.5);
+      expect(chatBox.lead, `chat lead at ${interfaceScale} x ${chatZoom}`).toBeGreaterThan(0);
+      expect(chatBox.width + chatBox.lead, `chat width at ${interfaceScale} x ${chatZoom}`).toBeCloseTo(
+        drawn.width,
+        -0.5,
+      );
+      expect(chatBox.left - chatBox.lead, `chat inset at ${interfaceScale} x ${chatZoom}`).toBeCloseTo(
+        drawn.left,
+        -0.5,
+      );
 
-      const newTab = await open("agent-pane.new-tab", "chats-unavailable", interfaceScale, chatZoom);
+      const newTab = await open("agent-pane.new-tab", "minimal-default", interfaceScale, chatZoom);
       const newTabBox = await measure(newTab, ".nt-box", effectiveScale);
       await newTab.close();
       // The New Tab composer takes the transcript's column, so Home's composer and the chat line up
-      // (#34103): its inset rounds down to the 4 grid the same way.
+      // (#34103): both keep the same fractional inset.
       expect(newTabBox.width, `New Tab width at ${interfaceScale} x ${chatZoom}`).toBeCloseTo(drawn.width, -0.5);
       expect(newTabBox.left, `New Tab inset at ${interfaceScale} x ${chatZoom}`).toBeCloseTo(drawn.left, -0.5);
     }
   });
 
-  test("a native-style scale update keeps the live column geometry in sync", async () => {
-    const effectiveScale = 1.5 * 1.25;
-    const page = await open("agent-pane.chat-width", "standard", 1, 1);
-    const before = await measure(page, ".acpmux-row", 1);
-    await page.setViewportSize({ width: Math.round(PANE / effectiveScale), height: Math.round(900 / effectiveScale) });
-    await publishNativePageZoom(page, 1.5, 1.25);
-    const after = await measure(page, ".acpmux-row", effectiveScale);
-    await page.close();
-    expect(before.width).toBeCloseTo(transcriptBox(1).width, -0.5);
-    expect(after.width).toBeCloseTo(transcriptBox(effectiveScale).width, -0.5);
-    expect(after.left).toBeCloseTo(transcriptBox(effectiveScale).left, -0.5);
+  test("repeated native-style zoom steps keep the live chat and composer edges still", async () => {
+    const steps = Array.from({ length: 16 }, (_, index) => (index + 5) / 10);
+    const zooms = [...steps, ...[...steps].reverse()];
+    for (const [entry, variant, selector] of [
+      ["agent-pane.chat-width", "standard", ".acpmux-row"],
+      ["agent-pane.new-tab", "minimal-default", ".nt-box"],
+    ] as const) {
+      const page = await open(entry, variant, 1, 1);
+      for (const scale of zooms) {
+        await page.setViewportSize({ width: Math.round(PANE / scale), height: Math.round(900 / scale) });
+        await publishNativePageZoom(page, 1, scale);
+        const drawn = await measure(page, selector, scale);
+        expect(Math.abs(drawn.width + drawn.lead - 800), `${entry} width at ${scale}`).toBeLessThan(0.1);
+        expect(
+          Math.abs(drawn.left - drawn.lead - transcriptBox(scale).left),
+          `${entry} inset at ${scale}`,
+        ).toBeLessThan(0.1);
+      }
+      await page.close();
+    }
   });
 });

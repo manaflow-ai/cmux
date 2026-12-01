@@ -9,7 +9,8 @@
 //! It never asks the login keychain (cx-hh0vu): a login Codex may keep there, a model provider
 //! without the OpenAI sign-in, a signed-out login and agent launches turned off answer `skipped`
 //! and start nothing; Codex runs with `cli_auth_credentials_store="file"`. Claude Code reports
-//! its limits only during a turn, so a Claude account answers `skipped` too. No credential is
+//! its limits only during a turn, so a Claude account answers the newest windows its chats here
+//! saved (`hub/account_usage.rs`), null when none did; nothing starts for it. No credential is
 //! read or returned here: the app-server reads its own login file.
 
 use std::collections::{BTreeMap, HashMap};
@@ -25,6 +26,7 @@ use crate::rpc::RpcError;
 use crate::server::Origin;
 
 /// Start to answer: the app-server starts in about a second and asks ChatGPT once.
+// timeout: a Codex app-server that never answers fails this usage read, not the page.
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// A read this recent answers again: a page refresh after each gesture starts no new Codex.
 const FRESH: Duration = Duration::from_secs(60);
@@ -37,6 +39,8 @@ static LAST: LazyLock<Mutex<HashMap<PathBuf, (Instant, Value)>>> = LazyLock::new
 #[derive(Debug, PartialEq)]
 enum Target {
     Read(PathBuf),
+    /// A Claude login: in this folder, or the CLI's own (None).
+    Claude(Option<PathBuf>),
     Skip(&'static str),
 }
 
@@ -57,7 +61,8 @@ pub(super) async fn handle(
         .to_owned();
     let (dir, configured) = {
         let config = hub.config.read().await;
-        (routes::places(&config).0, codex_path(&config))
+        let home = dirs::home_dir().unwrap_or_default();
+        (routes::places(&config).0, codex_path(&config, &home))
     };
     let lookup = id.clone();
     let target = tokio::task::spawn_blocking(move || target(dir.as_deref(), &lookup))
@@ -65,6 +70,13 @@ pub(super) async fn handle(
         .map_err(|e| RpcError::internal(e.to_string()))??;
     let home = match target {
         Target::Skip(why) => return Ok(json!({"id": id, "usageLimits": null, "skipped": why})),
+        Target::Claude(home) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            let limits = hub.claude_account_usage(home.as_deref(), now).await;
+            return Ok(json!({"id": id, "usageLimits": limits}));
+        }
         Target::Read(home) => home,
     };
     let fresh = LAST.lock().ok().and_then(|last| {
@@ -86,7 +98,7 @@ pub(super) async fn handle(
 /// The login folder of account `id`, or why its usage is not read.
 fn target(dir: Option<&Path>, id: &str) -> Result<Target, RpcError> {
     if id == super::CLAUDE_LOGIN_ID {
-        return Ok(Target::Skip("claude"));
+        return Ok(Target::Claude(None));
     }
     let route = routes::find(dir, id).map_err(|e| crate::hub::route_error(&e))?;
     let builtin = id == routes::CODEX_LOGIN_ROUTE_ID;
@@ -97,7 +109,9 @@ fn target(dir: Option<&Path>, id: &str) -> Result<Target, RpcError> {
     }
     match route.file.families.as_slice() {
         [f] if f == "codex" => {}
-        [f] if f == "claude" => return Ok(Target::Skip("claude")),
+        [f] if f == "claude" => {
+            return Ok(Target::Claude(route.file.account_home.clone().map(PathBuf::from)));
+        }
         _ if builtin => {}
         _ => return Err(RpcError::invalid_params(format!("{id} is not an account"))),
     }
@@ -125,12 +139,19 @@ fn readable(home: &Path) -> Target {
 
 /// The Codex a Codex harness profile runs (`CODEX_PATH` of the profile, else of its defaults
 /// (`defaults.codex.env`), as its launch and its model list pick it; the `codex` profile first),
-/// or None for the one on PATH.
-fn codex_path(config: &crate::config::Config) -> Option<String> {
+/// or None for the one on PATH. `${home}`, `${model}` and `~/` expand as a chat launch expands
+/// them (`hub::expand_env_value`) with `home` and the family's default model; a read at rest has
+/// no directory, so a `${cwd}` one, or one with a variable left over, is not a path.
+fn codex_path(config: &crate::config::Config, home: &Path) -> Option<String> {
     let own = |name: &str, profile: &crate::config::HarnessProfile| {
-        let defaults = config.defaults_for(name).env;
-        let path = profile.env.get("CODEX_PATH").or_else(|| defaults.get("CODEX_PATH"))?;
-        (!path.is_empty() && !path.contains("${")).then(|| path.clone())
+        let defaults = config.defaults_for(name);
+        let path = profile.env.get("CODEX_PATH").or_else(|| defaults.env.get("CODEX_PATH"))?;
+        if path.contains("${cwd}") {
+            return None;
+        }
+        let model = defaults.model.unwrap_or_default();
+        let path = crate::hub::expand_env_value(path, home, home, &model);
+        (!path.is_empty() && !path.contains("${")).then_some(path)
     };
     let mut codex = config.harnesses.iter().filter(|(name, profile)| {
         profile.kind == crate::config::HarnessKind::Acp
@@ -169,113 +190,6 @@ async fn read_with(
     Ok(crate::codex_app_server::read_usage_limits(&result).unwrap_or(Value::Null))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py");
-
-    fn home(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("acpmux-account-usage-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn only_a_signed_in_file_login_on_the_openai_sign_in_is_read() {
-        let dir = home("readable");
-        assert_eq!(readable(&dir), Target::Skip("signedOut"));
-        std::fs::write(dir.join("auth.json"), r#"{"tokens": {"access_token": "x"}}"#).unwrap();
-        assert_eq!(readable(&dir), Target::Read(dir.clone()));
-        // A login Codex may keep in the keychain is never asked for (cx-hh0vu).
-        for store in ["keyring", "auto"] {
-            let config = format!("cli_auth_credentials_store = \"{store}\"\n");
-            std::fs::write(dir.join("config.toml"), config).unwrap();
-            assert_eq!(readable(&dir), Target::Skip("keychain"), "{store}");
-        }
-        std::fs::write(dir.join("config.toml"), "cli_auth_credentials_store = \"file\"\n").unwrap();
-        assert_eq!(readable(&dir), Target::Read(dir.clone()));
-        // A provider without the OpenAI sign-in has no plan limits.
-        let sr =
-            "model_provider = \"sr\"\n[model_providers.sr]\nexperimental_bearer_token = \"t\"\n";
-        std::fs::write(dir.join("config.toml"), sr).unwrap();
-        assert_eq!(readable(&dir), Target::Skip("provider"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_codex_a_codex_profile_names_is_the_one_that_reads() {
-        let acp = |argv: &[&str], env: &[(&str, &str)]| crate::config::HarnessProfile {
-            kind: crate::config::HarnessKind::Acp,
-            argv: argv.iter().map(|s| s.to_string()).collect(),
-            env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-            description: None,
-            fallback: None,
-            family: None,
-            models: vec![],
-            model: None,
-            effort: None,
-            policy: None,
-        };
-        let mut config = crate::config::Config::default();
-        assert_eq!(codex_path(&config), None, "no profile: the one on PATH");
-        config.harnesses.insert(
-            "codex-work".into(),
-            acp(&["codex", "app-server"], &[("CODEX_PATH", "/opt/b")]),
-        );
-        assert_eq!(codex_path(&config).as_deref(), Some("/opt/b"));
-        config
-            .harnesses
-            .insert("codex".into(), acp(&["codex", "app-server"], &[("CODEX_PATH", "/opt/a")]));
-        assert_eq!(codex_path(&config).as_deref(), Some("/opt/a"), "the codex profile first");
-        config
-            .harnesses
-            .insert("codex".into(), acp(&["codex", "app-server"], &[("CODEX_PATH", "${X}")]));
-        assert_eq!(
-            codex_path(&config).as_deref(),
-            Some("/opt/b"),
-            "an unresolved one is not a path"
-        );
-        // The family's defaults fill in a profile without its own, as a chat launch merges them.
-        config.harnesses.insert("codex".into(), acp(&["codex", "app-server"], &[]));
-        let mut family = crate::config::SessionDefaults::default();
-        family.env.insert("CODEX_PATH".into(), "/opt/family".into());
-        config.defaults.insert("codex".into(), family);
-        assert_eq!(codex_path(&config).as_deref(), Some("/opt/family"), "defaults.codex.env");
-        config.harnesses.remove("codex");
-        assert_eq!(codex_path(&config).as_deref(), Some("/opt/b"), "the profile's own wins");
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_read_runs_codex_in_the_accounts_home_with_a_file_login_and_maps_its_windows() {
-        let dir = home("read");
-        let args = dir.join("args.jsonl");
-        let seen = dir.join("codex-home.txt");
-        // FAKE_CODEX_ARGS: where the fake records its arguments; FAKE_CODEX_HOME_SEEN: its CODEX_HOME.
-        let env = BTreeMap::from([
-            ("FAKE_CODEX_ARGS".to_owned(), args.display().to_string()),
-            ("FAKE_CODEX_HOME_SEEN".to_owned(), seen.display().to_string()),
-        ]);
-        let limits = read_with(vec!["python3".into(), FAKE.into()], &dir, env).await.unwrap();
-        assert_eq!(
-            limits,
-            json!({
-                "windows": [
-                    {"id": "session", "usedPercent": 22.0, "windowMins": 300, "resetsAt": 1_790_000_000},
-                    {"id": "weekly", "usedPercent": 41.0, "windowMins": 10080, "resetsAt": 1_790_500_000},
-                ],
-                "plan": "pro",
-                "credits": {"balance": "56766"},
-            })
-        );
-        let recorded = std::fs::read_to_string(&args).unwrap();
-        let first: Vec<String> = serde_json::from_str(recorded.lines().next().unwrap()).unwrap();
-        assert_eq!(first, ["-c", "cli_auth_credentials_store=\"file\"", "app-server"]);
-        let home_seen = std::fs::read_to_string(&seen).unwrap();
-        assert_eq!(home_seen.trim(), dir.display().to_string());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "usage_tests.rs"]
+mod tests;

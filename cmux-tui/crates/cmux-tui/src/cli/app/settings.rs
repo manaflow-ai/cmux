@@ -12,6 +12,9 @@
 //!   file (default: the settings file), without the app. Exit 1 when the
 //!   file does not parse or a value is refused.
 //!
+//! A few keys have a short CLI name, read as the key by `get`, `set`, `reset` and `unset`
+//! ([`KEY_ALIASES`](super::super::command::KEY_ALIASES)): `cmux config set on cloud` sets `chat.on`, the default `cmux chat` target.
+//!
 //! A socket write of a user-only key (schema `agent_settable: false`) is
 //! refused with `setting_user_only`. `--confirm` sends `confirm: true`: the
 //! app then asks the person at the Mac on a native sheet, so the CLI waits
@@ -65,6 +68,9 @@ fn print_document(document: &Value) -> i32 {
     }
 }
 
+// The key aliases are the daemon parser's (cli/command/settings.rs), which builds on every platform.
+use super::super::command::resolve_alias;
+
 /// The app's refusal of a user-only key.
 const USER_ONLY: &str = "setting_user_only";
 
@@ -94,7 +100,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     if verb == "get" {
         return match args {
             [] => Ok(read(json!({}))),
-            [path] if !path.starts_with("--") => Ok(read(json!({ "path": path }))),
+            [path] if !path.starts_with("--") => Ok(read(json!({ "path": resolve_alias(path) }))),
             _ => Err(usage()),
         };
     }
@@ -103,8 +109,10 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
         Some(end) => (&args[..end], &args[end + 1..]),
         None => (args, &[][..]),
     };
-    let confirm = options.iter().any(|arg| arg == "--confirm");
-    let mut words: Vec<&String> = options.iter().filter(|arg| *arg != "--confirm").collect();
+    // `--yes` is the CLI's confirm word; `--confirm` is its old spelling.
+    let confirm_word = |arg: &String| matches!(arg.as_str(), "--confirm" | "--yes");
+    let confirm = options.iter().any(confirm_word);
+    let mut words: Vec<&String> = options.iter().filter(|arg| !confirm_word(arg)).collect();
     if let Some(flag) = words.iter().find(|word| word.starts_with("--")) {
         return Err(UsageError::new(messages.unexpected_argument.replace("{value}", flag)));
     }
@@ -113,10 +121,11 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
         ("set", [path, value]) => {
             // A JSON value when it parses as one, else the literal string.
             let value = serde_json::from_str(value).unwrap_or(Value::String((*value).clone()));
-            ("settings.set", json!({ "path": path, "value": value }))
+            let value = super::super::command::clamp_value(resolve_alias(path), value)?;
+            ("settings.set", json!({ "path": resolve_alias(path), "value": value }))
         }
-        ("reset", [path]) => ("settings.reset", json!({ "path": path })),
-        ("unset", [path]) => ("settings.unset", json!({ "path": path })),
+        ("reset", [path]) => ("settings.reset", json!({ "path": resolve_alias(path) })),
+        ("unset", [path]) => ("settings.unset", json!({ "path": resolve_alias(path) })),
         _ => return Err(usage()),
     };
     if confirm {
@@ -198,10 +207,27 @@ pub(super) fn validate(path: &std::path::Path, named: bool) -> Result<Value, Val
     };
     let state = local_state(FileRead::Text(text));
     let snapshot = state.snapshot();
+    // Keys the file names the old way still apply through their new names
+    // (schemas/settings/retired-keys.json); they are a warning, and the
+    // file is left as it is.
+    let notices = cmux_config::migrations::migrate(&snapshot.file).1;
+    let deprecated: Vec<Value> = notices
+        .iter()
+        .map(|notice| {
+            let mut entry = serde_json::to_value(notice).unwrap_or(Value::Null);
+            entry.set("message", json!(notice.message()));
+            entry
+        })
+        .collect();
     if snapshot.diagnostics.is_empty() {
-        return Ok(json!({ "file": file, "exists": true, "valid": true, "diagnostics": [] }));
+        let mut answer = json!({ "file": file, "exists": true, "valid": true, "diagnostics": [] });
+        if !deprecated.is_empty() {
+            answer.set("deprecated", Value::Array(deprecated));
+        }
+        return Ok(answer);
     }
-    let mut lines = Vec::new();
+    let mut lines: Vec<String> =
+        notices.iter().map(|notice| format!("deprecated: {}", notice.message())).collect();
     let mut diagnostics = Vec::new();
     for diagnostic in &snapshot.diagnostics {
         let accepted = expected(&snapshot.file, &diagnostic.path);
@@ -217,7 +243,7 @@ pub(super) fn validate(path: &std::path::Path, named: bool) -> Result<Value, Val
     Err(json!({
         "code": "settings.invalid",
         "message": format!("cmux: {file}\n  {}", lines.join("\n  ")),
-        "details": { "file": file, "diagnostics": diagnostics },
+        "details": { "file": file, "diagnostics": diagnostics, "deprecated": deprecated },
         "retryable": false,
     }))
 }
@@ -248,7 +274,13 @@ fn describe(accepted: &Accepted) -> Option<String> {
             format!("one of {}, or {shape}", choices.join(", "))
         }
         Accepted::Shape(shape) => (*shape).to_owned(),
+        Accepted::Document { schema, reason } => format!("a {schema} document ({reason})"),
         Accepted::Domain { name, .. } => format!("a {name} name"),
+        // A nested value: where it went wrong; `cmux settings schema` has the whole shape.
+        Accepted::Json { .. } => match accepted.first_problem() {
+            Some(problem) => format!("a value of its shape (cmux settings schema); {problem}"),
+            None => "a value of its shape (cmux settings schema)".to_owned(),
+        },
     })
 }
 

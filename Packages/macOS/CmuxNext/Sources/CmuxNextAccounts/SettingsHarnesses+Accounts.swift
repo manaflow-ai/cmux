@@ -109,12 +109,13 @@ extension SettingsHarnesses {
     }
 
     /// Reads `_acpmux/accounts`; an older daemon (method not found) clears the list, another failure
-    /// keeps what is shown. Only the newest refresh writes.
+    /// keeps what is shown. Only the newest refresh writes; `accountsRead` counts the reads that did.
     func readAccounts(_ environment: AcpmuxEnvironment, generation mine: Int) async {
         do {
             let data = try await callAccounts(environment, .accounts, [:])
             guard mine == generation else { return }
             accounts = SettingsProviderAccount.list(data)
+            accountsRead += 1
         } catch let error as AcpmuxRPCError where error.isMethodMissing {
             guard mine == generation else { return }
             accounts = nil
@@ -145,6 +146,8 @@ extension SettingsHarnesses {
     /// - `accountAdd {family, way, name?, secret?}`: `way` `new` makes a login folder of its own under
     ///   ~/.cmux/accounts (a shadow home for Codex), then types its sign-in; `key` adds an API-key route
     ///   whose `secret` is a reference (`keychain:NAME`, `env:VAR`, `file:/path`; acpmux refuses a raw key).
+    ///   Family `github` (`way` `new`) types gh's own `gh auth login --web`: the terminal fallback of
+    ///   Settings > Accounts' in-place GitHub sign-in on a daemon without it.
     /// - `accountSignIn {account}` and `accountSignOut {account}`: the CLI's own login or logout, in its folder.
     /// - `accountRename {account, name}`, `accountDefault {account}` (new chats of its family run on it) and
     ///   `accountRemove {account}` (acpmux keeps a backup of the route file; the login folder stays).
@@ -156,6 +159,12 @@ extension SettingsHarnesses {
             guard let id = params["account"]?.stringValue, accounts?.contains(where: { $0.id == id }) == true,
                   let on = params["on"]?.boolValue else { throw PageError.invalidParams("accountEnable needs a listed account and on") }
             _ = try await callAccounts(environment, .accountSet, ["id": id, "enabled": on])
+        case "accountAdd" where params["family"]?.stringValue == "github":
+            // A daemon without `_acpmux/account/sign_in` (the page's in-place card answered no sign-in):
+            // gh's own browser login in a terminal tab, as Cloud's GitHub setup types it, instead of
+            // nothing (logins done right; Leo, 2026-11-22: "this is simply logins, done righr.").
+            try await typeLine("gh auth login --hostname github.com --git-protocol https --web")
+            pendingLogins.insert("github")
         case "accountAdd":
             guard let family = params["family"]?.stringValue, ["codex", "claude"].contains(family), let accounts else {
                 throw PageError.invalidParams("accountAdd needs a family with accounts")
@@ -181,18 +190,25 @@ extension SettingsHarnesses {
                 if family == "codex" { route["shadow"] = true }
                 _ = try await callAccounts(environment, .routeAdd, route)
                 try await signIn(family: family, home: home, environment: environment)
+                pendingLogins.insert(made.id)
             }
         case "accountSignIn":
+            if let id = params["account"]?.stringValue, accounts?.contains(where: { $0.id == id }) != true {
+                await readAccounts(environment, generation: generation)
+            }
             let account = try listed(params, action)
             // An API-key account has no login to open.
             guard !account.key else { throw PageError.invalidParams("accountSignIn needs an account with a login") }
             try await signIn(family: account.family, home: account.home, environment: environment)
+            pendingLogins.insert(account.id)
         case "accountSignOut":
             let account = try listed(params, action)
             guard !account.key, let line = Self.signOutLine(family: account.family, home: account.home) else {
                 throw PageError.invalidParams("accountSignOut needs an account with a login")
             }
             try await typeLine(line)
+            // The logout runs once the tab opens, after the refresh below: Settings coming forward reads it.
+            pendingLogins.insert(account.id)
         case "accountRename":
             let account = try listed(params, action)
             let name = params["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -202,6 +218,8 @@ extension SettingsHarnesses {
             _ = try await callAccounts(environment, .accountSet, ["id": account.id, "name": name])
         case "accountDefault":
             let account = try listed(params, action)
+            // New chats would keep running on an account the person turned off.
+            guard account.enabled else { throw PageError.invalidParams("accountDefault needs an enabled account") }
             // The CLI's own login is the family's default with no binding.
             var bind: [String: any Sendable] = ["scope": "family:\(account.family)"]
             if !account.builtin { bind["routeId"] = account.id }
@@ -215,6 +233,19 @@ extension SettingsHarnesses {
         }
         await refresh()
         return .object([:])
+    }
+
+    /// Settings came forward (`focus`): reads the accounts again when a sign-in or sign-out was typed into a
+    /// terminal tab since the last time, else nothing, so coming back costs no daemon call.
+    /// Only the account list: no health check, plan or usage process. The marks stay until a read of the
+    /// accounts answers, so a failed read tries again next time; a sign-in marked during the read stays
+    /// for the next one.
+    func refocused() async {
+        guard !pendingLogins.isEmpty, let environment = environment() else { return }
+        let marked = pendingLogins
+        let before = accountsRead
+        await readAccounts(environment, generation: generation)
+        if accountsRead > before { pendingLogins.subtract(marked) }
     }
 
     /// The CLI's own logout, in an added account's folder: `codex logout`, `claude auth logout`. Nil for a

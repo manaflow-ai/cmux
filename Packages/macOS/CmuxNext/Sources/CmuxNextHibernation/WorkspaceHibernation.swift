@@ -20,10 +20,15 @@ public protocol WorkspaceHibernationHost: AnyObject {
     /// As ``hibernate(workspace:)``; `byPerson` is the person's Hibernate Workspace, whose pages then
     /// restore only when shown, never on a hover (plans/cmux-next/hover-preload-DESIGN.md).
     func hibernate(workspace: String, byPerson: Bool)
+    /// Tells each of `workspaces`' daemons it is kept awake (`keptAwake`) or not, so the daemon's own freeing timer keeps
+    /// what this Mac keeps; a daemon whose flag already says so gets nothing.
+    func mirrorKeepAwake(_ workspaces: Set<String>, keptAwake: Bool)
 }
 
 extension WorkspaceHibernationHost {
     public func hibernate(workspace: String, byPerson: Bool) { hibernate(workspace: workspace) }
+    /// No daemon to tell (tests).
+    public func mirrorKeepAwake(_ workspaces: Set<String>, keptAwake: Bool) {}
 }
 
 extension WorkspaceHibernationHost {
@@ -98,6 +103,11 @@ public final class WorkspaceHibernation {
     private let now: @MainActor () -> Date
     private let deadline: any WorkspaceHibernationDeadline
     private let planner = WorkspaceHibernationPlanner()
+    private let freeing = WorkspaceFreeingPlanner()
+    /// The freeing tier's terminal reads and park; nil frees no terminal.
+    private let terminals: (any WorkspaceTerminalFreeing)?
+    /// How many terminals it freed this run (`debug.surfaces`).
+    public private(set) var freedCount = 0
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.hibernation")
     /// When each workspace was last shown, or first seen (never idle on arrival).
     private var lastShown: [String: Date] = [:]
@@ -126,9 +136,13 @@ public final class WorkspaceHibernation {
     ///   - memoryPressure: the app's memory pressure events, read at each pass (``MemoryPressureEvents/refresh()``);
     ///     the level itself arrives through ``pressureDidChange(_:)``. Nil reads nothing.
     ///   - now: the wall clock idle times are measured on.
+    ///   - terminals: the freeing tier's terminal reads and park (plans/cmux-next/sidebar-recents-and-freeing-DESIGN.md);
+    ///     nil frees no terminal.
     public init(host: any WorkspaceHibernationHost, keepAwake: WorkspaceKeepAwakeStore, deadline: any WorkspaceHibernationDeadline,
-                memoryPressure: MemoryPressureEvents? = nil, now: @escaping @MainActor () -> Date = { Date() }) {
+                memoryPressure: MemoryPressureEvents? = nil, now: @escaping @MainActor () -> Date = { Date() },
+                terminals: (any WorkspaceTerminalFreeing)? = nil) {
         self.host = host
+        self.terminals = terminals
         self.keepAwake = keepAwake
         self.deadline = deadline
         self.memoryPressure = memoryPressure
@@ -150,7 +164,9 @@ public final class WorkspaceHibernation {
         // task-owner: the settings follow; cancelled in stop()
         follows.append(Task { @MainActor [weak self] in
             var first = true
-            for await _ in ObservationStream({ [weak self] in self?.host.hibernationPolicy() ?? .init() }) {
+            for await _ in ObservationStream({ [weak self] in
+                self?.host.hibernationPolicy() ?? .init()
+            }) {
                 self?.schedulePass(after: first ? Self.launchDelay : .seconds(1))
                 first = false
             }
@@ -216,6 +232,9 @@ public final class WorkspaceHibernation {
         defer { passing = false }
         memoryPressure?.refresh() // a changed level comes back through pressureDidChange(_:), planned by this pass
         dueAt = nil
+        // A daemon that missed a toggle (offline, upgraded, the set predates the flag) learns the set again; one Mac's
+        // pass never clears another Mac's Keep Awake, only its own toggle does.
+        if !keepAwake.all.isEmpty { host.mirrorKeepAwake(keepAwake.all, keptAwake: true) }
         let time = now()
         let residents = host.hibernationResidents()
         let live = Set(residents.map(\.workspace))
@@ -239,13 +258,40 @@ public final class WorkspaceHibernation {
         for id in plan.due {
             hibernateNow(id, cause: pressure != .normal ? "memory-pressure=\(pressure.rawValue)" : hiddenSpace.contains(id) ? "hidden-space" : "idle")
         }
-        lastShown = lastShown.filter { live.contains($0.key) || shown.contains($0.key) }
-        if let next = plan.nextCheck {
+        // A hibernated workspace keeps its last-shown time: the freeing tier measures from it.
+        lastShown = lastShown.filter { live.contains($0.key) || shown.contains($0.key) || hibernated.contains($0.key) }
+        let freed = freePass(now: time)
+        if let next = [plan.nextCheck, freed].compactMap(\.self).min() {
             schedulePass(after: .milliseconds(Int64(max(next.timeIntervalSince(time), 1) * 1000)))
         } else {
             cancelDeadline()
         }
     }
+
+    /// The freeing tier: parks the idle shells of hibernated workspaces that are due, and returns when the next
+    /// one comes due. Nothing while `workspaces.freeing.enabled` is off.
+    private func freePass(now time: Date) -> Date? {
+        let policy = host.hibernationPolicy().freeing
+        guard policy.enabled, !hibernated.isEmpty, let source = self.terminals else { return nil }
+        let candidates = source.terminals(in: hibernated).map { terminal -> WorkspaceFreeingPlanner.Terminal in
+            var terminal = terminal
+            terminal.hibernated = hibernated.contains(terminal.workspace) && !shown.contains(terminal.workspace)
+            terminal.workspaceKept = terminal.workspaceKept || keepAwake.contains(terminal.workspace)
+            let seen = lastShown[terminal.workspace]
+            terminal.workspaceLastActive = [seen, terminal.workspaceLastActive].compactMap(\.self).max() ?? time
+            return terminal
+        }
+        let plan = freeing.plan(candidates, policy: policy, now: time)
+        if !plan.due.isEmpty {
+            source.park(plan.due)
+            freedCount += plan.due.count
+            logger.notice("freed \(plan.due.count, privacy: .public) idle terminal(s) of hibernated workspaces")
+        }
+        return plan.nextCheck
+    }
+
+    /// Whether a window shows `workspace`: Hibernate Workspace does not apply to it.
+    public func isShown(_ workspace: String) -> Bool { host.hibernationShownWorkspaces().contains(workspace) }
 
     /// Hibernate Workspace (palette, CLI): hibernates `workspace` now, idle or not, unless it is shown.
     public func hibernateNow(_ workspace: String) throws(WorkspaceHibernationRefusal) {
@@ -257,6 +303,7 @@ public final class WorkspaceHibernation {
     @discardableResult
     public func toggleKeepAwake(_ workspace: String) -> Bool {
         let kept = keepAwake.toggle(workspace)
+        host.mirrorKeepAwake([workspace], keptAwake: kept)
         if !kept { schedulePass(after: .seconds(1)) }
         return kept
     }

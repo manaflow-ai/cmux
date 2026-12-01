@@ -34,6 +34,7 @@ import {
   vmWorkflowErrorCause,
   type VmActiveLimitMachine,
   type VmCreateInProgressError,
+  type VmCreateWaitingError,
   type VmResourcePoolExceededError,
   type VmModelPlaneError,
   type VmOperationDeadlineError,
@@ -705,7 +706,9 @@ export async function vmActiveLimitExceededResponse(input: {
     return vmErrorResponse({
       error: "vm_active_limit_exceeded",
       status: 402,
-      message: `This plan allows ${input.limit} Cloud VM${plural} in total, including paused machines.${counted}`,
+      // A paid plan has no machine allowance: this is the abuse guard (PAID_MACHINE_GUARD), so the
+      // message names a safety limit, not the plan, and its number stays in `details.limit`.
+      message: `This team keeps too many Cloud VMs at once (a safety limit, not your plan), including paused machines.${counted}`,
       action: input.retryAction,
       extra: { limit: input.limit },
       details: { limit: input.limit, ...countedDetails },
@@ -824,6 +827,42 @@ const vmCreateInProgressResponse = (error: VmCreateInProgressError, action: stri
     action,
     details: { idempotencyKeySet: !!error.idempotencyKey },
   });
+
+/**
+ * The create is queued, not failed (services/vms/createWait.ts): its network
+ * has no free address or the provider has no start capacity right now. A 202
+ * with Retry-After; the same request with the same idempotency key starts the
+ * machine once room frees, until `deadline`, after which it fails with
+ * `vm_create_wait_expired`.
+ */
+export const vmCreateWaitingResponse = (error: VmCreateWaitingError): Response => {
+  const forAddress = error.state === "waiting_for_address";
+  const forFleet = error.state === "waiting_for_fleet";
+  const message = forAddress
+    ? "Waiting for a free address in this account's private network."
+    : forFleet
+      ? "Waiting for a free machine slot in the Cloud VM fleet."
+      : "Waiting for Cloud VM start capacity.";
+  return vmErrorResponse({
+    error: "vm_create_waiting",
+    status: 202,
+    message,
+    reason: forAddress
+      ? "Every address in this account's private network is assigned to a machine or an enrolled Mac."
+      : forFleet
+        ? "The Cloud VM fleet is at its machine cap."
+        : "The provider has no room to start another machine right now.",
+    action: "Retry the same request with the same idempotency key after retryAfterSeconds; the machine starts when room frees.",
+    phase: "create",
+    retryable: true,
+    retryAfterSeconds: error.retryAfterSeconds,
+    displayTitle: forAddress ? "Waiting for an address" : forFleet ? "Waiting for a fleet slot" : "Waiting for capacity",
+    displayMessage: message,
+    severity: "info",
+    extra: { waitState: error.state, waitingSince: error.since, waitDeadline: error.deadline },
+    details: { waitState: error.state, waitingSince: error.since, waitDeadline: error.deadline, idempotencyKeySet: !!error.idempotencyKey },
+  });
+};
 
 const vmFirewallRuleNotFoundResponse = (error: VmFirewallRuleNotFoundError): Response =>
   vmErrorResponse({
@@ -1245,6 +1284,7 @@ export const vmWorkflowErrorResponders = {
   // Create-family failures need the caller's plan and operation copy; the
   // create, fork, and restore routes supply those as overrides.
   VmCreateInProgressError: () => null,
+  VmCreateWaitingError: (error) => vmCreateWaitingResponse(error),
   VmCreateFailedError: () => null,
   VmImageConfigError: () => null,
   VmLimitExceededError: () => null,
@@ -1570,8 +1610,7 @@ function vmNetworkFullResponse(error: VmProviderOperationError): Response {
     message,
     reason: "Every address in this account's private network is assigned to a machine or an enrolled Mac.",
     action:
-      "Delete machines you no longer use with `cmux cloud kill-machine --target machine:<id> --confirm`, or revoke Macs you no longer use on the " +
-      "Cloud Mac access page at https://cmux.com/dashboard/cloud, then try again.",
+      "Delete machines you no longer use with `cmux cloud kill-machine --target machine:<id> --confirm`, then try again.",
     phase: vmPhaseForOperation(error.operation),
     retryable: false,
     displayTitle: "Private network full",
