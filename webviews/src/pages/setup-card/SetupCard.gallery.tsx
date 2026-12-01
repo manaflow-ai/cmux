@@ -42,6 +42,15 @@ const FIXTURES: Record<Fixture, SetupState> = {
     cli: "other",
     classic: { workspaces: 27, app: "cmux", savedAt, resumes: true },
   },
+  classicConsent: {
+    agents: [
+      { id: "claude", name: "Claude Code", state: "signedOut" },
+      { id: "codex", name: "Codex", state: "missing" },
+    ],
+    account: { signedIn: false },
+    cli: "other",
+    classic: { workspaces: null, app: "cmux", savedAt: 0 },
+  },
   classicOpen: {
     agents: [
       { id: "claude", name: "Claude Code", state: "missing" },
