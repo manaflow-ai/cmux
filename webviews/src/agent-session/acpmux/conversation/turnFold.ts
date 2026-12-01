@@ -312,14 +312,15 @@ export function startTurnFold(
   return fold;
 }
 
-/// Ends `fold`: its watcher stops, the thread's state attribute goes, and it lets go of every row it
-/// tracked. Running animations finish on their own; copies drop themselves when theirs end.
+/// Ends `fold`: its watcher stops, the thread's state attribute goes, and any leftover copies are removed.
 export function endTurnFold(thread: HTMLElement | null, fold: TurnFold | undefined): void {
   if (!fold) return;
   const stop = fold.stop;
   fold.stop = undefined;
   stop?.();
   fold.until = 0;
+  for (const copy of fold.copies.values()) copy.remove();
+  fold.copies.clear();
   fold.moving.clear();
   fold.animations.clear();
   fold.startIndex = undefined;
@@ -329,17 +330,28 @@ export function endTurnFold(thread: HTMLElement | null, fold: TurnFold | undefin
   thread.removeAttribute(TURN_FOLD_ATTR);
 }
 
-/// Ends `fold` at once, drawn where it lands: its animations finish and the copies of rows it hid go
-/// now. Before another toggle measures its line, and when the chat changes.
+/// Ends `fold` at once, drawn where it lands: the copies of rows it hid go now and its animations finish.
+/// Before another toggle measures its line, when the page hides, and when the chat changes.
 export function settleTurnFold(thread: HTMLElement | null, fold: TurnFold | undefined, ghosts: Set<HTMLElement>): void {
   if (!fold) return;
   fold.until = 0;
-  for (const animation of fold.animations) animation.finish();
-  fold.animations.clear();
-  fold.moving.clear();
+  for (const copy of fold.copies.values()) copy.remove();
   fold.copies.clear();
   for (const ghost of ghosts) ghost.remove();
   ghosts.clear();
+  for (const animation of fold.animations) {
+    try {
+      animation.finish();
+    } catch {
+      try {
+        animation.cancel();
+      } catch {
+        // Ignore already-detached animations.
+      }
+    }
+  }
+  fold.animations.clear();
+  fold.moving.clear();
   endTurnFold(thread, fold);
 }
 
