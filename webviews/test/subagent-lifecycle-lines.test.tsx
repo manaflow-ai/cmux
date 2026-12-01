@@ -5,9 +5,10 @@ import { SubagentFold, SUBAGENTS } from "../src/agent-session/acpmux/subagents/s
 import { withSubagentLines, type DoneLineCache } from "../src/agent-session/acpmux/subagents/runningTray";
 import { SUBAGENT_DONE, SUBAGENT_STARTED } from "../src/agent-session/acpmux/subagents/subagentRows";
 import { SubagentStartedLine } from "../src/agent-session/acpmux/subagents/SubagentStartedLine";
-import { SubagentHarnessContext } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
+import { SubagentHarnessContext, SubagentNavContext } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
 import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
 import { layoutConversation, type AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { TRANSCRIPT_LINE_ROW } from "../src/agent-session/acpmux/transcriptGrid";
 
 const row = (id: string, kind: string, fields: Partial<AcpmuxRow> = {}): AcpmuxRow => ({
   id,
@@ -70,15 +71,31 @@ for (const harness of ["claude-opus-5-5", "codex"])
     record.feed("subagent_state_update", [{ id: "review-b", state: "completed" }]);
     const raw = [prompt, call, ...record.groups.values(), answer, summary];
     const completed = withSubagentLines(raw, cache);
-    expect(completed.find((entry) => entry.kind === SUBAGENT_STARTED)).toBe(started);
+    // The start line keeps its id and place; it is a new row once every subagent ended, so its line
+    // can say they finished beside the closed fold.
+    expect(started.startedAllEnded).toBeUndefined();
+    const ended = completed.find((entry) => entry.kind === SUBAGENT_STARTED)!;
+    expect(ended.id).toBe(started.id);
+    expect(ended.startedAllEnded).toBe(true);
     expect(completed.filter((entry) => entry.kind === SUBAGENT_DONE)).toHaveLength(2);
     expect(raw.some((entry) => entry.kind === SUBAGENTS)).toBe(true);
     const closed = turnView(completed, new Set(), { agentFamily: harness, now: 10_000 });
     const opened = turnView(completed, new Set([`${WORKED}-${prompt.id}`]), { agentFamily: harness, now: 10_000 });
     for (const view of [closed, opened]) {
       expect(view.filter((entry) => entry.kind === SUBAGENT_STARTED)).toHaveLength(1);
-      expect(view.filter((entry) => entry.kind === SUBAGENT_DONE)).toHaveLength(2);
     }
+    // Once every one ended the start line says they finished (Leo, 2026-11-25: "dot on left weird"),
+    // open or closed alike: opening the fold never turns it back into "started working" or moves its
+    // faces (Lucas, 2026-11-28). It draws as the same row in both.
+    const closedLine = closed.find((entry) => entry.kind === SUBAGENT_STARTED)!;
+    const openedLine = opened.find((entry) => entry.kind === SUBAGENT_STARTED)!;
+    expect(closedLine.startedEndedLine).toBe(true);
+    expect(openedLine.startedEndedLine).toBe(true);
+    expect(openedLine.version).toBe(closedLine.version);
+    // A finished subagent's end is the turn's work, like a tool call's end: it folds with the turn and
+    // opens with it (steeredHarnessEvents.test.tsx).
+    expect(closed.filter((entry) => entry.kind === SUBAGENT_DONE)).toHaveLength(0);
+    expect(opened.filter((entry) => entry.kind === SUBAGENT_DONE)).toHaveLength(2);
     expect(closed.some((entry) => entry.id === call.id)).toBe(false);
     expect(opened.some((entry) => entry.id === call.id)).toBe(true);
     const replay = new SubagentFold();
@@ -94,7 +111,7 @@ for (const harness of ["claude-opus-5-5", "codex"])
     expect(withSubagentLines(replayed)).toBe(replayed);
     const geometry = layoutConversation(closed, 760);
     for (const entry of closed.filter((entry) => entry.kind === SUBAGENT_STARTED || entry.kind === SUBAGENT_DONE))
-      expect(geometry.heights[closed.indexOf(entry)]).toBe(22);
+      expect(geometry.heights[closed.indexOf(entry)]).toBe(TRANSCRIPT_LINE_ROW);
   });
 
 test("queued placeholders and missing identities do not announce work", () => {
@@ -122,7 +139,11 @@ test("an actual same-ID resume keeps the original start and replaces its current
   const started = first.find((entry) => entry.kind === SUBAGENT_STARTED);
   record.feed("subagent_state_update", [{ id: "review-a", state: "running" }]);
   const running = withSubagentLines([prompt, ...record.groups.values()], cache);
-  expect(running.find((entry) => entry.kind === SUBAGENT_STARTED)).toBe(started);
+  // One start line, the same one: it no longer says all of them ended.
+  expect(started?.startedAllEnded).toBe(true);
+  const resumedStart = running.find((entry) => entry.kind === SUBAGENT_STARTED);
+  expect(resumedStart?.id).toBe(started?.id);
+  expect(resumedStart?.startedAllEnded).toBeUndefined();
   expect(running.filter((entry) => entry.kind === SUBAGENT_DONE).map((entry) => entry.subagents?.[0]?.id)).toEqual([
     "review-b",
   ]);
@@ -146,6 +167,47 @@ test("the batched start names both agents with their own marks and no disclosure
   expect(html).toContain("started working");
   expect(html.match(/data-agent-tone=/g)).toHaveLength(2);
   expect(html).not.toContain("cv-agent-activity__chevron");
+});
+
+test("a start line beside a closed fold whose subagents all ended says they finished", () => {
+  const record = recorded("claude-opus-5-5");
+  const started = withSubagentLines([...record.groups.values()])[0]!;
+  const html = renderToStaticMarkup(
+    <SubagentHarnessContext.Provider value="claude">
+      <SubagentStartedLine row={{ ...started, startedEndedLine: true }} />
+    </SubagentHarnessContext.Provider>,
+  );
+  expect(html).toContain("Dummy task one");
+  expect(html).toContain("finished");
+  expect(html).not.toContain("started working");
+});
+
+// Lucas, 2026-11-28: a click on a face of "5 subagents finished" should not take you anywhere. While
+// they work each face opens its subagent; once they all finished the faces only name them.
+test("a finished crowd's faces open nothing, a working crowd's faces open their subagent", () => {
+  const agents = ["a", "b", "c", "d", "e"].map((id, index) => ({
+    id: `chat/toolu_${id}`,
+    parent: null,
+    name: `Agent ${id}`,
+    task: `Task ${id}`,
+    state: "completed" as const,
+    startedAt: index,
+    endedAt: 9_000,
+  }));
+  const crowd = row(`${SUBAGENT_STARTED}:crowd`, SUBAGENT_STARTED, { subagents: agents, startedNamed: 5 });
+  const draw = (fields: Partial<AcpmuxRow>) =>
+    renderToStaticMarkup(
+      <SubagentNavContext.Provider value={() => {}}>
+        <SubagentStartedLine row={{ ...crowd, ...fields }} />
+      </SubagentNavContext.Provider>,
+    );
+  const finished = draw({ startedEndedLine: true });
+  expect(finished).toContain("data-ended");
+  expect(finished.match(/<span class="cv-subagent-started__face"/g)).toHaveLength(5);
+  expect(finished).not.toContain('<button type="button" class="cv-subagent-started__face"');
+  const working = draw({});
+  expect(working).not.toContain("data-ended");
+  expect(working.match(/<button type="button" class="cv-subagent-started__face"/g)).toHaveLength(5);
 });
 
 test("late kind and prompt metadata update a cached start label", () => {

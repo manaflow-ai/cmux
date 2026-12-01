@@ -81,6 +81,15 @@ pub(crate) fn handing_over() -> bool {
     )
 }
 
+/// Why this daemon stops, as a log line names it (`update_turns.rs` notes it with a restart).
+pub(crate) fn cause_label() -> Option<String> {
+    STOPPING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|c| format!("{c:?}"))
+}
+
 /// The cause of a client's `_acpmux/shutdown`: an update's or a take-over's handover, else a
 /// meant stop.
 pub(crate) fn shutdown_cause(reason: &str, restart: bool) -> StopCause {
@@ -103,6 +112,13 @@ pub(super) fn finish(home: &Path, exit_status: i32) {
         }
         super::stop_causes::EXIT_TASK_PANIC => {
             StopCause::SelfStop("a supervised task could not go on (70)".into())
+        }
+        super::stop_causes::EXIT_RUNTIME_STALL => {
+            StopCause::SelfStop("the runtime ran no task past the stall exit's bound (72)".into())
+        }
+        #[cfg(unix)]
+        super::stop_causes::EXIT_HANDOFF_FAILED => {
+            StopCause::SelfStop("a restart's exec in place failed (71)".into())
         }
         _ => named.unwrap_or_else(|| StopCause::Intentional("stopped".into())),
     };

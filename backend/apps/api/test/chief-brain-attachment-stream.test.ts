@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Env } from "../src/env.ts"
 import { stageAttachments } from "../src/chief-brain-cc/attachments.ts"
+import { useChiefVmPlatform } from "./chief-vm-platform-fake.ts"
 
 const directory = "/home/chief/work/.attachments"
 const sourceChunk = new Uint8Array(1024 * 1024 + 7).fill(37)
@@ -11,6 +12,8 @@ const hashOf = (chunks: number) => {
   return hash.digest("hex")
 }
 
+// execRoot goes through the platform's chiefVm operations, which make the faked vendor requests.
+beforeEach(() => void useChiefVmPlatform())
 afterEach(() => vi.unstubAllGlobals())
 
 type StreamOptions = { wrongHash?: boolean; sizeDelta?: number; failWrite?: boolean; corruptVm?: boolean; readFailure?: boolean; forbidden?: boolean; variant?: boolean }
@@ -37,7 +40,7 @@ const fixture = (chunks: number, options: StreamOptions = {}) => {
   const download = vi.fn(async () => options.forbidden ? "forbidden" : { record })
   const get = vi.fn(async () => ({ body: stream, arrayBuffer: () => { throw new Error("must stream") } }))
   const env = {
-    CHIEF_CC_FREESTYLE_API_URL: "https://freestyle.test", CHIEF_CC_FREESTYLE_API_KEY: "test-key",
+    ENVIRONMENT: "test", CHIEF_CC_FREESTYLE_API_URL: "https://freestyle.test", CHIEF_CC_FREESTYLE_API_KEY: "test-key",
     HOME_ATTACHMENTS: { get }, CONVERSATION_DO: { idFromName: (id: string) => id, get: () => ({ downloadAccess: download }) }
   } as unknown as Env
   const commands: Array<string> = []
@@ -85,7 +88,7 @@ describe("Chief original attachment streaming", () => {
     let received = 0
     let largestWrite = 0
     const env = {
-      CHIEF_CC_FREESTYLE_API_URL: "https://freestyle.test", CHIEF_CC_FREESTYLE_API_KEY: "test-key",
+      ENVIRONMENT: "test", CHIEF_CC_FREESTYLE_API_URL: "https://freestyle.test", CHIEF_CC_FREESTYLE_API_KEY: "test-key",
       CONVERSATION_DO: { idFromName: (id: string) => id, get: () => ({
         async downloadAccess(conversation: string, actor: string, by: { hash: string }) {
           expect([conversation, actor]).toEqual(["conv_test", "agent_test"])
