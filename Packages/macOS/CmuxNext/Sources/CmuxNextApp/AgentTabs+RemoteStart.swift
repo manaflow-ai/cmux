@@ -167,14 +167,14 @@ extension AgentTabStore {
     func restoreModelConnection(tab: String, machine: String, surface: UInt64, sessionID: String,
                                 ownerLink: @escaping AgentSessionAttachClient.OwnerLink,
                                 reconnect: AgentSessionAttachClient.Reconnect?,
-                                endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async {
+                                endpoint: @escaping AgentSessionAttachClient.EndpointProvider) async -> Bool {
         await cloudCredentials?.restoreModelConnection(chat: tab, machine: machine, surface: surface, sessionID: sessionID, ownerLink: ownerLink,
                                                        reconnect: reconnect, endpoint: endpoint, onDelivered: { [weak self] in
             self?.existingView(tab, machine: machine)?.clearModelConnectionNotice()
         }, onRefusal: { [weak self] failure, harness in
             guard let self else { return }
             showCredentialNotice(credentialRefusal(failure, harness: harness), tab: tab, machine: machine, harness: harness)
-        })
+        }) ?? false
     }
 
     private func trackModelConnection(_ credential: CloudAgentCredential, tab: String, machine: String, surface: UInt64, sessionID: String,
