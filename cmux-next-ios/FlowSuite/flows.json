@@ -361,6 +361,24 @@
       ]
     },
     {
+      "id": "workspaces-channel-lost",
+      "title": "The Workspaces list's channel closed under a link that stays up binds again, and folder taps refused meanwhile end on the Mac's state without a false banner",
+      "source": ["aziz:infinite-lists-video-1128#fold-banners"],
+      "kit": ["CmuxMobileLiveTests/WorkspacesChannelLostTests", "CmuxMobileModelTests/WorkspaceGroupCreatorTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacSession.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/RetryBounds.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/DaemonClient.swift",
+        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_groups.rs"
+      ]
+    },
+    {
       "id": "chat-links-open",
       "title": "Tapping web, cmux://, and file links in agent chats opens them via UIApplication.shared.open, CmuxLinkOpener, or file preview",
       "source": ["issue:69228"],
@@ -375,6 +393,20 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeLayout.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/SubagentTranscriptHost.swift"
+      ]
+    },
+    {
+      "id": "feed-new-pill-lands-at-top",
+      "title": "The Feed's \"N new\" pill jumps to the very top, over tall rows too, goes only once the top holds, and never counts old events read back from disk",
+      "source": ["regression:24"],
+      "kit": ["CmuxMobileLiveTests/FeedJumpLandingTests", "CmuxMobileLiveTests/FeedReadBackPillTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStore.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedJumpTouchCatcher.swift"
       ]
     }
   ]
