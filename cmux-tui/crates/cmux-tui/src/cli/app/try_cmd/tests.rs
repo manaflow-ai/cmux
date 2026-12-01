@@ -233,8 +233,7 @@ fn app_try_parse_reads_try_undo_status_and_dry_run() {
         Command::Channel { dry_run: true, app: Some("/A.app".into()) }
     );
     assert_eq!(parse(&words(&["--help"])).unwrap(), Command::Help);
-    // Nothing after `try` lists the copies (copies.rs).
-    assert_eq!(parse(&words(&[])).unwrap(), Command::List);
+    assert_eq!(parse(&words(&[])).unwrap(), Command::List); // copies.rs
     assert!(parse(&words(&["a", "b"])).is_err());
     assert!(parse(&words(&["--bogus", "abc1234"])).is_err());
     assert!(parse(&words(&["a..b"])).is_err());
