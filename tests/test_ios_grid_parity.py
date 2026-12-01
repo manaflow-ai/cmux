@@ -2,7 +2,11 @@
 """The grid parity leg's comparison (scripts/ci/ios_grid_parity.py): what counts as the phone showing the Mac's grid."""
 
 import importlib.util
+import os
+import socket
 import sys
+import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -58,6 +62,42 @@ class GridParityTests(unittest.TestCase):
     def test_less_top_line(self):
         self.assertEqual(PARITY.top_number(["", "line 0361", "line 0362"]), 361)
         self.assertIsNone(PARITY.top_number(["$ ls"]))
+
+
+    def test_the_daemon_socket_is_the_one_that_answers_identify(self):
+        # Run 46591925701: a guessed socket never answered and the leg's first read timed out.
+        base = tempfile.mkdtemp(prefix="gp", dir="/tmp")
+        silent, daemon = os.path.join(base, "cmux-app-t1.sock"), os.path.join(base, "cmux-app-t2.sock")
+        servers = []
+        for path, reply in ((silent, None), (daemon, b'{"id":1,"ok":true,"data":{}}\n')):
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(path)
+            server.listen(4)
+            servers.append(server)
+
+            def serve(server=server, reply=reply):
+                while True:
+                    try:
+                        conn, _ = server.accept()
+                    except OSError:
+                        return
+                    conn.recv(4096)
+                    if reply:
+                        conn.sendall(reply)
+                    threading.Timer(2, conn.close).start()
+            threading.Thread(target=serve, daemon=True).start()
+        try:
+            self.assertFalse(PARITY.answers_identify(silent, timeout=0.5))
+            tried = []
+            found = PARITY.daemon_socket("/nonexistent/cmux", "/nonexistent.sock", None, "t",
+                                         {"TMPDIR": base}, tried=tried)
+            self.assertEqual(found, daemon)
+            self.assertIn(daemon, tried)
+        finally:
+            for server, path in zip(servers, (silent, daemon)):
+                server.close()
+                os.unlink(path)
+            os.rmdir(base)
 
 
 if __name__ == "__main__":

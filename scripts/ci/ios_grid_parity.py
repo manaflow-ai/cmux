@@ -197,8 +197,47 @@ class MacGrid:
             pass
 
 
-def daemon_socket(cli, app_sock, session, tag, env):
-    """The Mac app's daemon socket: the app CLI's `identify` for the home session, else a `cmux-app-TAG.sock`."""
+def answers_identify(path, timeout=5.0):
+    """True when `path` is a cmux-tui daemon socket: it answers `identify` within `timeout`."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(path)
+            sock.sendall(b'{"id":1,"cmd":"identify"}\n')
+            buf = b""
+            while b"\n" not in buf:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    return False
+                buf += chunk
+            return bool(json.loads(buf.split(b"\n", 1)[0]).get("ok"))
+    except (OSError, ValueError):
+        return False
+
+
+def daemon_pid_sockets(rpc):
+    """The Unix sockets the app's own daemon process holds open (`debug.daemon` names its pid)."""
+    try:
+        pid = int((rpc("debug.daemon", timeout=15) or {}).get("pid") or 0)
+    except Exception:  # noqa: BLE001  an older app has no debug.daemon pid; the other ways remain
+        return []
+    if not pid:
+        return []
+    try:
+        out = subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-U", "-Fn"], capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [line[1:] for line in out.splitlines() if line.startswith("n/") and line.endswith(".sock")]
+
+
+def daemon_socket(cli, app_sock, session, tag, env, rpc=None, tried=None):
+    """The Mac app's daemon socket, the first candidate that answers `identify`: the sockets the app's daemon
+    process holds (its pid from `debug.daemon`), the app CLI's `identify` for the home session, then a
+    `cmux-app-TAG*.sock` under the app's TMPDIR or /tmp. The app runs its daemon with a per-build state dir and
+    runtime scope, so a guessed path can be another listener that never answers (run 46591925701: the leg's
+    first daemon read timed out after 30 s)."""
+    candidates = list(daemon_pid_sockets(rpc)) if rpc else []
     try:
         named = ["--session", session] if session else []
         done = subprocess.run([cli, "--json", "--app-socket", app_sock, *named, "identify"], env=env,
@@ -206,16 +245,25 @@ def daemon_socket(cli, app_sock, session, tag, env):
         for line in reversed(done.stdout.splitlines()):
             try:
                 path = (json.loads(line) or {}).get("socket_path")
-            except ValueError:
+            except (ValueError, AttributeError):
                 continue
-            if path and os.path.exists(path):
-                return path
+            if path:
+                candidates.append(path)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    roots = {env.get("TMPDIR") or "/tmp", "/tmp"}
-    for root in roots:
-        for found in glob.glob(os.path.join(root, "**", f"cmux-app-{tag}*.sock"), recursive=True):
-            return found
+    for root in {env.get("TMPDIR") or "/tmp", "/tmp"}:
+        candidates += glob.glob(os.path.join(root, "**", f"cmux-app-{tag}*.sock"), recursive=True)
+    seen = []
+    for path in candidates:
+        if path in seen or path == app_sock or not os.path.exists(path):
+            continue
+        seen.append(path)
+        if answers_identify(path):
+            if tried is not None:
+                tried.extend(seen)
+            return path
+    if tried is not None:
+        tried.extend(seen)
     return None
 
 
@@ -344,7 +392,10 @@ def leg(*, root, rpc, simctl, udid, bundle_id, phone_env, mac_cli, app_sock, ses
         phone = os.path.join(screens, f"grid-parity-{name}-phone.png")
         subprocess.run(simctl + ["io", udid, "screenshot", phone], capture_output=True)
         mac = os.path.join(screens, f"grid-parity-{name}-mac.png")
-        rpc("debug.window_snapshot", {"path": mac, "webviews": False}, timeout=40)
+        try:
+            rpc("debug.window_snapshot", {"path": mac, "webviews": False}, timeout=40)
+        except Exception as error:  # noqa: BLE001  a missing Mac picture is noted; the checks stand
+            return f"Mac picture failed ({type(error).__name__}), screens/{os.path.basename(phone)}"
         return f"screens/{os.path.basename(mac)}, screens/{os.path.basename(phone)}"
 
     t0 = time.monotonic()
@@ -358,9 +409,12 @@ def leg(*, root, rpc, simctl, udid, bundle_id, phone_env, mac_cli, app_sock, ses
     tab, ws = found
     surface = int(str(tab.get("surface")).split(":")[-1]) if str(tab.get("surface", "")).split(":")[-1].isdigit() else None
     link = tab.get("id")
-    path = daemon_socket(mac_cli, app_sock, session, tag, mac_env)
+    tried = []
+    path = daemon_socket(mac_cli, app_sock, session, tag, mac_env, rpc=rpc, tried=tried)
     if surface is None or not path or not link:
-        return check("tooling", False, f"surface {tab.get('surface')!r}, daemon socket {path!r}, tab {link!r}")
+        return check("tooling", False, f"surface {tab.get('surface')!r}, daemon socket {path!r} (tried "
+                                       f"{[os.path.basename(t) for t in tried]}), tab {link!r}")
+    note(f"- grid parity: Mac surface {surface}, daemon socket {os.path.basename(path)}")
     mac = MacGrid(path, surface)
     try:
         daemon_send(path, surface, COLOR_SCRIPT + "\r")
