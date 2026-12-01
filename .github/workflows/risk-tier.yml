@@ -5,8 +5,8 @@ name: risk tier
 # as soon as it has graded them. A high head with no sign-off, or with a BLOCK, gets a warning only:
 # the lander lands nothing with a BLOCK at its head, and a self or helper review receipt
 # (`Review (<reviewer>): SHIP at <full head sha>`) clears it. No person is needed (Leo, 2026-11-06:
-# "this does not need a human."). The check is red for one thing, in any tier: the pull request takes
-# back another pull request's change from the last week, until a `Takes back #N: <why>` line owns it.
+# "this does not need a human."). It warns for one thing, in any tier: the pull request takes back
+# another pull request's change from the last week, until a `Takes back #N: <why>` line owns it.
 # This check never goes red (Leo, 2026-11-30: "dude stop having the risk evidence gate"): the grade and the
 # takeback steps are continue-on-error, so their findings are warnings and the job passes.
 #
@@ -74,6 +74,15 @@ jobs:
       issues: write
       # The `merge freeze / merge freeze` commit status (the freeze check below).
       statuses: write
+    # No hour pace in this job (scripts/ci/api_call_log/gh's job-token-pace sleep). The job makes about ten calls,
+    # and each refused one is already a warning or a named wait sized to the job's time left. With the pace on, the
+    # freeze check slept 120 s before its first call while its token still had budget left. Run 46558154067
+    # (2026-12-01 02:15Z) logged `job-token-pace: gh-shim used=3525 allowed=1726 waited=120` with 1,477 calls
+    # remaining. That step took 123 s of the job's 162 s, against a 0.3 min grade, and the pattern repeated in
+    # 3 of 6 sampled graded runs. Risk evidence spent 8,331 runner-min a day over 5,172 runs. Leo, 2026-11-21:
+    # "de facto, im asking for 99% fewer minutes of ci time, period."
+    env:
+      API_CALL_LOG_PACE: "off"
     steps:
       # Every wait below (a refused budget's reset, the freeze check's retry) is sized to the time this job has
       # left, not on its own: a 420 s wait on top of ~3 min of start, mint and first grade ran the job into its
@@ -254,8 +263,9 @@ jobs:
 
       # A grade both tokens' budgets refused (risk_tier.py's `risk-evidence.rate-limited {json}` marker, tier=ungraded)
       # is graded again once after the sooner of the two resets the markers name, when that is at most
-      # RATE_LIMIT_WAIT_S away, on the token that resets first. It stays red (exit 1, no verdict) when the reset is
-      # further off or the regrade is refused again: an ungraded pull request never passes as graded. Before this the
+      # RATE_LIMIT_WAIT_S away, on the token that resets first. The step fails (exit 1, no verdict, a warning only:
+      # the job passes) when the reset is further off or the regrade is refused again: an ungraded pull request
+      # is never labeled as graded. Before this the
       # red went to a rerun that, inside the same hour, was refused the same way: cmux#61052 run 45967298587 was red
       # on two attempts, the App's budget back at 08:51:11Z and GITHUB_TOKEN's at 08:54:41Z, 5.7 and 9.2 min after
       # the 08:45:29Z refusals (tests/test_ci_risk_tier_rate_limit_wait.py).
@@ -480,14 +490,18 @@ jobs:
           # The status is a report. A refused POST (GITHUB_TOKEN's installation budget, the only token here with
           # statuses: write) is a warning, not the step's ##[error]: on cmux#55855 run 46224681913 (2026-11-29
           # 04:31:53Z) that error sat one step above the job's real red (a takeback) and was read as its cause.
-          if ! err=$(GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
+          # Not paced (API_CALL_LOG_PACE=off): the api_call_log gh shim slept up to 120 s before this one report
+          # POST whenever the GITHUB_TOKEN hour was ahead of pace, 122 of the job's ~150 s (job 142316003406,
+          # 2026-12-01 01:14:28Z `job-token-pace: ... waited=120`), about 2 of risk evidence's 8.3k runner-min a day
+          # per graded run. One call per graded head is a rounding error on the hour; a refusal is the warning below.
+          if ! err=$(API_CALL_LOG_PACE=off GH_TOKEN="$STATUS_TOKEN" gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" \
             -f state="$state" -f context="merge freeze / merge freeze" \
             -f description="${desc:0:140}" -f target_url="$RUN_URL" 2>&1 > /dev/null); then
             echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
           fi
 
-      # Only an unowned takeback keeps this check red (any tier): a squash from a stale base that quietly
-      # reverts a change merged in the last week breaks the base. Nothing else does. A BLOCK, or a
+      # Only an unowned takeback warns here (any tier), and the check stays green: a squash from a stale base
+      # that quietly reverts a change merged in the last week breaks the base. Nothing else warns. A BLOCK, or a
       # sign-off read GitHub refused, on a high head only warns: land-judge refuses a BLOCK at the head
       # itself, and a self or helper review clears it (Leo, 2026-11-21: "its just a nice to have").
       # This step used to be "Hold high until a person looked" and failed on every held verdict with
@@ -508,6 +522,32 @@ jobs:
             exit 1
           fi
           echo "::warning::risk:$TIER has a review verdict to address (the job summary says which). The lander refuses a BLOCK at the head; this check does not."
+
+      # The takeback finding as a comment, not a check (Leo, 2026-11-30: "why do we even have those advisory things as
+      # part of ci anyways"). The check is green whatever it finds, so its ::error:: line above reached nobody: of the
+      # last 200 red runs before cmux#69412, 184 were this finding on 83 pull requests, and at least 20 of those merged
+      # on the flagged head without reading it. One comment per pull request, edited in place on a newer head.
+      - name: Comment an unowned takeback on the pull request
+        if: ${{ !cancelled() && steps.grade.outputs.takes_back == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TAKES_BACK_FIX: ${{ steps.grade.outputs.takes_back_fix }}
+        run: |
+          marker='<!-- risk-evidence-takeback -->'
+          body="$RUNNER_TEMP/takeback-comment.md"
+          printf '%s\n**risk evidence** (a note, not a merge gate): at `%s` this pull request takes back a recent change. %s\n' \
+            "$marker" "$HEAD_SHA" "$TAKES_BACK_FIX" > "$body"
+          existing=$(gh api --paginate "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n 1)
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F "body=@$body" >/dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$NUMBER/comments" -F "body=@$body" >/dev/null
+          fi
 
   person-pass:
     # A person's pull request gets normal CI (Leo, 2026-11-29: "for everybody else, just keep shit normal"): the
