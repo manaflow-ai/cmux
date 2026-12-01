@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chartGeometry, chartValues, componentState, componentVariant, statDeltaColor } from "./sceneComponents";
+import { chartGeometry, chartValues, componentState, componentVariant, statDeltaColor } from "./sceneComponentLogic";
 
 test("a line spans the values' range inset by half its stroke, and a flat or single series runs across the middle", () => {
   const line = chartGeometry([0, 10, 5], "line", 100, 32);

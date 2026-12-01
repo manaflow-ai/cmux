@@ -19,7 +19,8 @@ import { offsetRange, sliceBand, type VisibleSlice } from "../../ui/visibleSlice
 import { SceneContextMenu, SceneMenu } from "./sceneMenus";
 import { SceneReorderable } from "./SceneReorderable";
 import { SceneSymbol } from "./SceneSymbol";
-import { componentState, componentVariant, SceneChart, SceneComponentStateView, SceneStat } from "./sceneComponents";
+import { componentState, componentVariant } from "./sceneComponentLogic";
+import { SceneChart, SceneComponentStateView, SceneStat } from "./sceneComponents";
 import { nodeChoreography } from "./nodeChoreography";
 import { SceneChoreography } from "./SceneChoreography";
 import { SceneParticles } from "./SceneParticles";
