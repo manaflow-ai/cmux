@@ -136,6 +136,7 @@ scripts/ci/cmux_next_nightly_attach.py
 scripts/ci/cmux_next_pair_e2e.py
 scripts/ci/cmux_next_screen_sharing_proof.py
 scripts/ci/cmux_next_tree_notify.py
+scripts/ci/cmux_next_tree_refill.py
 scripts/ci/cmux_tui_artifacts_retry.py
 scripts/ci/cmux_tui_channel_keeper.py
 scripts/ci/cmux_tui_tree_key.py
