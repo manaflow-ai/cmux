@@ -408,7 +408,7 @@ class ClippyChangedTests(unittest.TestCase):
 
     def test_a_seeded_workspace_run_leaves_out_a_base_red_the_change_never_reaches(self) -> None:
         # pkg-b reaches no pkg-d: a `-p` run never builds it, but a seeded `--workspace` run does, and failed on the
-        # base's red (the cmux-vmd red of 2026-11-30, #68156).
+        # base's red (the red of 2026-11-30, #68156).
         verdict = self.record_verdict("crates/d/src/lib.rs")
         target = self.tmp / "seeded-target"
         target.mkdir()
