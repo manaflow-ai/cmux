@@ -25,16 +25,26 @@ def guard_function(script):
 
 
 STALE_SIGN = re.compile(r"has been modified since the (?:module|precompiled) file '|Failed to query serialized "
-                        r"dependencies at '|fatal error: module file '[^']*' not found")
-"""The controller's stale_modules signature (cmuxterm-hq build-fleet/cmd/controller/fleet_alerts.go)."""
+                        r"dependencies at '|fatal error: module file '[^']*' not found|error reading dependency file "
+                        r"'([^']+)'")
+"""A copy of the controller's stale_modules regex: cmuxterm-hq build-fleet/cmd/controller/fleet_alerts.go:77 (hq main
+ac2605e6), itself built from build-fleet/recipes/slot-inputs.py:57 STALE_MODULE_SIGNS. Update it when they change."""
 
 
 def kit_test_loop(script):
-    """The kit's `xcodebuild test`, its stale-module retry and the note after it: from `for kit_try` to the
-    `fi` that closes the note."""
-    start = script.index("  for kit_try in 1 2; do\n")
+    """The kit's build-for-testing, its stale-module retry and the note after it: from `kit_xcb=(` to the `fi` that
+    closes the note."""
+    start = script.index("  kit_xcb=(")
     done = script.index("\n  done\n", start)
     return script[start:script.index("\n  fi\n", done) + 6]
+
+
+def script_functions(script):
+    """The script's own note() and compile group functions, so a harness writes where the step does."""
+    lines = [line for line in script.splitlines()
+             if line.startswith(("note() {", "compile_group=\"\"", "compile_open() {", "compile_close() {"))]
+    assert len(lines) == 4, lines
+    return "\n".join(lines) + "\n"
 
 
 class KeptDerivedDataTests(unittest.TestCase):
@@ -78,17 +88,19 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertIn('-derivedDataPath "$dd_root/dd-test"', body)
         self.assertIn("stale-pcm-retry-needed.sh", body)
         self.assertIn('clear-stale-scheme-build-state.sh" "$dd_root/dd-test"', body)
-        # The kit's only `xcodebuild test` is the one in that loop.
+        # The kit's only build is the one in that loop (test-without-building then runs its products).
         code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
-        self.assertEqual(code.count("xcodebuild test -scheme CmuxMobileKit-Package"), 1)
+        self.assertEqual(code.count('xcodebuild build-for-testing "${kit_xcb[@]}"'), 1)
+        self.assertIn("for kit_try in 1 2; do", body)
 
-    STALE = ("error: file '/x/CmuxMobileLinkFFIFFI.h' has been modified since the module file "
+    STALE = ("<unknown>:0: error: file '/x/CmuxMobileLinkFFIFFI.h' has been modified since the module file "
              "'/x/CmuxMobileLinkFFIFFI.pcm' was built: size changed from expected 307661 to 307670\n"
-             "Testing cancelled because the build failed.")
+             "** TEST BUILD FAILED **")
 
     def run_kit_tests(self, first_error, fails=1, clear_status=0):
-        """The kit test loop with a fake xcodebuild: its first FAILS runs fail with FIRST_ERROR, any later one
-        passes. The clear helper records its path and exits CLEAR_STATUS (2: it refused the path)."""
+        """The kit build loop with a fake xcodebuild: its first FAILS runs fail with FIRST_ERROR, any later one passes.
+        The clear helper records its path and exits CLEAR_STATUS (2: it refused the path). The harness runs the
+        script's own note(), which writes the step log (stdout) and SUMMARY.md."""
         tmp = tempfile.TemporaryDirectory(prefix="cmux-ios-sim-kit-")
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -106,7 +118,7 @@ class KeptDerivedDataTests(unittest.TestCase):
             f'echo "$*" >>"{root}/runs"\n'
             'for a; do case "$prev" in -resultBundlePath) [ ! -e "$a" ] || { echo "exists: $a"; exit 64; }; mkdir "$a";; esac; prev="$a"; done\n'
             f'n=$(wc -l <"{root}/runs"); if [ "$n" -le {fails} ]; then echo "$FIRST_ERROR"; exit 65; fi\n'
-            'echo "** TEST SUCCEEDED **"\n',
+            'echo "** TEST BUILD SUCCEEDED **"\n',
             encoding="utf-8",
         )
         xcodebuild.chmod(0o755)
@@ -117,7 +129,7 @@ class KeptDerivedDataTests(unittest.TestCase):
             "set -euo pipefail\n"
             f'root="{root}"; work="{root}/work"; dd_root="{root}/dd"; summary="{root}/SUMMARY.md"\n'
             'test_udid=UDID; kit_env=(); kit_only=()\n'
-            'note() { printf "%s\\n" "$*" | tee -a "$summary"; }\n'
+            + script_functions(script_text())
             + 'cd "$root"\n'
             + kit_test_loop(script_text())
             + 'echo "status $test_status"\n',
@@ -135,9 +147,9 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertEqual(len(runs), 2)
         self.assertIn(f"-derivedDataPath {root}/dd/dd-test", runs[1])
         self.assertEqual(cleared, f"{root}/dd/dd-test\n")
-        self.assertIn(f"- stale precompiled modules in {root}/dd/dd-test: cleared, tested again", summary)
-        self.assertIn("TEST SUCCEEDED", log)
-        self.assertNotIn("kit tests did not run", summary)
+        self.assertIn(f"- stale precompiled modules in {root}/dd/dd-test: cleared, built again", summary)
+        self.assertIn("TEST BUILD SUCCEEDED", log)
+        self.assertNotIn("kit tests did not run", done.stdout + summary)
 
     def test_kit_tests_other_failures_are_the_verdict(self):
         done, runs, cleared, summary, log, _ = self.run_kit_tests("error: cannot find 'Foo' in scope")
@@ -145,54 +157,75 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertIn("status 65", done.stdout)
         self.assertEqual(len(runs), 1)
         self.assertEqual(cleared, "")
-        self.assertNotIn("kit tests did not run", summary)
         self.assertNotIn("cleared", summary)
+        self.assertNotIn("kit tests did not run", done.stdout + summary)
         self.assertIn("cannot find 'Foo'", log)
 
-    def test_kit_tests_stale_twice_run_twice_and_keep_the_last_bundle(self):
-        # Review L1 of cmux#70526: the second try is the last, whatever it says. Without `|| $kit_try -eq 2`
-        # a slot stale twice cleared dd-test again, noted a second retry and deleted the verdict's bundle.
+    def test_kit_tests_stale_twice_build_twice_and_say_no_test_ran(self):
+        # Review L1 of cmux#70526: the second build is the last, whatever it says. Without `|| $kit_try -eq 2` a slot
+        # stale twice cleared dd-test again and noted a second retry.
         done, runs, cleared, summary, log, root = self.run_kit_tests(self.STALE, fails=2)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("status 65", done.stdout)
         self.assertEqual(len(runs), 2)
         self.assertEqual(cleared, f"{root}/dd/dd-test\n")
-        self.assertEqual(summary.count("cleared, tested again"), 1)
-        self.assertTrue((root / "work/kit.xcresult").is_dir(), "the last try's result bundle was deleted")
-        self.assert_says_no_test_ran(done, root)
+        self.assertEqual(summary.count("cleared, built again"), 1)
+        self.assert_says_no_test_ran(done, summary, root)
 
-    def test_kit_tests_a_refused_clear_keeps_the_first_try(self):
-        # Review L2 of cmux#70526: under set -e a clear the helper refuses (exit 2) killed the step before its
-        # kit verdict, logs and kit-tests.json; dd and dd-ui tolerate it. The first try is the verdict.
+    def test_kit_tests_a_refused_clear_keeps_the_first_build(self):
+        # Review L2 of cmux#70526: under set -e a clear the helper refuses (exit 2) killed the step before its kit
+        # verdict, logs and kit-tests.json; dd and dd-ui tolerate it. The first build is the verdict.
         done, runs, cleared, summary, log, root = self.run_kit_tests(self.STALE, clear_status=2)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("status 65", done.stdout)
         self.assertEqual(len(runs), 1)
         self.assertEqual(cleared, f"{root}/dd/dd-test\n")
-        self.assertIn("the clear was refused, so the first try is the verdict", summary)
-        self.assertNotIn("cleared, tested again", summary)
-        self.assertTrue((root / "work/kit.xcresult").is_dir(), "the first try's result bundle was deleted")
-        self.assert_says_no_test_ran(done, root)
+        self.assertIn("the clear was refused, so the first build is the verdict", summary)
+        self.assertNotIn("cleared, built again", summary)
+        self.assert_says_no_test_ran(done, summary, root)
 
-    def assert_says_no_test_ran(self, done, root):
+    def test_kit_tests_a_compile_error_of_its_own_is_not_a_host_fault(self):
+        # Review r3 of cmux#71346: a build stopped by its own compile error as well as by stale modules is the
+        # commit's red. Saying "kit tests did not run (stale ...)" would have the controller call it a host fault.
+        own = "/x/Sources/A/Foo.swift:12:5: error: cannot find 'bar' in scope\n"
+        for name, kw in (("refused clear", {"clear_status": 2}), ("stale twice", {"fails": 2})):
+            with self.subTest(name):
+                done, runs, cleared, summary, log, root = self.run_kit_tests(own + self.STALE, **kw)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn("status 65", done.stdout)
+                self.assertNotIn("kit tests did not run", done.stdout + summary)
+                self.assertNotRegex(done.stdout, STALE_SIGN)
+                self.assertIn("beside a compile error of the build's own: that error is the verdict", done.stdout)
+
+    def test_kit_tests_a_module_the_stale_state_broke_is_not_an_error_of_its_own(self):
+        # A source file that imports the stale module may report it at its import line; that is the stale state's.
+        broke = "/x/Sources/A/Foo.swift:3:8: error: could not build Objective-C module 'CmuxMobileLinkFFIFFI'\n"
+        done, runs, cleared, summary, log, root = self.run_kit_tests(broke + self.STALE, clear_status=2)
+        self.assertIn("status 65", done.stdout)
+        self.assert_says_no_test_ran(done, summary, root)
+
+    def assert_says_no_test_ran(self, done, summary, root):
         # Review of cmuxterm-hq#44492: the stale line was only in test.log, so the controller read exit 65 as a red
-        # test result. It goes to the step log (note tees to stdout) in a form the stale_modules signature matches.
+        # test result. It goes to the step log (the script's note() tees to stdout) in a form the controller's
+        # stale_modules signature matches, and to SUMMARY.md.
         said = [line for line in done.stdout.splitlines() if line.startswith("- kit tests did not run")]
         self.assertEqual(len(said), 1, done.stdout)
         self.assertIn(f"stale precompiled modules in {root}/dd/dd-test", said[0])
         self.assertRegex(said[0], STALE_SIGN)
+        self.assertIn(said[0], summary)
 
-    def test_kit_tests_tests_that_ran_are_the_verdict_whatever_they_printed(self):
-        # Review L3 of cmux#70526: the stale-module text in a run whose tests ran and failed (a test's own
-        # output) is not a stale dd-test; only a build that stopped the testing retries.
-        done, runs, cleared, summary, log, _ = self.run_kit_tests(
-            "error: file '/x/A.h' has been modified since the module file '/x/A.pcm' was built\n"
-            "** TEST FAILED **")
+    def test_note_writes_the_step_log_and_the_summary(self):
+        # Review r3 of cmux#71346: the harness ran its own copy of note(), so a note() that wrote only SUMMARY.md
+        # passed every test. This runs the script's.
+        tmp = tempfile.TemporaryDirectory(prefix="cmux-ios-sim-note-")
+        self.addCleanup(tmp.cleanup)
+        summary = Path(tmp.name) / "SUMMARY.md"
+        done = subprocess.run(
+            ["bash", "-c", f'set -euo pipefail; summary="{summary}"\n' + script_functions(script_text())
+             + 'note "- a line"\n'], capture_output=True, text=True, check=False)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("status 65", done.stdout)
-        self.assertEqual(len(runs), 1)
-        self.assertEqual(cleared, "")
-        self.assertNotIn("kit tests did not run", summary)
+        self.assertEqual(done.stdout, "- a line\n")
+        self.assertEqual(summary.read_text(encoding="utf-8"), "- a line\n")
 
     def test_declares_the_warm_contract_and_marks_a_finished_build(self):
         script = script_text()
