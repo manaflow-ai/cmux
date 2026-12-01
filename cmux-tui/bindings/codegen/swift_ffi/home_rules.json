@@ -152,6 +152,215 @@
     "chief_brain::notices::WatchdogReply": {
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
+    },
+    "chief_home::calls::ParentsRequest": {
+      "swift": "HomeRules.DirectoryParentsRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::ParentsReply": {
+      "swift": "HomeRules.DirectoryParentsReply",
+      "access": "internal"
+    },
+    "chief_home::calls::AdmitsReply": {
+      "swift": "HomeRules.DirectoryAdmitsReply",
+      "access": "internal"
+    },
+    "chief_home::directory::Listing": {
+      "swift": "HomeRules.DirectoryListing",
+      "access": "internal"
+    },
+    "chief_home::calls::ListingsRequest": {
+      "swift": "HomeRules.DirectoryListingsRequest",
+      "access": "internal",
+      "fields": {
+        "listings": {
+          "type": "[HomeRules.DirectoryListing]"
+        }
+      }
+    },
+    "chief_home::directory::Found": {
+      "swift": "HomeRules.DirectoryFound",
+      "access": "internal"
+    },
+    "chief_home::calls::HomesReply": {
+      "swift": "HomeRules.DirectoryHomesReply",
+      "access": "internal",
+      "fields": {
+        "homes": {
+          "type": "[String: HomeRules.DirectoryFound]"
+        }
+      }
+    },
+    "chief_home::directory::OwnedInputs": {
+      "swift": "HomeRules.DirectoryOwnedInputs",
+      "access": "internal"
+    },
+    "chief_home::calls::OwnedReply": {
+      "swift": "HomeRules.DirectoryOwnedReply",
+      "access": "internal"
+    },
+    "cloud::archive::Account": {
+      "swift": "HomeRules.ArchiveAccount",
+      "access": "internal",
+      "fields": {
+        "chiefs": {
+          "type": "[HomeChiefRecord]"
+        }
+      }
+    },
+    "cloud::archive::Reply": {
+      "swift": "HomeRules.ArchiveReply",
+      "access": "internal"
+    },
+    "cloud::archive::Step": {
+      "swift": "HomeRules.ArchiveStep",
+      "access": "internal",
+      "cases": {
+        "Call": {
+          "fields": {
+            "record": {
+              "type": "HomeChiefRecord"
+            }
+          }
+        }
+      }
+    },
+    "cloud::archive::Outcome": {
+      "swift": "HomeRules.ArchiveOutcome",
+      "access": "internal"
+    },
+    "cloud::archive::Sync": {
+      "swift": "HomeRules.ArchiveSync",
+      "access": "internal"
+    },
+    "cloud::home_ops::ArchivePlanRequest": {
+      "swift": "HomeRules.ArchivePlanRequest",
+      "access": "internal",
+      "fields": {
+        "account": {
+          "type": "HomeRules.ArchiveAccount"
+        }
+      }
+    },
+    "cloud::home_ops::ArchiveAfterRequest": {
+      "swift": "HomeRules.ArchiveAfterRequest",
+      "access": "internal",
+      "fields": {
+        "reply": {
+          "type": "HomeRules.ArchiveReply"
+        }
+      }
+    },
+    "cloud::home_ops::ArchiveOutcomeRequest": {
+      "swift": "HomeRules.ArchiveOutcomeRequest",
+      "access": "internal",
+      "fields": {
+        "step": {
+          "type": "HomeRules.ArchiveStep"
+        }
+      }
+    },
+    "cloud::home_ops::ArchiveOutcomeReply": {
+      "swift": "HomeRules.ArchiveOutcomeReply",
+      "access": "internal",
+      "fields": {
+        "outcome": {
+          "type": "HomeRules.ArchiveOutcome?"
+        }
+      }
+    },
+    "cloud::home_ops::ArchiveSyncRequest": {
+      "swift": "HomeRules.ArchiveSyncRequest",
+      "access": "internal",
+      "fields": {
+        "account": {
+          "type": "HomeRules.ArchiveAccount"
+        }
+      }
+    },
+    "cloud::home_ops::ArchiveSyncReply": {
+      "swift": "HomeRules.ArchiveSyncReply",
+      "access": "internal",
+      "fields": {
+        "sync": {
+          "type": "[String: HomeRules.ArchiveSync]"
+        }
+      }
+    },
+    "cloud::requests::Reads": {
+      "swift": "HomeRules.RequestReads",
+      "access": "internal"
+    },
+    "cloud::requests::ReadEvent": {
+      "swift": "HomeRules.RequestReadEvent",
+      "access": "internal"
+    },
+    "cloud::requests::ReadStep": {
+      "swift": "HomeRules.RequestReadStep",
+      "access": "internal"
+    },
+    "cloud::home_ops::ReadStepRequest": {
+      "swift": "HomeRules.RequestReadStepRequest",
+      "access": "internal",
+      "fields": {
+        "state": {
+          "type": "HomeRules.RequestReads"
+        },
+        "event": {
+          "type": "HomeRules.RequestReadEvent"
+        }
+      }
+    },
+    "cloud::home_ops::ListedRequest": {
+      "swift": "HomeRules.RequestsListedRequest",
+      "access": "internal",
+      "fields": {
+        "listed": {
+          "type": "[RequestWire]"
+        }
+      }
+    },
+    "cloud::home_ops::RequestItems": {
+      "swift": "HomeRules.RequestItems",
+      "access": "internal",
+      "fields": {
+        "items": {
+          "type": "[RequestWire]"
+        }
+      }
+    },
+    "cloud::home_ops::TakeRequest": {
+      "swift": "HomeRules.RequestsTakeRequest",
+      "access": "internal",
+      "fields": {
+        "items": {
+          "type": "[RequestWire]"
+        }
+      }
+    },
+    "cloud::requests::Taken": {
+      "swift": "HomeRules.RequestsTaken",
+      "access": "internal",
+      "fields": {
+        "items": {
+          "type": "[RequestWire]"
+        },
+        "request": {
+          "type": "RequestWire?"
+        }
+      }
+    },
+    "cloud::home_ops::RestoreRequest": {
+      "swift": "HomeRules.RequestsRestoreRequest",
+      "access": "internal",
+      "fields": {
+        "items": {
+          "type": "[RequestWire]"
+        },
+        "request": {
+          "type": "RequestWire?"
+        }
+      }
     }
   },
   "codable": {

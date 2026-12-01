@@ -3,9 +3,9 @@
 
 use super::{archive, chiefs, edit_echo, reach, requests, server, subscriptions};
 use crate::ops::{OpError, parse, reply};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 fn invalid(what: &str) -> OpError {
     OpError::Invalid(format!("not a {what} reply"))
@@ -227,6 +227,24 @@ struct ArchiveSyncRequest {
     account: archive::Account,
 }
 
+/// `archive_outcome`'s reply: nil while the step is not an end.
+#[derive(Serialize)]
+struct ArchiveOutcomeReply {
+    outcome: Option<archive::Outcome>,
+}
+
+/// `archive_sync`'s reply: each hidden id's action.
+#[derive(Serialize)]
+struct ArchiveSyncReply {
+    sync: BTreeMap<String, archive::Sync>,
+}
+
+/// `requests_listed` and `requests_restore`'s reply.
+#[derive(Serialize)]
+struct RequestItems {
+    items: Vec<requests::Request>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReadStepRequest {
@@ -403,26 +421,24 @@ pub fn call(name: &str, request: &Value) -> Option<Result<Value, OpError>> {
         "archive_after" => parse::<ArchiveAfterRequest>(request)
             .and_then(|r| reply(&archive::after(&r.reply, r.attempt))),
         "archive_outcome" => parse::<ArchiveOutcomeRequest>(request)
-            .map(|r| json!({ "outcome": archive::outcome(&r.step) })),
-        "archive_sync" => parse::<ArchiveSyncRequest>(request).map(|r| {
-            let actions: Map<String, Value> = r
+            .and_then(|r| reply(&ArchiveOutcomeReply { outcome: archive::outcome(&r.step) })),
+        "archive_sync" => parse::<ArchiveSyncRequest>(request).and_then(|r| {
+            let sync = r
                 .hidden
                 .iter()
-                .map(|id| {
-                    let sync = archive::sync_one(id, &r.hidden, &r.account);
-                    (id.clone(), json!(sync))
-                })
+                .map(|id| (id.clone(), archive::sync_one(id, &r.hidden, &r.account)))
                 .collect();
-            json!({ "sync": actions })
+            reply(&ArchiveSyncReply { sync })
         }),
         "requests_read_step" => parse::<ReadStepRequest>(request)
             .and_then(|r| reply(&requests::read_step(r.state, r.event))),
         "requests_listed" => parse::<ListedRequest>(request)
-            .map(|r| json!({ "items": requests::listed(r.listed, &r.answering) })),
+            .and_then(|r| reply(&RequestItems { items: requests::listed(r.listed, &r.answering) })),
         "requests_take" => parse::<TakeRequest>(request)
             .and_then(|r| reply(&requests::take(r.items, &r.conversation))),
-        "requests_restore" => parse::<RestoreRequest>(request)
-            .map(|r| json!({ "items": requests::restore(r.items, r.index, r.request) })),
+        "requests_restore" => parse::<RestoreRequest>(request).and_then(|r| {
+            reply(&RequestItems { items: requests::restore(r.items, r.index, r.request) })
+        }),
         "server_rules" => parse::<ServerRequest>(request).map(|r| {
             json!({
                 "sendsToken": server::sends_token(&r.server),
