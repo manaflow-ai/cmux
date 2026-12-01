@@ -37,10 +37,10 @@ public struct HomeContact: Hashable, Sendable, Identifiable {
     /// Team members first (by name), then connections not in the team,
     /// then the user's Chiefs (`agents`) not listed yet.
     public static func merged(team: [HomeContact], connections: [HomeContact], agents: [HomeContact] = []) -> [HomeContact] {
-        let members = team.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        var ids = Set(members.map(\.id))
-        let people = connections.filter { ids.insert($0.id).inserted }
-        return members + people + agents.filter { ids.insert($0.id).inserted }
+        let request = MergedRequest(team: team.map(\.rules), connections: connections.map(\.rules), agents: agents.map(\.rules))
+        let merged: [HomeInboxRules.Contact] = HomeInboxRules().call(
+            "contacts_merged", request, fallback: (team + connections + agents).map(\.rules))
+        return merged.compactMap(HomeContact.init(rules:))
     }
 
     /// The user's Chiefs and agents with a one-to-one conversation, each
@@ -77,6 +77,12 @@ public struct HomeContact: Hashable, Sendable, Identifiable {
         id = ParticipantID(rawValue: contact.id)
         name = contact.name
     }
+}
+
+private nonisolated struct MergedRequest: Encodable {
+    var team: [HomeInboxRules.Contact]
+    var connections: [HomeInboxRules.Contact]
+    var agents: [HomeInboxRules.Contact]
 }
 
 nonisolated struct RowsMeRequest: Encodable {

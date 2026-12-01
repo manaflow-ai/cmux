@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextHomeModel
 
 /// One thing copied: a text, or a picture with its type (the bytes the + menu attaches, as a paste would).
 nonisolated enum HomeClipboardContent: Hashable, Sendable {
@@ -87,9 +88,13 @@ nonisolated struct HomeClipboardLog: Sendable, Equatable {
         guard needsRead(changeCount: changeCount) else { return false }
         lastChangeCount = changeCount
         guard let content else { return false }
-        entries.removeAll { $0.content == content }
-        entries.insert(HomeClipboardEntry(id: changeCount, content: content), at: 0)
-        trim()
+        // Which old entries stay behind the new copy is `compose.clipboard.record` (Rust); the bytes stay here.
+        let request = RecordRequest(rows: entries.map { Row(bytes: $0.content.byteCount, same: $0.content == content) },
+                                    bytes: content.byteCount, capacity: capacity, maxTotalBytes: maxTotalBytes)
+        let fallback = Kept(keep: Array(entries.indices.filter { entries[$0].content != content }.prefix(capacity - 1)))
+        let kept = HomeComposeRules().call("clipboard.record", request, fallback: fallback).keep
+        let old = entries
+        entries = [HomeClipboardEntry(id: changeCount, content: content)] + kept.compactMap { old.indices.contains($0) ? old[$0] : nil }
         return true
     }
 
@@ -102,12 +107,19 @@ nonisolated struct HomeClipboardLog: Sendable, Equatable {
         lastChangeCount = nil
     }
 
-    private mutating func trim() {
-        if entries.count > capacity { entries.removeLast(entries.count - capacity) }
-        var total = entries.reduce(0) { $0 + $1.content.byteCount }
-        // The newest entry always stays, even over the total (a large picture just copied).
-        while total > maxTotalBytes, entries.count > 1 {
-            total -= entries.removeLast().content.byteCount
-        }
+    private struct Row: Encodable {
+        var bytes: Int
+        var same: Bool
+    }
+
+    private struct RecordRequest: Encodable {
+        var rows: [Row]
+        var bytes: Int
+        var capacity: Int
+        var maxTotalBytes: Int
+    }
+
+    private struct Kept: Decodable {
+        var keep: [Int]
     }
 }
