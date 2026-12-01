@@ -467,8 +467,11 @@ pub fn launch_sign_in(build: &Build, environment: &BTreeMap<String, String>) -> 
 
 /// The session a launch adopts into its own token store: only when that store holds no session
 /// (a session already stored is kept and this one is never written), and before anything reads it.
-/// A signed NEXT DEV launch on a selected backend keeps its session under a per-launch namespace, so
-/// the probe's launch always starts empty. A sign-out revokes it like any session of this app's.
+/// The launch keeps it in memory only ([`LaunchLogin::memory_only`]): a store keyed by the backend
+/// or state root is the same Keychain item on every run that reuses that folder, so a session an
+/// earlier run left (revoked by its sign-out, or past its Stack lifetime) would be kept and this one
+/// never written (every staging chat probe from the 2026-12-01 05:57Z DEV build on started signed
+/// out). A sign-out revokes it like any session of this app's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchSession {
@@ -502,6 +505,11 @@ pub struct LaunchLogin {
     pub allows_environment_auto_login: bool,
     /// Why the build starts signed out, masked for the log; never the secret.
     pub refusal_log: Option<String>,
+    /// Whether the launch's token store and cached account live in memory only, as
+    /// [`LaunchSignIn::memory_only`] does: always with a session, which is this launch's own and
+    /// must start from an empty store to be adopted ([`LaunchSession`]).
+    #[serde(default)]
+    pub memory_only: bool,
 }
 
 /// The launch's sign-in: `sign_in` from [`launch_sign_in`], `decision` from [`decide`] (absent
@@ -527,6 +535,7 @@ pub fn launch_login(sign_in: &LaunchSignIn, decision: Option<&Decision>) -> Laun
         .map(LaunchSession::from);
     let credentials = credentials.filter(|_| session.is_none());
     LaunchLogin {
+        memory_only: sign_in.memory_only || session.is_some(),
         session,
         replace_session: credentials.is_some() && sign_in.replaces_session,
         allows_environment_auto_login: sign_in.dev_auth

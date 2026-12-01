@@ -121,6 +121,8 @@ public final class CloudAuth {
         var replaceSession: Bool
         var allowsEnvironmentAutoLogin: Bool
         var refusalLog: String?
+        /// Rust's `LaunchLogin.memoryOnly`: a session launch's store starts empty in memory, never an earlier run's.
+        var memoryOnly: Bool?
     }
 
     /// The account the launch signs in from `paths` (``launchSignIn(configuration:environment:home:)``), read here: the
@@ -208,8 +210,12 @@ public final class CloudAuth {
         }
         let launch = useCaptureFixture ? (signIn: LaunchSignIn.noSignIn, paths: [String]())
             : Self.launchSignIn(configuration: configuration, environment: environment)
-        let signIn = launch.signIn
-        let login = signIn.autoLogin ? Self.launchLogin(signIn, paths: launch.paths, environment: environment) : nil
+        let login = launch.signIn.autoLogin
+            ? Self.launchLogin(launch.signIn, paths: launch.paths, environment: environment) : nil
+        // A session launch keeps its store in memory (Rust's `LaunchLogin.memoryOnly`), so an earlier run's session on
+        // the same state root never blocks adopting this one.
+        var signIn = launch.signIn
+        if login?.memoryOnly == true { signIn.memoryOnly = true }
         let tokenStore: any StackAuthTokenStoreProtocol
         let client: any AuthClient
         let authDefaults: any CMUXAuthKeyValueStore

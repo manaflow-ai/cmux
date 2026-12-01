@@ -165,10 +165,18 @@ fn the_launch_login_hands_over_a_session_whatever_the_replace_rule() {
         assert_eq!(login.credentials, None);
         // The store adopts it itself: no coordinator clear, and no auto-login from raw launch keys.
         assert!(!login.replace_session && !login.allows_environment_auto_login);
+        // Its own memory-only store, so a session an earlier run on the same state root left in
+        // the Keychain never blocks the adoption.
+        assert!(login.memory_only);
     }
+    // A password launch keeps the build's store.
+    let pair = Decision { credentials: credentials("a@x", "p"), ..Decision::default() };
+    assert!(!launch_login(&sign_in(false, true, true, false), Some(&pair)).memory_only);
+    assert!(launch_login(&sign_in(false, true, false, true), Some(&pair)).memory_only);
     let wire = serde_json::to_value(launch_login(&sign_in(false, true, true, false), Some(&found)))
         .expect("json");
     assert_eq!(wire["session"], serde_json::json!({"accessToken": "a1", "refreshToken": "r1"}));
+    assert_eq!(wire["memoryOnly"], serde_json::json!(true));
 }
 
 #[test]
