@@ -228,9 +228,11 @@ describe("token copies (a px/ms literal a named token already holds)", () => {
 
   test("names the token for a value in its own family only", () => {
     expect(tokenFor("ui/x.css", "2px", "spacing", ".x", false)?.name).toBe("--grid-half-step");
-    // 18px is the composer radius, never a gap.
-    expect(tokenFor("ui/x.css", "18px", "spacing", ".x", false)).toBeUndefined();
-    expect(tokenFor("ui/x.css", "18px", "radius", ".composer", false)?.name).toBe("--ds-radius-composer");
+    // 14px is the card radius, never a gap.
+    expect(tokenFor("ui/x.css", "14px", "spacing", ".x", false)).toBeUndefined();
+    expect(tokenFor("ui/x.css", "14px", "radius", ".card", false)?.name).toBe("--ds-radius-card");
+    // The composer's stale 18 is no token since RFD 0207 (its corner is --grid-composer-corner).
+    expect(tokenFor("ui/x.css", "18px", "radius", ".composer", false)).toBeUndefined();
     // A component's token names only that component's values.
     expect(tokenFor("ui/x.css", "18px", "radius", ".card", false)).toBeUndefined();
     expect(tokenFor("ui/x.css", "0px", "spacing", ".x", false)).toBeUndefined();

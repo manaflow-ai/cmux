@@ -21,7 +21,7 @@ public nonisolated struct LayoutGrid: Sendable {
     public static let stripText: CGFloat = 44
     public static let queueText: CGFloat = 44
     public static let composerBox: CGFloat = 48
-    public static let composerRadius: CGFloat = 16
+    public static let composerCorner: CGFloat = 16
     public static let sidebarHighlightInset: CGFloat = 8
     public static let sidebarLead: CGFloat = 16
     public static let sidebarDepthIndent: CGFloat = 16

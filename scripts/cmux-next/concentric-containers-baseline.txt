@@ -18,10 +18,9 @@ Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Pane/RemoteStateCard.swift: l
 Packages/macOS/CmuxNext/Sources/CmuxNextRemoteView/Tab/RemoteViewUnavailableView.swift: private let surface = Glass.makeOverlayPanel(cornerRadius: 16)
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarNowPlayingCardView.swift: let surface = CardSurfaceView()
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Share/ShareCmuxView.swift: surface = Glass.makeOverlayPanel(interactive: true, tone: .neutralGlass(.transient))
-webviews/src/agent-session/acpmux/backgroundTasks/backgroundTaskCard.css: .acpmux-bg-card { border-radius: var(--grid-cards-radius) }
 webviews/src/agent-session/acpmux/backgroundTasks/backgroundTasks.css: .acpmux-bg__prompt { border-radius: var(--grid-cards-radius) }
 webviews/src/agent-session/acpmux/cloudStart.css: .acpmux-cloud-start__card { border-radius: 14px }
-webviews/src/agent-session/acpmux/composer/dropOverlay.css: .acpmux-drop-sheet { border-radius: var(--acpmux-drop-ring-radius, var(--ds-radius-composer)) }
+webviews/src/agent-session/acpmux/composer/dropOverlay.css: .acpmux-drop-sheet { border-radius: var(--acpmux-drop-ring-radius, var(--acpmux-drop-column-radius)) }
 webviews/src/agent-session/acpmux/composerAttachments.css: .acpmux-pdf-sheet { border-radius: 3px }
 webviews/src/agent-session/acpmux/composerAttachments.css: .acpmux-pdf-sheet.is-large { border-radius: 6px }
 webviews/src/agent-session/acpmux/composerLocation.css: .acpmux-composer-strip { border-radius: var(--acpmux-strip-radius, 18px) var(--acpmux-strip-radius, 18px) 0 0 }

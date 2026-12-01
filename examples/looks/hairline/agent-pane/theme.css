@@ -7,7 +7,6 @@
 :root {
   --hl-r: calc(var(--cmux-button-radius, 6px) + 2px);
   --ds-radius-card: var(--hl-r);
-  --ds-radius-composer: var(--hl-r);
   --ds-radius-popup: var(--hl-r);
   --ds-radius-lg: var(--hl-r);
   --ds-radius-md: var(--cmux-button-radius, 6px);
@@ -32,6 +31,10 @@
 .cv-user__bubble {
   border-radius: var(--hl-r);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--agent-text) 14%, transparent);
+}
+/* The drop ring's corner where it has no composer box to measure (dropOverlay.css). */
+.acpmux-drop-overlay {
+  --acpmux-drop-column-radius: var(--hl-r);
 }
 .acpmux-shell {
   --acpmux-composer-bg: var(--agent-page-bg);
