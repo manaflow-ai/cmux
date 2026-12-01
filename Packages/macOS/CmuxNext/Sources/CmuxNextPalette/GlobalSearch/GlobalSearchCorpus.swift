@@ -1,3 +1,5 @@
+import CCmuxPaletteRankerFFI
+import CmuxNextCompat
 import Foundation
 
 /// What Search All Windows looks through, read once when it opens: every
@@ -5,6 +7,12 @@ import Foundation
 /// daemon, on any machine), and the transcript of each Claude Code or Codex
 /// session in a terminal on this Mac. Each keystroke searches this copy off
 /// the main actor, so typing never reads a daemon or a file.
+///
+/// The search runs in Rust (cmux-palette-ranker `global_search`, RFD 0199 section 9): each
+/// text is held there once as packed lowercased bytes with a byte search, and a query that
+/// extends the previous one tests only the lines that one still reached. Before, every key
+/// tested every line of every tab: up to 1.2M lines at 50 agent tabs, however much of the query
+/// was typed already. A read landing (`apply`) drops only its own tab's reach.
 package nonisolated struct GlobalSearchCorpus: Sendable {
     /// One tab to search, as the main actor describes it.
     package nonisolated struct Source: Sendable {
@@ -40,13 +48,14 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         package let origin: Origin
         /// Non-empty trimmed lines, oldest first.
         package let lines: [String]
-        package let lowered: [String]
+        /// `lines` as the JSON array the Rust corpus reads, made where the text is read (off the main actor).
+        let encoded: Data
 
         package init(origin: Origin, lines raw: [String]) {
             self.origin = origin
             let lines = raw.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             self.lines = lines
-            lowered = lines.map { $0.lowercased() }
+            encoded = (try? JSONEncoder().encode(lines)) ?? Data("[]".utf8)
         }
     }
 
@@ -67,11 +76,22 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         /// Matching lines in all of the tab's text.
         package let count: Int
         package let titleMatched: Bool
+
+        package init(tabID: String, line: String?, origin: Origin?, count: Int, titleMatched: Bool) {
+            self.tabID = tabID
+            self.line = line
+            self.origin = origin
+            self.count = count
+            self.titleMatched = titleMatched
+        }
     }
 
-    package var documents: [Document] = []
+    /// The tabs, their text and the Rust corpus that searches them, shared by this value's copies.
+    private let index: Index
+
+    package var documents: [Document] { index.documents }
     /// Terminals whose text could not be read.
-    package var unreadable = 0
+    package var unreadable: Int { index.unreadable }
 
     /// Rows shown in all.
     package static let limit = 200
@@ -99,21 +119,20 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         }
     }
 
-    package init() {}
+    package init() {
+        index = Index(documents: [], unreadable: 0)
+    }
 
     /// Every source with its title and no text yet: what a search finds before any read lands.
     package init(titles sources: [Source]) {
-        documents = sources.map { Document(tabID: $0.tabID, title: $0.title, loweredTitle: $0.title.lowercased(), texts: []) }
-        unreadable = sources.count(where: \.disconnected)
+        index = Index(documents: sources.map { Document(tabID: $0.tabID, title: $0.title, loweredTitle: $0.title.lowercased(), texts: []) },
+                      unreadable: sources.count(where: \.disconnected))
     }
 
-    /// The corpus with `read`'s text in its source's place.
+    /// The corpus with `read`'s text in its source's place. Cheap (the main actor calls it as
+    /// each read lands): the Rust corpus takes the text at the next search, off the main actor.
     package mutating func apply(_ read: Read) {
-        guard documents.indices.contains(read.index) else { return }
-        let document = documents[read.index]
-        documents[read.index] = Document(tabID: document.tabID, title: document.title, loweredTitle: document.loweredTitle,
-                                         texts: read.texts)
-        if read.unreadable { unreadable += 1 }
+        index.apply(read)
     }
 
     /// Reads every source: terminals `TerminalTextSearch.concurrentReads` at
@@ -182,30 +201,12 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
     /// The tabs matching every word, at most `limit`: a word may match the
     /// title and the rest one line of the tab's text. Tabs whose title
     /// holds every word come first, then the others in source order.
-    @concurrent package func hits(_ words: [String], limit: Int = GlobalSearchCorpus.limit) async -> (hits: [Hit], limited: Bool) {
-        guard !words.isEmpty else { return ([], false) }
-        var titled: [Hit] = []
-        var others: [Hit] = []
-        for document in documents {
-            if Task.isCancelled { break }
-            let remaining = words.filter { !document.loweredTitle.contains($0) }
-            var best: (line: String, origin: Origin)?
-            var count = 0
-            for text in document.texts {
-                let needs = remaining.isEmpty ? words : remaining
-                for index in text.lowered.indices.reversed() where needs.allSatisfy({ text.lowered[index].contains($0) }) {
-                    if best == nil { best = (text.lines[index], text.origin) }
-                    count += 1
-                }
-            }
-            if remaining.isEmpty {
-                titled.append(Hit(tabID: document.tabID, line: best?.line, origin: best?.origin, count: count, titleMatched: true))
-            } else if let best {
-                others.append(Hit(tabID: document.tabID, line: best.line, origin: best.origin, count: count, titleMatched: false))
-            }
-        }
-        let all = titled + others
-        return (Array(all.prefix(limit)), all.count > limit)
+    /// `linesScanned`: the lines this query tested (a query extending the previous one tests
+    /// only the lines that one reached).
+    @concurrent package func hits(_ words: [String], limit: Int = GlobalSearchCorpus.limit) async
+        -> (hits: [Hit], limited: Bool, linesScanned: Int) {
+        guard !words.isEmpty, !Task.isCancelled else { return ([], false, 0) }
+        return index.hits(words, limit: limit)
     }
 
     /// `line` cut to about `before` characters ahead of the first word and
@@ -225,5 +226,115 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
         guard let word = words.first(where: { line.range(of: $0, options: .caseInsensitive) != nil }) ?? words.first else { return "" }
         guard let range = line.range(of: word, options: .caseInsensitive) else { return word }
         return String(line[range])
+    }
+}
+
+extension GlobalSearchCorpus {
+    /// The Rust corpus (`cmux_global_search_*`) and the Swift text it maps answers back to.
+    /// Searches are serialized by `searchLock`; `apply` takes only `state`'s lock, so a read
+    /// landing on the main actor never waits for a search. A search takes the pending texts and
+    /// the documents in one step under its own lock, so the Rust corpus and the documents it
+    /// maps to are always the same text.
+    // crash-allow: the Rust handle is used only under `searchLock`; the rest is in a Mutex.
+    nonisolated final class Index: @unchecked Sendable {
+        nonisolated private struct State {
+            var documents: [Document]
+            var unreadable: Int
+            /// Tabs whose text landed since the last search: the Rust corpus takes them then.
+            var pending: Set<Int> = []
+        }
+
+        private let state: Mutex<State>
+        private let searchLock = Mutex(())
+        // crash-allow: used only under `searchLock`.
+        nonisolated(unsafe) private let handle: OpaquePointer?
+
+        init(documents: [Document], unreadable: Int) {
+            state = Mutex(State(documents: documents, unreadable: unreadable))
+            let titles = (try? JSONEncoder().encode(documents.map(\.title))) ?? Data("[]".utf8)
+            handle = titles.withUnsafeBytes { bytes in
+                cmux_global_search_new(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+            }
+        }
+
+        deinit {
+            if let handle { cmux_global_search_free(handle) }
+        }
+
+        var documents: [Document] { state.withLock { $0.documents } }
+        var unreadable: Int { state.withLock { $0.unreadable } }
+
+        func apply(_ read: Read) {
+            state.withLock { state in
+                guard state.documents.indices.contains(read.index) else { return }
+                let document = state.documents[read.index]
+                state.documents[read.index] = Document(tabID: document.tabID, title: document.title,
+                                                       loweredTitle: document.loweredTitle, texts: read.texts)
+                state.pending.insert(read.index)
+                if read.unreadable { state.unreadable += 1 }
+            }
+        }
+
+        nonisolated private struct Answer: Decodable {
+            nonisolated struct Found: Decodable {
+                let document: Int
+                let text: Int?
+                let line: Int?
+                let count: Int
+                let titleMatched: Bool
+            }
+
+            let hits: [Found]
+            let limited: Bool
+            let linesScanned: Int
+        }
+
+        func hits(_ words: [String], limit: Int) -> (hits: [Hit], limited: Bool, linesScanned: Int) {
+            searchLock.withLock { _ -> (hits: [Hit], limited: Bool, linesScanned: Int) in
+                // A newer key cancelled this one while it waited for the lock: let that one run.
+                guard !Task.isCancelled, let handle else { return ([], false, 0) }
+                let (documents, landed) = state.withLock { state -> ([Document], [Int]) in
+                    let landed = state.pending.sorted()
+                    state.pending = []
+                    return (state.documents, landed)
+                }
+                for document in landed where documents.indices.contains(document) {
+                    var texts = Data("[".utf8)
+                    for (offset, text) in documents[document].texts.enumerated() {
+                        if offset > 0 { texts.append(UInt8(ascii: ",")) }
+                        texts.append(text.encoded)
+                    }
+                    texts.append(UInt8(ascii: "]"))
+                    _ = texts.withUnsafeBytes { bytes in
+                        cmux_global_search_apply(handle, document, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
+                    }
+                }
+                // Query words hold no whitespace, so the Rust side splits this back into `words`.
+                let query = Data(words.joined(separator: " ").utf8)
+                var response: UnsafePointer<UInt8>?
+                var responseLength = 0
+                let code = query.withUnsafeBytes { bytes in
+                    cmux_global_search_hits(handle, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, max(0, limit),
+                                            &response, &responseLength)
+                }
+                guard code == CMUX_PALETTE_RANKER_OK, let response,
+                      let answer = try? JSONDecoder().decode(Answer.self, from: Data(bytes: response, count: responseLength)) else {
+                    return ([], false, 0)
+                }
+                let hits = answer.hits.compactMap { found -> Hit? in
+                    guard documents.indices.contains(found.document) else { return nil }
+                    let document = documents[found.document]
+                    var line: String?
+                    var origin: Origin?
+                    if let text = found.text, let index = found.line, document.texts.indices.contains(text),
+                       document.texts[text].lines.indices.contains(index) {
+                        line = document.texts[text].lines[index]
+                        origin = document.texts[text].origin
+                    }
+                    return Hit(tabID: document.tabID, line: line, origin: origin, count: found.count, titleMatched: found.titleMatched)
+                }
+                return (hits, answer.limited, answer.linesScanned)
+            }
+        }
     }
 }
