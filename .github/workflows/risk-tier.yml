@@ -541,12 +541,14 @@ jobs:
           TAKES_BACK_FIX: ${{ steps.grade.outputs.takes_back_fix }}
         run: |
           marker='<!-- risk-evidence-takeback -->'
-          existing=$(gh api --paginate "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
-            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n 1)
+          ids=$(gh api --paginate "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
           if [ "$TAKES_BACK" != true ]; then
-            [ -z "$existing" ] || gh api -X DELETE "repos/$REPO/issues/comments/$existing" >/dev/null
+            # Every marked comment, in case two runs raced and each posted one.
+            for id in $ids; do gh api -X DELETE "repos/$REPO/issues/comments/$id" >/dev/null; done
             exit 0
           fi
+          existing=$(printf '%s\n' "$ids" | tail -n 1)
           body="$RUNNER_TEMP/takeback-comment.md"
           printf '%s\n**risk evidence** (a note, not a merge gate): at `%s` this pull request takes back a recent change. %s\n' \
             "$marker" "$HEAD_SHA" "$TAKES_BACK_FIX" > "$body"
