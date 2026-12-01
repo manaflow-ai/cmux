@@ -50,11 +50,26 @@ const PROVIDER: &[&str] = &["cloud.provider.unavailable", "mutation.indeterminat
 /// `(op, class base, the op's own codes)`.
 const OPS: &[(&str, &[&str], &[&str])] = &[
     ("cloud.machine.list", READ, &[]),
+    ("cloud.machine.board", READ, &[]),
     ("cloud.machine.get", READ, &["cloud.machine.not_found"]),
     (
         "cloud.machine.create",
         MUTATION,
         &[
+            "cloud.machine.not_found",
+            "cloud.no_snapshot_configured",
+            "cloud.plan.required",
+            "cloud.quota.exceeded",
+            "cloud.rate_limited",
+            "cloud.size.locked",
+            "cloud.snapshot.not_found",
+        ],
+    ),
+    (
+        "cloud.machine.place",
+        MUTATION,
+        &[
+            "cloud.environment.not_found",
             "cloud.machine.not_found",
             "cloud.no_snapshot_configured",
             "cloud.plan.required",
@@ -222,6 +237,12 @@ const OPS: &[(&str, &[&str], &[&str])] = &[
         VM_SELF,
         &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
     ),
+    // `cmux machine keep-warm` from the agent on the machine (RFD 0214 sections 9, 13).
+    (
+        "cloud.vm.machine.keep_warm",
+        VM_SELF,
+        &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
+    ),
     // The Native guest receiver (#28947): its network policy read and its
     // lifecycle report, which carries a revision.
     ("cloud.vm.network_policy", VM_SELF, &["cloud.machine.not_found", "cloud.rate_limited"]),
@@ -241,6 +262,7 @@ const APPROVAL: &[&str] =
 /// `CLOUD_APPROVAL_OPS`).
 const APPROVAL_OPS: &[&str] = &[
     "cloud.machine.create",
+    "cloud.machine.place",
     "cloud.machine.resize",
     "cloud.machine.delete",
     "cloud.snapshot.create",
@@ -254,6 +276,7 @@ const APPROVAL_OPS: &[&str] = &[
 /// Ops whose provider call can fail for now or be cut off.
 const PROVIDER_OPS: &[&str] = &[
     "cloud.machine.create",
+    "cloud.machine.place",
     "cloud.machine.start",
     "cloud.machine.pause",
     "cloud.machine.resize",
@@ -278,6 +301,7 @@ const VM_LIMIT: &[&str] = &["cloud.quota.vm_limit"];
 /// Ops that start a machine for a member, which the spending cap refuses.
 const SPEND_CAP_OPS: &[&str] = &[
     "cloud.machine.create",
+    "cloud.machine.place",
     "cloud.machine.start",
     "cloud.snapshot.restore",
     "cloud.environment.build",

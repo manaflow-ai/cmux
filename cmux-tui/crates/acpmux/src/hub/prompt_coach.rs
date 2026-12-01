@@ -183,7 +183,7 @@ impl Hub {
         let answer = match rewriter {
             Some(rewrite) => rewrite(prompt),
             None => {
-                let harness = session.meta().harness;
+                let harness = session.read_meta(|m| m.harness.clone());
                 match self
                     .complete_own(
                         Some(&harness),
@@ -244,6 +244,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "prompt_coach_tests.rs"]
 mod tests;

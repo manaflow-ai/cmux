@@ -131,6 +131,17 @@ pub(super) fn tighten_socket_dir(dir: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// The uid of a unix socket's peer, for every uid check outside the daemon accept (which reads
+/// its pid too): tokio's `peer_cred`, else [`peer_uid`]'s `getpeereid`. On macOS `peer_cred` asks
+/// `LOCAL_PEEREPID` as well, which fails `ENOTCONN` once the peer closed its end, and that failed
+/// the uid with it (#65889 fixed the daemon accept; this is the same read at the carrier socket,
+/// the share-host channel, machine routes, and the hub carrier pipe).
+#[cfg(unix)]
+pub(crate) fn stream_peer_uid(stream: &tokio::net::UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    stream.peer_cred().ok().map(|c| c.uid()).or_else(|| peer_uid(stream.as_raw_fd()))
+}
+
 /// The uid of a unix socket's peer from `getpeereid` alone: what the peer check needs when the
 /// fuller credential read (uid and pid together) fails on the pid. `None` when even that fails.
 /// Linux reads uid and pid in one SO_PEERCRED answer, so there is nothing to fall back to.

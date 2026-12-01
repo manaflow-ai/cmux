@@ -3,6 +3,7 @@
 //! every change is an op with a client-chosen idempotency key).
 
 use super::super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
     let command: Command = serde_json::from_value(request)?;

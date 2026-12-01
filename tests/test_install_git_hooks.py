@@ -2291,7 +2291,14 @@ mkdir -p node_modules/.bin
         # Each source a stamp reads is an input post-merge refuses to trust when it differs from the trusted branch.
         self.git("update-ref", "refs/remotes/origin/main", newer)
         for entry in [self.COPY_INPUTS, *self.copy_sources()]:
-            path = self.repo / (entry + "prepush-gate.py" if entry.endswith("/") else entry)
+            path = self.repo / entry
+            if entry.endswith("/"):
+                # A folder entry is dirtied through one of its files (the gate for scripts/cmux-next/); a folder the
+                # fixture has no file in (classic-ids-baseline.d/, #68900) has nothing to dirty.
+                files = sorted(p for p in path.glob("*") if p.is_file())
+                if not files:
+                    continue
+                path = path / "prepush-gate.py" if (path / "prepush-gate.py").is_file() else files[0]
             reviewed = path.read_bytes()
             try:
                 path.write_bytes(reviewed + b"\n# dirty candidate\n")
@@ -2895,6 +2902,34 @@ class ChildPathStubNamesTests(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.temp)), [first.name])
         self.assertEqual(os.lstat(first).st_mode & 0o777, 0o700)
         self.assertEqual(self.stub_kind(first, "probe"), "not-listed")
+
+    def test_acpmux_sessions_of_one_user_share_one_directory(self):
+        """Each acpmux session has its own TMPDIR (/tmp/acpmux-<uid>/t/<daemon>/<session>);
+        a directory kept there was one per session (cherry-chi-2, 2026-11-30: 110 copies,
+        283k inodes, /tmp out of inodes). It goes in the per-user directory above them."""
+        entry = self.path_dir("bin", "probe")
+        user = self.root / "acpmux-user"
+        made = []
+        for session in ("one", "two"):
+            folder = user / "t" / "daemon" / session
+            folder.mkdir(parents=True)
+            for level in (user, user / "t", user / "t" / "daemon", folder):
+                level.chmod(0o700)
+            with mock.patch.object(tempfile, "tempdir", str(folder / "claude")), \
+                    mock.patch.dict(os.environ, {"ACPMUX_SESSION_TMPDIR": str(folder)}):
+                (folder / "claude").mkdir()
+                made.append(self.child_path(entry))
+        self.assertEqual(made[0], made[1])
+        self.assertEqual(made[0].parent, user)
+        self.assertEqual(os.listdir(user / "t" / "daemon" / "one" / "claude"), [])
+
+    def test_a_session_tmpdir_left_for_another_is_not_shared(self):
+        entry = self.path_dir("bin", "probe")
+        folder = self.root / "acpmux-user" / "t" / "daemon" / "one"
+        folder.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"ACPMUX_SESSION_TMPDIR": str(folder)}):
+            shims = self.child_path(entry)
+        self.assertEqual(shims.parent, self.temp)
 
     def test_a_new_tool_on_path_gets_a_new_directory(self):
         entry = self.path_dir("bin", "probe")
