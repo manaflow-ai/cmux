@@ -195,6 +195,7 @@ impl PrState {
 
 /// A pull request that names one or more asks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Default))]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequest {
     pub url: String,

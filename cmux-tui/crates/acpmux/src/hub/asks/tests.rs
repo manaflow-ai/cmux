@@ -2,7 +2,14 @@ use super::*;
 use serde_json::json;
 
 fn rec(seq: u64, at: u64, msg: Value) -> EventRecord {
-    EventRecord { seq, at, dir: "mux".into(), kind: "user_message".into(), msg, host_seq: None }
+    EventRecord {
+        seq,
+        at,
+        dir: "mux".into(),
+        kind: "user_message".into(),
+        msg,
+        ..Default::default()
+    }
 }
 
 /// A prompt the daemon admitted as the person's (`prompt_provenance::marked` with none).
@@ -585,8 +592,9 @@ fn ask_ledger_pr_update_duress_reports_unrelated_index_scaling() {
             number: Some(1),
             state: PrState::Open,
             asks: vec!["ask-0000000001".into()],
-            at: 1,
+            ..Default::default()
         };
+        pr.at = 1;
         // Seed a consistent large index directly so baseline setup does not itself pay
         // for the scan being measured. Each unrelated ask has its own known PR.
         for i in 0..unrelated {
