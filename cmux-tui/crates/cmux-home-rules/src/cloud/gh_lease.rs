@@ -4,6 +4,8 @@
 
 use super::lease;
 use crate::mapping::{cloud::worker_user_id, sha256};
+use crate::ops::Cost::{Constant, Derived};
+use crate::ops::{Op, op};
 use crate::ops::{OpError, parse, reply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -111,18 +113,18 @@ pub const TAKE_TRIES: u32 = 2;
 // MARK: ops
 
 /// This module's op names (without the `cloud.` prefix).
-pub const OPS: &[&str] = &[
-    "gh_lease_account_changed",
-    "gh_lease_account_seq",
-    "gh_lease_backend_team",
-    "gh_lease_claims",
-    "gh_lease_expires_at",
-    "gh_lease_own_token",
-    "gh_lease_renew_wait",
-    "gh_lease_retry_delay",
-    "gh_lease_rules",
-    "gh_lease_stale_seq",
-    "gh_lease_token_fits",
+pub const OPS: &[Op] = &[
+    op("gh_lease_account_changed", Constant),
+    op("gh_lease_account_seq", Constant),
+    op("gh_lease_backend_team", Constant),
+    op("gh_lease_claims", Constant),
+    op("gh_lease_expires_at", Constant),
+    op("gh_lease_own_token", Constant),
+    op("gh_lease_renew_wait", Constant),
+    op("gh_lease_retry_delay", Constant),
+    op("gh_lease_rules", Derived),
+    op("gh_lease_stale_seq", Constant),
+    op("gh_lease_token_fits", Constant),
 ];
 
 #[derive(Deserialize, Default)]
