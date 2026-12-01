@@ -564,8 +564,9 @@ class NightlyGateTest(unittest.TestCase):
         # (web-lint) stays off.
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
         # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
+        # A shell guard spells Cargo.lock, so shell-guards-reading-changes (land_gate) joins.
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "phone-speed-icount"])
+                                "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
         self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
         self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
@@ -677,8 +678,10 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
+                            # shell-guards-reading-changes (inputs_from ci/shell-guard-reads.txt) joins: a shell guard
+                            # spells Cargo.lock.
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
-                                                    "phone-speed-icount"]
+                                                    "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -2822,6 +2825,12 @@ class MacJobTest(unittest.TestCase):
 
     def test_each_step_asks_the_router_first(self) -> None:
         steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        # The accounts lifecycle walk is the one other Mac step: only its own files route it, so it runs on no
+        # unrelated change and needs no tier question (ci/steps.d/lifecycle-accounts-walk.toml).
+        walk = [s for s in steps if s.name == "lifecycle-accounts-walk"]
+        self.assertEqual([sorted(s.inputs) for s in walk],
+                         [["ci/steps.d/lifecycle-accounts-walk.toml", "scripts/lifecycle/accounts-walk.*"]])
+        steps = [s for s in steps if s.name != "lifecycle-accounts-walk"]
         self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:

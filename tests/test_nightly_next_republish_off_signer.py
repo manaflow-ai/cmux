@@ -11,7 +11,9 @@ import unittest
 from pathlib import Path
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml"
-NOTE = Path(__file__).resolve().parents[1] / "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
+# The job links its note by name. This test does not read docs/: guard-group tests skip on a docs-only pull request
+# (tests/test_ci_docs_only_prs.py), so a docs read here would go unchecked.
+NOTE_NAME = "2026-11-30-republish-nightly-deltas-off-signer.md"
 
 
 def job_block(name: str) -> str:
@@ -32,9 +34,8 @@ class RepublishOffSigner(unittest.TestCase):
         self.assertIn("glaeda-trusted-next-signing", runs_on)
         self.assertNotIn("NIGHTLY_NEXT_REPUBLISH_ON_SIGNER", runs_on)
 
-    def test_note_exists_and_is_linked(self) -> None:
-        self.assertTrue(NOTE.exists())
-        self.assertIn(NOTE.name, job_block("republish-nightly-deltas"))
+    def test_note_is_linked(self) -> None:
+        self.assertIn(NOTE_NAME, job_block("republish-nightly-deltas"))
 
 
 if __name__ == "__main__":
