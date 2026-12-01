@@ -150,7 +150,7 @@ export const SCENARIOS: readonly Scenario[] = [
     source: "src/gallery/parity/editedFilesReference.gallery.ts",
     variant: "nine-files",
     inspect:
-      "Compare the reference: +129 −5, three file rows, Undo, View changes, and Show 6 more files. Expand and collapse the remaining six.",
+      "Compare the reference: +129 −5, three file rows, Undo, and Show 6 more files. Expand and collapse the remaining six; a file row opens its diff inside the card.",
   },
   {
     id: "files-two-reference",
@@ -160,7 +160,7 @@ export const SCENARIOS: readonly Scenario[] = [
     source: "src/gallery/parity/editedFilesReference.gallery.ts",
     variant: "two-files",
     inspect:
-      "Inspect the nested paths, Undo and View changes. Hover or focus the aggregate totals to reveal View changes and its arrow.",
+      "Inspect the nested paths and Undo. Click or focus a file row to open its diff inside the card, with Open in Changes in the diff's header.",
   },
   transcript(
     "files",
@@ -222,11 +222,11 @@ export const SCENARIOS: readonly Scenario[] = [
   {
     id: "branch",
     group: "Chief and messages",
-    title: "Edited prompt and chat branches",
+    title: "Edited prompt in forked chat",
     entry: "agent-pane.user-bubble",
     source: `${conversation}UserBubble.gallery.ts`,
     variant: "running-edit-branches",
-    inspect: "Switch prompt branches while one branch runs; inspect the draft and branch spinner.",
+    inspect: "Inspect the edited prompt while its fork runs: no version switcher pill, spinner, or pinned footer.",
   },
   {
     id: "subagent-menu",

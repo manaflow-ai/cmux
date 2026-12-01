@@ -1,35 +1,77 @@
+internal import CCmuxAgentPanePolicyFFI
 import Foundation
 
+/// ``AgentPaneHostError``'s retry classes and a failed handshake's `error.details`, run by
+/// cmux-agent-pane-policy (`handshake_reply.rs`, the `handshake_reply` op). Swift keeps only the
+/// call: the error's facts go in, the classes and details come back.
 nonisolated extension AgentPaneHostError {
     /// Whether the page's own retries can outlast this failure, so the pane shows nothing while it
-    /// lasts (`details.reconnecting` in the handshake's failure; the page says it as one line only
-    /// once it has failed past its deadline, webviews hostRetry.ts `hostErrorShows`). Leo,
-    /// 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD". A daemon starting, restarting, handed
-    /// off by an update, still loading, losing the start's lock race, or stopped while the page
-    /// keeps looking for it all end without the person. A refusal nothing retries away is said at
-    /// once: acpmux missing, another build's daemon (holder or owner known), a daemon on another
-    /// home, a daemon that refused to start from where it is, and this app's daemon stopped
-    /// (`daemonStopped`): the page's own retries are reconnects, which never start a stopped
-    /// daemon (cx-6bgzj), so it said nothing and looked usable for as long as it stayed down
-    /// (cmux#48605); the line's Retry is the `ready` handshake that starts it. A handoff stopping
-    /// it is `daemonRestarting` instead.
-    /// Credit: #27283 drew the restart causes from one Mac's daemon log after an update.
-    var isTransient: Bool {
+    /// lasts (`details.reconnecting`; webviews hostRetry.ts `hostErrorShows`). Leo, 2026-10-29:
+    /// "STOP SHOWING FUCKING BULLSHIT ON LOAD". The rule is `HostError::is_transient`. A policy
+    /// that cannot answer keeps the page retrying, as an unclassified error does (#45047).
+    var isTransient: Bool { Self.handshakeReply(["step": "host_error", "error": policyFacts])?["transient"] as? Bool ?? true }
+
+    /// Whether the host is carrying out a planned restart or start of acpmux, so the page's link is
+    /// not down for it (`details.handoff`; Leo, 2026-11-22: "surely we can think of better fixes
+    /// than random timing which can shift"). The rule is `HostError::is_planned_restart`.
+    var isPlannedRestart: Bool {
+        Self.handshakeReply(["step": "host_error", "error": policyFacts])?["planned_restart"] as? Bool ?? false
+    }
+
+    /// The start of a foreign-home refusal's `reason` (Rust `FOREIGN_HOME_REASON`).
+    static let foreignHomeReason = "it serves the acpmux home "
+
+    /// The failed handshake's `error.details` (nil: none) and whether it offers Restart acpmux, for
+    /// `error`: the host's own error, a host's refusal (``AgentPaneHostRefusal``), or another.
+    static func failureDetails(for error: any Error) -> (details: [String: Any]?, restartAcpmux: Bool) {
+        let refusal = error as? any AgentPaneHostRefusal
+        var request: [String: Any] = ["step": "failure", "refusal": refusal != nil]
+        if let hostError = error as? AgentPaneHostError { request["error"] = hostError.policyFacts }
+        if let machine = refusal?.machineName { request["machine_name"] = machine }
+        guard let reply = handshakeReply(request) else { return (["reconnecting": true], false) }
+        return (reply["details"] as? [String: Any], reply["restart_acpmux"] as? Bool ?? false)
+    }
+
+    /// The facts the rules read: the case's name and, for a refusal, whether its holder and owner
+    /// are known and its reason.
+    var policyFacts: [String: Any] {
         switch self {
-        case .timedOut, .daemonRestarting, .chiefStarting, .chiefStopped: true
-        case .daemonStopped: false
-        case .daemonFailed(_, let cause):
-            switch cause {
-            case .refused, .foreignHome: false
-            case .replacedBundle, .peerRefused, .noWebSocket, .exited, .personRestart, .other: true
-            }
-        // A daemon of another acpmux home refuses whether or not its holder is known (AcpmuxHost.foreignHome).
+        case .acpmuxNotFound: ["case": "acpmuxNotFound"]
+        case .daemonFailed(_, let cause): ["case": "daemonFailed", "cause": cause.policyName]
+        case .daemonRestarting: ["case": "daemonRestarting"]
+        case .daemonStopped: ["case": "daemonStopped"]
+        case .chiefStopped: ["case": "chiefStopped"]
+        case .chiefStarting: ["case": "chiefStarting"]
         case .daemonRefused(let holder, _, let reason, _, let owner):
-            holder == nil && owner == nil && !reason.hasPrefix(Self.foreignHomeReason)
-        case .acpmuxNotFound: false
+            ["case": "daemonRefused", "holder": holder != nil, "owner": owner != nil, "reason": reason]
+        case .timedOut: ["case": "timedOut"]
         }
     }
 
-    /// The start of a foreign-home refusal's `reason`, so ``isTransient`` tells it from an unknown peer.
-    static let foreignHomeReason = "it serves the acpmux home "
+    private static func handshakeReply(_ request: [String: Any]) -> [String: Any]? {
+        guard let body = try? JSONSerialization.data(withJSONObject: request) else { return nil }
+        var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
+        defer { cmux_agent_pane_policy_bytes_free(out) }
+        let code = body.withUnsafeBytes { raw in
+            cmux_agent_pane_policy_call(nil, "handshake_reply", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+        }
+        guard code == 0, let bytes = out.ptr, out.len > 0 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any]
+    }
+}
+
+nonisolated extension AcpmuxFailureCause {
+    /// The cause's name in the `handshake_reply` op (Rust `Cause`).
+    var policyName: String {
+        switch self {
+        case .replacedBundle: "replacedBundle"
+        case .foreignHome: "foreignHome"
+        case .peerRefused: "peerRefused"
+        case .noWebSocket: "noWebSocket"
+        case .exited: "exited"
+        case .personRestart: "personRestart"
+        case .refused: "refused"
+        case .other: "other"
+        }
+    }
 }

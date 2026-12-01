@@ -148,7 +148,9 @@ TARGETS = package_targets(root)
 
 EVERYWHERE = [
     ("DispatchQueue.main.sync", r"DispatchQueue\.main\.sync\b"),
-    ("blocking wait (semaphore/group/condition)", r"\.wait\((timeout:|wallTimeout:|until:)?[^)]*\)"),
+    # `.wait(owner:` is CmuxNextWakeups' Backoff: an awaited clock sleep, the very primitive the
+    # sleep rule's hint names, never a blocking wait (FreeTierAttestProvider needed an allow for it).
+    ("blocking wait (semaphore/group/condition)", r"\.wait\((?!owner:)(timeout:|wallTimeout:|until:)?[^)]*\)"),
     ("DispatchSemaphore", r"\bDispatchSemaphore\("),
     ("DispatchGroup (wait-capable)", r"\bDispatchGroup\(\)"),
     ("Thread.sleep", r"\bThread\.sleep\b"),
@@ -629,6 +631,17 @@ if ONLY != "synchronization":
     _spec.loader.exec_module(check_closure_mutex)
     closure_roots = [root] + ([shared_root] if os.path.isdir(shared_root) else [])
     for finding in check_closure_mutex.check(closure_roots):
+        print(f"concurrency: {finding}")
+        failures += 1
+
+# A temp file per call or per child (fseventsd, 2026-11-30): every one is a new path fseventsd records, and the app's
+# per-child `mkstemp` output files reached 400+ a minute. check-per-call-temp-files.py is the one detector.
+if ONLY != "synchronization":
+    _spec = importlib.util.spec_from_file_location(
+        "check_per_call_temp_files", os.path.join(os.path.dirname(sys.argv[2]), "check-per-call-temp-files.py"))
+    check_per_call_temp_files = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(check_per_call_temp_files)
+    for finding in check_per_call_temp_files.check([root]):
         print(f"concurrency: {finding}")
         failures += 1
 

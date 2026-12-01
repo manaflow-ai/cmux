@@ -49,7 +49,7 @@ const still = (steps: StepTrace[], what: string): string[] => {
     .filter((step) => settled(rowsOf(step)).join(" ") !== first)
     .map((step) => `${what}: rows changed at "${step.label}"`);
 };
-/** Each row that landed above a row already drawn while its turn ran (the checklist and the live line stay last, so
+/** Each row that landed above a row already drawn while its turn ran (the live line stays last, so
  *  landing over them is no landing). A reader's own step (opening a fold) is theirs. */
 const landings = (run: SimResult): { label: string; id: string; kind: string; above: string }[] => {
   const out: { label: string; id: string; kind: string; above: string }[] = [];
@@ -59,7 +59,7 @@ const landings = (run: SimResult): { label: string; id: string; kind: string; ab
     before = step;
     if (!was?.rows || !step.rows || !was.working || !step.working || was.turn !== step.turn) continue;
     if (step.label.startsWith("reader ")) continue;
-    const pinned = (row: RowProbe) => row.live || row.kind === "plan";
+    const pinned = (row: RowProbe) => row.live;
     const old = new Set(was.rows.filter((row) => !pinned(row)).map((row) => row.id));
     const now = step.rows.filter((row) => !pinned(row));
     const lastOld = now.reduce((found, row, at) => (old.has(row.id) ? at : found), -1);
@@ -144,12 +144,11 @@ export const EVERYWHERE: {
   {
     id: "rows-only-append",
     expected:
-      "While a turn runs, a new row lands under the rows already drawn (over the checklist and the live line, which stay last): never between or above them, which pushes drawn rows down. The turn's header line has its own entry (header-arrives-late).",
+      "While a turn runs, a new row lands under the rows already drawn (over the live line, which stays last): never between or above them, which pushes drawn rows down. The turn's header line has its own entry (header-arrives-late).",
     check: (run) => landed(landings(run).filter((each) => !isHeader(each.kind))),
     known: {
-      "received-sent-as-activity": "received-drawn-late",
       "steer-mid-turn": "cut-reply-footer-late",
-      "permission-wait": "denial-receipt-order",
+      "late-steer": "cut-reply-footer-late",
     },
   },
   {
@@ -158,7 +157,10 @@ export const EVERYWHERE: {
     check: (run) => {
       const end = run.traces.at(-1);
       if (!end?.rows || end.working || !end.turnEnded) return [];
-      return want(end.rows.at(-1)?.kind === "turnSummary", `the chat rests on ${end.rows.at(-1)?.kind}, not a footer`);
+      // A fork's own boundary notice ("forked from …") closes its copy of the chat, under the cut turn's
+      // footer (fork-mid-stream); it is not running.
+      const rows = end.rows.filter((row, at) => !(at === end.rows!.length - 1 && row.id.startsWith("forked-from-")));
+      return want(rows.at(-1)?.kind === "turnSummary", `the chat rests on ${rows.at(-1)?.kind}, not a footer`);
     },
   },
 ];
@@ -202,6 +204,14 @@ export const MAP: MapEntry[] = [
     scenario: "received-sent-as-activity",
   },
   {
+    id: "messages-steer-mid-turn",
+    when: "Other agents' messages steer into a running turn between its commands, two back to back.",
+    wrong:
+      'Leo, 2026-11-22: "sometimes you get these way-too-big gaps. i think it\'s the message recieving not properly getting treated like the tool call ish thing it should be".',
+    expected: "Rule d: each received line sits on the tool rows' pitch, at most a step's gap from its neighbours.",
+    scenario: "messages-mid-turn",
+  },
+  {
     id: "background-shell",
     when: "A turn leaves a shell running; it ends later and the agent works on its own.",
     wrong: "The agent's own turn drew no head, or its line pinned under the turn before.",
@@ -214,6 +224,14 @@ export const MAP: MapEntry[] = [
     wrong: "The subagent's row folded away while it still ran.",
     expected: "Rule b: the subagent's row stays drawn, open, until the turn ends.",
     scenario: "subagent",
+  },
+  {
+    id: "subagent-fork",
+    when: "A chat forked from a subagent (Fork with <model>… on its composer chips) opens on the subagent's history.",
+    wrong: "The Forked from line could land inside the history's turn, or the fork's own turn fold into it.",
+    expected:
+      "Rules a, b, c: the subagent's history keeps its turn, the Forked from line stands between it and the fork's own turn, which folds only when it ends.",
+    scenario: "subagent-fork",
   },
   {
     id: "compaction-mid-turn",
@@ -286,7 +304,6 @@ export const MAP: MapEntry[] = [
       const rows = last(run);
       return want(!rows.some((row) => row.turn === 1 && row.running), "a command of the ended turn reads as running");
     },
-    open: "The pane keeps the call as running: nothing settles a call left open at its turn's end. Not seen in 13 recorded lane chats (1,500 calls); a harness crash would do it.",
   },
   {
     id: "compaction-at-turn-end",
@@ -310,9 +327,13 @@ export const MAP: MapEntry[] = [
   {
     id: "turn-with-one-thing",
     when: "A turn that only thinks, one that only runs a command, one that only replies.",
-    wrong: "A turn with no reply drew nothing under its prompt, or a footer with no line over it.",
+    wrong:
+      'A turn with no reply drew nothing under its prompt, or a footer with no line over it. A reply-only turn\'s "Working for" stood over the reply while it ran and went at the end, which pulled the reply up into its place.',
+    // A reply-only turn keeps its heading (#51896). This entry said "no Worked for line" when it was written (#52246),
+    // as the pane then drew it; Leo, 2026-11-22: "accounting for space for the worked for/working heading should
+    // always be there anyways so it disappearing means there's multiple problems".
     expected:
-      "Thought-only and command-only turns draw their Worked for line; a reply-only turn draws the reply with no Worked for line.",
+      "Thought-only and command-only turns draw their Worked for line; a reply-only turn draws its Worked for line, closed over nothing, then the reply.",
     scenario: "thought-only-turn",
     check: (run) => {
       const kinds = (turn: number) =>
@@ -323,7 +344,7 @@ export const MAP: MapEntry[] = [
       return [
         ...want(kinds(1) === "user worked turnSummary", `the thought-only turn draws: ${kinds(1)}`),
         ...want(kinds(2) === "user worked turnSummary", `the command-only turn draws: ${kinds(2)}`),
-        ...want(kinds(3) === "user assistant turnSummary", `the reply-only turn draws: ${kinds(3)}`),
+        ...want(kinds(3) === "user worked assistant turnSummary", `the reply-only turn draws: ${kinds(3)}`),
       ];
     },
   },
@@ -353,6 +374,25 @@ export const MAP: MapEntry[] = [
     expected: "While it retries, only the live line changes: no row comes, goes or folds.",
     scenario: "retrying-turn",
     check: (run) => still(between(run, "turn_retrying 1", "tool start"), "retrying"),
+  },
+  {
+    id: "overload-storm",
+    when: "A long chat, then model overload storms (8 retries before the first reply, 5 mid-reply, 3 on a queued prompt); the person types through them.",
+    wrong: 'The person could not talk to the chat under overload (Leo, 2026-11-28: "cant talk to gui chats").',
+    expected:
+      "Through the first storm no row comes, goes or folds; the steer and the queued prompt stay drawn; the last turn ends.",
+    scenario: "overload-storm",
+    check: (run) => {
+      const last = rowsOf(run.traces.at(-1));
+      const said = (words: string) =>
+        last.some((row) => row.kind === "user" && row.text?.toLowerCase().startsWith(words));
+      return [
+        ...still(between(run, "turn_retrying 1", "steer"), "overload storm"),
+        ...want(said("keep it to three lines"), "the steer typed in the storm is gone"),
+        ...want(said("then post it"), "the prompt queued in the storm is gone"),
+        ...want(run.traces.at(-1)?.turnEnded === true, "the last turn never ended"),
+      ];
+    },
   },
   {
     id: "steer",
@@ -425,41 +465,7 @@ export const MAP: MapEntry[] = [
       ...want(!last(run).some((row) => row.running), "a command reads as running after the turn ended"),
     ],
   },
-  {
-    id: "checklist",
-    when: "A turn writes a checklist, ticks it off between commands, and the next turn clears it.",
-    wrong: "Each update drew another checklist, or the list jumped about the turn as rows came.",
-    expected:
-      "One checklist a turn, always the last row over the live line while the turn runs; it stays in its turn after, and a cleared list draws none in the next.",
-    scenario: "plan-checklist",
-    check: (run) => {
-      const out: string[] = [];
-      for (const step of run.traces) {
-        const rows = rowsOf(step).filter((row) => row.turn === step.turn);
-        const plans = rows.filter((row) => row.kind === "plan");
-        if (plans.length > 1) out.push(`${step.label}: ${plans.length} checklists in one turn`);
-        if (
-          step.turn === 1 &&
-          step.working &&
-          plans.length === 1 &&
-          rows.filter((row) => !row.live).at(-1) !== plans[0]
-        )
-          out.push(`${step.label}: the checklist is not the last row over the live line`);
-      }
-      const rows = last(run);
-      return [
-        ...out,
-        ...want(
-          rows.filter((row) => row.kind === "plan" && row.turn === 1).length === 1,
-          "the first turn lost its checklist",
-        ),
-        ...want(
-          !rows.some((row) => row.kind === "plan" && row.turn === 2),
-          "the cleared checklist is drawn in the next turn",
-        ),
-      ];
-    },
-  },
+
   {
     id: "incoming-burst",
     when: "Five notices and messages from other agents in a row: some answered in a line, one with a command.",
@@ -571,7 +577,7 @@ export const MAP: MapEntry[] = [
       ),
   },
 
-  // ---- Rows that land late: found by rows-only-append on the scenarios above. Each is open. ----
+  // ---- Rows that land late: found by rows-only-append on the scenarios above. Each is open but the header's. ----
   {
     id: "header-arrives-late",
     when: "A turn opens with text (or a compaction line) and starts its first command after.",
@@ -579,8 +585,9 @@ export const MAP: MapEntry[] = [
       'The "Working for" line is drawn only once the turn\'s first command or thought starts, above the text already there, which moves down by a line.',
     expected: "The turn's header line never lands above a row the turn already drew.",
     scenario: "subagent",
+    // The pane added the header with the turn's first work row (long-turn-messages, subagent, compaction-at-end and
+    // codex-turn showed it); the person's prompt now draws it from the turn's first row (#51896).
     check: (run) => landed(landings(run).filter((each) => isHeader(each.kind))),
-    open: "The pane adds the header with the turn's first work row: long-turn-messages, subagent, compaction-at-end and codex-turn all show it.",
   },
   {
     id: "received-drawn-late",
@@ -619,7 +626,6 @@ export const MAP: MapEntry[] = [
     expected: "A denied command's line and its receipt are drawn in the order they stay in.",
     scenario: "permission-wait",
     check: (run) => landed(landings(run).filter((each) => !isHeader(each.kind))),
-    open: "A command's line is drawn when it ends (a running one is the live line's), and the receipt is drawn at the answer, before the denied call ends.",
   },
 
   // ---- Not played yet. `bun scripts/chat-sim.ts --drift DIR` lists the record kinds no scenario or fixture plays. ----
@@ -629,6 +635,36 @@ export const MAP: MapEntry[] = [
     wrong: "Rows doubled after the reconnect; the live line ran on through the outage.",
     expected: "The transcript after a reconnect is the one an unbroken read draws.",
     open: "No scenario writes host_notice or failover records. A later page's read is checked: every scenario is also played from the turn that opens nearest its middle (test/chat-sim-map.test.ts), as the pane's pages split (before a turn's opening record). A read cut inside a turn, which no page makes, leaves the typing placeholder over the turn's rows.",
+  },
+  {
+    id: "send-after-settle",
+    when: "A turn with work settles under its Worked for; the person sends a prompt the agent answers with a thought and a short reply, no calls.",
+    wrong:
+      'Leo, 2026-11-22: "when i sent that message it was as if briefliy the worked for disappeared and then reappeared ... accounting for space for the worked for/working heading should always be there anyways".',
+    expected:
+      "The settled turn's Worked for stays, closed, at every step after the send; the new turn's heading stands from its first running step to its end, where it reads Worked for in the same place.",
+    scenario: "send-after-settle",
+    check: (run) => {
+      const sent = stepAt(run, "prompt: thanks");
+      if (sent < 1) return ["the scenario no longer sends a prompt after the settled turn"];
+      const heading = (step: StepTrace, turn: number) =>
+        rowsOf(step).filter((row) => row.turn === turn && isHeader(row.kind));
+      const out: string[] = [];
+      for (const step of run.traces.slice(sent).filter((each) => each.rows)) {
+        const settledLine = heading(step, 1).map((row) => row.fold);
+        if (settledLine.join(" ") !== "closed")
+          out.push(`${step.label}: the settled turn's heading reads [${settledLine.join(" ")}]`);
+        if (step.working && step.turn === 2 && heading(step, 2).length !== 1)
+          out.push(`${step.label}: the new turn draws ${heading(step, 2).length} headings`);
+      }
+      return [
+        ...out,
+        ...want(
+          heading(run.traces.at(-1)!, 2).length === 1,
+          "the new turn ends with no Worked for line in its heading's place",
+        ),
+      ];
+    },
   },
   {
     id: "busy-turn-churn",
@@ -654,11 +690,83 @@ export const MAP: MapEntry[] = [
     open: "Not played: session_offer, secret_request, memory_offer, subsession, forked.",
   },
   {
+    id: "fork-mid-stream",
+    when: "A chat is forked while its reply streams (Fork Conversation on a working chat).",
+    wrong: "The fork lost turns its agent holds, or drew the cut-off reply as still running (#50021, #50094).",
+    expected:
+      "The fork draws the turns its records hold, the cut-off reply with its footer, then its forked-from notice; nothing is live.",
+    scenario: "fork-mid-stream",
+  },
+  {
     id: "drawn-size",
     when: "A reply's Markdown reflows as it streams (a half table, a code fence), an image loads, the pane narrows.",
     wrong: "Rows above the reader moved as heights changed.",
     expected:
       "A row of a running turn never draws 12px shorter than the step before with its fold unchanged (b-mid-turn-shrink).",
     open: "Heights are drawn only in Chrome: the browser lane (test/chat-sim-browser.test.ts) plays every scenario here, on CI. The model run plays each scenario at a narrow width too.",
+  },
+  // ---- Leo's 11-24 and 11-25 reports (#55784, #56293): each is played, and every chat's checks run on it. ----
+  {
+    id: "notice-no-tool-turn",
+    when: "A background task the last turn started ends minutes later; its notice opens a turn that thinks and answers, no tools.",
+    wrong:
+      'Leo, 2026-11-25: "this is extremely strange". The answer was folded inside "Worked for 2m 28s", timed from before the turn\'s own start.',
+    expected: "The answer stands under the notice's line, outside any fold, and the turn's time starts at the notice.",
+    scenario: "notice-no-tool-turn",
+  },
+  {
+    id: "late-steer",
+    when: "The person steers while the agent streams its final answer, and the turn ends right after.",
+    wrong:
+      'Leo, 2026-11-25: "i steer RIGHT before you finish a turn but your completed sent message goes above mine ... worked for above my message and then yours and then boom that\'s it".',
+    expected:
+      "Ended, the turn reads: the prompt, Worked for, the steer, the answer, the footer (chat-sim.test.ts late-steer).",
+    scenario: "late-steer",
+  },
+  {
+    id: "late-steer-mid-tool",
+    when: "The person steers while the agent's last call runs; the call ends, the agent answers, the turn ends.",
+    wrong: "The answer drew over the steer it was written after.",
+    expected: "The steer stands over the answer written after it.",
+    scenario: "late-steer-mid-tool",
+  },
+  {
+    id: "late-steer-compaction",
+    when: "The person steers while the agent compacts its context at the end of its work; the agent answers.",
+    wrong: "The answer drew over the steer, or the compaction's line moved under it.",
+    expected: "The compaction, then the steer, then the answer, each where it first drew.",
+    scenario: "late-steer-compaction",
+  },
+  {
+    id: "think-then-answer",
+    when: "A thought streams in deltas, then the reply streams under it.",
+    wrong: 'Leo, 2026-11-24: "the extra spacing after thinking added more layout shifts".',
+    expected: "Nothing drawn over the reply moves when the thought ends or the reply starts.",
+    scenario: "think-then-answer",
+  },
+  {
+    id: "compact-from-idle",
+    when: "/compact is sent to an idle chat whose agent host hibernated.",
+    wrong:
+      'Leo, 2026-11-25: "the compaction starting from idle should not go from thinking to idle potentially. just the compacting conversation to start with so it skips the unnecesssary animation".',
+    expected: "The turn's first line is the compaction's; no thinking line draws and goes before it.",
+    scenario: "compact-from-idle",
+  },
+  {
+    id: "compact-steer",
+    when: "/compact from idle, and the person steers while it compacts.",
+    wrong:
+      'Leo, 2026-11-25: "the worked for collapsing the compaction and then the next worked for + thinking is weird. layout shifts and awkward looking animations".',
+    expected:
+      "The steer stands the 24 gap under the /compact prompt, and nothing drawn above it moves when the work starts.",
+    scenario: "compact-steer",
+  },
+  {
+    id: "turn-after-reply-gap",
+    when: "A reply ends its turn; three agent messages then start a turn of their own.",
+    wrong:
+      'Leo, 2026-11-25, on about 120 px of nothing under a finished reply\'s actions: "and then this unnecesssary space".',
+    expected: "The next turn's first row stands the 24 gap under the reply's footer, no more.",
+    scenario: "turn-after-reply-gap",
   },
 ];

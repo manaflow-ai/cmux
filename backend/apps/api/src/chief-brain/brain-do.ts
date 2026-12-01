@@ -631,7 +631,7 @@ export class ChiefBrainDO extends DurableObject<Env> {
     return ccComputerStatus(this, agent, owner)
   }
 
-  /** Whether `owner`'s plan gives a Chief's own computer (Plus, Pro or Max; sandbox-plan.ts COMPUTER_PLANS). */
+  /** Whether `owner`'s plan gives a Chief's own computer (Plus, Pro, Max or Team; sandbox-plan.ts COMPUTER_PLANS). */
   async ccComputerEntitled(owner: string): Promise<boolean> {
     return ownerComputerEntitled(this, owner)
   }
@@ -693,6 +693,11 @@ export class ChiefBrainDO extends DurableObject<Env> {
 
   async slackOutbound(reply: slack.SlackOutbound): Promise<void> {
     return slack.slackOutbound(this, reply)
+  }
+
+  /** RFD 0123: the owner's non-owner allowance (set it with `set`; null is the default again) and who spent the hours. */
+  async slackAwake(o: { set?: number | null; days: number }) {
+    return slack.slackAwake(this, o)
   }
 
   /** A peer Chief's message (brain-turn.ts peerNote), forwarded by the owner's install. */
