@@ -73,7 +73,7 @@ pub(crate) fn is_prompt_cache_key(key: &str) -> bool {
 /// (`session_env.rs`). Per-session acpmux values
 /// (`ACPMUX_*`, `CMUX_AGENT_SESSION`) are set again for each agent in
 /// `agent/command.rs`; these have no per-agent value, so they are removed.
-pub(crate) const TURN_SCOPED_ENV: [&str; 8] = [
+pub(crate) const TURN_SCOPED_ENV: [&str; 14] = [
     // `sr claude proxy` sends it as X-Subrouter-Session: one sticky account.
     "SUBROUTER_SESSION_KEY",
     // Its opt-in for acpmux to send that header itself (subrouter_session.rs).
@@ -86,12 +86,29 @@ pub(crate) const TURN_SCOPED_ENV: [&str; 8] = [
     "OPTCHAT_SUBAGENT",
     // A stable Chief session's Chief (session_env.rs): its `cmux chief acp` alone.
     "CMUX_CHIEF_PARTICIPANT",
+    // A Cloud chat's hosted MCP pick (session_env.rs, hosted_mcp_select.rs): that chat's alone.
+    "CMUX_HOSTED_MCP_SERVERS",
     // A coding agent's mark for the commands its tools run.
     "AI_AGENT",
     // A terminal agent's answer to cmux's tools (the `claude` shim): a daemon its shell started
     // must not hold it over the live setting. A chat another Mac started gets its own in its
     // session env, applied after (`hub/cmux_tools_answer.rs`).
     "CMUX_AGENT_TOOLS_ANSWER",
+    // A tool call's bound (leo-workspace tools/proc_env.py, glaeda-gh): the epoch second the call
+    // and all it started should be gone, and the tool that set it. The fleet's orphan reaper ends a
+    // process past it (exit 143), so a daemon a bounded command started handed it to every agent and
+    // terminal, which died minutes later, also after a relaunch kept them.
+    "CMUX_DEADLINE",
+    "CMUX_DEADLINE_OWNER",
+    // One command's wait cap (a caller sets these, 150 s, on a foreground wait it wants back
+    // within a prompt cache's life). A daemon that command started
+    // kept them, and so did every background task and agent it ran: 2026-11-27, a daemon
+    // started from a capped `task-wait` call cut a background task (`cmux-gh wait pr ...
+    // --timeout 2400`) to 150 s ("giving up after 150s with no change"), and handed every
+    // task-wait in a task a deadline hours past.
+    "GLAEDA_WAIT_CACHE_WARM_S",
+    "TASK_WAIT_MAX_S",
+    "TASK_WAIT_DEADLINE",
 ];
 
 /// Whether `key` belongs to the daemon starter's turn or session alone: the
@@ -123,6 +140,18 @@ pub(crate) fn nested_claude_keys() -> Vec<std::ffi::OsString> {
         .collect()
 }
 
+/// Same, for cmux-process's builder (the daemon a command starts, `daemon/detached_spawn.rs`).
+pub fn scrub_nested_claude_env_process(cmd: &mut cmux_process::Command) {
+    for k in nested_claude_keys() {
+        cmd.env_remove(k);
+    }
+    cmd.envs(crate::login_env::nested_overrides(None));
+    cmd.env_remove(LAUNCH_CREDENTIAL_ENV);
+    for key in CHIEF_CREDENTIAL_ENV {
+        cmd.env_remove(key);
+    }
+}
+
 /// Same, for tokio's process builder.
 pub fn scrub_nested_claude_env_tokio(cmd: &mut tokio::process::Command) {
     scrub_nested_claude_env_tokio_for(cmd, None);
@@ -140,3 +169,7 @@ pub fn scrub_nested_claude_env_tokio_for(cmd: &mut tokio::process::Command, fami
         cmd.env_remove(key);
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "nested_env_tests.rs"]
+mod tests;

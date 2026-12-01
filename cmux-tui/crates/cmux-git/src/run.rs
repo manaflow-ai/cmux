@@ -240,36 +240,55 @@ pub fn in_background() -> bool {
     BACKGROUND.with(Cell::get)
 }
 
-/// Lowers `pid` (a process this thread just started) to background priority
-/// when this thread holds a [`background`] guard. Best effort: a process
-/// that has already exited only makes it fail.
-pub fn lower_if_background(pid: u32) {
+/// Makes `command` start at background priority when this thread holds a
+/// [`background`] guard. The child lowers itself between fork and exec, so
+/// git runs lowered from its first instruction and every process it starts
+/// (`pack-objects` under `bundle create`, `index-pack`) inherits it: a
+/// renice of git's pid after the spawn raced git's own forks and left a
+/// `pack-objects` at full priority beside the person at the machine. Nice
+/// 19 everywhere (inherited across fork on every unix) and, on macOS,
+/// `PRIO_DARWIN_BG` too (lowest CPU tier, throttled disk I/O).
+pub fn lower_command_if_background(command: &mut Command) {
     if in_background() {
-        lower(pid);
+        lower_command(command);
     }
 }
 
-#[cfg(target_os = "macos")]
-fn lower(pid: u32) {
-    // <sys/resource.h>: PRIO_DARWIN_PROCESS and PRIO_DARWIN_BG.
-    const PRIO_DARWIN_PROCESS: libc::c_int = 4;
-    const PRIO_DARWIN_BG: libc::c_int = 0x1000;
-    // SAFETY: setpriority(2) on a child this process started.
+#[cfg(unix)]
+fn lower_command(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: setpriority(2) on the child itself (pid 0) between fork and
+    // exec: a plain syscall, no allocation, no shared state. Failing to
+    // lower is not a reason to stop the run.
     unsafe {
-        libc::setpriority(PRIO_DARWIN_PROCESS, pid as libc::id_t, PRIO_DARWIN_BG);
-    }
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn lower(pid: u32) {
-    // SAFETY: setpriority(2) on a child this process started.
-    unsafe {
-        libc::setpriority(libc::PRIO_PROCESS as _, pid as libc::id_t, 19);
+        command.pre_exec(|| {
+            lower_self();
+            Ok(())
+        });
     }
 }
 
 #[cfg(not(unix))]
-fn lower(_pid: u32) {}
+fn lower_command(_command: &mut Command) {}
+
+/// Lowers the calling process. Async-signal-safe: only setpriority(2).
+#[cfg(unix)]
+fn lower_self() {
+    // SAFETY: setpriority(2) on this process; failure only leaves it as is.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // <sys/resource.h>: PRIO_DARWIN_PROCESS and PRIO_DARWIN_BG.
+        const PRIO_DARWIN_PROCESS: libc::c_int = 4;
+        const PRIO_DARWIN_BG: libc::c_int = 0x1000;
+        // SAFETY: as above, on this process.
+        unsafe {
+            libc::setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG);
+        }
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 fn run(
@@ -339,8 +358,8 @@ fn run(
             }
         }
     }
+    lower_command_if_background(&mut command);
     let mut child = command.spawn().map_err(|error| GitFailure::Unavailable(error.to_string()))?;
-    lower_if_background(child.id());
     // Both are piped above; a missing one is a spawn failure, not a panic.
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         stop(&mut child);
@@ -607,48 +626,5 @@ fn drain(mut reader: impl Read, limit: usize) -> (Vec<u8>, bool) {
 }
 
 #[cfg(test)]
-mod background_tests {
-    use super::*;
-
-    #[test]
-    fn window_keeps_only_its_bytes_but_hashes_the_complete_output() {
-        let source = "head café tail".as_bytes();
-        let (first, more, first_window) = drain_window(source, 0, 8);
-        let (second, more_second, second_window) = drain_window(source, 8, 8);
-        assert!(more);
-        assert!(!more_second);
-        assert_eq!([first, second].concat(), source);
-        let first_window = first_window.unwrap();
-        let second_window = second_window.unwrap();
-        assert_eq!(first_window.total_bytes, source.len() as u64);
-        assert_eq!(first_window.read(4, 5).unwrap(), source[4..9]);
-        assert_eq!(first_window.sha256, second_window.sha256);
-        assert_eq!(
-            first_window.sha256,
-            "62d58f00ac6da603f09e3abd398469875f74f1ce760d50daca81b2cc89febf13"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_alternate_with_a_colon_or_quote_is_c_quoted() {
-        assert_eq!(alternate_entry(Path::new("/r/.git/objects")), "/r/.git/objects");
-        assert_eq!(alternate_entry(Path::new("/r:copy/objects")), "\"/r:copy/objects\"");
-        assert_eq!(alternate_entry(Path::new("/a\"b\\c\nd")), "\"/a\\\"b\\\\c\\012d\"");
-    }
-
-    #[test]
-    fn background_holds_for_the_guard_and_this_thread_only() {
-        assert!(!in_background());
-        {
-            let _outer = background();
-            assert!(in_background());
-            {
-                let _inner = background();
-            }
-            assert!(in_background(), "an inner guard restores the outer one's state");
-            assert!(!thread::spawn(in_background).join().unwrap());
-        }
-        assert!(!in_background());
-    }
-}
+#[path = "run_background_tests.rs"]
+mod background_tests;

@@ -3,11 +3,13 @@
 # Fleet only. Results are binary payloads until a complete app is packaged.
 #
 #   cli-size.sh                   cmux-tui's own opt-level 3, s and z on this tree.
-#   cli-size.sh toolchain BASE [HEAD|.] [PATCH]
+#   cli-size.sh toolchain BASE [HEAD|.] [PATCH] [levels=LIST]
 #       Four builds in one job: BASE and HEAD (commits, each built with its own
 #       rust-toolchain.toml; HEAD `.` or omitted is this checkout), and HEAD with
 #       acpmux and cmux-tui-core at opt-level "s" and at "z". Stripped and
-#       unstripped bytes, then interleaved CLI and daemon p50 (cli-size-speed.py).
+#       unstripped bytes (on macOS also fully stripped bytes and the export trie), then
+#       interleaved CLI and daemon p50 (cli-size-speed.py). A last argument
+#       levels=LIST replaces "s z" (levels= builds only BASE and HEAD).
 #       Commits come from this clone's history, else from origin. A job checkout
 #       with no history or remote passes HEAD `.` and PATCH, the diff from this
 #       tree to BASE.
@@ -22,21 +24,50 @@ strip_copy() {  # strip_copy BUILT DIR: DIR/cmux.unstripped and the stripped DIR
   mkdir -p "$2"
   cp "$1" "$2/cmux.unstripped"
   cp "$1" "$2/cmux"
+  local extra=""
   case "$(uname -s)" in
-    Darwin) strip -x "$2/cmux" ;;
+    Darwin)
+      strip -x "$2/cmux"
+      # What the release bundle ships once bin/cmux is stripped fully (its names in a side
+      # map), and its export trie, which no strip removes (LC_DYLD_EXPORTS_TRIE, or LC_DYLD_INFO's).
+      cp "$1" "$2/cmux.full-strip"
+      strip "$2/cmux.full-strip"
+      extra=" full_strip=$(wc -c <"$2/cmux.full-strip" | tr -d ' ')"
+      extra+=" export_trie=$(otool -l "$1" | awk '/cmd LC_DYLD_EXPORTS_TRIE/ { t = 1 }
+        t && /datasize/ { n += $2; t = 0 } /export_size/ { n += $2 } END { print n + 0 }')"
+      ;;
     Linux) strip --strip-unneeded "$2/cmux" ;;
     *) echo 'CLI size comparison requires a Linux or macOS fleet worker' >&2; exit 2 ;;
   esac
-  echo "SIZE $(basename "$2") unstripped=$(wc -c <"$2/cmux.unstripped" | tr -d ' ') stripped=$(wc -c <"$2/cmux" | tr -d ' ')"
+  echo "SIZE $(basename "$2") unstripped=$(wc -c <"$2/cmux.unstripped" | tr -d ' ') stripped=$(wc -c <"$2/cmux" | tr -d ' ')$extra"
 }
 
 if [[ "${1:-}" == toolchain ]]; then
+  levels="s z"
+  last="${!#}"
+  if [[ "$last" == levels=* ]]; then
+    levels="${last#levels=}"
+    set -- "${@:1:$#-1}"
+  fi
   base_ref="${2:?usage: cli-size.sh toolchain BASE [HEAD|.] [PATCH]}"
   head_ref="${3:-.}"
   patch="${4:-}"
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/cli-size.XXXXXX")"
   trees=()
-  have() { git -C "$root" cat-file -e "$1^{commit}" 2>/dev/null || git -C "$root" fetch -q origin "$1" 2>/dev/null; }
+  # The BASE and HEAD worktrees and the scratch folder go on every exit (a failed build, a TERM), not only after
+  # a run that succeeded: a leaked one holds two whole source trees. Never changes the status of the run.
+  # shellcheck disable=SC2329 # run by the trap below
+  cli_size_cleanup() {
+    local t
+    for t in ${trees[@]+"${trees[@]}"}; do git -C "$root" worktree remove --force "$t" 2>/dev/null || true; done
+    rm -rf -- "$scratch"
+    git -C "$root" worktree prune 2>/dev/null || true
+  }
+  trap cli_size_cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  source "$root/scripts/measure/fetch-commit.sh"
+  have() { measure_fetch_commit "$root" "$1" 2>/dev/null; }
   tree_at() {  # tree_at REF DIR: a worktree of REF, its ghostty-next shared with this checkout when the pins match
     local ref=$1 dir=$2
     git -C "$root" worktree add -q --detach "$dir" "$ref"
@@ -79,13 +110,14 @@ if [[ "${1:-}" == toolchain ]]; then
   target="${CARGO_TARGET_DIR:-$root/cmux-tui/target/cli-size}"
   build "$base" "$target-base" base
   build "$head" "$target" head
-  for level in s z; do
+  variants=(base head)
+  for level in $levels; do
     build "$head" "$target" "head-$level" \
       --config "profile.release.package.acpmux.opt-level=\"$level\"" \
       --config "profile.release.package.cmux-tui-core.opt-level=\"$level\""
+    variants+=("head-$level")
   done
-  python3 "$root/scripts/measure/cli-size-speed.py" "$out" base head head-s head-z
-  for t in ${trees[@]+"${trees[@]}"}; do git -C "$root" worktree remove --force "$t" || true; done
+  python3 "$root/scripts/measure/cli-size-speed.py" "$out" "${variants[@]}"
   exit 0
 fi
 

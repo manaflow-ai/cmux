@@ -178,5 +178,76 @@ class ReportAndSheet(unittest.TestCase):
         self.assertEqual(judge.strip_rect((5, 8, 38, 28), 0.2, H), (5, 0, 38, 8))
 
 
+class BlankOnlyGate(unittest.TestCase):
+    """browser-split (ask-08552f8ea0): the pane's layout moves by design, so only a blank frame in the new pane fails."""
+
+    def setUp(self):
+        self.old, self.page, self.moving = textured(1), textured(2), textured(3)
+
+    def judged(self, frames):
+        s = judge.judge_switch(frames, MARK, W, FULL, FRAME_MS, reference=self.page)
+        s["gate"] = "blank-only"
+        return s
+
+    def test_layout_motion_before_the_page_passes(self):
+        s = self.judged([(at(-50), self.old), (at(5), self.moving), (at(20), self.page), (at(40), self.page)])
+        self.assertGreater(s["wrong_frames"], 0)
+        self.assertEqual(judge.budget_fails(s, "x"), [])
+
+    def test_an_empty_frame_in_the_new_pane_fails(self):
+        s = self.judged([(at(-50), self.old), (at(5), flat(40)), (at(30), self.page), (at(50), self.page)])
+        self.assertTrue(any("blank frames in the new pane" in f for f in judge.budget_fails(s, "x")))
+
+    def test_a_pane_that_never_shows_its_page_fails(self):
+        s = self.judged([(at(-50), self.old), (at(5), self.moving), (at(50), self.moving)])
+        self.assertTrue(any("never showed its page" in f for f in judge.budget_fails(s, "x")))
+
+
+class GhostTabInTheMainStrip(unittest.TestCase):
+    """browser-split (Leo, ask c-08552f8ea0): the new tab must not show in the main pane's strip on its way to the new
+    pane. Strip rows 0-5 of a 40 px wide pane: before, one selected tab at columns 0-9; after, that tab deselected and
+    the new pane's strip (columns 20-39) holding the new tab at 20-27."""
+    STRIP = (0, 0, W, 6)
+
+    @staticmethod
+    def strip(*spans, base=40):
+        frame = bytearray(textured(9))
+        for y in range(6):
+            frame[y * W:(y + 1) * W] = bytes([base]) * W
+            for x0, x1, value in spans:
+                frame[y * W + x0:y * W + x1] = bytes([value]) * (x1 - x0)
+        return bytes(frame)
+
+    def setUp(self):
+        self.before = self.strip((0, 10, 200))
+        self.final = self.strip((0, 10, 150), (20, 40, 90), (20, 28, 200))
+
+    def ghost(self, frames):
+        return judge.ghost_strip(frames, MARK, W, self.STRIP, min_px=4)
+
+    def test_a_clean_split_has_no_ghost_frame(self):
+        # The new pane slides in from the right edge: every change is in columns that end changed anyway.
+        sliding = self.strip((0, 10, 200), (32, 40, 90))
+        g = self.ghost([(at(-50), self.before), (at(8), sliding), (at(16), self.final), (at(60), self.final)])
+        self.assertEqual(g["main_strip_changed_frames"], 0)
+        self.assertIsNone(g["main_strip_first_ms"])
+
+    def test_the_new_tab_drawn_in_the_main_strip_first_is_caught(self):
+        ghost = self.strip((0, 10, 150), (10, 18, 200))
+        g = self.ghost([(at(-50), self.before), (at(8), ghost), (at(16), ghost), (at(25), self.final),
+                        (at(60), self.final)])
+        self.assertEqual(g["main_strip_changed_frames"], 2)
+        self.assertEqual(g["main_strip_first_frame"], 0)
+        self.assertEqual(g["main_strip_first_ms"], 8.0)
+        self.assertEqual(g["main_strip_first_cols"], [10, 17])
+        s = {"gate": "blank-only", "to_content_ms": 20.0, "blank_frames": 0, **g}
+        self.assertTrue(any("main pane's strip first" in f for f in judge.budget_fails(s, "x")))
+
+    def test_no_frames_after_the_mark(self):
+        g = self.ghost([(at(-50), self.before)])
+        self.assertEqual(g["main_strip_changed_frames"], 0)
+        self.assertEqual(g["main_strip_note"], "no strip frames")
+
+
 if __name__ == "__main__":
     unittest.main()
