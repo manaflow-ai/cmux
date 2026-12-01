@@ -1,4 +1,7 @@
-import type { OrchestrationV2HistoricalMessage } from "@cmux-engine/contracts";
+import type {
+  OrchestrationV2HistoricalMessage,
+  ThreadSessionOptions,
+} from "@cmux-engine/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
@@ -586,6 +589,8 @@ export interface ProviderAdapterV2EnsureThreadInput {
   readonly providerSessionId?: ProviderSessionId;
   readonly existingProviderThread?: OrchestrationV2ProviderThread;
   readonly forceNewNativeThread?: boolean;
+  /** The app thread's `sessionOptions` (cmux), for providers that apply them at thread start. */
+  readonly sessionOptions?: ThreadSessionOptions;
 }
 
 export interface ProviderAdapterV2TurnInput {
@@ -816,6 +821,8 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
     /** The native session is the only copy of the thread's imported history: fail when it is gone. */
     readonly importedNativeSession?: boolean;
+    /** The app thread's `sessionOptions` (cmux), for providers that apply them at thread resume. */
+    readonly sessionOptions?: ThreadSessionOptions;
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
   /** False means the native protocol explicitly does not support history injection. */
   readonly injectHistory?: (

@@ -14,15 +14,31 @@ export const THREAD_SYSTEM_PROMPT_MAX_LENGTH = 400_000;
 export const THREAD_SESSION_ENVIRONMENT_MAX_KEYS = 32;
 export const THREAD_SESSION_ENVIRONMENT_VALUE_MAX_LENGTH = 4096;
 
+/** Credential names a client may never set, even inside an accepted namespace. */
+const REFUSED_THREAD_SESSION_ENVIRONMENT_KEYS: ReadonlySet<string> = new Set([
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CODEX_API_KEY",
+]);
+
 /**
- * Environment names a client may set. Only cmux's own namespaces: `CMUX_*` (but not the engine's
- * `CMUX_ENGINE_*`) and `OPTCHAT_*`, so a client cannot change the provider's path, credentials,
- * model routing or runtime flags.
+ * Environment names a client may set: cmux's own `CMUX_*` (not the engine's `CMUX_ENGINE_*`) and
+ * `OPTCHAT_*`, the providers' runtime switches `CLAUDE_CODE_*`, `CODEX_HOME` / `CODEX_*` and
+ * `ANTHROPIC_*`, never a credential (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+ * `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`). A client cannot change PATH, HOME or Node flags.
  */
 export function isThreadSessionEnvironmentKey(key: string): boolean {
   if (!/^[A-Z][A-Z0-9_]{0,127}$/.test(key)) return false;
+  if (REFUSED_THREAD_SESSION_ENVIRONMENT_KEYS.has(key)) return false;
   if (key.startsWith("CMUX_ENGINE_")) return false;
-  return key.startsWith("CMUX_") || key.startsWith("OPTCHAT_");
+  return (
+    key.startsWith("CMUX_") ||
+    key.startsWith("OPTCHAT_") ||
+    key.startsWith("CLAUDE_CODE_") ||
+    key.startsWith("CODEX_") ||
+    key.startsWith("ANTHROPIC_")
+  );
 }
 
 export const ThreadSessionEnvironment = Schema.Record(
@@ -43,7 +59,7 @@ export const ThreadSessionEnvironment = Schema.Record(
     const refused = keys.filter((key) => !isThreadSessionEnvironmentKey(key));
     return refused.length === 0
       ? true
-      : `Environment names must match CMUX_* (not CMUX_ENGINE_*) or OPTCHAT_*: ${refused.join(", ")}.`;
+      : `Environment names must match CMUX_* (not CMUX_ENGINE_*), OPTCHAT_*, CLAUDE_CODE_*, CODEX_* or ANTHROPIC_*, and not name a credential: ${refused.join(", ")}.`;
   }),
 );
 export type ThreadSessionEnvironment = typeof ThreadSessionEnvironment.Type;
@@ -66,8 +82,22 @@ export const ThreadSessionSystemPrompt = Schema.Struct({
 });
 export type ThreadSessionSystemPrompt = typeof ThreadSessionSystemPrompt.Type;
 
+export const THREAD_SESSION_TOOL_LIST_MAX = 128;
+const ThreadSessionToolList = Schema.Array(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+).check(Schema.isMaxLength(THREAD_SESSION_TOOL_LIST_MAX));
+
 const ThreadSessionOptionsFields = {
   systemPrompt: Schema.optional(ThreadSessionSystemPrompt),
+  /**
+   * Claude: the built-in tools the agent has (Claude Code `--tools`, for example `["Bash","Read"]`;
+   * `[]` = none). MCP tools are not affected. Intersected with what the runtime mode allows.
+   */
+  tools: Schema.optional(ThreadSessionToolList),
+  /** Claude: tool rules that run without asking (Claude Code `--allowedTools`), added to the engine's. */
+  allowedTools: Schema.optional(ThreadSessionToolList),
+  /** Claude: tool rules removed from the agent (Claude Code `--disallowedTools`), added to the engine's. */
+  disallowedTools: Schema.optional(ThreadSessionToolList),
   /** Claude Code settings sources to load. Absent: none (the SDK default). */
   settingSources: Schema.optional(Schema.Array(ThreadSessionSettingSource)),
   /**

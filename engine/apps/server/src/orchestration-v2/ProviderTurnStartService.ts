@@ -1906,6 +1906,9 @@ export const layer: Layer.Layer<
           const loaded = yield* loadFromProvider(
             session.ensureThread({
               threadId: projection.thread.id,
+              ...(projection.thread.sessionOptions === undefined
+                ? {}
+                : { sessionOptions: projection.thread.sessionOptions }),
               title: projection.thread.title,
               modelSelection: run.modelSelection,
               runtimePolicy: resolvedRuntimePolicy,
@@ -1995,6 +1998,9 @@ export const layer: Layer.Layer<
           return yield* loadFromProvider(
             session.ensureThread({
               threadId: projection.thread.id,
+              ...(projection.thread.sessionOptions === undefined
+                ? {}
+                : { sessionOptions: projection.thread.sessionOptions }),
               title: projection.thread.title,
               modelSelection: run.modelSelection,
               runtimePolicy: resolvedRuntimePolicy,
@@ -2104,6 +2110,9 @@ export const layer: Layer.Layer<
             : session.resumeThread({
                 providerThread,
                 threadId: projection.thread.id,
+                ...(projection.thread.sessionOptions === undefined
+                  ? {}
+                  : { sessionOptions: projection.thread.sessionOptions }),
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
                 importedNativeSession,
@@ -2203,6 +2212,9 @@ export const layer: Layer.Layer<
         const replacement = yield* loadFromProvider(
           session.ensureThread({
             threadId: projection.thread.id,
+            ...(projection.thread.sessionOptions === undefined
+              ? {}
+              : { sessionOptions: projection.thread.sessionOptions }),
             title: projection.thread.title,
             modelSelection: run.modelSelection,
             runtimePolicy: resolvedRuntimePolicy,
@@ -2648,6 +2660,9 @@ export const layer: Layer.Layer<
           });
           const replacement = yield* session.ensureThread({
             threadId: projection.thread.id,
+            ...(projection.thread.sessionOptions === undefined
+              ? {}
+              : { sessionOptions: projection.thread.sessionOptions }),
             title: projection.thread.title,
             modelSelection: run.modelSelection,
             runtimePolicy: resolvedRuntimePolicy,

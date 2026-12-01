@@ -50,7 +50,7 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
-import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+import { StoredThreadTags, THREAD_CREATE_TAGS_MAX, ThreadTag } from "./threadTags.ts";
 import { ThreadSessionOptions, ThreadSessionOptionsInput } from "./threadSessionOptions.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -3446,6 +3446,8 @@ export const OrchestrationV2Command = Schema.Union([
     toolOverrides: Schema.optional(ThreadToolOverrides),
     /** Per-thread agent session options (cmux): system prompt, environment, settings sources, stop condition. */
     sessionOptions: Schema.optional(ThreadSessionOptionsInput),
+    /** Tags the thread has from its first event (cmux), so no list sees it untagged. */
+    tags: Schema.optional(Schema.Array(ThreadTag).check(Schema.isMaxLength(THREAD_CREATE_TAGS_MAX))),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */

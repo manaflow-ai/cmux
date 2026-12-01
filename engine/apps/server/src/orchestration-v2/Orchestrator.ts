@@ -4294,6 +4294,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.sessionOptions.settingSources === undefined
               ? {}
               : { settingSources: command.sessionOptions.settingSources }),
+            ...(command.sessionOptions.tools === undefined
+              ? {}
+              : { tools: command.sessionOptions.tools }),
+            ...(command.sessionOptions.allowedTools === undefined
+              ? {}
+              : { allowedTools: command.sessionOptions.allowedTools }),
+            ...(command.sessionOptions.disallowedTools === undefined
+              ? {}
+              : { disallowedTools: command.sessionOptions.disallowedTools }),
             ...(command.sessionOptions.stopCondition === undefined
               ? {}
               : { stopCondition: command.sessionOptions.stopCondition }),
@@ -4319,6 +4328,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(sessionOptions === undefined ? {} : { sessionOptions }),
+      // In the thread.created event itself, so no list ever sees the thread without them.
+      ...(command.tags === undefined || command.tags.length === 0
+        ? {}
+        : { tags: [...new Set(command.tags)] }),
       activeProviderThreadId: null,
       pullRequests: [],
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),

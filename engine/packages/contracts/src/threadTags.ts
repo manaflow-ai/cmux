@@ -6,6 +6,9 @@ import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 /** Long enough for client-namespaced tags such as `cmux.chief=<id>` (was 64 upstream). */
 export const THREAD_TAG_MAX_LENGTH = 512;
 
+/** At most this many tags on `thread.create.tags` (cmux). */
+export const THREAD_CREATE_TAGS_MAX = 32;
+
 /** Tags match by exact spelling and case after trimming. */
 export const ThreadTag = TrimmedNonEmptyString.check(
   Schema.isMaxLength(THREAD_TAG_MAX_LENGTH),

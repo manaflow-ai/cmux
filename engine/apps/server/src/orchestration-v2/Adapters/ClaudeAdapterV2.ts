@@ -108,8 +108,6 @@ import {
   parseGoalCommand,
   type MessageId,
   type ThreadSessionOptions,
-  isThreadSessionEnvironmentKey,
-  threadSessionEnvironmentSecretName,
   mcpServerVariableRecord,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
@@ -208,6 +206,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import { readThreadSessionEnvironment } from "../threadSessionEnvironment.ts";
 import { expandHomePath } from "@cmux-engine/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@cmux-engine/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@cmux-engine/provider-core/server/processGroup";
@@ -2685,7 +2684,15 @@ export function makeClaudeQueryOptions(input: {
   const threadIdentity: ClaudeAgentSdkThreadIdentity = input.resume
     ? { resume: input.nativeThreadId }
     : { sessionId: input.nativeThreadId };
-  const selectedTools = input.tools ?? CLAUDE_CODE_PRESET_TOOLS;
+  const selectedTools = claudeThreadTools(
+    input.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+    input.sessionOptions?.tools,
+  );
+  const allowedTools = [...(input.allowedTools ?? []), ...(input.sessionOptions?.allowedTools ?? [])];
+  const disallowedTools = [
+    ...(input.disallowedTools ?? []),
+    ...(input.sessionOptions?.disallowedTools ?? []),
+  ];
   const selectionSettings =
     Object.keys(compiledSelection.settings).length === 0
       ? undefined
@@ -2758,8 +2765,12 @@ export function makeClaudeQueryOptions(input: {
         }),
     ...threadIdentity,
     ...(input.resumeSessionAt === undefined ? {} : { resumeSessionAt: input.resumeSessionAt }),
-    ...(input.allowedTools === undefined ? {} : { allowedTools: [...input.allowedTools] }),
-    ...(input.disallowedTools === undefined ? {} : { disallowedTools: [...input.disallowedTools] }),
+    ...(input.allowedTools === undefined && input.sessionOptions?.allowedTools === undefined
+      ? {}
+      : { allowedTools }),
+    ...(input.disallowedTools === undefined && input.sessionOptions?.disallowedTools === undefined
+      ? {}
+      : { disallowedTools }),
     ...(input.canUseTool === undefined ? {} : { canUseTool: input.canUseTool }),
     ...(input.allowDangerouslySkipPermissions === true
       ? { allowDangerouslySkipPermissions: true }
@@ -2842,6 +2853,19 @@ export function makeClaudeQueryOptions(input: {
       ? withStopCondition
       : { ...withStopCondition, additionalDirectories };
   return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
+}
+
+/**
+ * The built-in tools of a thread: the runtime's set (Claude Code's preset, or the read-only list),
+ * limited to `sessionOptions.tools` (Claude Code `--tools`) when the thread names one.
+ */
+function claudeThreadTools(
+  runtimeTools: ClaudeAgentSdkQueryTools,
+  threadTools: ReadonlyArray<string> | undefined,
+): ClaudeAgentSdkQueryTools {
+  if (threadTools === undefined) return runtimeTools;
+  if (!isClaudeAgentSdkQueryToolList(runtimeTools)) return [...new Set(threadTools)];
+  return runtimeTools.filter((tool) => threadTools.includes(tool));
 }
 
 /**
@@ -6430,34 +6454,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
   // `thread.create.sessionOptions.environment`: the thread keeps the names, the store the values.
-  const readThreadSessionEnvironment = Effect.fn("ClaudeAdapterV2.readThreadSessionEnvironment")(
-    function* (appThread: Pick<OrchestrationV2AppThread, "id" | "sessionOptions">) {
-      if ((appThread.sessionOptions?.environmentKeys?.length ?? 0) === 0) return undefined;
-      if (Option.isNone(secretStore)) {
-        yield* Effect.logWarning("Claude thread session environment: no secret store");
-        return undefined;
-      }
-      const stored = yield* secretStore.value
-        .get(threadSessionEnvironmentSecretName(appThread.id))
-        .pipe(Effect.option, Effect.map(Option.flatten));
-      if (Option.isNone(stored)) {
-        yield* Effect.logWarning("Claude thread session environment is missing", {
-          threadId: appThread.id,
-        });
-        return undefined;
-      }
-      const parsed = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(
-        new TextDecoder().decode(stored.value),
-      ).pipe(Effect.orElseSucceed(() => undefined));
-      if (typeof parsed !== "object" || parsed === null) return undefined;
-      return Object.fromEntries(
-        Object.entries(parsed).filter(
-          (entry): entry is [string, string] =>
-            isThreadSessionEnvironmentKey(entry[0]) && typeof entry[1] === "string",
-        ),
-      );
-    },
-  );
+  const readSessionEnvironment = (
+    appThread: Pick<OrchestrationV2AppThread, "id" | "sessionOptions">,
+  ) =>
+    (appThread.sessionOptions?.environmentKeys?.length ?? 0) === 0
+      ? Effect.undefined
+      : readThreadSessionEnvironment(secretStore, appThread.id);
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
   ).pipe(
@@ -14615,7 +14617,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const sessionEnvironment = yield* readThreadSessionEnvironment(turnInput.appThread);
+          const sessionEnvironment = yield* readSessionEnvironment(turnInput.appThread);
           const sdkSettings = withThreadSkillSettings(
             launchArgSettings === undefined
               ? undefined

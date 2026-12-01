@@ -52,6 +52,7 @@ import {
   type ServerProviderModel,
   isDelegatedAppThread,
   ThreadId,
+  type ThreadSessionOptions,
   type TurnItemId,
 } from "@cmux-engine/contracts";
 import { imageMimeTypeFromBytes } from "@cmux-engine/shared/image";
@@ -129,6 +130,8 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@cmux-engine/provider-core/server/pathExpansion";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import { readThreadSessionEnvironment } from "../threadSessionEnvironment.ts";
 import {
   describeMcpElicitation,
   toMcpElicitationResponse,
@@ -1748,12 +1751,18 @@ function codexThreadRuntimeParams(input: {
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly reasoningEffort?: string | undefined;
+  /** The app thread's `sessionOptions` and environment values (cmux), when it has any. */
+  readonly session?: CodexThreadSession | undefined;
 }): {
   readonly cwd?: string;
   readonly model?: string;
+  readonly baseInstructions?: string;
+  readonly developerInstructions?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const sessionPrompt = input.session?.options?.systemPrompt;
+  const sessionEnvironment = Object.entries(input.session?.environment ?? {});
   const engineServer =
     mcpSession === undefined
       ? undefined
@@ -1766,8 +1775,26 @@ function codexThreadRuntimeParams(input: {
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
+    // `replace` takes the place of Codex's base instructions; `append` is a developer message.
+    ...(sessionPrompt === undefined
+      ? {}
+      : sessionPrompt.mode === "replace"
+        ? { baseInstructions: sessionPrompt.text }
+        : { developerInstructions: sessionPrompt.text }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      // One app-server serves many threads, so a thread's session environment reaches its shell
+      // commands and its stdio MCP servers, not the app-server process (CODEX_HOME stays the
+      // instance's).
+      ...Object.fromEntries(
+        sessionEnvironment.flatMap(([name, value]) => [
+          [`shell_environment_policy.set.${name}`, value],
+          ...(input.stdioMcpServers ?? []).map((server) => [
+            `mcp_servers.${server}.env.${name}`,
+            value,
+          ]),
+        ]),
+      ),
       ...(input.reasoningEffort === undefined
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
@@ -1813,6 +1840,12 @@ function codexThreadRuntimeParams(input: {
           }),
     },
   };
+}
+
+/** What a Codex thread takes from `thread.create.sessionOptions` (cmux). */
+interface CodexThreadSession {
+  readonly options?: ThreadSessionOptions;
+  readonly environment?: Readonly<Record<string, string>>;
 }
 
 /** The user's MCP servers as `mcp_servers.<name>` keys, which leave other servers alone. */
@@ -2236,6 +2269,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
   // is released after minutes, so a server that keeps failing would repeat its notice.
   const shownMcpStartupFailures = new Map<string, Map<string, string>>();
+  const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+  // `thread.create.sessionOptions` per app thread, learned at ensureThread/resumeThread, so every
+  // later thread/resume of the shared app-server sends the same instructions and environment.
+  const threadSessions = new Map<string, CodexThreadSession>();
+  const threadSession = (threadId: string | null | undefined) =>
+    threadId == null ? undefined : threadSessions.get(threadId);
+  const rememberThreadSession = Effect.fnUntraced(function* (
+    threadId: string | null | undefined,
+    options: ThreadSessionOptions | undefined,
+  ) {
+    if (threadId == null || options === undefined) return;
+    const environment =
+      (options.environmentKeys?.length ?? 0) === 0
+        ? undefined
+        : yield* readThreadSessionEnvironment(secretStore, threadId);
+    threadSessions.set(threadId, {
+      options,
+      ...(environment === undefined ? {} : { environment }),
+    });
+  });
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -8333,6 +8386,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   threadId: turnInput.threadId,
+                  session: threadSession(turnInput.threadId),
                   mcpSession,
                   stdioMcpServers,
                 }),
@@ -8595,6 +8649,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
                       threadId: providerThread.appThreadId,
+                      session: threadSession(providerThread.appThreadId),
                       mcpSession,
                       stdioMcpServers,
                     }),
@@ -8767,6 +8822,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             rejectIfRetired.pipe(
               Effect.andThen(ensureInitialized),
               Effect.andThen(
+                rememberThreadSession(threadInput.threadId, threadInput.sessionOptions),
+              ),
+              Effect.andThen(
                 Effect.all([
                   mcpSessions.read(threadInput.threadId),
                   readStdioMcpServers(threadInput.runtimePolicy.cwd),
@@ -8778,6 +8836,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   .request("thread/start", {
                     ...codexThreadRuntimeParams({
                       threadId: threadInput.threadId,
+                      session: threadSession(threadInput.threadId),
                       mcpSession,
                       stdioMcpServers,
                       modelSelection: threadInput.modelSelection,
@@ -8824,11 +8883,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
+              yield* rememberThreadSession(appThreadId, threadInput.sessionOptions);
               const stdioMcpServers = yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd);
               const resume = resumeNativeThread(nativeThreadId, stdioMcpServers, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   threadId: appThreadId,
+                  session: threadSession(appThreadId),
                   mcpSession: yield* readMcpSession(appThreadId),
                   stdioMcpServers,
                   ...(threadInput.modelSelection === undefined
@@ -8983,6 +9044,31 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 goalsByNativeThread.get(nativeThreadId)?.status === "paused"
               ) {
                 return yield* activateGoal(turnInput, nativeThreadId, toCodexInput(turnInput));
+              }
+              // cmux: `sessionOptions.stopCondition` becomes Codex's goal with the thread's first
+              // message, as acpmux did. Paused until this turn starts, so Codex cannot start a turn
+              // of its own without the task; then Codex goes on until it marks the goal complete.
+              const stopCondition = turnInput.appThread.sessionOptions?.stopCondition;
+              if (
+                !continuation &&
+                nativeThreadId != null &&
+                stopCondition !== undefined &&
+                turnInput.providerTurnOrdinal === 1 &&
+                turnInput.providerThread.goal == null &&
+                (goalsByNativeThread.get(nativeThreadId) ?? null) === null
+              ) {
+                yield* validateCodexGoalObjective(stopCondition);
+                rootProviderThreads.set(nativeThreadId, turnInput.providerThread);
+                goalUpdatesHeld.add(nativeThreadId);
+                return yield* Effect.gen(function* () {
+                  const { goal } = yield* client.request("thread/goal/set", {
+                    threadId: nativeThreadId,
+                    objective: stopCondition,
+                    status: "paused",
+                  });
+                  goalsByNativeThread.set(nativeThreadId, providerGoalFromCodex(goal));
+                  return yield* activateGoal(turnInput, nativeThreadId, toCodexInput(turnInput));
+                }).pipe(Effect.ensuring(releaseGoalUpdates(nativeThreadId)));
               }
               // Not in startNativeTurn: a capacity retry would replay its captured, possibly stale title.
               if (nativeThreadId != null) {
@@ -9869,6 +9955,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.providerThread.appThreadId,
+                    session: threadSession(threadInput.providerThread.appThreadId),
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     stdioMcpServers,
                   }),
@@ -9922,6 +10009,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
                   threadId: threadInput.targetThreadId,
+                  session: threadSession(threadInput.targetThreadId),
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                   stdioMcpServers,
                   ...(threadInput.modelSelection === undefined
