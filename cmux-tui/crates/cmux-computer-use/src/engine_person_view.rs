@@ -32,13 +32,14 @@ impl Engine {
     /// Refreshes the session's preview window frame before pointer events emit,
     /// after policy authorization has succeeded, so cursor fractions use the
     /// window's current bounds without restarting an unchanged stream.
-    pub(super) fn sync_preview_window(
+    pub(super) fn sync_preview_after_act(
         &self,
         ctx: &CallContext,
         window: &Window,
-        app: &TargetApp,
-    ) {
-        if self.preview.enabled() {
+        app: TargetApp,
+        pointer: bool,
+    ) -> Result<TargetApp, ToolOutput> {
+        if pointer && self.preview.enabled() {
             self.preview.sync_window(
                 &ctx.session,
                 &ctx.label,
@@ -47,6 +48,7 @@ impl Engine {
                 &app.name,
             );
         }
+        Ok(app)
     }
 
     /// One live preview frame of `window_id` ([`crate::preview_poll`]):
